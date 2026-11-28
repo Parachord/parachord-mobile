@@ -66,10 +66,13 @@
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config">
 
-        <!-- The CAL media templates host reads the min car API level from here. -->
+        <!-- The CAL media templates host reads the min car API level and tintable attribution icon from here. -->
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
             android:value="8" />
+        <meta-data
+            android:name="androidx.car.app.TintableAttributionIcon"
+            android:resource="@drawable/ic_notification" />
 
         <!--
             Android Auto media app descriptor. Declares Parachord as a media
@@ -356,6 +359,13 @@
                 android:value="true" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Direct "open Now Playing" intent (official /training/cars/apps/media contract;
+                 includes both DEFAULT for implicit startActivity and LAUNCHER for host callers). -->
+            <intent-filter>
+                <action android:name="androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK" />
+                <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!--

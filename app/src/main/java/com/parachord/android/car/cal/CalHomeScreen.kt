@@ -1,11 +1,14 @@
 package com.parachord.android.car.cal
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridSection
 import androidx.car.app.model.Header
 import androidx.car.app.model.Row
 import androidx.car.app.model.RowSection
@@ -22,10 +25,11 @@ import com.parachord.android.R
 import com.parachord.android.playback.PlaybackStateHolder
 import com.parachord.android.ui.ParachordActivity
 import com.parachord.shared.car.CarBrowse
+import com.parachord.shared.car.CarForYouShape
 import com.parachord.shared.car.CarIds
 import com.parachord.shared.car.CarItem
-import com.parachord.shared.recommendations.RecommendationPageBlock
-import com.parachord.shared.recommendations.recommendationPageLayout
+import com.parachord.shared.car.carForYouSections
+import com.parachord.shared.recommendations.RecommendationType
 import com.parachord.shared.repository.HistoryMixesRepository
 import com.parachord.shared.repository.RecommendationsError
 import com.parachord.shared.repository.RecommendationsRepository
@@ -44,8 +48,10 @@ import org.koin.core.context.GlobalContext
  * The car home as a `TabTemplate`:
  * - **Library**: draws the shared [CarBrowse] root (`Playlists`, `Loved Songs`,
  *   `Collection Radio`) — identical titles, order, and drill-down behavior to
- *   Android Auto and CarPlay — plus the parked-only "Open Parachord" row.
- * - **For You**: the shared recommendations page as sections.
+ *   Android Auto and CarPlay — plus the parked-only "Open Parachord" row on AAOS.
+ * - **For You**: albums, artists (circular cards), and playlists from the shared
+ *   recommendations page rendered as `GridSection` card grids (single-track rows
+ *   omitted via shared [carForYouSections]).
  * - **Now Playing**: pushes `MediaPlaybackTemplate`.
  * - **Search**: pushes `SearchTemplate`.
  */
@@ -58,6 +64,10 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
     private val playback: CalPlaybackBridge by lazy { GlobalContext.get().get() }
     private val art: CalArt by lazy { GlobalContext.get().get() }
     private val stateHolder: PlaybackStateHolder by lazy { GlobalContext.get().get() }
+
+    private val isAutomotive: Boolean by lazy {
+        carContext.packageManager.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE)
+    }
 
     private var activeTabId = TAB_LIBRARY
     private var rootItems: List<CarItem> = emptyList()
@@ -159,8 +169,8 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
     // ── Library tab (shared CarBrowse root) ──────────────────────────
 
     private fun libraryTemplate(): Template {
-        // Reserve 1 slot for the "Open Parachord" row in settingsSection().
-        val limit = (carListLimit(carContext) - 1).coerceAtLeast(1)
+        val reserved = if (isAutomotive) 1 else 0
+        val limit = (carListLimit(carContext) - reserved).coerceAtLeast(1)
         val shownUrls = HashSet<String>()
         val library = RowSection.Builder()
             .setTitle("Library")
@@ -189,13 +199,17 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
             .setNoItemsMessage(if (!libraryLoaded) "Loading…" else "Nothing here yet")
             .build()
         activeTabArtworkUrls = shownUrls
+        val sections = buildList<Section<*>> {
+            add(library)
+            if (isAutomotive) add(settingsSection())
+        }
         return SectionedItemTemplate.Builder()
             .setHeader(Header.Builder().setTitle("Parachord").build())
-            .setSections(listOf<Section<*>>(library, settingsSection()))
+            .setSections(sections)
             .build()
     }
 
-    /** The parked-only way into the full app (settings, accounts, setup). */
+    /** The parked-only way into the full app on AAOS (settings, accounts, setup). */
     private fun settingsSection(): Section<*> =
         RowSection.Builder()
             .setTitle("Full app")
@@ -222,58 +236,67 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
             )
             .build()
 
-    // ── For You tab ─────────────────────────────────────────────────
+    // ── For You tab (GridSections: albums, circular artists, playlists) ──
 
     private fun forYouTemplate(): Template {
         val state = recommendationsRepository.page.value
         val sections = mutableListOf<Section<*>>()
         val shownUrls = HashSet<String>()
-        // Reserve 1 slot for settingsSection().
-        var remaining = (carListLimit(carContext) - 1).coerceAtLeast(1)
+        val reserved = if (isAutomotive) 1 else 0
+        val totalGridBudget = (carGridLimit(carContext) - reserved).coerceAtLeast(1)
         var enrichBudget = MAX_ENRICH_PER_PASS
-        for (block in recommendationPageLayout(state, null, emptySet())) {
-            if (remaining <= 0) break
-            if (block is RecommendationPageBlock.Row) {
-                val items = block.view.items.take(remaining)
-                if (items.isNotEmpty()) {
-                    sections.add(
-                        RowSection.Builder()
-                            .setTitle(block.title?.takeIf { it.isNotBlank() } ?: "For You")
-                            .apply {
-                                items.forEach { item ->
-                                    val safeName = item.name.ifBlank { "Untitled" }
-                                    val label = item.artist
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?.let { "$safeName — $it" }
-                                        ?: safeName
-                                    val img = item.imageUrl
-                                    if (!img.isNullOrBlank()) {
-                                        shownUrls.add(img)
-                                        art.load(carContext, img)
-                                    } else if (enrichBudget > 0) {
-                                        val recKey = "${item.type}:${item.name}:${item.artist.orEmpty()}"
-                                        if (enrichedRecKeys.add(recKey)) {
-                                            recommendationsRepository.cardShown(item)
-                                            enrichBudget--
-                                        }
-                                    }
-                                    addItem(
-                                        Row.Builder()
-                                            .setTitle(label)
-                                            .setImageWhenReady(art.icon(img))
-                                            .setOnClickListener {
-                                                playback.playRecommendation(block.row, item, block.view.items)
-                                            }
-                                            .build(),
-                                    )
+
+        for (group in carForYouSections(state, totalLimit = totalGridBudget)) {
+            val items = group.items
+            if (items.isEmpty()) continue
+            val shape = if (group.shape == CarForYouShape.CIRCLE) {
+                GridSection.ITEM_IMAGE_SHAPE_CIRCLE
+            } else {
+                GridSection.ITEM_IMAGE_SHAPE_UNSET
+            }
+            val grid = GridSection.Builder()
+                .setTitle(group.title)
+                .setItemSize(GridSection.ITEM_SIZE_LARGE)
+                .setItemImageShape(shape)
+                .apply {
+                    items.forEach { item ->
+                        val img = item.imageUrl?.takeIf { it.isNotBlank() }
+                        val loadedIcon = if (img != null) {
+                            shownUrls.add(img)
+                            art.load(carContext, img)
+                            art.icon(img)
+                        } else {
+                            if (enrichBudget > 0) {
+                                val recKey = "${item.type}:${item.name}:${item.artist.orEmpty()}"
+                                if (enrichedRecKeys.add(recKey)) {
+                                    recommendationsRepository.cardShown(item)
+                                    enrichBudget--
                                 }
                             }
-                            .setNoItemsMessage("Nothing here yet")
-                            .build(),
-                    )
-                    remaining -= items.size
+                            null
+                        }
+                        val (cardIcon, imageType) = if (loadedIcon != null) {
+                            loadedIcon to GridItem.IMAGE_TYPE_LARGE
+                        } else {
+                            fallbackRecIcon(item.type) to GridItem.IMAGE_TYPE_ICON
+                        }
+                        addItem(
+                            GridItem.Builder()
+                                .setTitle(item.name.ifBlank { "Untitled" })
+                                .apply {
+                                    item.artist?.takeIf { it.isNotBlank() }?.let { setText(it) }
+                                }
+                                .setImage(cardIcon, imageType)
+                                .setOnClickListener {
+                                    playback.playRecommendation(group.row, item, group.items)
+                                }
+                                .build(),
+                        )
+                    }
                 }
-            }
+                .setNoItemsMessage("Nothing here yet")
+                .build()
+            sections.add(grid)
         }
         activeTabArtworkUrls = shownUrls
         if (sections.isEmpty()) {
@@ -291,10 +314,20 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
                     .build(),
             )
         }
+        if (isAutomotive) sections.add(settingsSection())
         return SectionedItemTemplate.Builder()
             .setHeader(Header.Builder().setTitle("Parachord").build())
-            .setSections(sections + settingsSection())
+            .setSections(sections)
             .build()
+    }
+
+    private fun fallbackRecIcon(type: RecommendationType): CarIcon {
+        val resId = when (type) {
+            RecommendationType.ARTIST -> R.drawable.ic_car_artist
+            RecommendationType.PLAYLIST -> R.drawable.ic_car_playlist
+            else -> R.drawable.ic_car_album
+        }
+        return CarIcon.Builder(IconCompat.createWithResource(carContext, resId)).build()
     }
 
     private fun loadLibrary() {

@@ -128,6 +128,11 @@ class CarCalUnitTest {
             assertNull(art.icon(""))
             assertNull(art.icon("   "))
 
+            // Cache must fit at least one full screen of list (50) or grid (60)
+            // items so an open screen never evicts its own icons and re-invalidates.
+            assertTrue("MAX_CACHED_ICONS must be >= carListLimit maxCap (50)", CalArt.MAX_CACHED_ICONS >= 50)
+            assertTrue("MAX_CACHED_ICONS must be >= carGridLimit maxCap (60)", CalArt.MAX_CACHED_ICONS >= 60)
+
             // Insert more than MAX_CACHED_ICONS; oldest entries must be evicted.
             val total = CalArt.MAX_CACHED_ICONS + 10
             for (i in 0 until total) {
@@ -334,6 +339,17 @@ class CarCalUnitTest {
         // MediaDispatcherActivity resolves with MATCH_DISABLED_COMPONENTS (512).
         val resolved = pm.resolveActivity(Intent().setComponent(target), PackageManager.MATCH_DISABLED_COMPONENTS)
         assertNotNull("CarAppActivity must be resolvable with MATCH_DISABLED_COMPONENTS", resolved)
+        // Official /training/cars/apps/media contract: SHOW_MEDIA_PLAYBACK on CarAppActivity
+        // (resolvable implicitly with MATCH_DEFAULT_ONLY) and TintableAttributionIcon at application level.
+        val showPlayback = Intent("androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK").setPackage(app.packageName)
+        val playbackResolved = pm.resolveActivity(
+            showPlayback,
+            PackageManager.MATCH_DISABLED_COMPONENTS or PackageManager.MATCH_DEFAULT_ONLY,
+        )
+        assertEquals(CarLauncherMode.CAR_APP_ACTIVITY, playbackResolved?.activityInfo?.name)
+        val appInfo = pm.getApplicationInfo(app.packageName, PackageManager.GET_META_DATA)
+        val attrIconRes = appInfo.metaData?.getInt("androidx.car.app.TintableAttributionIcon", 0) ?: 0
+        assertTrue("TintableAttributionIcon must reference a drawable resource", attrIconRes != 0)
     }
 
     @Test fun `ACTION_APPLICATION_PREFERENCES resolves to exported parked-only ParachordActivity`() {
