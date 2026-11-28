@@ -46,7 +46,7 @@ class HealImportedSyncedFromTest {
             sourceUrl = null,
             sourceContentHash = null,
             localOnly = 0L,
-            writable = 1L,
+            writable = 1L, autoUpdate = null,
         )
     }
 

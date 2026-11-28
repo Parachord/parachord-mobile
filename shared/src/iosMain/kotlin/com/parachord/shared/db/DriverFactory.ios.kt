@@ -39,6 +39,8 @@ actual class DriverFactory {
         // CREATE's order, so `SELECT *` reads the same columns on every install.
         addColumnIfMissing(driver, table = "playlists", column = "tracksChangedAt", type = "INTEGER")
         addColumnIfMissing(driver, table = "playlists", column = "lastChangeAdded", type = "INTEGER NOT NULL DEFAULT 0")
+        // How a link import updates (PlaylistUpdateMode); after lastChangeAdded, in the CREATE's order.
+        addColumnIfMissing(driver, table = "playlists", column = "autoUpdate", type = "INTEGER")
         addColumnIfMissing(driver, table = "sync_playlist_link", column = "snapshotId", type = "TEXT")
         addColumnIfMissing(driver, table = "sync_playlist_link", column = "pendingAction", type = "TEXT")
         addColumnIfMissing(driver, table = "playlist_tracks", column = "trackIsrc", type = "TEXT")

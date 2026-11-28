@@ -410,6 +410,10 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
                     navController.openPage(Routes.album(event.title, event.artist))
                 is DeepLinkNavEvent.Playlist ->
                     navController.openPage(Routes.playlistDetail(event.id))
+                is DeepLinkNavEvent.ImportPlaylistLink ->
+                    mainViewModel.importPlaylistLink(event.url, event.confirmsExternalLink) { playlistId ->
+                        navController.openPage(Routes.playlistDetail(playlistId))
+                    }
                 is DeepLinkNavEvent.Home ->
                     navController.navigate(Routes.HOME) { launchSingleTop = true }
                 is DeepLinkNavEvent.Library ->
@@ -476,6 +480,16 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
                     launchSingleTop = true
                 }
             },
+        )
+    }
+
+    // How a playlist link updates, asked before it's imported (#689).
+    val pendingImportAsk by mainViewModel.pendingImportAsk.collectAsStateWithLifecycle()
+    pendingImportAsk?.let { ask ->
+        com.parachord.android.ui.components.PlaylistImportQuestionDialog(
+            question = ask.question,
+            onImport = { mode -> mainViewModel.answerImportAsk(mode) },
+            onCancel = { mainViewModel.cancelImportAsk() },
         )
     }
 

@@ -363,16 +363,15 @@ Common Mistakes #6 — don't reimplement plugin logic natively — applied to *d
   `PlaylistUrlImporter` (`shared/.../playlist/PlaylistUrlImporter.kt`) is what both apps'
   import field and `parachord://import?url=` call (Android `PlaylistImportManager.importFromUrl`,
   iOS `IosContainer.importPlaylistFromUrl`). An Achordion playlist imports as its XSPF
-  endpoint (hosted, polled); a link `ProviderPlaylistResolver` resolves is saved as a
-  snapshot with `source = "<providerId>-import"` (`spotify-import`, `applemusic-import`,
+  endpoint (hosted, polled); a link `ProviderPlaylistResolver` resolves is saved with
+  `source = "<providerId>-import"` (`spotify-import`, `applemusic-import`,
   `soundcloud-import`: the provider comes from `ResolvedProtocolPlay.providerId`) and the
   native ids the tracklist carries (`ProtocolTrack.spotifyId` / `appleMusicId`, plus album
   id, length and cover); anything else is a hosted XSPF (`HostedXspfService.importHostedXspf`). A link a plugin claims (`PluginManager.playlistLookupPluginName`) whose lookup fails is an error (`PlaylistLookupFailedException`, "Couldn’t load that playlist from X. Try again."), never an XSPF fetch, as on desktop: Amazon answers a plain fetch of its page with 400 (#778). A plugin's `lookupPlaylist` gets up to 60 s on both apps (`PLAYLIST_LOOKUP_TIMEOUT_MS`; desktop sets no limit): Amazon's waits behind its other page loads, and took 9.6 s in the iOS simulator.
   **The same link is the same playlist (#778, desktop's `hosted-<hash(url)>`).** Its id is
   `<source>-link-<fingerprint of the link>` (`linkImportKey`: the link without its fragment or
   `si` / `utm_*` parameters), and the row's `sourceContentHash` holds a fingerprint of the link's
-  tracklist (`linkTracklistSignature`; a link import has no `sourceUrl`, so the XSPF poller never
-  reads it). Importing the link again returns that playlist: unchanged since the last import, it
+  tracklist (`linkTracklistSignature`). Importing the link again returns that playlist: unchanged since the last import, it
   stays as it is, with the user's edits; changed, its tracks are replaced by the link's
   (`LibraryRepository.replaceLinkImportTracks`, flagged for sync like any edit). Before this every
   import of a link made a new playlist. Imports from before keep their `<source>-<uuid>` ids.
@@ -382,6 +381,30 @@ Common Mistakes #6 — don't reimplement plugin logic natively — applied to *d
   ids (saved recommendations' `-import-rec-…` too). So a link import has no pull source,
   no mirror chip from its id and no mode=ALL auto-mirror (`autoMirrorsByDefault` false);
   it can be mirrored by hand to any service but the one it came from.
+  **Keep it updated, or a snapshot (#689, desktop parachord#1422).** A new link asks first
+  (shared `playlistImportQuestion` through `PlaylistUrlImporter.importQuestion`; Android
+  `PlaylistImportQuestionDialog` from `MainViewModel.importPlaylistLink`, iOS `RootView`'s
+  import alert from `PlaylistImporter`): "Keep it updated" (the default) or "Snapshot", with
+  desktop's hints (`PlaylistUpdateCopy`). The answer is `playlists.autoUpdate` (local, never
+  synced; null is what the playlist did before the choice: a hosted XSPF updates, a service
+  link is a snapshot, `playlistUpdateMode`). A link already imported (`isImported`: its stored
+  link, or the id key of a service import from before links were stored) isn't asked again;
+  importing it refreshes it. `parachord://import` is always confirmed, and for a new link the
+  question is the confirmation. On Android a Spotify or Apple Music playlist link opened in the
+  app asks too (iOS plays those links instead). A service import now keeps its link as
+  `sourceUrl` (`cleanPlaylistLink`: no `si` / `utm_*`), so only `isHostedXspf` (a kept-updated
+  XSPF, never a service link) counts as hosted: the two pollers, the Hosted chip, the
+  duplicates banner (`PlaylistDuplicates.offersRemoval`) and the N-way "local is the truth"
+  authority (kept-updated links) go by it. A kept-updated service link is looked up again
+  once an hour (`PlaylistLinkUpdater.refreshDueServiceLinks`, from Android's
+  `HostedPlaylistScheduler` / `HostedPlaylistWorker` and iOS's `pollHostedPlaylists`; the
+  check time is `SettingsStore.getPlaylistLinkCheckedAt`, stamped before the lookup so a
+  failure waits an hour too) through `PlaylistUrlImporter.refreshServiceLink`, which replaces
+  its tracks only when the link's tracklist changed. The playlist page shows the mode
+  (`playlistLinkPage`) with Check now and Stop updating, or Keep updated for a snapshot
+  (`PlaylistLinkUpdater.perform`, which says how it went). Re-importing an XSPF link checks the
+  existing playlist instead of saving a second one. Import failures show
+  `PlaylistUpdateCopy.importFailed`, never a raw error.
   Both apps used to choose by URL shape (`open.spotify.com` / `music.apple.com`, else XSPF),
   so a SoundCloud set was fetched as XSPF and failed. A Spotify link imports without a
   Spotify connection too, from the public embed page (tracks keep their Spotify ids).
@@ -769,7 +792,7 @@ SINGLE-AUTHORITY (hosted-XSPF, FOLLOWED `writable=false` source, or user-flagged
 
 ### Hosted XSPF Playlists
 
-Importing a playlist from an XSPF URL (as opposed to an uploaded `.xspf` file or a service playlist link, see "Importing a playlist from a link" below) sets `sourceUrl` on the row and records a SHA-256 of the body in `sourceContentHash`. A background poller re-fetches that URL, diffs the hash, and when the content has changed replaces the playlist's tracks and flips `locallyModified = true`. The XSPF is canonical; the next Spotify sync pushes the new state up, overwriting any Spotify-side edits (mirrors desktop's `pollHostedPlaylists`, app.js L32167+).
+Importing a playlist from an XSPF URL (as opposed to an uploaded `.xspf` file or a service playlist link, see "Importing a playlist from a link" below) sets `sourceUrl` on the row and records a SHA-256 of the body in `sourceContentHash`. Kept updated (the default answer to the import question, #689; `isHostedXspf`), a background poller re-fetches that URL; a snapshot is never fetched again. The poller diffs the hash, and when the content has changed replaces the playlist's tracks and flips `locallyModified = true`. The XSPF is canonical; the next Spotify sync pushes the new state up, overwriting any Spotify-side edits (mirrors desktop's `pollHostedPlaylists`, app.js L32167+).
 
 **Dual-track polling (mirrors [SyncScheduler](app/src/main/java/com/parachord/android/sync/SyncScheduler.kt)):**
 - Foreground coroutine timer every 5 min while the app is running — matches desktop cadence.

@@ -2050,7 +2050,8 @@ class SyncEngine constructor(
                     sourceProvider.features.trackRemoveMode != TrackRemoveMode.Unsupported
                 ) pullSource.providerId else null
             }
-            playlist.sourceUrl != null -> "local"   // hosted XSPF — local copy is the truth
+            // A playlist kept updated from its link (#689): the link, so the local copy, is the truth.
+            com.parachord.shared.playlist.playlistUpdateMode(playlist) == com.parachord.shared.playlist.PlaylistUpdateMode.AUTO -> "local"
             else -> null                            // local-authored multimaster — augment all
         }
         // Refinement A (desktop playlist-reconcile.js addOnlyPullSourceId): a pull

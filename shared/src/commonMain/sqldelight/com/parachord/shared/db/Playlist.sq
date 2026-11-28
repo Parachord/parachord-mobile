@@ -23,7 +23,12 @@ CREATE TABLE IF NOT EXISTS playlists (
     -- when the tracks last changed (added, removed or reordered) and how many
     -- tracks that change added. Local only; stamped by PlaylistTrackDao.
     tracksChangedAt INTEGER,
-    lastChangeAdded INTEGER NOT NULL DEFAULT 0
+    lastChangeAdded INTEGER NOT NULL DEFAULT 0,
+    -- A playlist imported from a link (PlaylistUpdateMode, desktop's
+    -- playlist-update-mode.js): 1 kept updated from the link, 0 a snapshot,
+    -- NULL as before the choice existed (a hosted XSPF updates, a service
+    -- link is a snapshot). Local only: never synced.
+    autoUpdate INTEGER
 );
 
 getAll:
@@ -45,9 +50,26 @@ SELECT * FROM playlists WHERE spotifyId = ? LIMIT 1;
 getHosted:
 SELECT * FROM playlists WHERE sourceUrl IS NOT NULL;
 
+-- A playlist imported from this link: by its stored link, or (a service link
+-- imported before the link was stored) by the id the link is keyed to.
+getLinkImport:
+SELECT * FROM playlists WHERE sourceUrl = :url OR id LIKE :idPattern LIMIT 1;
+
+getBySourceUrl:
+SELECT * FROM playlists WHERE sourceUrl = ? LIMIT 1;
+
+setAutoUpdate:
+UPDATE playlists SET autoUpdate = ? WHERE id = ?;
+
+getAutoUpdate:
+SELECT autoUpdate FROM playlists WHERE id = ?;
+
+setSourceUrlIfMissing:
+UPDATE playlists SET sourceUrl = ? WHERE id = ? AND sourceUrl IS NULL;
+
 insert:
-INSERT OR REPLACE INTO playlists (id, name, description, artworkUrl, trackCount, createdAt, updatedAt, spotifyId, snapshotId, lastModified, locallyModified, ownerName, sourceUrl, sourceContentHash, localOnly, writable)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO playlists (id, name, description, artworkUrl, trackCount, createdAt, updatedAt, spotifyId, snapshotId, lastModified, locallyModified, ownerName, sourceUrl, sourceContentHash, localOnly, writable, autoUpdate)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 updateArtworkById:
 UPDATE playlists SET artworkUrl = ? WHERE id = ? AND (artworkUrl IS NULL OR artworkUrl = '');

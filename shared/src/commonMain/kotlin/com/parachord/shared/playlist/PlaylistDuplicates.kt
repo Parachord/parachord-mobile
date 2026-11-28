@@ -43,11 +43,12 @@ object PlaylistDuplicates {
 
     /**
      * Whether the playlist page offers the banner: there are duplicates and the
-     * playlist is ours to edit. A hosted XSPF ([Playlist.sourceUrl]) is a copy of
-     * its feed, which the next poll would restore, so it never offers it.
+     * playlist is ours to edit. A hosted XSPF kept updated ([isHostedXspf]) is a
+     * copy of its feed, which the next poll would restore, so it never offers
+     * it (desktop's `!isHostedXspf`); a snapshot or a service link does.
      */
     fun offersRemoval(playlist: com.parachord.shared.model.Playlist?, duplicateCount: Int): Boolean =
-        playlist != null && playlist.sourceUrl == null && duplicateCount > 0
+        playlist != null && !isHostedXspf(playlist) && duplicateCount > 0
 
     /** How many copies [withoutDuplicates] would remove. */
     fun count(tracks: List<PlaylistTrack>): Int = duplicatePositions(tracks).size

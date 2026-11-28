@@ -233,6 +233,12 @@ val androidModule = module {
         } catch (_: Exception) {
             // Column already present (idempotent on repeat launches).
         }
+        // How a link import updates (PlaylistUpdateMode); NULL keeps what it did before.
+        try {
+            driver.execute(null, "ALTER TABLE playlists ADD COLUMN autoUpdate INTEGER", 0)
+        } catch (_: Exception) {
+            // Column already present (idempotent on repeat launches).
+        }
         // N-way reconciliation redesign: persist ISRC on playlist tracks so the
         // unify isrc-tier can bridge the same recording across services (different
         // recording-MBID / drifted title, same ISRC) — the no-false-drop fix.
@@ -1400,7 +1406,7 @@ val androidModule = module {
         val hosted = get<com.parachord.shared.playlist.HostedXspfService>()
         com.parachord.shared.playlist.PlaylistUrlImporter(
             providerPlaylists = get(),
-            importHostedXspf = { url -> hosted.importHostedXspf(url) },
+            importHostedXspf = { url, autoUpdate -> hosted.importHostedXspf(url, autoUpdate) },
             createPlaylist = { playlist, tracks ->
                 get<com.parachord.shared.repository.LibraryRepository>().createPlaylistWithTracks(playlist, tracks)
             },
@@ -1409,6 +1415,23 @@ val androidModule = module {
             replaceTracks = { id, tracks, sig ->
                 get<com.parachord.shared.repository.LibraryRepository>().replaceLinkImportTracks(id, tracks, sig)
             },
+            findLinkImport = { url, key -> get<com.parachord.shared.db.dao.PlaylistDao>().getLinkImport(url, key) },
+            storeSourceUrl = { id, url -> get<com.parachord.shared.db.dao.PlaylistDao>().setSourceUrlIfMissing(id, url) },
+        )
+    }
+    // Keeps link-imported playlists up to date (#689): Check now, the mode
+    // switch, and the hourly lookup of kept-updated service links.
+    single {
+        val dao = get<com.parachord.shared.db.dao.PlaylistDao>()
+        val settings = get<com.parachord.shared.settings.SettingsStore>()
+        com.parachord.shared.playlist.PlaylistLinkUpdater(
+            findPlaylist = { id -> dao.getById(id) },
+            linkPlaylists = { dao.getHosted() },
+            saveAutoUpdate = { id, auto -> dao.setAutoUpdate(id, auto) },
+            refreshServiceLink = { p -> get<com.parachord.shared.playlist.PlaylistUrlImporter>().refreshServiceLink(p) },
+            checkHostedXspf = { p -> get<com.parachord.shared.playlist.HostedXspfService>().check(p) },
+            lastCheckedAt = { id -> settings.getPlaylistLinkCheckedAt(id) },
+            setLastCheckedAt = { id, at -> settings.setPlaylistLinkCheckedAt(id, at) },
         )
     }
     single { com.parachord.android.deeplink.AndroidProtocolPlayTeardown(playbackController = get()) }
@@ -1475,7 +1498,7 @@ val androidModule = module {
     single<List<com.parachord.shared.sync.SyncProvider>> { getAll() }
     singleOf(::SyncScheduler)
     singleOf(::HostedPlaylistPoller)
-    single { HostedPlaylistScheduler(androidContext(), get()) }
+    single { HostedPlaylistScheduler(androidContext(), get(), get()) }
     singleOf(::MediaScanner)
     singleOf(::PlaylistImportManager)
 

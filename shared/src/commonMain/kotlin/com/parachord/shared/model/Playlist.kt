@@ -25,4 +25,8 @@ data class Playlist(
     val tracksChangedAt: Long? = null,
     /** How many tracks that change added (0 for a removal or a reorder). */
     val lastChangeAdded: Int = 0,
+    /** A link import kept updated from its link (true) or a snapshot (false);
+     *  null as before the choice existed ([com.parachord.shared.playlist.playlistUpdateMode]).
+     *  Local only, never synced. */
+    val autoUpdate: Boolean? = null,
 )

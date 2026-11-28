@@ -41,6 +41,7 @@ class PlaylistDao(private val db: ParachordDb) {
         writable = writable != 0L,
         tracksChangedAt = tracksChangedAt,
         lastChangeAdded = lastChangeAdded.toInt(),
+        autoUpdate = autoUpdate?.let { it != 0L },
     )
 
     /* ---- Queries returning Flow ---- */
@@ -82,7 +83,7 @@ class PlaylistDao(private val db: ParachordDb) {
         ) { rowId, name, description, artworkUrl, trackCount, createdAt, updatedAt,
             spotifyId, snapshotId, lastModified, locallyModified, ownerName, sourceUrl,
             sourceContentHash, localOnly, writable, tracksChangedAt, lastChangeAdded,
-            linkSpotifyId, linkSnapshotId ->
+            autoUpdate, linkSpotifyId, linkSnapshotId ->
             PlaylistWithLink(
                 entity = Playlist(
                     id = rowId,
@@ -103,6 +104,7 @@ class PlaylistDao(private val db: ParachordDb) {
                     writable = writable != 0L,
                     tracksChangedAt = tracksChangedAt,
                     lastChangeAdded = lastChangeAdded.toInt(),
+                    autoUpdate = autoUpdate?.let { it != 0L },
                 ),
                 linkSpotifyId = linkSpotifyId,
                 linkSnapshotId = linkSnapshotId,
@@ -126,10 +128,13 @@ class PlaylistDao(private val db: ParachordDb) {
      * so a save built from a copy read before a track write (a rename, a sync
      * stamp) can't undo that write's stamp. Desktop's `stampAgainst` "keep the
      * newer". Only [PlaylistTrackDao] moves the stamp forward to now.
+     * A save whose [Playlist.autoUpdate] is null keeps the stored choice, so a
+     * copy built without it can't forget how a link import updates.
      */
     suspend fun insert(playlist: Playlist): Unit = withContext(Dispatchers.Default) {
         queries.transaction {
             val stored = queries.getTrackStamp(playlist.id).executeAsOneOrNull()
+            val storedAutoUpdate = queries.getAutoUpdate(playlist.id).executeAsOneOrNull()?.autoUpdate
             queries.insert(
                 id = playlist.id,
                 name = playlist.name,
@@ -147,6 +152,7 @@ class PlaylistDao(private val db: ParachordDb) {
                 sourceContentHash = playlist.sourceContentHash,
                 localOnly = if (playlist.localOnly) 1L else 0L,
                 writable = if (playlist.writable) 1L else 0L,
+                autoUpdate = playlist.autoUpdate?.let { if (it) 1L else 0L } ?: storedAutoUpdate,
             )
             val storedAt = stored?.tracksChangedAt
             val incomingAt = playlist.tracksChangedAt
@@ -166,6 +172,30 @@ class PlaylistDao(private val db: ParachordDb) {
 
     suspend fun getHosted(): List<Playlist> = withContext(Dispatchers.Default) {
         queries.getHosted().executeAsList().map { it.toPlaylist() }
+    }
+
+    /**
+     * The playlist imported from [url]: by its stored link, or a service link
+     * imported before links were stored, by the id it's keyed to
+     * (`<source>-<idKey>`, [com.parachord.shared.playlist.linkImportKey]).
+     */
+    suspend fun getLinkImport(url: String, idKey: String): Playlist? = withContext(Dispatchers.Default) {
+        queries.getLinkImport(url, "%-$idKey").executeAsOneOrNull()?.toPlaylist()
+    }
+
+    /** The playlist that carries [url] as its link. */
+    suspend fun getBySourceUrl(url: String): Playlist? = withContext(Dispatchers.Default) {
+        queries.getBySourceUrl(url).executeAsOneOrNull()?.toPlaylist()
+    }
+
+    /** How a link import updates: true kept updated, false a snapshot. */
+    suspend fun setAutoUpdate(id: String, autoUpdate: Boolean): Unit = withContext(Dispatchers.Default) {
+        queries.setAutoUpdate(if (autoUpdate) 1L else 0L, id)
+    }
+
+    /** Store the link a playlist was imported from, when it has none yet. */
+    suspend fun setSourceUrlIfMissing(id: String, url: String): Unit = withContext(Dispatchers.Default) {
+        queries.setSourceUrlIfMissing(url, id)
     }
 
     /**
@@ -193,6 +223,7 @@ class PlaylistDao(private val db: ParachordDb) {
         writable = writable != 0L,
         tracksChangedAt = tracksChangedAt,
         lastChangeAdded = lastChangeAdded.toInt(),
+        autoUpdate = autoUpdate?.let { it != 0L },
     )
 
     suspend fun updateHostedSnapshot(

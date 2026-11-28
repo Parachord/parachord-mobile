@@ -22,7 +22,7 @@ class PlaylistLocalOnlyTest {
                 sourceUrl = null,
                 sourceContentHash = null,
                 localOnly = localOnly,
-                writable = 1L,
+                writable = 1L, autoUpdate = null,
             )
         }
 

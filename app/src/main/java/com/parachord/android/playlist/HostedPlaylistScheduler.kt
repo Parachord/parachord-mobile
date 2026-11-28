@@ -24,11 +24,14 @@ import java.util.concurrent.TimeUnit
  *   - WorkManager periodic job (15-minute floor on Android) catches updates
  *     when the app is backgrounded.
  *
- * Both paths delegate to [HostedPlaylistPoller.pollAll].
+ * Both paths delegate to [HostedPlaylistPoller.pollAll], then look up the
+ * kept-updated service links an hour since their last check
+ * ([com.parachord.shared.playlist.PlaylistLinkUpdater.refreshDueServiceLinks], #689).
  */
 class HostedPlaylistScheduler constructor(
     private val context: Context,
     private val poller: HostedPlaylistPoller,
+    private val linkUpdater: com.parachord.shared.playlist.PlaylistLinkUpdater,
 ) {
     companion object {
         private const val TAG = "HostedPlaylistScheduler"
@@ -54,6 +57,7 @@ class HostedPlaylistScheduler constructor(
                 } catch (e: Exception) {
                     Log.w(TAG, "pollAll threw: ${e.message}")
                 }
+                linkUpdater.refreshDueServiceLinks()
                 delay(IN_APP_INTERVAL_MS)
             }
         }

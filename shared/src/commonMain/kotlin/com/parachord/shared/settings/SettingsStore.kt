@@ -1599,6 +1599,18 @@ class SettingsStore(
     suspend fun setHomeSetupDismissed(ids: Set<String>) {
         ensureMigrated(); kv.setStringSetCsv(HOME_SETUP_DISMISSED, ids)
     }
+
+    /**
+     * When a kept-updated service-link playlist was last looked up again,
+     * successful or not (PlaylistLinkUpdater), so it's asked at most once an
+     * hour. Null before the first check.
+     */
+    fun getPlaylistLinkCheckedAt(playlistId: String): Long? =
+        kv.getLong("playlist_link_checked_$playlistId", 0L).takeIf { it > 0L }
+
+    suspend fun setPlaylistLinkCheckedAt(playlistId: String, at: Long) {
+        kv.setLong("playlist_link_checked_$playlistId", at)
+    }
 }
 
 /**

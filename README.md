@@ -120,6 +120,7 @@ Default order: `spotify > applemusic > bandcamp > soundcloud > localfiles > subs
 ### Playlist and library sync
 - **Spotify, Apple Music and ListenBrainz.** Import playlists, saved tracks, albums and followed artists, and push locally created playlists to any of them. A playlist pulled from one service can mirror to the others.
 - **Hosted XSPF.** Import any `.xspf` URL, such as a radio station's "recently played" feed. Parachord polls it every 5 minutes and keeps the local copy and its mirrors in step.
+- **Keep a playlist link updated, or take a snapshot.** Importing a playlist from a link asks which: kept updated, an XSPF is checked every 5 minutes and a Spotify, Apple Music or other service playlist every hour; a snapshot never changes. The playlist page can switch between them and check now.
 - **Three-layer dedup** prevents duplicate remote playlists on re-sync. Track removals are remembered, so a removed track isn't re-imported by the next pull. A song you saved on one service and synced from another stays one row in your collection.
 - **Sync never shrinks a playlist by accident.** A playlist is pushed back to the service it came from only when you edited it here. A mirror isn't rewritten while some of its tracks haven't been looked up on that service yet (offline, rate-limited); it waits for the next sync. Deleting a playlist removes it only from the services you tick.
 - **New sync engine (preview).** An opt-in sync engine merges edits made on any service. Before you switch, it shows a dry-run preview of exactly what would change.
