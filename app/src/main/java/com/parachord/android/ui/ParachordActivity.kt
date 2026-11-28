@@ -238,23 +238,7 @@ class ParachordActivity : ComponentActivity() {
     }
 
     private fun handleDeepLink(intent: Intent?) {
-        // Handle ACTION_SEND from the share sheet (user shared a URL from
-        // another app like Spotify, Apple Music, or a browser)
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-            if (!sharedText.isNullOrBlank()) {
-                // Extract URL from shared text (may contain extra text around the URL)
-                val url = extractUrl(sharedText)
-                if (url != null) {
-                    pendingDeepLink.value = Uri.parse(url)
-                    return
-                }
-            }
-            return
-        }
-
-        // Handle ACTION_VIEW (direct URL taps)
-        val uri = intent?.data ?: return
+        val uri = resolveLaunchUri(intent) ?: return
         // Auth callbacks go directly to OAuthManager (fast path)
         if (uri.scheme == "parachord" && uri.host == "auth") {
             CoroutineScope(Dispatchers.IO).launch {
@@ -266,11 +250,38 @@ class ParachordActivity : ComponentActivity() {
         pendingDeepLink.value = uri
     }
 
-    /** Extract the first URL from shared text (which may include extra context). */
-    private fun extractUrl(text: String): String? {
-        // Common patterns: "Check out X on Spotify https://open.spotify.com/..."
-        val urlRegex = Regex("""https?://[^\s]+""")
-        return urlRegex.find(text)?.value
+    companion object {
+        /**
+         * Maps an incoming Activity [intent] (Media Center's Settings gear,
+         * share sheet `ACTION_SEND`, or `ACTION_VIEW` deep link) to the URI
+         * `DeepLinkViewModel` handles, or null when the intent carries none.
+         */
+        internal fun resolveLaunchUri(intent: Intent?): Uri? {
+            if (intent == null) return null
+            // AAOS Media Center's top-right Settings gear (and Android App Info ->
+            // Additional settings) launches with ACTION_APPLICATION_PREFERENCES.
+            if (intent.action == Intent.ACTION_APPLICATION_PREFERENCES) {
+                return Uri.parse("parachord://settings")
+            }
+            // Handle ACTION_SEND from the share sheet (user shared a URL from
+            // another app like Spotify, Apple Music, or a browser)
+            if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!sharedText.isNullOrBlank()) {
+                    val url = extractUrl(sharedText)
+                    if (url != null) return Uri.parse(url)
+                }
+                return null
+            }
+            return intent.data
+        }
+
+        /** Extract the first URL from shared text (which may include extra context). */
+        private fun extractUrl(text: String): String? {
+            // Common patterns: "Check out X on Spotify https://open.spotify.com/..."
+            val urlRegex = Regex("""https?://[^\s]+""")
+            return urlRegex.find(text)?.value
+        }
     }
 }
 
@@ -378,31 +389,9 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
         }
     }
 
-    // Handle deep link navigation events
+    // Handle deep link navigation events — subscribe BEFORE pendingDeepLink so
+    // cold-start launch intents (e.g. ACTION_APPLICATION_PREFERENCES) never race.
     val deepLinkViewModel: DeepLinkViewModel = koinViewModel()
-
-    // Wire the listen-along stopper for the protocol-play teardown (#120).
-    // Process pending deep links from the Activity (intent handling).
-    // The Activity stores the URI; the composable-scoped ViewModel processes it.
-    val activity = context as? ParachordActivity
-    LaunchedEffect(Unit) {
-        activity?.pendingDeepLink?.collect { uri ->
-            if (uri != null) {
-                deepLinkViewModel.handleUri(uri)
-                activity.pendingDeepLink.value = null
-            }
-        }
-    }
-
-    // Show confirmation dialog for deep link actions that need user approval
-    val pendingConfirmation by deepLinkViewModel.pendingConfirmation.collectAsStateWithLifecycle()
-    pendingConfirmation?.let { confirmation ->
-        DeepLinkConfirmationDialog(
-            confirmation = confirmation,
-            onConfirm = { deepLinkViewModel.confirmPendingAction() },
-            onDismiss = { deepLinkViewModel.dismissPendingAction() },
-        )
-    }
 
     LaunchedEffect(Unit) {
         deepLinkViewModel.navEvents.collect { event ->
@@ -453,6 +442,28 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
                 }
             }
         }
+    }
+
+    // Process pending deep links from the Activity (intent handling).
+    // The Activity stores the URI; the composable-scoped ViewModel processes it.
+    val activity = context as? ParachordActivity
+    LaunchedEffect(Unit) {
+        activity?.pendingDeepLink?.collect { uri ->
+            if (uri != null) {
+                deepLinkViewModel.handleUri(uri)
+                activity.pendingDeepLink.value = null
+            }
+        }
+    }
+
+    // Show confirmation dialog for deep link actions that need user approval
+    val pendingConfirmation by deepLinkViewModel.pendingConfirmation.collectAsStateWithLifecycle()
+    pendingConfirmation?.let { confirmation ->
+        DeepLinkConfirmationDialog(
+            confirmation = confirmation,
+            onConfirm = { deepLinkViewModel.confirmPendingAction() },
+            onDismiss = { deepLinkViewModel.dismissPendingAction() },
+        )
     }
 
     // Spotify device picker dialog (matches desktop's device picker)
