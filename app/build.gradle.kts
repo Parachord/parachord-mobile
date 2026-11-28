@@ -146,7 +146,7 @@ android {
         // track: the release build with src/automotiveRelease/AndroidManifest.xml
         // laid over it (the automotive feature required, `com.android.automotive`
         // declared, Android Auto's entry removed) and its own version code
-        // (AUTOMOTIVE_VERSION_CODE_OFFSET). Same package and signing as release.
+        // (automotiveVersionCode below). Same package and signing as release.
         // Play wants a car-only artifact on that track: the phone bundle marks
         // the automotive feature optional so phones can install it.
         create("automotiveRelease") {
@@ -291,15 +291,25 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }
 
-// The automotive bundle's version code: the phone's plus this offset, so the
-// two never collide on Play and the car's is always the higher one (Google's
-// rule for a car artifact released beside a phone one).
-val AUTOMOTIVE_VERSION_CODE_OFFSET = 1_000_000
+// The automotive bundle's version code: 1,000,000 + the phone's × 10 + a car
+// build number, so the two never collide on Play and the car's is always the
+// higher one (Google's rule for a car artifact released beside a phone one).
+// Play burns a version code once anything with it is uploaded, so a car build
+// that has to be uploaded again before the next phone release raises
+// AUTOMOTIVE_BUILD (0–9); a phone release (versionCode + 1) outranks every
+// car build of the one before, so set it back to 0 then.
+val AUTOMOTIVE_VERSION_CODE_BASE = 1_000_000
+val AUTOMOTIVE_BUILD = 0
+
+fun automotiveVersionCode(phoneVersionCode: Int): Int {
+    require(AUTOMOTIVE_BUILD in 0..9) { "AUTOMOTIVE_BUILD must be 0–9" }
+    return AUTOMOTIVE_VERSION_CODE_BASE + phoneVersionCode * 10 + AUTOMOTIVE_BUILD
+}
 
 androidComponents {
     onVariants(selector().withBuildType("automotiveRelease")) { variant ->
         variant.outputs.forEach { output ->
-            output.versionCode.set(android.defaultConfig.versionCode!! + AUTOMOTIVE_VERSION_CODE_OFFSET)
+            output.versionCode.set(automotiveVersionCode(android.defaultConfig.versionCode!!))
         }
     }
 }
