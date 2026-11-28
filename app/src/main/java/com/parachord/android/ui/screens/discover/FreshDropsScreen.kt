@@ -5,7 +5,6 @@ import com.parachord.android.ui.components.ErrorState
 import com.parachord.shared.ui.icons.AppIcon
 import com.parachord.android.ui.components.PageHero
 import com.parachord.shared.ui.UiMessages
-import com.parachord.android.ui.screens.artist.releaseTypeBadgeColor
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -382,20 +381,8 @@ private fun FreshDropRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Release type badge — shared desktop-colored map, matches the
-                // filter chips below (#247). Was a divergent purple/cyan/amber set.
-                val badgeColor = releaseTypeBadgeColor(release.releaseType)
-                Text(
-                    text = release.releaseType.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = badgeColor,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(badgeColor.copy(alpha = 0.18f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                // The shared release badge (desktop's .release-badge).
+                com.parachord.android.ui.components.ReleaseTypeBadge(release.releaseType)
                 // Date
                 if (release.displayDate.isNotBlank()) {
                     Text(

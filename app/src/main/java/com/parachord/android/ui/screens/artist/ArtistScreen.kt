@@ -400,11 +400,6 @@ private val RELEASE_FILTERS = listOf(
     ReleaseFilter("compilation", "Compilations"),
 )
 
-/** Per-release-type color — desktop `badgeStyles` map (app.js), the source of
- *  truth (#247). Shared by the artist discography filters/badges AND Fresh Drops. */
-fun releaseTypeBadgeColor(type: String?): Color =
-    com.parachord.android.ui.theme.releaseTypeColor(type) // one map, shared (DesignTokens)
-
 @Composable
 private fun DiscographyTab(
     albums: List<AlbumSearchResult>,
@@ -702,13 +697,13 @@ private fun BiographyTab(
                         Text(
                             text = "From $sourceName",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = MaterialTheme.colorScheme.tertiary,
                         )
                         if (bioUrl != null) {
                             Text(
                                 text = " · ",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline,
+                                color = MaterialTheme.colorScheme.tertiary,
                             )
                             Text(
                                 text = "Read more",
@@ -746,7 +741,7 @@ private fun BiographyTab(
                 Text(
                     text = "Sources: ${providers.split("+").distinct().joinToString(", ")}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
+                    color = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }

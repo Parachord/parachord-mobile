@@ -30,7 +30,8 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = TextPrimaryDark,
     surfaceVariant = BgElevatedDark,
     onSurfaceVariant = TextSecondaryDark,
-    outline = TextTertiaryDark,
+    // The border token, as light's: text never uses outline (#847).
+    outline = BorderDefaultDark,
     outlineVariant = BorderDefaultDark,
     error = ErrorDark,
 )

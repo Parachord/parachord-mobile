@@ -533,12 +533,8 @@ struct FreshDropsScreen: View {
                 Text(drop.title).font(.system(size: 15, weight: .medium)).foregroundStyle(PC.fg1).lineLimit(1)
                 Text(drop.artist).font(.system(size: 13)).foregroundStyle(PC.fg2).lineLimit(1)
                 HStack(spacing: 8) {
-                    // Badge color = the per-type color (matches the filter chip), #247.
-                    let typeColor = pcReleaseTypeColor(drop.releaseType)
-                    Text(drop.releaseType.uppercased()).font(.system(size: 9, weight: .bold)).tracking(0.5)
-                        .foregroundStyle(typeColor)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(typeColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+                    // The shared release badge (desktop's .release-badge).
+                    PCReleaseBadge(type: drop.releaseType)
                     if let d = freshDate(drop.date) {
                         Text(d.text).font(.system(size: 12))
                             .foregroundStyle(d.upcoming ? PC.success : PC.fg3)
