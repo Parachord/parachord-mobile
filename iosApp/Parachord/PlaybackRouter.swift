@@ -75,10 +75,20 @@ struct PlaybackRouter {
     /// `settings` / `startFailed` stop on the track with [message], `refused`
     /// is a refused source named [service]). The walk then moves on.
     var onPluginStreamFailed: ((_ kind: String, _ message: String, _ service: String) -> Void)? = nil
-    /// A plug-in refused its stream as not signed in (#775): true stops the
-    /// route here so the coordinator can ask to sign in (no other source is
-    /// tried); false (or unset) treats it as any refused source.
-    var signInFirst: ((_ resolver: String) async -> Bool)? = nil
+    /// What a not-signed-in refusal does next ([signInFirst]).
+    enum SignInStep {
+        /// Stop the route here: the coordinator asks to sign in (#775).
+        case ask
+        /// The plug-in's hiccup rule: try the same source once more, quietly.
+        case retry
+        /// A refused source: try the next one (desktop #1624: with another
+        /// source the plug-in is now out of playback and nothing is asked).
+        case moveOn
+    }
+    /// A plug-in refused its stream as not signed in. [hasOther]: a later
+    /// source from another plug-in could play the track. Unset, it's any
+    /// refused source.
+    var signInFirst: ((_ resolver: String, _ hasOther: Bool) async -> SignInStep)? = nil
     /// Resolver ids that resolve but can't stream (stream:false, e.g. Bandcamp)
     /// — opened in the browser. Mirrors Android's PlaybackRouter browser branch.
     var nonStreamingResolvers: Set<String> = []
@@ -93,7 +103,9 @@ struct PlaybackRouter {
     func play(ranked: [ResolvedSource], title: String, artist: String, startAtSec: Double = 0,
               album: String? = nil, artworkUrl: String? = nil,
               trackId: String = "", durationMs: Int64 = 0) async -> RouteResult {
-        for source in ranked {
+        for (index, source) in ranked.enumerated() {
+            // A later source from another plug-in (desktop #1624's hasOtherSource).
+            let hasOther = ranked[(index + 1)...].contains { $0.resolver != source.resolver }
             // Non-streaming resolver — hand its URL back to open in the browser,
             // before trying any audio engine for this source. Not Bandcamp, which
             // keeps `stream: false` so older app versions still open the browser,
@@ -150,27 +162,37 @@ struct PlaybackRouter {
                 // licence, an engine error, the simulator, which has no
                 // FairPlay), the plug-in's plain stream plays instead if it
                 // has one (shared drmPlainStreamFallbackAllowed), as on Android.
-                switch await playFairPlay(source, resolver: resolver, title: title, artist: artist, album: album,
-                                          trackId: trackId, durationMs: durationMs, startAtSec: startAtSec) {
+                var fairPlay = await playFairPlay(source, resolver: resolver, title: title, artist: artist, album: album,
+                                                  trackId: trackId, durationMs: durationMs, startAtSec: startAtSec,
+                                                  hasOther: hasOther)
+                // The plug-in's hiccup rule: once more, quietly.
+                if fairPlay == .retry {
+                    fairPlay = await playFairPlay(source, resolver: resolver, title: title, artist: artist, album: album,
+                                                  trackId: trackId, durationMs: durationMs, startAtSec: startAtSec,
+                                                  hasOther: hasOther)
+                }
+                switch fairPlay {
                 case .played: return .played(.avPlayer, resolver: source.resolver)
                 case .superseded, .stop: return .noPlayableSource
-                case .next: continue
+                case .next, .retry: continue
                 case .plainStream: break
                 }
                 switch await playPluginStream(source, resolver: resolver, title: title, artist: artist, album: album,
-                                              trackId: trackId, durationMs: durationMs, startAtSec: startAtSec) {
+                                              trackId: trackId, durationMs: durationMs, startAtSec: startAtSec,
+                                              hasOther: hasOther) {
                 case .played: return .played(.avPlayer, resolver: source.resolver)
                 case .superseded, .stop: return .noPlayableSource
-                case .next, .plainStream: continue
+                case .next, .plainStream, .retry: continue
                 }
 
             case let resolver where IosContainer.companion.shared.playsThroughStreamUrl(resolverId: resolver):
                 // A plug-in played through `getStreamUrl` (#670).
                 switch await playPluginStream(source, resolver: resolver, title: title, artist: artist, album: album,
-                                              trackId: trackId, durationMs: durationMs, startAtSec: startAtSec) {
+                                              trackId: trackId, durationMs: durationMs, startAtSec: startAtSec,
+                                              hasOther: hasOther) {
                 case .played: return .played(.avPlayer, resolver: source.resolver)
                 case .superseded, .stop: return .noPlayableSource
-                case .next, .plainStream: continue
+                case .next, .plainStream, .retry: continue
                 }
 
             case let resolver where Self.avPlayerResolvers.contains(resolver):
@@ -221,6 +243,8 @@ struct PlaybackRouter {
         case stop
         /// The source didn't play: try the next one.
         case next
+        /// The plug-in's hiccup rule: try the same source once more.
+        case retry
         /// The DRM stream didn't start: try the plug-in's plain stream.
         case plainStream
     }
@@ -230,7 +254,7 @@ struct PlaybackRouter {
     /// (AVPlayer's item; never the track, a cache, the saved queue or a log line).
     private func playPluginStream(_ source: ResolvedSource, resolver: String, title: String, artist: String,
                                   album: String?, trackId: String, durationMs: Int64,
-                                  startAtSec: Double) async -> PluginStep {
+                                  startAtSec: Double, hasOther: Bool = false, retried: Bool = false) async -> PluginStep {
         let container = IosContainer.companion.shared
         let stream = try? await container.pluginStream(source: source, trackId: trackId, title: title,
                                                        artist: artist, album: album, durationMs: durationMs)
@@ -244,9 +268,18 @@ struct PlaybackRouter {
             return .played
         }
         if stream.kind == IosPluginStream.companion.SUPERSEDED { return .superseded }
-        if stream.kind == IosPluginStream.companion.NOT_SIGNED_IN, let signInFirst, await signInFirst(resolver) {
-            onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName)
-            return .stop
+        if stream.kind == IosPluginStream.companion.NOT_SIGNED_IN, let signInFirst {
+            switch await signInFirst(resolver, hasOther) {
+            case .ask:
+                onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName)
+                return .stop
+            case .retry where !retried:
+                return await playPluginStream(source, resolver: resolver, title: title, artist: artist, album: album,
+                                              trackId: trackId, durationMs: durationMs, startAtSec: startAtSec,
+                                              hasOther: hasOther, retried: true)
+            default:
+                break
+            }
         }
         onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName)
         return .next
@@ -265,7 +298,7 @@ struct PlaybackRouter {
     /// coordinator's.
     private func playFairPlay(_ source: ResolvedSource, resolver: String, title: String, artist: String,
                               album: String?, trackId: String, durationMs: Int64,
-                              startAtSec: Double) async -> PluginStep {
+                              startAtSec: Double, hasOther: Bool = false) async -> PluginStep {
         let container = IosContainer.companion.shared
         let plainNext: PluginStep = container.hasDrmPlainStream(resolverId: resolver) ? .plainStream : .next
         guard let open = try? await container.openFairPlay(source: source, trackId: trackId, title: title,
@@ -281,7 +314,8 @@ struct PlaybackRouter {
         case IosPluginStream.companion.NOT_SIGNED_IN, IosPluginStream.companion.REFUSED:
             // A plan or sign-in refusal: never the plain stream (the track
             // isn't the account's to play), as Android and desktop.
-            return await refused(kind: open.kind, message: open.message, service: open.serviceName, resolver: resolver)
+            return await refused(kind: open.kind, message: open.message, service: open.serviceName, resolver: resolver,
+                                 hasOther: hasOther)
         default:
             NSLog("FAIRPLAY '%@': %@ didn't open a stream (%@)", title, resolver, open.kind)
             return plainNext
@@ -308,7 +342,8 @@ struct PlaybackRouter {
                 avPlayer.haltAudio()
                 Task { try? await container.closeFairPlay(sessionId: sessionId) }
                 if kind == IosPluginStream.companion.NOT_SIGNED_IN || kind == IosPluginStream.companion.REFUSED {
-                    return await refused(kind: kind, message: message, service: open.serviceName, resolver: resolver)
+                    return await refused(kind: kind, message: message, service: open.serviceName, resolver: resolver,
+                                         hasOther: hasOther)
                 }
                 NSLog("FAIRPLAY '%@': the licence was refused (%@)", title, kind)
                 return plainNext
@@ -339,11 +374,19 @@ struct PlaybackRouter {
     }
 
     /// A plan or sign-in refusal: the sign-in prompt may stop the walk (#775), else a refused source.
-    private func refused(kind: String, message: String?, service: String, resolver: String) async -> PluginStep {
+    private func refused(kind: String, message: String?, service: String, resolver: String,
+                         hasOther: Bool) async -> PluginStep {
         let words = message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE
-        if kind == IosPluginStream.companion.NOT_SIGNED_IN, let signInFirst, await signInFirst(resolver) {
-            onPluginStreamFailed?(kind, words, service)
-            return .stop
+        if kind == IosPluginStream.companion.NOT_SIGNED_IN, let signInFirst {
+            switch await signInFirst(resolver, hasOther) {
+            case .ask:
+                onPluginStreamFailed?(kind, words, service)
+                return .stop
+            case .retry:
+                return .retry
+            case .moveOn:
+                break
+            }
         }
         onPluginStreamFailed?(kind, words, service)
         return .next

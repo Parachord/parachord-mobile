@@ -35,7 +35,8 @@ import kotlinx.serialization.json.contentOrNull
  * plugin's sheet opens, and after Sign in / Sign out.
  *
  * [notPlaying] is the one "not playing" list (shared [notPlayingIds]): the
- * plan-blocked plugins, the ones whose "Play from" is off, and the ones this
+ * plan-blocked plugins (a signed-out one included, desktop #1624: its status
+ * says `signedIn: false`, or a play it refused did, [markSignedOut]), the ones whose "Play from" is off, and the ones this
  * host can't play from at all ([hostUnplayable], shared [hostCannotPlay]).
  * Source selection, badges, the priority numbers and Home read it.
  *
@@ -82,16 +83,64 @@ class PluginStatusStore(
      * a no-op where there's no plugin DRM engine, iOS).
      */
     private val clearDrmPlanBlocks: (id: String) -> Unit = {},
+    /** A plug-in's name, for the signed-out sentence ([signedOutPlaybackLimit]); null = its id. */
+    private val nameOf: (id: String) -> String? = { null },
 ) {
     private val _statuses = MutableStateFlow<Map<String, PluginStatusEntry>>(emptyMap())
     /** Plugin id to its last reply. A plugin not read yet has no entry ("Checking…"). */
     val statuses: StateFlow<Map<String, PluginStatusEntry>> = _statuses.asStateFlow()
 
-    /** The plugins' plan limits ([pluginStatusLimits]: no-verdict replies dropped). */
-    val limits: StateFlow<Map<String, PlaybackLimit>> = _statuses
-        .map { pluginStatusLimits(it) }
+    private val _signedOut = MutableStateFlow<Set<String>>(emptySet())
+    /**
+     * The plug-ins whose play was refused as signed out while their status
+     * still read signed in (desktop's `pluginsSignedOut`, #1624): out of
+     * playback until they sign in ([markSignedOut], cleared by [signIn]). Not
+     * saved: a restart reads the status afresh.
+     */
+    val refusedSignedOut: StateFlow<Set<String>> = _signedOut.asStateFlow()
+
+    private fun named(id: String): String = nameOf(id) ?: id
+
+    /**
+     * The plugins' limits ([pluginStatusLimits]: no-verdict replies dropped), a
+     * signed-out plug-in's included ([signedOutPlaybackLimit]): one whose
+     * status says `signedIn: false`, or whose play was refused as signed out.
+     */
+    val limits: StateFlow<Map<String, PlaybackLimit>> = combine(_statuses, _signedOut) { st, out ->
+        pluginStatusLimits(st, ::named, out)
+    }
         .distinctUntilChanged()
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** [limits] as they stand now, not a flow's last value. */
+    fun limitsNow(): Map<String, PlaybackLimit> = pluginStatusLimits(_statuses.value, ::named, _signedOut.value)
+
+    /** The plug-ins out of playback because they're signed out, now ([signedOutIds]). */
+    fun signedOutNow(): List<String> = signedOutIds(limitsNow())
+
+    /**
+     * A play [id] refused ended signed out (the sign-in prompt's report): it
+     * leaves playback until it signs in, so its saved sources are never picked
+     * only to be refused again.
+     */
+    fun markSignedOut(id: String) {
+        if (id !in _signedOut.value) Log.d(TAG, "$id refused a play as signed out; out of playback until it signs in")
+        _signedOut.update { it + id }
+    }
+
+    /**
+     * Waits up to [timeoutMs] for [id] to be back in playback (not in
+     * [notPlayingNow]) after a sign-in, as desktop's `backInPlayback`.
+     */
+    suspend fun awaitBackInPlayback(id: String, timeoutMs: Long = BACK_IN_PLAYBACK_MS): Boolean {
+        var waited = 0L
+        while (true) {
+            if (id !in notPlayingNow()) return true
+            if (waited >= timeoutMs) return false
+            kotlinx.coroutines.delay(100)
+            waited += 100
+        }
+    }
 
     /**
      * The plug-ins that are on but don't play: [notPlayingIds] of the plan
@@ -105,7 +154,7 @@ class PluginStatusStore(
 
     /** [notPlaying] as it stands now, reading the switch from storage (not a flow's last value). */
     suspend fun notPlayingNow(): List<String> =
-        notPlayingIds(planBlockedIds(pluginStatusLimits(_statuses.value)), getPlaybackOff() + hostUnplayable.value)
+        notPlayingIds(planBlockedIds(limitsNow()), getPlaybackOff() + hostUnplayable.value)
 
     private val inFlightMutex = Mutex()
     private val inFlight = mutableSetOf<String>()
@@ -191,6 +240,8 @@ class PluginStatusStore(
         refresh(id)
         val signedIn = _statuses.value[id]?.signedIn == true
         if (signedIn || reply.success) clearDrmBlocks(id, "signed in")
+        // Back in playback (desktop's onSignedIn).
+        if (signedIn) _signedOut.update { it - id }
         return when {
             signedIn -> SessionResult(true, "Signed in to $name")
             reply.error != null -> SessionResult(false, reply.error)
@@ -231,6 +282,8 @@ class PluginStatusStore(
         /** Sign in waits for the person (desktop's sign-in window has no limit; the bridge's own is 10 min). */
         const val SIGN_IN_TIMEOUT_MS = 10L * 60 * 1000
         const val SIGN_OUT_TIMEOUT_MS = 30_000L
+        /** How long a play waits for a plug-in to be back in playback after a sign-in (desktop's 3 s). */
+        const val BACK_IN_PLAYBACK_MS = 3_000L
 
         /**
          * Whether a fresh reading [now] says the account or its plan changed
@@ -277,6 +330,7 @@ class PluginStatusStore(
                     .distinctUntilChanged()
                     .stateIn(scope, SharingStarted.Eagerly, hostUnplayableIds(pluginManager.plugins.value, hostPlaybackPaths)),
                 clearDrmPlanBlocks = clearDrmPlanBlocks,
+                nameOf = { id -> pluginManager.plugins.value.firstOrNull { it.id == id }?.name },
             )
     }
 }

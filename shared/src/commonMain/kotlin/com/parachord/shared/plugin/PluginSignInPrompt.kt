@@ -31,6 +31,12 @@ object SignInPromptCopy {
     fun message(serviceName: String): String = "$serviceName needs you to sign in to play this track."
     const val CONFIRM = "Sign in"
     const val DECLINE = "Not now"
+    /** The notice's action after [signedOutPlayingVia]. */
+    const val SIGN_IN_ACTION = "Sign in"
+
+    /** A play refused as signed out moved to another source (desktop #1624). */
+    fun signedOutPlayingVia(serviceName: String, fallbackName: String): String =
+        "You’re signed out of $serviceName. Playing via $fallbackName."
 }
 
 /** What a play refused as not signed in should do next ([PluginSignInPrompt.afterRefusal]). */
@@ -65,6 +71,13 @@ data class SignInPromptOutcome(val result: SignInPromptResult, val message: Stri
  *   asks for always asks.
  * - **One at a time.** A second refusal while a prompt is up waits for it.
  *
+ * - **Another source asks nothing** (`ask = false`, desktop #1624): the play
+ *   moves on to it, and the notice the platform shows
+ *   ([SignInPromptCopy.signedOutPlayingVia]) carries a Sign in ([signInChosen]).
+ * - **A refusal that ends signed out** (nothing asked, no screen, Not now, a
+ *   sign-in closed early) reports it ([onSignedOut]): the plug-in leaves
+ *   playback until it signs in ([PluginStatusStore.markSignedOut]).
+ *
  * The platform draws [pending] as a dialog and calls [answer].
  */
 class PluginSignInPrompt(
@@ -80,6 +93,8 @@ class PluginSignInPrompt(
     private val screenShowing: () -> Boolean,
     private val nowMs: () -> Long = { currentTimeMillis() },
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    /** A refusal ended signed out: out of playback until it signs in ([PluginStatusStore.markSignedOut]). */
+    private val onSignedOut: (resolverId: String) -> Unit = {},
 ) {
     private val _pending = MutableStateFlow<SignInPromptRequest?>(null)
     /** The question up now, for the platform's dialog. */
@@ -91,6 +106,17 @@ class PluginSignInPrompt(
     private val inFlight = mutableMapOf<String, CompletableDeferred<SignInPromptOutcome>>()
     private val declinedUntil = mutableMapOf<String, Long>()
     private val streaks = mutableMapOf<String, Pair<Long, Long>>()
+    private val fallbackExplained = mutableSetOf<String>()
+
+    /**
+     * True the first time this session a refusal from [resolverId] moved to
+     * another source, so its notice shows once per plug-in (desktop's
+     * `planRefusalExplained`).
+     */
+    fun firstFallbackNotice(resolverId: String): Boolean = fallbackExplained.add(resolverId)
+
+    /** Whether [resolverId] can be asked to sign in (`capabilities.status` and `signIn`). */
+    suspend fun canSignIn(resolverId: String): Boolean = canPrompt(resolverId)
 
     /** The person's answer to [requestId]; a stale id is ignored. */
     fun answer(requestId: Long, signIn: Boolean) {
@@ -114,7 +140,32 @@ class PluginSignInPrompt(
      * A play from [resolverId] was refused as not signed in. [personAsked]:
      * the person asked for this play (a tap, Play), not the queue moving on.
      */
-    suspend fun afterRefusal(resolverId: String, serviceName: String, personAsked: Boolean): SignInPromptOutcome {
+    suspend fun afterRefusal(
+        resolverId: String,
+        serviceName: String,
+        personAsked: Boolean,
+        /** False when the track has another source to play: nothing is asked (desktop's `ask: false`). */
+        ask: Boolean = true,
+        /** The refusal is already known (a track only it has): no hiccup retry (desktop's `forcePrompt`). */
+        forcePrompt: Boolean = false,
+    ): SignInPromptOutcome = respond(resolverId, serviceName, personAsked, ask, forcePrompt, refused = true)
+
+    /**
+     * The person chose Sign in (the notice after [SignInPromptCopy.signedOutPlayingVia]):
+     * no hiccup rule, the question, then the sign-in. Nothing new is reported
+     * when they put it off. [SignInPromptResult.RETRY] after a sign-in.
+     */
+    suspend fun signInChosen(resolverId: String, serviceName: String): SignInPromptOutcome =
+        respond(resolverId, serviceName, personAsked = true, ask = true, forcePrompt = true, refused = false)
+
+    private suspend fun respond(
+        resolverId: String,
+        serviceName: String,
+        personAsked: Boolean,
+        ask: Boolean,
+        forcePrompt: Boolean,
+        refused: Boolean,
+    ): SignInPromptOutcome {
         val (existing, mine) = lock.withLock {
             inFlight[resolverId]?.let { return@withLock it to null }
             val d = CompletableDeferred<SignInPromptOutcome>()
@@ -124,7 +175,7 @@ class PluginSignInPrompt(
         if (existing != null) return existing.await()
         val deferred = mine!!
         val outcome = try {
-            decide(resolverId, serviceName, personAsked)
+            decide(resolverId, serviceName, personAsked, ask, forcePrompt, refused)
         } catch (e: Exception) {
             if (e is CancellationException) {
                 deferred.complete(SignInPromptOutcome(SignInPromptResult.NOT_OFFERED))
@@ -139,23 +190,44 @@ class PluginSignInPrompt(
         return outcome
     }
 
-    private suspend fun decide(resolverId: String, serviceName: String, personAsked: Boolean): SignInPromptOutcome {
+    private suspend fun decide(
+        resolverId: String,
+        serviceName: String,
+        personAsked: Boolean,
+        ask: Boolean,
+        forcePrompt: Boolean,
+        refused: Boolean,
+    ): SignInPromptOutcome {
         if (!canPrompt(resolverId)) return SignInPromptOutcome(SignInPromptResult.NOT_OFFERED)
-        // The hiccup rule (the plugin's): live session cookies, so retry quietly.
-        val signedIn = statusSignedIn(resolverId)
-        val verdict = askDecision(resolverId, signedIn == true)
-        if (verdict == false) {
-            Log.d(TAG, "$resolverId: not signed in, but its session looks live; retrying quietly")
-            pause(QUIET_RETRY_MS)
-            return SignInPromptOutcome(SignInPromptResult.RETRY)
+        if (!forcePrompt) {
+            // The hiccup rule (the plugin's): live session cookies, so retry quietly.
+            val signedIn = statusSignedIn(resolverId)
+            val verdict = askDecision(resolverId, signedIn == true)
+            if (verdict == false) {
+                Log.d(TAG, "$resolverId: not signed in, but its session looks live; retrying quietly")
+                pause(QUIET_RETRY_MS)
+                return SignInPromptOutcome(SignInPromptResult.RETRY)
+            }
         }
-        if (!screenShowing()) return SignInPromptOutcome(SignInPromptResult.NOT_OFFERED)
-        if (!personAsked && nowMs() < (declinedUntil[resolverId] ?: 0L)) {
+        // Only a refusal says the plug-in can't play; a Sign in the person
+        // chose and then put off says nothing new.
+        fun signedOut() { if (refused) onSignedOut(resolverId) }
+        if (!ask) {
+            signedOut()
             return SignInPromptOutcome(SignInPromptResult.NOT_OFFERED)
         }
-        val yes = ask(resolverId, serviceName)
+        if (!screenShowing() && refused) {
+            signedOut()
+            return SignInPromptOutcome(SignInPromptResult.NOT_OFFERED)
+        }
+        if (!personAsked && nowMs() < (declinedUntil[resolverId] ?: 0L)) {
+            signedOut()
+            return SignInPromptOutcome(SignInPromptResult.NOT_OFFERED)
+        }
+        val yes = askPerson(resolverId, serviceName)
         if (!yes) {
             declinedUntil[resolverId] = nowMs() + DECLINE_QUIET_MS
+            signedOut()
             return SignInPromptOutcome(SignInPromptResult.DECLINED)
         }
         val result = signIn(resolverId, serviceName)
@@ -165,6 +237,7 @@ class PluginSignInPrompt(
             return SignInPromptOutcome(SignInPromptResult.RETRY, result.message)
         }
         declinedUntil[resolverId] = nowMs() + DECLINE_QUIET_MS
+        signedOut()
         return SignInPromptOutcome(SignInPromptResult.DECLINED, result.message)
     }
 
@@ -193,7 +266,7 @@ class PluginSignInPrompt(
         return prompt
     }
 
-    private suspend fun ask(resolverId: String, serviceName: String): Boolean {
+    private suspend fun askPerson(resolverId: String, serviceName: String): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         val request = SignInPromptRequest(nextRequestId++, resolverId, serviceName)
         answerFor?.second?.complete(false)
@@ -239,6 +312,7 @@ class PluginSignInPrompt(
             },
             signIn = { id, name -> statusStore.signIn(id, name) },
             screenShowing = screenShowing,
+            onSignedOut = { id -> statusStore.markSignedOut(id) },
         )
     }
 }

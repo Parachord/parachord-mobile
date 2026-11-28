@@ -355,7 +355,10 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
                 },
             )
             val url = notice.actionUrl
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && url != null) {
+            val signInResolver = notice.signInResolver
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && signInResolver != null) {
+                mainViewModel.signInFromNotice(signInResolver)
+            } else if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && url != null) {
                 try {
                     context.startActivity(
                         android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
