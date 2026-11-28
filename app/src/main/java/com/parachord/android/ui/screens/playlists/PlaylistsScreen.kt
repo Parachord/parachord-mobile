@@ -287,7 +287,7 @@ fun PlaylistsScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
-                                        if (playlist.sourceUrl != null) {
+                                        if (com.parachord.shared.playlist.isHostedXspf(playlist)) {
                                             HostedBadge()
                                         }
                                     }

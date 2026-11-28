@@ -32,7 +32,8 @@ data class XspfImportResult(
  * [XspfParser], [sha256Hex]) so it runs unchanged on both platforms.
  *
  * Hosted playlists carry `sourceUrl` + a SHA-256 `sourceContentHash`; [pollAll]
- * re-fetches each, and when the body changed it replaces the tracks and stamps
+ * re-fetches each one kept updated ([isHostedXspf]: not a snapshot, not a
+ * service link, #689), and when the body changed it replaces the tracks and stamps
  * `locallyModified` (via [PlaylistDao.updateHostedSnapshot]) so the next sync
  * pushes the new state. The XSPF is canonical — local edits to an in-lockstep
  * hosted playlist are overwritten on the next tick. SSRF is re-validated on
@@ -61,20 +62,30 @@ class HostedXspfService(
         return save(parsed.title, "imported-xspf", parsed.tracks, sourceUrl = null, contentHash = null, cover = parsed.imageUrl)
     }
 
-    /** Import an XSPF playlist from an HTTPS URL → a hosted playlist (polled). */
-    suspend fun importHostedXspf(url: String): XspfImportResult {
+    /**
+     * Import an XSPF playlist from an HTTPS URL → a hosted playlist, kept
+     * updated (polled) or a snapshot ([autoUpdate], #689; null keeps the old
+     * default, kept updated). A link already imported is checked again instead
+     * of saved twice (desktop's re-import of a hosted link).
+     */
+    suspend fun importHostedXspf(url: String, autoUpdate: Boolean? = null): XspfImportResult {
         validatePublicHttpsUrl(url)  // H10: https-only + private/loopback host block
+        playlistDao.getBySourceUrl(url)?.takeIf { !isServiceLinkPlaylist(it) }?.let { existing ->
+            check(existing)
+            val now = playlistDao.getById(existing.id) ?: existing
+            return XspfImportResult(now.id, now.name, now.trackCount)
+        }
         // An import says why it failed (refused redirect, too large, HTTP status).
         val content = fetchPublicPlaylistText(httpClient, url, HOSTED_PLAYLIST_MAX_BYTES)
             .ifBlank { throw IllegalStateException("Failed to fetch playlist from $url") }
         require(looksLikeXspf(content)) { "URL does not contain a valid XSPF playlist" }
         val parsed = XspfParser.parse(content)
-        return save(parsed.title, "hosted-xspf", parsed.tracks, sourceUrl = url, contentHash = sha256Hex(content), cover = parsed.imageUrl)
+        return save(parsed.title, "hosted-xspf", parsed.tracks, sourceUrl = url, contentHash = sha256Hex(content), cover = parsed.imageUrl, autoUpdate = autoUpdate)
     }
 
-    /** Poll every hosted playlist in the DB; replace tracks on content change. */
+    /** Poll every hosted XSPF kept updated; replace tracks on content change. */
     suspend fun pollAll() {
-        val hosted = playlistDao.getHosted()
+        val hosted = playlistDao.getHosted().filter(::isHostedXspf)
         if (hosted.isEmpty()) return
         Log.d(TAG, "Polling ${hosted.size} hosted playlist(s)")
         for (p in hosted) runCatching { poll(p) }
@@ -82,27 +93,29 @@ class HostedXspfService(
 
     /** Poll one hosted playlist. Returns true iff the content changed + tracks
      *  were replaced; false if unchanged, fetch failed, or not actually hosted. */
-    suspend fun poll(playlist: Playlist): Boolean {
+    suspend fun poll(playlist: Playlist): Boolean = try {
+        check(playlist)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Hosted '${playlist.name}': ${e.message}")
+        false
+    }
+
+    /**
+     * Check one hosted playlist now, kept updated or not (the playlist page's
+     * Check now and Keep updated). Returns whether the tracks changed; throws
+     * when the link couldn't be fetched or isn't an XSPF, so the page can say so.
+     */
+    suspend fun check(playlist: Playlist): Boolean {
         val url = playlist.sourceUrl ?: return false
-        try {
-            validatePublicHttpsUrl(url)  // re-check: DNS could have changed since import
-        } catch (e: Exception) {
-            Log.w(TAG, "Skipping hosted '${playlist.name}' — ${e.message}")
-            return false
-        }
-        val content = fetch(url) ?: return false
+        validatePublicHttpsUrl(url)  // re-check: DNS could have changed since import
+        val content = fetchPublicPlaylistText(httpClient, url, HOSTED_PLAYLIST_MAX_BYTES)
+            .ifBlank { throw IllegalStateException("Empty playlist at $url") }
         val hash = sha256Hex(content)
         if (hash == playlist.sourceContentHash) return false
-        if (!looksLikeXspf(content)) {
-            Log.w(TAG, "Hosted '${playlist.name}' body is not valid XSPF")
-            return false
-        }
-        val parsed = try {
-            XspfParser.parse(content)
-        } catch (e: Exception) {
-            Log.w(TAG, "Hosted '${playlist.name}' parse failed: ${e.message}")
-            return false
-        }
+        require(looksLikeXspf(content)) { "URL does not contain a valid XSPF playlist" }
+        val parsed = XspfParser.parse(content)
 
         val now = currentTimeMillis()
         val rows = parsed.tracks.mapIndexed { i, t ->
@@ -152,17 +165,6 @@ class HostedXspfService(
         return true
     }
 
-    /** The hosted XSPF's text, every redirect hop checked and the body capped
-     *  ([fetchPublicPlaylistText], GHSA-gfvj-rh43-vmp9); null when it failed. */
-    private suspend fun fetch(url: String): String? = try {
-        fetchPublicPlaylistText(httpClient, url, HOSTED_PLAYLIST_MAX_BYTES).ifBlank { null }
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w(TAG, "Fetch $url error: ${e.message}")
-        null
-    }
-
     private fun looksLikeXspf(content: String): Boolean =
         content.contains("<playlist", ignoreCase = true) && content.contains("</playlist>", ignoreCase = true)
 
@@ -173,6 +175,7 @@ class HostedXspfService(
         sourceUrl: String?,
         contentHash: String?,
         cover: String?,
+        autoUpdate: Boolean? = null,
     ): XspfImportResult {
         val playlistId = "$source-${randomUUID()}"
         val playlist = Playlist(
@@ -183,6 +186,7 @@ class HostedXspfService(
             trackCount = tracks.size,
             sourceUrl = sourceUrl,
             sourceContentHash = contentHash,
+            autoUpdate = autoUpdate,
         )
         libraryRepository.createPlaylistWithTracks(playlist, tracks)
         Log.d(TAG, "Imported '$name' (${tracks.size} tracks, id=$playlistId)")

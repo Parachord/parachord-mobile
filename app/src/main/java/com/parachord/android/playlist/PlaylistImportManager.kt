@@ -26,11 +26,18 @@ class PlaylistImportManager(
     private val urlImporter: PlaylistUrlImporter,
     private val libraryRepository: LibraryRepository,
 ) {
-    /** [savedKey]: save under a stable id and return the existing playlist when it's already saved ([PlaylistUrlImporter]). */
-    suspend fun importFromUrl(url: String, savedKey: String? = null): ImportResult = withContext(Dispatchers.IO) {
-        val r = urlImporter.importFromUrl(url, savedKey)
+    /**
+     * [savedKey]: save under a stable id and return the existing playlist when it's already saved ([PlaylistUrlImporter]).
+     * [autoUpdate]: the answer to the import question (#689), null when it wasn't asked.
+     */
+    suspend fun importFromUrl(url: String, savedKey: String? = null, autoUpdate: Boolean? = null): ImportResult = withContext(Dispatchers.IO) {
+        val r = urlImporter.importFromUrl(url, savedKey, autoUpdate)
         ImportResult(r.playlistId, r.playlistName, r.trackCount)
     }
+
+    /** What to ask before importing [url], or null to import at once (shared [com.parachord.shared.playlist.playlistImportQuestion]). */
+    suspend fun importQuestion(url: String, confirmsExternalLink: Boolean): com.parachord.shared.playlist.PlaylistImportQuestion? =
+        withContext(Dispatchers.IO) { urlImporter.importQuestion(url, confirmsExternalLink) }
 
     suspend fun importFromXspfContent(content: String, filename: String? = null): ImportResult =
         withContext(Dispatchers.IO) {

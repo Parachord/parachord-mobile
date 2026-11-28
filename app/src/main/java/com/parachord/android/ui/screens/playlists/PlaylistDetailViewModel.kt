@@ -45,6 +45,7 @@ class PlaylistDetailViewModel constructor(
     private val imageEnrichmentService: ImageEnrichmentService,
     private val syncPlaylistLinkDao: SyncPlaylistLinkDao,
     private val syncPlaylistSourceDao: com.parachord.shared.db.dao.SyncPlaylistSourceDao,
+    private val linkUpdater: com.parachord.shared.playlist.PlaylistLinkUpdater,
 ) : ViewModel() {
 
     companion object {
@@ -304,6 +305,31 @@ class PlaylistDetailViewModel constructor(
      */
     private val _toastEvents = Channel<String>(Channel.BUFFERED)
     val toastEvents: Flow<String> = _toastEvents.receiveAsFlow()
+
+    /**
+     * A playlist imported from a link: how it updates and the page's buttons
+     * (#689, shared [com.parachord.shared.playlist.playlistLinkPage]).
+     */
+    val linkPage: StateFlow<com.parachord.shared.playlist.PlaylistLinkPage?> =
+        playlist.map { it?.let { p -> com.parachord.shared.playlist.playlistLinkPage(p) } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _linkBusy = MutableStateFlow(false)
+    /** A link button's work is running; the buttons wait for it. */
+    val linkBusy: StateFlow<Boolean> = _linkBusy
+
+    /** Check now, Stop updating or Keep updated; says how it went in a toast. */
+    fun performLinkAction(action: com.parachord.shared.playlist.PlaylistLinkAction) {
+        if (_linkBusy.value) return
+        _linkBusy.value = true
+        viewModelScope.launch {
+            try {
+                _toastEvents.trySend(linkUpdater.perform(playlistId, action))
+            } finally {
+                _linkBusy.value = false
+            }
+        }
+    }
 
     /** The services this playlist is on, for the delete dialog (#684). */
     suspend fun getDeletableMirrors(playlistId: String): List<String> =

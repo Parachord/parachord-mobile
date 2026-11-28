@@ -27,7 +27,10 @@ import com.parachord.shared.metadata.PlaylistMosaicPaths
  *
  * A service playlist is saved with `source = "<providerId>-import"`
  * (`spotify-import`, `applemusic-import`, `soundcloud-import`), the id prefix
- * the old importers used, and no `sourceUrl`, so nothing polls it. Its id is
+ * the old importers used, with its link as `sourceUrl` and the person's
+ * choice as `autoUpdate` (#689, [PlaylistUpdateMode]): kept updated, it's
+ * looked up again hourly ([PlaylistLinkUpdater]); a snapshot never is. The
+ * XSPF pollers skip it ([isHostedXspf]). Its id is
  * keyed to the link ([linkImportKey]), so the same link is the same playlist,
  * as desktop's `hosted-<hash(url)>`: a re-import replaces its tracks only when
  * the link's tracklist changed since the last import (the signature kept in
@@ -42,8 +45,8 @@ import com.parachord.shared.metadata.PlaylistMosaicPaths
  */
 class PlaylistUrlImporter(
     private val providerPlaylists: ProviderPlaylistResolver,
-    /** Imports an XSPF URL as a hosted playlist ([HostedXspfService.importHostedXspf]). */
-    private val importHostedXspf: suspend (url: String) -> XspfImportResult,
+    /** Imports an XSPF URL as a hosted playlist ([HostedXspfService.importHostedXspf]), kept updated or a snapshot. */
+    private val importHostedXspf: suspend (url: String, autoUpdate: Boolean?) -> XspfImportResult,
     /** Saves a new playlist with its tracks (`LibraryRepository.createPlaylistWithTracks`). */
     private val createPlaylist: suspend (Playlist, List<Track>) -> Unit,
     /** A saved playlist by id (`PlaylistDao.getById`); checked only for a `savedKey` import. */
@@ -61,31 +64,91 @@ class PlaylistUrlImporter(
      * tracklist changed since the last import.
      */
     private val replaceTracks: suspend (playlistId: String, tracks: List<Track>, signature: String) -> Unit = { _, _, _ -> },
+    /**
+     * The playlist imported from a link (`PlaylistDao.getLinkImport`): by its
+     * stored link, or by the id key a service link was saved under.
+     */
+    private val findLinkImport: suspend (url: String, idKey: String) -> Playlist? = { _, _ -> null },
+    /** Stores a link on a service import saved before links were (`PlaylistDao.setSourceUrlIfMissing`). */
+    private val storeSourceUrl: suspend (playlistId: String, url: String) -> Unit = { _, _ -> },
 ) {
-    suspend fun importFromUrl(rawUrl: String, savedKey: String? = null): XspfImportResult {
+    /**
+     * Import [rawUrl]. [autoUpdate] is the person's answer to the import
+     * question (#689): true kept updated, false a snapshot, null not asked (a
+     * link imported again, a recommended playlist's Save), which keeps what
+     * the playlist did, or the old default for a new one.
+     */
+    suspend fun importFromUrl(rawUrl: String, savedKey: String? = null, autoUpdate: Boolean? = null): XspfImportResult {
         val url = normalizePlaylistUrl(rawUrl)
         Log.d(TAG, "Importing playlist from $url")
         // An Achordion playlist is an XSPF document at its own endpoint: import
         // that, so it's a hosted playlist that follows Achordion's changes.
-        (classifyPlaylistUrl(url) as? PlaylistUrlKind.Achordion)?.let { return importHostedXspf(it.xspfUrl) }
+        (classifyPlaylistUrl(url) as? PlaylistUrlKind.Achordion)?.let { return importHostedXspf(it.xspfUrl, autoUpdate) }
         val play = providerPlaylists.resolve(url)
         if (play == null) {
             playlistLookupPluginName(url)?.let { name ->
                 Log.w(TAG, "$name claims $url but couldn't load it")
                 throw PlaylistLookupFailedException(name)
             }
-            return importHostedXspf(url)
+            return importHostedXspf(url, autoUpdate)
         }
-        return save(play, url, savedKey?.takeIf { it.isNotBlank() })
+        return save(play, url, savedKey?.takeIf { it.isNotBlank() }, autoUpdate)
     }
 
-    private suspend fun save(play: ResolvedProtocolPlay, url: String, savedKey: String?): XspfImportResult {
+    /**
+     * Whether [rawUrl] is already imported, so the import question isn't asked
+     * again (desktop's `isPlaylistLinkImported`): a playlist carries the link,
+     * or a service import was saved under its key before links were stored.
+     */
+    suspend fun isImported(rawUrl: String): Boolean {
+        val url = normalizePlaylistUrl(rawUrl)
+        val link = (classifyPlaylistUrl(url) as? PlaylistUrlKind.Achordion)?.xspfUrl ?: url
+        return findLinkImport(link, linkImportKey(url)) != null ||
+            (link != cleanPlaylistLink(link) && findLinkImport(cleanPlaylistLink(link), linkImportKey(url)) != null)
+    }
+
+    /**
+     * What to ask before importing [rawUrl] ([playlistImportQuestion]), or
+     * null to import at once. [confirmsExternalLink] for a
+     * `parachord://import` link, which is always confirmed.
+     */
+    suspend fun importQuestion(rawUrl: String, confirmsExternalLink: Boolean): PlaylistImportQuestion? {
+        val url = normalizePlaylistUrl(rawUrl)
+        val service = if (classifyPlaylistUrl(url) is PlaylistUrlKind.Achordion) null else playlistLookupPluginName(url)
+        return playlistImportQuestion(url, isImported(url), confirmsExternalLink, service)
+    }
+
+    /**
+     * Look a service-link playlist's link up again and, when its tracklist
+     * changed since the last import, replace the tracks (edits included, as
+     * desktop's refresh). Throws when the link couldn't be loaded. Returns
+     * whether the tracks changed. Works on the playlist's own id, so a saved
+     * recommendation (`<source>-rec-…`) is refreshed in place.
+     */
+    suspend fun refreshServiceLink(playlist: Playlist): Boolean {
+        val url = playlist.sourceUrl ?: return false
+        val play = providerPlaylists.resolve(url)
+            ?: throw PlaylistLookupFailedException(playlistLookupPluginName(url) ?: "its service")
+        val provider = play.providerId ?: "link"
+        val tracks = play.tracks.mapIndexed { i, t -> protocolPlayTrack(t, provider, i) }
+        if (tracks.isEmpty()) throw PlaylistLookupFailedException(playlistLookupPluginName(url) ?: "its service")
+        val signature = linkTracklistSignature(tracks)
+        if (playlist.sourceContentHash == signature) return false
+        replaceTracks(playlist.id, tracks, signature)
+        Log.d(TAG, "'${playlist.name}' refreshed from its link: ${tracks.size} tracks")
+        return true
+    }
+
+    private suspend fun save(play: ResolvedProtocolPlay, url: String, savedKey: String?, autoUpdate: Boolean?): XspfImportResult {
         val provider = play.providerId ?: "link"
         val source = "$provider-import"
         val id = "$source-${savedKey ?: linkImportKey(url)}"
         val tracks = play.tracks.mapIndexed { i, t -> protocolPlayTrack(t, provider, i) }
         val signature = linkTracklistSignature(tracks)
         findPlaylist(id)?.let { existing ->
+            // A service import from before links were stored gets its link,
+            // so it can be switched to kept updated.
+            if (existing.sourceUrl == null) storeSourceUrl(existing.id, cleanPlaylistLink(url))
             // A recommended playlist's Save opens the first copy as it is.
             if (savedKey != null || existing.sourceContentHash == signature) {
                 Log.d(TAG, "'${existing.name}' is already saved (id=$id)")
@@ -104,7 +167,9 @@ class PlaylistUrlImporter(
                 name = play.displayName,
                 artworkUrl = play.albumArt ?: tracks.firstOrNull()?.artworkUrl,
                 trackCount = tracks.size,
+                sourceUrl = cleanPlaylistLink(url),
                 sourceContentHash = signature,
+                autoUpdate = autoUpdate,
             ),
             tracks,
         )
@@ -122,13 +187,16 @@ class PlaylistUrlImporter(
  * playlist (desktop's `hosted-<hash(url)>`): the link without its fragment and
  * its share-tracking query parameters (`si`, `utm_*`), fingerprinted.
  */
-fun linkImportKey(url: String): String {
+fun linkImportKey(url: String): String =
+    "link-" + PlaylistMosaicPaths.coverSignature(listOf(cleanPlaylistLink(url)))
+
+/** A playlist link without its fragment and share-tracking parameters (`si`, `utm_*`): the link a service import keeps. */
+fun cleanPlaylistLink(url: String): String {
     val base = normalizePlaylistUrl(url).substringBefore('#')
     val path = base.substringBefore('?')
     val query = base.substringAfter('?', "").split('&')
         .filter { it.isNotBlank() && !it.startsWith("si=") && !it.startsWith("utm_") }
-    val clean = if (query.isEmpty()) path.trimEnd('/') else path.trimEnd('/') + "?" + query.joinToString("&")
-    return "link-" + PlaylistMosaicPaths.coverSignature(listOf(clean))
+    return if (query.isEmpty()) path.trimEnd('/') else path.trimEnd('/') + "?" + query.joinToString("&")
 }
 
 /** The link's tracklist (artist and title, in order) as a fingerprint, to tell a changed link from an unchanged one. */

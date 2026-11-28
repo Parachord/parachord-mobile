@@ -361,21 +361,55 @@ final class PlaylistImporter {
         }
     }
 
+    /// The import question for the link waiting on it (#689): keep it updated
+    /// or a snapshot, or a plain confirmation for a `parachord://import` link
+    /// already imported. Shared words and rule (`playlistImportQuestion`).
+    var question: IosImportQuestion?
+    private var questionUrl = ""
+
     /// Import a playlist from the pasted URL (#18) through the shared importer:
     /// service playlists via the resolvers (Spotify, Apple Music, any plugin that
-    /// claims the link), anything else as a hosted XSPF.
-    func importFromUrl() {
+    /// claims the link), anything else as a hosted XSPF. A new link is asked
+    /// first whether to keep it updated; `confirmsExternalLink` for a
+    /// `parachord://import` link, which is always confirmed.
+    func importFromUrl(confirmsExternalLink: Bool = false) {
         let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !u.isEmpty else { return }
         importing = true
         Task {
-            defer { importing = false }
-            do {
-                let r = try await IosContainer.companion.shared.importPlaylistFromUrl(url: u)
-                message = "Imported “\(r.playlistName)” — \(r.trackCount) track\(r.trackCount == 1 ? "" : "s")."
-            } catch {
-                message = "Couldn't import from that URL: \(error.localizedDescription)"
+            let q = try? await IosContainer.companion.shared.playlistImportQuestion(url: u, confirmsExternalLink: confirmsExternalLink)
+            if let q {
+                importing = false
+                questionUrl = u
+                question = q
+            } else {
+                await run(u, keepUpdated: -1)
             }
+        }
+    }
+
+    /// The question's answer: 1 keep it updated, 0 a snapshot, -1 a plain confirmation.
+    func answer(keepUpdated: Int32) {
+        let u = questionUrl
+        question = nil
+        importing = true
+        Task { await run(u, keepUpdated: keepUpdated) }
+    }
+
+    /// The question's Cancel: nothing is imported.
+    func cancelQuestion() { question = nil }
+
+    private func run(_ u: String, keepUpdated: Int32) async {
+        defer { importing = false }
+        do {
+            let r = try await IosContainer.companion.shared.importPlaylistLink(url: u, keepUpdated: keepUpdated)
+            if let failure = r.failure {
+                message = failure
+            } else {
+                message = "Imported “\(r.playlistName)” — \(r.trackCount) track\(r.trackCount == 1 ? "" : "s")."
+            }
+        } catch {
+            message = PlaylistUpdateCopy.shared.IMPORT_FAILED
         }
     }
 }
@@ -614,7 +648,7 @@ struct PlaylistsScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.name).font(.system(size: 15, weight: .medium)).foregroundStyle(PC.fg1).lineLimit(1)
                 Text(subtitle(p)).font(.system(size: 13)).foregroundStyle(PC.fg2).lineLimit(1)
-                if p.sourceUrl != nil { hostedChip }
+                if PlaylistUpdateModeKt.isHostedXspf(playlist: p) { hostedChip }
             }
             Spacer(minLength: 8)
             Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(PC.fg3)
@@ -900,6 +934,10 @@ final class SavedPlaylistModel {
     var duplicateCount = 0
     /// What the last Remove duplicates did ("Removed 3 duplicate tracks").
     var duplicatesNote: String?
+    /// A link import's line and buttons (#689, shared `playlistLinkPage`); nil otherwise.
+    var linkPage: IosPlaylistLinkPage?
+    /// A link button's work is running; the buttons wait for it.
+    var linkBusy = false
 
     init(playlistId: String) { self.playlistId = playlistId }
     var name: String { playlist?.name ?? "Playlist" }
@@ -909,6 +947,7 @@ final class SavedPlaylistModel {
             pSub = container.watchPlaylist(id: playlistId) { [weak self] p in
                 self?.playlist = p
                 self?.recountDuplicates()
+                self?.loadLinkPage()
             }
         }
         if tSub == nil {
@@ -936,6 +975,23 @@ final class SavedPlaylistModel {
         guard !n.isEmpty else { return }
         Task { try? await container.renamePlaylist(id: playlistId, name: n) }
     }
+    private func loadLinkPage() {
+        Task { linkPage = try? await container.playlistLinkPage(playlistId: playlistId) }
+    }
+
+    /// Check now, Stop updating or Keep updated; says how it went as a notice.
+    func performLinkAction(_ action: IosLinkAction) {
+        guard !linkBusy else { return }
+        linkBusy = true
+        Task {
+            defer { linkBusy = false }
+            if let message = try? await container.performPlaylistLinkAction(playlistId: playlistId, actionId: action.id) {
+                AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: message, showInCar: false, seconds: 4)
+            }
+            loadLinkPage()
+        }
+    }
+
     private func recountDuplicates() {
         duplicateCount = Int(container.playlistDuplicateCount(playlist: playlist, tracks: tracks))
     }
@@ -1065,6 +1121,20 @@ struct SavedPlaylistDetailView: View {
                 .font(.system(size: 13)).foregroundStyle(PC.fg2)
             if let line = model.sourceLine {
                 Text(line).font(.system(size: 13)).foregroundStyle(PC.fg2)
+            }
+            // A link import: how it updates, and Check now / Stop updating or
+            // Keep updated (#689, Android's playlist page too).
+            if let link = model.linkPage {
+                Text(link.line).font(.system(size: 13)).foregroundStyle(PC.fg2)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 16) {
+                    ForEach(link.actions, id: \.id) { action in
+                        Button(action.label) { model.performLinkAction(action) }
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(PC.accent)
+                            .disabled(model.linkBusy)
+                    }
+                }
             }
             // A badge per service it pushes to; each opens the playlist there.
             if !model.mirrors.isEmpty {

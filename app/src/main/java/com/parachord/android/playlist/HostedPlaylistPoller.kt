@@ -13,8 +13,8 @@ import com.parachord.shared.deeplink.fetchPublicPlaylistText
 import io.ktor.client.HttpClient
 
 /**
- * Re-fetches a hosted XSPF playlist and reimports its tracks when the source
- * content has changed. The XSPF is canonical — any local edits on an
+ * Re-fetches a hosted XSPF playlist kept updated from its link and reimports
+ * its tracks when the source content has changed. The XSPF is canonical — any local edits on an
  * in-lockstep hosted playlist get overwritten on the next tick.
  *
  * Polling is driven by [HostedPlaylistScheduler] (foreground every 5 min) and
@@ -44,7 +44,7 @@ class HostedPlaylistPoller constructor(
      * carry the cache-bust marker. Safe to call repeatedly.
      */
     suspend fun repairHostedArt() {
-        val hosted = playlistDao.getHosted()
+        val hosted = playlistDao.getHosted().filter { com.parachord.shared.playlist.isHostedXspf(it) }
         if (hosted.isEmpty()) return
         for (p in hosted) {
             val art = p.artworkUrl
@@ -68,7 +68,9 @@ class HostedPlaylistPoller constructor(
      * with itself — each playlist is fetched and updated in isolation.
      */
     suspend fun pollAll() {
-        val hosted = playlistDao.getHosted()
+        // Kept-updated XSPFs only (#689): never a snapshot, never a service
+        // link (its page isn't an XSPF; PlaylistLinkUpdater looks those up).
+        val hosted = playlistDao.getHosted().filter { com.parachord.shared.playlist.isHostedXspf(it) }
         if (hosted.isEmpty()) return
         Log.d(TAG, "Polling ${hosted.size} hosted playlist(s)")
         for (playlist in hosted) {

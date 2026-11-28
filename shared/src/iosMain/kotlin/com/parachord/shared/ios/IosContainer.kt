@@ -1088,7 +1088,68 @@ class IosContainer private constructor() {
     /** Re-fetch every hosted XSPF playlist; replace tracks on content change.
      *  Driven from a foreground timer + launch poll in the SwiftUI shell. */
     @Throws(Throwable::class)
-    suspend fun pollHostedPlaylists() = hostedXspfService.pollAll()
+    suspend fun pollHostedPlaylists() {
+        hostedXspfService.pollAll()
+        // Kept-updated service links an hour since their last check (#689).
+        playlistLinkUpdater.refreshDueServiceLinks()
+    }
+
+    /**
+     * What to ask before importing a playlist link (#689, shared
+     * `playlistImportQuestion`), or null to import at once. [confirmsExternalLink]
+     * for `parachord://import`, which is always confirmed.
+     */
+    @Throws(Throwable::class)
+    suspend fun playlistImportQuestion(url: String, confirmsExternalLink: Boolean): IosImportQuestion? =
+        try {
+            playlistUrlImporter.importQuestion(url, confirmsExternalLink)?.let { q ->
+                IosImportQuestion(
+                    title = q.title,
+                    blurb = q.description,
+                    confirmLabel = q.confirmLabel,
+                    cancelLabel = q.cancelLabel,
+                    options = q.options.map {
+                        IosImportOption(keepsUpdated = it.mode == com.parachord.shared.playlist.PlaylistUpdateMode.AUTO, label = it.label, hint = it.hint)
+                    },
+                )
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+
+    /**
+     * Import a playlist link with the person's answer: [keepUpdated] 1 kept
+     * updated, 0 a snapshot, -1 not asked. Never throws: a failure comes back
+     * as its message in words (shared `PlaylistUpdateCopy.importFailed`).
+     */
+    @Throws(Throwable::class)
+    suspend fun importPlaylistLink(url: String, keepUpdated: Int): IosImportOutcome = try {
+        val r = playlistUrlImporter.importFromUrl(url, autoUpdate = when (keepUpdated) { 1 -> true; 0 -> false; else -> null })
+        IosImportOutcome(r.playlistId, r.playlistName, r.trackCount, failure = null)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("IosContainer", "importPlaylistLink failed: ${e.message}")
+        IosImportOutcome(null, "", 0, failure = com.parachord.shared.playlist.PlaylistUpdateCopy.importFailed(e))
+    }
+
+    /** The playlist page's line and buttons for a link import (#689, shared `playlistLinkPage`), else null. */
+    @Throws(Throwable::class)
+    suspend fun playlistLinkPage(playlistId: String): IosPlaylistLinkPage? =
+        playlistDao.getById(playlistId)?.let { com.parachord.shared.playlist.playlistLinkPage(it) }?.let { page ->
+            IosPlaylistLinkPage(
+                line = page.line,
+                keptUpdated = page.mode == com.parachord.shared.playlist.PlaylistUpdateMode.AUTO,
+                actions = page.actions.map { IosLinkAction(id = it.name, label = it.label) },
+            )
+        }
+
+    /** Do a playlist page's link button ([IosLinkAction.id]); returns what to tell the person. */
+    @Throws(Throwable::class)
+    suspend fun performPlaylistLinkAction(playlistId: String, actionId: String): String =
+        playlistLinkUpdater.perform(playlistId, com.parachord.shared.playlist.PlaylistLinkAction.valueOf(actionId))
 
     /** Import a playlist from a link: the shared importer (Android's too), on the
      *  same resolver a play/playlist link uses — native Spotify / Apple Music,
@@ -1138,11 +1199,26 @@ class IosContainer private constructor() {
     private val playlistUrlImporter: com.parachord.shared.playlist.PlaylistUrlImporter by lazy {
         com.parachord.shared.playlist.PlaylistUrlImporter(
             providerPlaylists = providerPlaylistResolver,
-            importHostedXspf = { u -> hostedXspfService.importHostedXspf(u) },
+            importHostedXspf = { u, autoUpdate -> hostedXspfService.importHostedXspf(u, autoUpdate) },
             createPlaylist = { playlist, tracks -> libraryRepository.createPlaylistWithTracks(playlist, tracks) },
             findPlaylist = { id -> playlistDao.getById(id) },
             playlistLookupPluginName = { u -> pluginManager.playlistLookupPluginName(u) },
             replaceTracks = { id, tracks, sig -> libraryRepository.replaceLinkImportTracks(id, tracks, sig) },
+            findLinkImport = { u, key -> playlistDao.getLinkImport(u, key) },
+            storeSourceUrl = { id, u -> playlistDao.setSourceUrlIfMissing(id, u) },
+        )
+    }
+
+    /** Keeps link-imported playlists up to date (#689); the same class Android wires. */
+    private val playlistLinkUpdater: com.parachord.shared.playlist.PlaylistLinkUpdater by lazy {
+        com.parachord.shared.playlist.PlaylistLinkUpdater(
+            findPlaylist = { id -> playlistDao.getById(id) },
+            linkPlaylists = { playlistDao.getHosted() },
+            saveAutoUpdate = { id, auto -> playlistDao.setAutoUpdate(id, auto) },
+            refreshServiceLink = { p -> playlistUrlImporter.refreshServiceLink(p) },
+            checkHostedXspf = { p -> hostedXspfService.check(p) },
+            lastCheckedAt = { id -> settingsStore.getPlaylistLinkCheckedAt(id) },
+            setLastCheckedAt = { id, at -> settingsStore.setPlaylistLinkCheckedAt(id, at) },
         )
     }
 
@@ -5383,3 +5459,23 @@ data class IosPluginSheet(
     val qualityTitle: String? = null,
     val qualityDetail: String? = null,
 )
+
+/** The import question for Swift (#689, shared `PlaylistImportQuestion`); no options means a plain confirmation. */
+data class IosImportQuestion(
+    val title: String,
+    /** Not `description`: Swift would read NSObject's. */
+    val blurb: String,
+    val confirmLabel: String,
+    val cancelLabel: String,
+    val options: List<IosImportOption>,
+)
+
+data class IosImportOption(val keepsUpdated: Boolean, val label: String, val hint: String)
+
+/** A link import's outcome: the playlist, or [failure] in words. */
+data class IosImportOutcome(val playlistId: String?, val playlistName: String, val trackCount: Int, val failure: String?)
+
+/** The playlist page's link line and buttons (shared `PlaylistLinkPage`). */
+data class IosPlaylistLinkPage(val line: String, val keptUpdated: Boolean, val actions: List<IosLinkAction>)
+
+data class IosLinkAction(val id: String, val label: String)

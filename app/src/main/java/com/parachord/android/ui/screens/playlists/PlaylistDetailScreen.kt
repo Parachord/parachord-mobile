@@ -326,7 +326,7 @@ fun PlaylistDetailScreen(
                         // Hosted chip overlays the artwork's bottom-left corner
                         // so it's discoverable at a glance — matches how
                         // streaming apps tag "Live", "Mix", etc. on cover art.
-                        if (playlist?.sourceUrl != null) {
+                        if (playlist?.let { com.parachord.shared.playlist.isHostedXspf(it) } == true) {
                             HostedBadge(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
@@ -364,6 +364,29 @@ fun PlaylistDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+
+                    // A link import: how it updates, and Check now / Stop updating
+                    // or Keep updated (#689, shared playlistLinkPage).
+                    val linkPage by viewModel.linkPage.collectAsStateWithLifecycle()
+                    val linkBusy by viewModel.linkBusy.collectAsStateWithLifecycle()
+                    linkPage?.let { page ->
+                        Text(
+                            text = page.line,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            page.actions.forEach { action ->
+                                TextButton(
+                                    onClick = { viewModel.performLinkAction(action) },
+                                    enabled = !linkBusy,
+                                ) {
+                                    Text(action.label, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                     }
 
                     // A badge per service it pushes to; each opens the playlist there.

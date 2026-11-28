@@ -62,7 +62,7 @@ class MosaicContainerMoveTest {
                 id = id, name = id, description = null, artworkUrl = art, trackCount = 0,
                 createdAt = 1L, updatedAt = 1L, spotifyId = null, snapshotId = null,
                 lastModified = 1L, locallyModified = 0L, ownerName = null, sourceUrl = null,
-                sourceContentHash = null, localOnly = 0L, writable = 1L,
+                sourceContentHash = null, localOnly = 0L, writable = 1L, autoUpdate = null,
             )
             tracks.insertAll(
                 trackArt.mapIndexed { i, url ->

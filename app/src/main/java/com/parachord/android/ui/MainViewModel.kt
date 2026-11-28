@@ -213,19 +213,80 @@ class MainViewModel constructor(
     private val _importError = MutableStateFlow<String?>(null)
     val importError: StateFlow<String?> = _importError
 
-    fun importPlaylistFromUrl(url: String, onSuccess: (String) -> Unit) {
+    /** A playlist link waiting on the import question (#689): keep it updated, or a snapshot. */
+    data class PendingImportAsk(
+        val url: String,
+        val question: com.parachord.shared.playlist.PlaylistImportQuestion,
+        val fromImportField: Boolean,
+        val onSuccess: (String) -> Unit,
+    )
+
+    private val _pendingImportAsk = MutableStateFlow<PendingImportAsk?>(null)
+    val pendingImportAsk: StateFlow<PendingImportAsk?> = _pendingImportAsk
+
+    /** The import field's Import: asks how a new link updates, then imports it. */
+    fun importPlaylistFromUrl(url: String, onSuccess: (String) -> Unit) =
+        importPlaylistLink(url, confirmsExternalLink = false, fromImportField = true, onSuccess = onSuccess)
+
+    /**
+     * Import a playlist link, asking first when the shared rule says to
+     * ([com.parachord.shared.playlist.playlistImportQuestion]): a new link is
+     * asked whether to keep it updated; a `parachord://import` link
+     * ([confirmsExternalLink]) is always confirmed; a link already imported
+     * otherwise imports (refreshes) at once.
+     */
+    fun importPlaylistLink(
+        url: String,
+        confirmsExternalLink: Boolean,
+        fromImportField: Boolean = false,
+        onSuccess: (String) -> Unit,
+    ) {
         viewModelScope.launch {
-            _importLoading.value = true
             _importError.value = null
-            try {
-                val result = playlistImportManager.importFromUrl(url)
-                _importLoading.value = false
-                onSuccess(result.playlistId)
-                _toastEvents.emit("Imported '${result.playlistName}' (${result.trackCount} tracks)")
+            val question = try {
+                playlistImportManager.importQuestion(url, confirmsExternalLink)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _importLoading.value = false
-                _importError.value = e.message ?: "Import failed"
+                null
             }
+            if (question == null) {
+                runImport(url, autoUpdate = null, fromImportField, onSuccess)
+            } else {
+                _pendingImportAsk.value = PendingImportAsk(url, question, fromImportField, onSuccess)
+            }
+        }
+    }
+
+    /** The question's Import: [mode] is the picked choice, null for a plain confirmation. */
+    fun answerImportAsk(mode: com.parachord.shared.playlist.PlaylistUpdateMode?) {
+        val ask = _pendingImportAsk.value ?: return
+        _pendingImportAsk.value = null
+        viewModelScope.launch {
+            runImport(ask.url, mode?.let { it == com.parachord.shared.playlist.PlaylistUpdateMode.AUTO }, ask.fromImportField, ask.onSuccess)
+        }
+    }
+
+    /** The question's Cancel: nothing is imported. */
+    fun cancelImportAsk() {
+        _pendingImportAsk.value = null
+    }
+
+    private suspend fun runImport(url: String, autoUpdate: Boolean?, fromImportField: Boolean, onSuccess: (String) -> Unit) {
+        _importLoading.value = true
+        try {
+            val result = playlistImportManager.importFromUrl(url, autoUpdate = autoUpdate)
+            _importLoading.value = false
+            onSuccess(result.playlistId)
+            _toastEvents.emit("Imported '${result.playlistName}' (${result.trackCount} tracks)")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            _importLoading.value = false
+            throw e
+        } catch (e: Exception) {
+            _importLoading.value = false
+            val message = com.parachord.shared.playlist.PlaylistUpdateCopy.importFailed(e)
+            // The import field shows it in its dialog; a link has nowhere but a toast.
+            if (fromImportField) _importError.value = message else _toastEvents.emit(message)
         }
     }
 

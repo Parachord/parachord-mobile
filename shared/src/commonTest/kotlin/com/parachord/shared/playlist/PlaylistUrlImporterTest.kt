@@ -54,6 +54,8 @@ class PlaylistUrlImporterTest {
 
     private val saved = mutableListOf<Pair<Playlist, List<Track>>>()
     private val hostedImports = mutableListOf<String>()
+    private val hostedModes = mutableListOf<Boolean?>()
+    private val storedLinks = mutableMapOf<String, String>()
     private val replaced = mutableListOf<Pair<String, List<Track>>>()
     private var spotifyConnected = true
 
@@ -80,8 +82,9 @@ class PlaylistUrlImporterTest {
                 spotifyAccessToken = { if (spotifyConnected) "t" else null },
                 pluginLookupPlaylistJson = pluginLookup,
             ),
-            importHostedXspf = { u ->
+            importHostedXspf = { u, auto ->
                 hostedImports.add(u)
+                hostedModes.add(auto)
                 XspfImportResult("hosted-xspf-1", "Hosted", 1)
             },
             createPlaylist = { p, t -> saved.add(p to t) },
@@ -92,7 +95,54 @@ class PlaylistUrlImporterTest {
                 val i = saved.indexOfFirst { it.first.id == id }
                 saved[i] = saved[i].first.copy(sourceContentHash = sig, trackCount = t.size) to t
             },
+            findLinkImport = { url, key ->
+                saved.map { it.first }.firstOrNull { it.sourceUrl == url || it.id.endsWith("-$key") }
+            },
+            storeSourceUrl = { id, url -> storedLinks[id] = url },
         )
+    }
+
+    @Test fun `a service link keeps its link and the person's choice — and is then already imported`() = runTest {
+        val imp = importer()
+        assertTrue(!imp.isImported("https://open.spotify.com/playlist/P1"))
+        imp.importFromUrl("https://open.spotify.com/playlist/P1", autoUpdate = true)
+        val p = saved.single().first
+        assertEquals("https://open.spotify.com/playlist/P1", p.sourceUrl)
+        assertEquals(true, p.autoUpdate)
+        assertTrue(isServiceLinkPlaylist(p))
+        assertTrue(!isHostedXspf(p))
+        // The same playlist shared again with a tracking parameter.
+        assertTrue(imp.isImported("https://open.spotify.com/playlist/P1?si=xyz"))
+    }
+
+    @Test fun `the answer reaches a hosted XSPF import`() = runTest {
+        importer(pluginLookup = { null }).importFromUrl("https://example.com/list.xspf", autoUpdate = false)
+        assertEquals(listOf<Boolean?>(false), hostedModes)
+    }
+
+    @Test fun `a new link asks — an imported one doesn't unless an external link asked for it`() = runTest {
+        val imp = importer(claimingPlugin = { u -> if ("spotify" in u) "Spotify" else null })
+        val ask = imp.importQuestion("https://open.spotify.com/playlist/P1", confirmsExternalLink = false)!!
+        assertEquals(PlaylistUpdateCopy.DESCRIPTION, ask.description)
+        assertEquals(
+            "Checks Spotify every hour. Changes there replace this copy, including edits you make here.",
+            ask.options.first().hint,
+        )
+        imp.importFromUrl("https://open.spotify.com/playlist/P1", autoUpdate = false)
+        assertNull(imp.importQuestion("https://open.spotify.com/playlist/P1", confirmsExternalLink = false))
+        val confirm = imp.importQuestion("https://open.spotify.com/playlist/P1", confirmsExternalLink = true)!!
+        assertTrue(confirm.options.isEmpty())
+        assertEquals("An external link wants to import a playlist from:\n\nopen.spotify.com/playlist/P1", confirm.description)
+    }
+
+    @Test fun `refreshing a service link replaces its tracks only when the link changed`() = runTest {
+        var tracks = """[{"title":"A","artist":"X"}]"""
+        val imp = importer(pluginLookup = { """{"resolverId":"amazonmusic","playlist":{"name":"Mix","tracks":$tracks}}""" })
+        imp.importFromUrl("https://music.amazon.com/playlists/B1", autoUpdate = true)
+        assertTrue(!imp.refreshServiceLink(saved.single().first))
+        tracks = """[{"title":"A","artist":"X"},{"title":"C","artist":"Z"}]"""
+        assertTrue(imp.refreshServiceLink(saved.single().first))
+        assertEquals(2, saved.single().second.size)
     }
 
     @Test fun `a link a plugin claims but can't load is an error — never an XSPF fetch`() = runTest {
@@ -153,7 +203,9 @@ class PlaylistUrlImporterTest {
         val (playlist, tracks) = saved.single()
         assertEquals("Road Trip", playlist.name)
         assertEquals("https://i/cover.jpg", playlist.artworkUrl)
-        assertNull(playlist.sourceUrl) // a snapshot: nothing polls it
+        // Its link is kept, without the share-tracking parameter (#689); not asked, it stays a snapshot.
+        assertEquals("https://open.spotify.com/playlist/P1", playlist.sourceUrl)
+        assertEquals(PlaylistUpdateMode.SNAPSHOT, playlistUpdateMode(playlist))
         val t = tracks.single()
         assertEquals("spotify:T1", t.id)
         assertEquals("spotify", t.resolver)

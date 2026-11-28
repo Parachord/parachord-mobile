@@ -622,7 +622,8 @@ struct ContentView: View {
         case "import":
             if let u = cmd.url, !u.isEmpty {
                 PlaylistImporter.shared.url = u
-                PlaylistImporter.shared.importFromUrl()
+                // The import question is the link's confirmation (#689, desktop's `case 'import'`).
+                PlaylistImporter.shared.importFromUrl(confirmsExternalLink: true)
             }
         case "unsupported": dlAck("That link type isn't supported yet")
         default: break
@@ -781,6 +782,24 @@ private struct PCAddActionModals: ViewModifier {
                 Button("Import") { importer.importFromUrl() }
             } message: {
                 Text("Paste a Spotify, Apple Music, or hosted XSPF playlist URL. Hosted XSPF playlists also stay in sync as the source changes.")
+            }
+            // How a playlist link updates, asked before it's imported (#689; shared
+            // `PlaylistImportQuestion`, Android's `PlaylistImportQuestionDialog`).
+            .alert(importer.question?.title ?? "", isPresented: Binding(get: { importer.question != nil }, set: { if !$0 { importer.cancelQuestion() } })) {
+                if let q = importer.question {
+                    if q.options.isEmpty {
+                        Button(q.confirmLabel) { importer.answer(keepUpdated: -1) }
+                    } else {
+                        ForEach(q.options, id: \.label) { option in
+                            Button(option.label) { importer.answer(keepUpdated: option.keepsUpdated ? 1 : 0) }
+                        }
+                    }
+                    Button(q.cancelLabel, role: .cancel) { importer.cancelQuestion() }
+                }
+            } message: {
+                if let q = importer.question {
+                    Text(([q.blurb] + q.options.map { "\($0.label): \($0.hint)" }).joined(separator: "\n\n"))
+                }
             }
             .alert("Import", isPresented: Binding(get: { importer.message != nil }, set: { if !$0 { importer.message = nil } })) {
                 Button("OK") { importer.message = nil }

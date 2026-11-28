@@ -35,6 +35,13 @@ sealed class DeepLinkNavEvent {
     data class Artist(val name: String) : DeepLinkNavEvent()
     data class Album(val title: String, val artist: String) : DeepLinkNavEvent()
     data class Playlist(val id: String) : DeepLinkNavEvent()
+    /**
+     * Import a playlist from a link, asking first how it updates (#689). The
+     * activity hands it to `MainViewModel.importPlaylistLink`, which asks and
+     * imports. [confirmsExternalLink] for `parachord://import`, which is
+     * always confirmed, even for a link already imported.
+     */
+    data class ImportPlaylistLink(val url: String, val confirmsExternalLink: Boolean) : DeepLinkNavEvent()
     data object Home : DeepLinkNavEvent()
     data class Library(val tab: Int) : DeepLinkNavEvent()
     /** [tab] is a [com.parachord.shared.deeplink.HistoryLinkTab] segment; both are validated. */
@@ -356,15 +363,8 @@ class DeepLinkViewModel constructor(
 
                 // ── Import ────────────────────────────────────────────────
 
-                is DeepLinkAction.ImportPlaylist -> {
-                    try {
-                        val result = playlistImportManager.importFromUrl(action.url)
-                        _navEvents.emit(DeepLinkNavEvent.Playlist(result.playlistId))
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Imported '${result.playlistName}' (${result.trackCount} tracks)"))
-                    } catch (e: Exception) {
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Import failed: ${e.message}"))
-                    }
-                }
+                is DeepLinkAction.ImportPlaylist ->
+                    _navEvents.emit(DeepLinkNavEvent.ImportPlaylistLink(action.url, confirmsExternalLink = true))
 
                 // ── External URL lookups ──────────────────────────────────
 
@@ -374,16 +374,12 @@ class DeepLinkViewModel constructor(
                 is DeepLinkAction.SpotifyArtist -> resolveAndNavigateSpotifyArtist(action.artistId)
                 is DeepLinkAction.AppleMusicSong -> resolveAndPlayAppleMusicSong(action.songId)
                 is DeepLinkAction.AppleMusicAlbum -> resolveAndNavigateAppleMusicAlbum(action.albumId)
-                is DeepLinkAction.AppleMusicPlaylist -> {
-                    try {
-                        val url = "https://music.apple.com/us/playlist/imported/${action.playlistId}"
-                        val result = playlistImportManager.importFromUrl(url)
-                        _navEvents.emit(DeepLinkNavEvent.Playlist(result.playlistId))
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Imported '${result.playlistName}' (${result.trackCount} tracks)"))
-                    } catch (e: Exception) {
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Could not import Apple Music playlist: ${e.message}"))
-                    }
-                }
+                is DeepLinkAction.AppleMusicPlaylist -> _navEvents.emit(
+                    DeepLinkNavEvent.ImportPlaylistLink(
+                        "https://music.apple.com/us/playlist/imported/${action.playlistId}",
+                        confirmsExternalLink = false,
+                    ),
+                )
 
                 is DeepLinkAction.Unknown -> playPluginLink(action.uri)
 
@@ -550,15 +546,9 @@ class DeepLinkViewModel constructor(
         }
     }
 
+    /** A Spotify playlist link opened in Parachord imports it, asking first how it updates (#689). */
     private suspend fun resolveAndNavigateSpotifyPlaylist(playlistId: String) {
-        try {
-            val url = "https://open.spotify.com/playlist/$playlistId"
-            val result = playlistImportManager.importFromUrl(url)
-            _navEvents.emit(DeepLinkNavEvent.Playlist(result.playlistId))
-            _navEvents.emit(DeepLinkNavEvent.Toast("Imported '${result.playlistName}' (${result.trackCount} tracks)"))
-        } catch (e: Exception) {
-            _navEvents.emit(DeepLinkNavEvent.Toast("Could not import Spotify playlist: ${e.message}"))
-        }
+        _navEvents.emit(DeepLinkNavEvent.ImportPlaylistLink("https://open.spotify.com/playlist/$playlistId", confirmsExternalLink = false))
     }
 
     private suspend fun resolveAndNavigateSpotifyArtist(artistId: String) {

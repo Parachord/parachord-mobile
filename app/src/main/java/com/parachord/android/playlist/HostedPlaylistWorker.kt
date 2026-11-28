@@ -18,6 +18,7 @@ class HostedPlaylistWorker(
 ) : CoroutineWorker(appContext, workerParams), KoinComponent {
 
     private val poller: HostedPlaylistPoller by inject()
+    private val linkUpdater: com.parachord.shared.playlist.PlaylistLinkUpdater by inject()
 
     companion object {
         private const val TAG = "HostedPlaylistWorker"
@@ -26,6 +27,8 @@ class HostedPlaylistWorker(
 
     override suspend fun doWork(): Result = try {
         poller.pollAll()
+        // Kept-updated service links due their hourly lookup (#689).
+        linkUpdater.refreshDueServiceLinks()
         Result.success()
     } catch (e: Exception) {
         Log.e(TAG, "Hosted playlist polling failed", e)
