@@ -65,7 +65,9 @@ jobs:
         # Automotive OS track (app/src/automotiveRelease). It's attached to the
         # GitHub Release and uploaded to that track by hand; publishBundle
         # below leaves it out (playConfigs in app/build.gradle.kts).
-        run: ./gradlew assembleRelease bundleRelease bundleAutomotiveRelease
+        # R8 runs once per bundle in the one Gradle daemon; gradle.properties'
+        # 2 GB heap ran out on main (the runner has 16 GB), so CI gets 4 GB.
+        run: ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" assembleRelease bundleRelease bundleAutomotiveRelease
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
