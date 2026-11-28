@@ -1889,6 +1889,19 @@ class PlaybackController constructor(
             // refused embed); offline, or with resolvers that couldn't answer
             // (a rate-limit cooldown, a plugin timeout, #566), the lookup didn't
             // really run, so playback stops on it and Play tries it again.
+            // Its only sources are from a plug-in that's out of playback
+            // because it's signed out (desktop #1624): ask to sign in to it,
+            // and play once it's back in playback. Never while the queue
+            // advances on its own or a spinoff runs (that skips below).
+            if (!advancing && !stateHolder.state.value.spinoffMode && activeSwitch == null) {
+                val signedOutId = signedOutSourceFor(routedTrack)
+                if (signedOutId != null &&
+                    askToSignIn(routedTrack, signedOutId, personAsked = true, forcePrompt = true, waitForPlayback = true)
+                ) {
+                    stopBeforeFailedTrack(autoSkip = false)
+                    return
+                }
+            }
             val online = networkMonitor.isOnline.value
             val failure = noSourceFailure(online, resolversCouldNotAnswer)
             Log.w(TAG, "No playable source for '${routedTrack.title}' (${if (online) "online" else "offline"}, resolvers couldn't answer: $resolversCouldNotAnswer)")
@@ -4047,11 +4060,15 @@ class PlaybackController constructor(
             com.parachord.shared.playback.drm.PluginDrmOutcome.NOT_SIGNED_IN,
             com.parachord.shared.playback.drm.PluginDrmOutcome.LICENSE_DENIED,
             -> {
-                // Not signed in: ask the person to sign in to this plugin, then
-                // play the track again, once (desktop parachord#1523, #775).
-                if (outcome == com.parachord.shared.playback.drm.PluginDrmOutcome.NOT_SIGNED_IN &&
-                    askToSignIn(track, resolverId, personAsked = !advancing)
-                ) return
+                // Not signed in. With another source to play the track from,
+                // nothing is asked: it plays from that one and the notice
+                // carries a Sign in, and the plug-in leaves playback until it
+                // signs in (desktop #1624). A track only it can play asks to
+                // sign in, then plays again, once (desktop parachord#1523, #775).
+                if (outcome == com.parachord.shared.playback.drm.PluginDrmOutcome.NOT_SIGNED_IN && activeSwitch == null) {
+                    if (playPastSignedOut(track, resolverId, advancing, positionMs)) return
+                    if (askToSignIn(track, resolverId, personAsked = !advancing)) return
+                }
                 if (outcome != com.parachord.shared.playback.drm.PluginDrmOutcome.LICENSE_DENIED) {
                     handler.noteRefusalLater(resolverId, scope)
                 } else if (plainStreamInstead()) {
@@ -4123,6 +4140,95 @@ class PlaybackController constructor(
     /** The plain stream [playPlainStreamInstead] has ready for the track it names, taken by the next route. */
     private var pendingPlainStream: Pair<String, androidx.media3.common.MediaItem>? = null
 
+    /**
+     * [resolverId] refused [track] as not signed in and the track has another
+     * source (desktop #1624's `playPastSignedOut`): the shared prompt asks
+     * nothing (`ask = false`) and reports the plug-in signed out, so it leaves
+     * playback; the track plays from its next source, and the notice ("You’re
+     * signed out of X. Playing via Y.", once per plug-in a session) carries a
+     * Sign in. The plug-in's hiccup rule still runs first: a quiet retry
+     * plays the same source once more, and a second refusal moves on. False
+     * when the plug-in can't sign in or the track has no other source.
+     */
+    private suspend fun playPastSignedOut(track: TrackEntity, resolverId: String, advancing: Boolean, positionMs: Long): Boolean {
+        val handler = router.getPluginDrmHandler()
+        val prompt = handler.signInPromptOrNull() ?: return false
+        if (!prompt.canSignIn(resolverId) || !hasOtherPlayableSource(track, resolverId)) return false
+        val name = handler.serviceName(resolverId)
+        val retried = signInRetriedTrackId == track.id
+        if (retried) signInRetriedTrackId = null
+        // A quiet retry refused again: no second hiccup retry (forcePrompt).
+        val answer = prompt.afterRefusal(resolverId, name, personAsked = !advancing, ask = false, forcePrompt = retried)
+        supersession.check(activePlayGeneration)
+        if (answer.result == com.parachord.shared.plugin.SignInPromptResult.RETRY) {
+            Log.d(TAG, "'${track.title}': $resolverId's session looks live; trying it once more")
+            signInRetriedTrackId = track.id
+            if (positionMs > 0) pendingStartAt = track.id to positionMs
+            playTrackInternalUnsafe(track, skipReselect = true, advancing = advancing, userRequested = false)
+            return true
+        }
+        handler.noteRefusalLater(resolverId, scope)
+        Log.w(TAG, "'${track.title}': signed out of $resolverId; playing another source")
+        val fallback = playFromOtherSource(track, resolverId, advancing)
+        if (fallback == null) {
+            refusedSourceStopsOrSkips(
+                track,
+                com.parachord.shared.playback.drm.PluginDrmMessages.refused(
+                    com.parachord.shared.playback.drm.PluginDrmOutcome.NOT_SIGNED_IN, name, planMessage = null,
+                ),
+                advancing,
+            )
+            return true
+        }
+        if (prompt.firstFallbackNotice(resolverId)) {
+            showNotice(
+                PlaybackNotice(
+                    message = com.parachord.shared.plugin.SignInPromptCopy.signedOutPlayingVia(
+                        name, com.parachord.shared.playback.resolverDisplayName(fallback),
+                    ),
+                    actionLabel = com.parachord.shared.plugin.SignInPromptCopy.SIGN_IN_ACTION,
+                    signInResolver = resolverId,
+                ),
+            )
+        }
+        return true
+    }
+
+    /** The signed-out plug-in [track]'s cached sources could play from, if any (shared [com.parachord.shared.plugin.signedOutSourceResolver]). */
+    private suspend fun signedOutSourceFor(track: TrackEntity): String? {
+        val signedOut = router.getPluginDrmHandler().signedOutNow()
+        if (signedOut.isEmpty()) return null
+        trackResolverCache.awaitLoaded()
+        val sources = trackResolverCache.trackSources.value[trackKey(track.title, track.artist)].orEmpty()
+        return com.parachord.shared.plugin.signedOutSourceResolver(sources, signedOut)
+    }
+
+    /** Whether [track] has a playable source, cached, from a resolver other than [excluded]. */
+    private suspend fun hasOtherPlayableSource(track: TrackEntity, excluded: String): Boolean {
+        trackResolverCache.awaitLoaded()
+        val sources = trackResolverCache.trackSources.value[trackKey(track.title, track.artist)].orEmpty()
+            .filter { it.resolver != excluded }
+        return resolverScoring.selectBest(sources) != null
+    }
+
+    /**
+     * The person tapped Sign in on the signed-out notice ([PlaybackNotice.signInResolver]):
+     * the shared prompt asks, then signs in (desktop's `forcePrompt` Sign in).
+     */
+    fun signInFromNotice(resolverId: String) {
+        val handler = router.getPluginDrmHandler()
+        val prompt = handler.signInPromptOrNull() ?: return
+        scope.launch {
+            try {
+                val outcome = prompt.signInChosen(resolverId, handler.serviceName(resolverId))
+                outcome.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w(TAG, "Sign in from the notice failed: ${e.message?.take(120)}")
+            }
+        }
+    }
+
     /** The track a sign-in prompt has already played again once: a second refusal isn't asked about. */
     @Volatile private var signInRetriedTrackId: String? = null
 
@@ -4137,7 +4243,15 @@ class PlaybackController constructor(
      * Play asks again. False when there's nothing to ask: the refused-source
      * rule applies as before. Not for a manual source switch.
      */
-    private suspend fun askToSignIn(track: TrackEntity, resolverId: String, personAsked: Boolean): Boolean {
+    private suspend fun askToSignIn(
+        track: TrackEntity,
+        resolverId: String,
+        personAsked: Boolean,
+        /** The refusal is already known (a track only a signed-out plug-in has): no hiccup retry. */
+        forcePrompt: Boolean = false,
+        /** Play again only once the plug-in is back in playback (desktop's `backInPlayback`, 3 s). */
+        waitForPlayback: Boolean = false,
+    ): Boolean {
         if (activeSwitch != null) return false
         if (signInRetriedTrackId == track.id) {
             signInRetriedTrackId = null
@@ -4151,7 +4265,7 @@ class PlaybackController constructor(
         playFailure = PlayFailure.START_FAILED
         stateHolder.update {
             copy(
-                currentTrack = currentTrack ?: track,
+                currentTrack = if (waitForPlayback) track else currentTrack ?: track,
                 isPlaying = false,
                 isBuffering = false,
                 playbackError = com.parachord.shared.playback.drm.PluginDrmMessages.refused(
@@ -4162,7 +4276,7 @@ class PlaybackController constructor(
         val begun = playsBegun
         scope.launch {
             val answer = try {
-                prompt.afterRefusal(resolverId, name, personAsked)
+                prompt.afterRefusal(resolverId, name, personAsked, forcePrompt = forcePrompt)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Sign-in prompt failed: ${e.message?.take(120)}")
@@ -4170,6 +4284,10 @@ class PlaybackController constructor(
             }
             answer.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
             if (answer.result != com.parachord.shared.plugin.SignInPromptResult.RETRY) return@launch
+            if (waitForPlayback && !handler.awaitBackInPlayback(resolverId)) {
+                Log.d(TAG, "'${track.title}': signed in, but $resolverId isn't back in playback yet")
+                return@launch
+            }
             if (stateHolder.state.value.currentTrack?.id != track.id || playsBegun != begun || isPlayStarting ||
                 loadOnPlayTarget(loadOnPlay, track.id) == null
             ) {

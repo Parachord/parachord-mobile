@@ -79,12 +79,83 @@ fun parsePluginStatus(raw: String?): PluginStatusEntry? {
     )
 }
 
+/** The plan key of [signedOutPlaybackLimit]: out of playback because it's signed out, not its plan. */
+const val SIGNED_OUT_PLAN_KEY = "signed-out"
+
 /**
- * Port of `pluginStatusLimits`: every reply's limit, with the no-verdict ones
- * dropped, so a plugin whose read failed never overrides another verdict.
+ * Port of desktop's `signedOutPlaybackLimit` (#1624): a plug-in that needs a
+ * sign-in and is signed out leaves playback (selection, source icons, the
+ * priority numbers) until it signs in. Its saved sources stay saved, so a
+ * source found while it was signed in is never picked only to be refused.
+ * [name] is the plug-in's name for the sentence.
  */
-fun pluginStatusLimits(statuses: Map<String, PluginStatusEntry?>): Map<String, PlaybackLimit> =
-    statuses.mapNotNull { (id, s) -> s?.playbackLimit?.let { id to it } }.toMap()
+fun signedOutPlaybackLimit(name: String?): PlaybackLimit {
+    val who = name?.trim()?.takeIf { it.isNotEmpty() } ?: "This plug-in"
+    return PlaybackLimit(
+        blocked = true,
+        label = "Not signed in",
+        planKey = SIGNED_OUT_PLAN_KEY,
+        message = "$who isn’t signed in, so Parachord won’t play from it. Sign in to it in Settings › Plug-Ins › $who.",
+        searchesHeldBack = false,
+    )
+}
+
+/** Port of `isSignedOutLimit`: out of playback because it's signed out, not because of its plan. */
+fun isSignedOutLimit(limit: PlaybackLimit?): Boolean =
+    limit != null && limit.blocked && limit.planKey == SIGNED_OUT_PLAN_KEY
+
+/**
+ * Port of `pluginStatusLimit(status, name)` over a parsed reply: the plugin's
+ * own `playbackLimit` wins; without one, a reply that says `signedIn: false`
+ * is the signed-out entry ([signedOutPlaybackLimit]). A failed read is never
+ * signed out. Null = no verdict.
+ */
+fun pluginStatusEntryLimit(status: PluginStatusEntry?, name: String?): PlaybackLimit? {
+    if (status == null || status.readFailed) return null
+    status.playbackLimit?.let { return it }
+    return if (status.signedIn == false) signedOutPlaybackLimit(name) else null
+}
+
+/**
+ * Port of `pluginStatusLimits(statuses, nameOf, signedOutIds)`: every reply's
+ * limit, with the no-verdict ones dropped, so a plugin whose read failed never
+ * overrides another verdict. [nameOf] names each plug-in for the signed-out
+ * sentence. [signedOutIds] are the plug-ins whose play was refused as signed
+ * out although their status still reads signed in: the refusal is the newer
+ * verdict, so they get the signed-out entry too, until they sign in.
+ */
+fun pluginStatusLimits(
+    statuses: Map<String, PluginStatusEntry?>,
+    nameOf: (String) -> String? = { it },
+    signedOutIds: Collection<String> = emptyList(),
+): Map<String, PlaybackLimit> {
+    val out = statuses.mapNotNull { (id, s) -> pluginStatusEntryLimit(s, nameOf(id))?.let { id to it } }.toMap().toMutableMap()
+    for (id in signedOutIds) out[id] = signedOutPlaybackLimit(nameOf(id))
+    return out
+}
+
+/** The plug-ins out of playback because they're signed out ([isSignedOutLimit]), sorted. */
+fun signedOutIds(limits: Map<String, PlaybackLimit?>): List<String> =
+    limits.filter { isSignedOutLimit(it.value) }.keys.sorted()
+
+/**
+ * The signed-out plug-in a track could play from (desktop's no-source branch,
+ * #1624): the first, in [order], of [sources]' playable ones (not a miss, at
+ * or above the floor) whose resolver is in [signedOut]. Null when none is.
+ */
+fun signedOutSourceResolver(
+    sources: List<com.parachord.shared.resolver.ResolvedSource>,
+    signedOut: Collection<String>,
+    order: List<String> = emptyList(),
+): String? {
+    if (signedOut.isEmpty()) return null
+    val ids = sources.asSequence()
+        .filter { !it.noMatch && (it.confidence ?: 0.0) >= com.parachord.shared.resolver.ResolverScoring.MIN_CONFIDENCE_THRESHOLD && it.resolver in signedOut }
+        .map { it.resolver }
+        .distinct()
+        .toList()
+    return ids.minByOrNull { order.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+}
 
 /** The Settings account row's two lines ([pluginStatusRow]). */
 data class PluginStatusRow(val label: String, val message: String) {
@@ -180,9 +251,12 @@ const val LIMIT_STATE_PLAYABLE = "0"
  * - into owned-only from anything else: purge (a source found on another plan
  *   may be a track the account doesn't own) and so ask again;
  * - into blocked: nothing; the resolver leaves playback whole.
+ * A signed-out entry ([isSignedOutLimit]) is no plan reading: nothing.
  */
 fun limitTransition(lastStored: String?, limit: PlaybackLimit?): LimitTransition {
-    if (limit == null) return LimitTransition(reresolve = false, purge = false, store = null)
+    // A signed-out entry is no plan reading: it changes nothing and remembers
+    // nothing, so signing back in finds the plan it left (#1624).
+    if (limit == null || isSignedOutLimit(limit)) return LimitTransition(reresolve = false, purge = false, store = null)
     val now = when {
         limit.blocked -> LIMIT_STATE_BLOCKED
         limit.ownedOnly -> LIMIT_STATE_OWNED

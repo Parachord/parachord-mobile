@@ -51,6 +51,12 @@ class PluginDrmHandler(
     /** The shared sign-in prompt (#775), null in tests that don't wire one. */
     fun signInPromptOrNull(): com.parachord.shared.plugin.PluginSignInPrompt? = signInPrompt?.value
 
+    /** The plug-ins out of playback because they're signed out (desktop #1624). */
+    fun signedOutNow(): List<String> = statusStore.value.signedOutNow()
+
+    /** Waits up to 3 s for [resolverId] to be back in playback after a sign-in. */
+    suspend fun awaitBackInPlayback(resolverId: String): Boolean = statusStore.value.awaitBackInPlayback(resolverId)
+
     override fun canHandle(track: TrackEntity): Boolean = pluginManager.widevinePlugin(track.resolver) != null
 
     /** The plugin's name ("Amazon Music"), for messages. */

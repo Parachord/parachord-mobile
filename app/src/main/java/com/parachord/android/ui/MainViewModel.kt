@@ -67,6 +67,9 @@ class MainViewModel constructor(
     /** Playback messages with an action, shown as a snackbar. */
     val playbackNotices = playbackController.notices
 
+    /** Sign in from a playback notice's action (desktop #1624's toast). */
+    fun signInFromNotice(resolverId: String) = playbackController.signInFromNotice(resolverId)
+
     /** Whether the device has an active internet connection. */
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
 

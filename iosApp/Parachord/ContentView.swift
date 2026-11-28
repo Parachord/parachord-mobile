@@ -2044,6 +2044,9 @@ final class QueuePlaybackCoordinator {
         let message: String
         var actionLabel: String? = nil
         var actionUrl: String? = nil
+        /// The action is Sign in to this plug-in (desktop #1624), not a link
+        /// (`IosContainer.signInFromNotice`).
+        var signInResolver: String? = nil
         /// Shown as an alert on the CarPlay screen (`CarNowPlaying`). False for
         /// information that needs nothing from the driver ("Playing via X"),
         /// as Android Auto shows only the errors that stopped playback.
@@ -2083,6 +2086,11 @@ final class QueuePlaybackCoordinator {
         /// A plug-in refused the track as not signed in and the sign-in
         /// prompt will ask (#775): the route stopped there.
         var signInResolver: String?
+        /// A plug-in refused it as signed out and the route moved on to
+        /// another source (desktop #1624): the notice says so, with Sign in.
+        var signedOutResolver: String?
+        /// That plug-in's quiet retry (its hiccup rule) was used.
+        var signedOutRetried = false
     }
 
     /// The track a sign-in prompt already played again once (#775): a second
@@ -3491,11 +3499,25 @@ final class QueuePlaybackCoordinator {
             if signInAlreadyRetried { signInRetriedTrackId = nil }
             if !deckSwitch, !signInAlreadyRetried {
                 let personAsked = !advancing
-                router.signInFirst = { resolver in
-                    let ask = (try? await IosContainer.companion.shared.wouldAskSignIn(
+                router.signInFirst = { resolver, hasOther in
+                    let container = IosContainer.companion.shared
+                    // Another source: nothing is asked; the plug-in leaves
+                    // playback and the track plays from that one (desktop #1624).
+                    if hasOther {
+                        let step = (try? await container.signedOutWithOtherSource(
+                            resolverId: resolver, personAsked: personAsked, retried: refusal.signedOutRetried))
+                            ?? IosContainer.companion.SIGNED_OUT_REFUSED
+                        if step == IosContainer.companion.SIGNED_OUT_RETRY {
+                            refusal.signedOutRetried = true
+                            return .retry
+                        }
+                        if step == IosContainer.companion.SIGNED_OUT_MOVE_ON { refusal.signedOutResolver = resolver }
+                        return .moveOn
+                    }
+                    let ask = (try? await container.wouldAskSignIn(
                         resolverId: resolver, personAsked: personAsked))?.boolValue ?? false
-                    if ask { refusal.signInResolver = resolver }
-                    return ask
+                    if ask { refusal.signInResolver = resolver; return .ask }
+                    return .moveOn
                 }
             }
             // The embeds' lock screen / CarPlay art: the cover the phone shows
@@ -3557,7 +3579,14 @@ final class QueuePlaybackCoordinator {
                 resolverCache.fillLocalPlay(artist: track.artist, title: track.title, album: track.album,
                                             playedResolver: playedResolver, isrc: track.isrc,
                                             recordingMbid: track.recordingMbid)
-                if let service = refusal.service, playedResolver != "soundcloud" {
+                if let signedOut = refusal.signedOutResolver {
+                    // Signed out of a plug-in, so another source played (desktop
+                    // #1624): once per plug-in a session, with Sign in.
+                    if let message = container.signedOutFallbackNotice(resolverId: signedOut, playedResolver: playedResolver) {
+                        notice = Notice(message: message, actionLabel: SignInPromptCopy.shared.SIGN_IN_ACTION,
+                                        signInResolver: signedOut, showInCar: false)
+                    }
+                } else if let service = refusal.service, playedResolver != "soundcloud" {
                     notice = Notice(message: PlaybackMessages.shared.playingViaInstead(service: service, playedResolver: playedResolver),
                                     showInCar: false)
                 }
@@ -3627,6 +3656,19 @@ final class QueuePlaybackCoordinator {
                     notice = Notice(message: refusal.refusedMessage ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE)
                     awaitLoadOnPlay(track, aimedAtSec: aimedAtSec, pickedResolver: pickedResolver)
                     askToSignIn(resolver: resolver, track: track, personAsked: !advancing)
+                    return
+                }
+                // Its only sources are from a plug-in that's out of playback
+                // because it's signed out (desktop #1624): ask to sign in to
+                // it, and play once it's back in playback. Never while the
+                // queue advances on its own or a spinoff runs.
+                if !deckSwitch, !advancing, !spinoffMode,
+                   let resolver = try? await container.signedOutTrackResolver(sources: cachedEntry ?? []) {
+                    NSLog("QUEUE '\(track.title)': only \(resolver) has it and it's signed out; asking to sign in")
+                    await haltActiveEngine()
+                    notice = Notice(message: container.notSignedInMessage(resolverId: resolver))
+                    awaitLoadOnPlay(track, aimedAtSec: aimedAtSec, pickedResolver: pickedResolver)
+                    askToSignIn(resolver: resolver, track: track, personAsked: true, signedOutTrack: true)
                     return
                 }
                 // On a deck switch, DON'T stop or skip: the user asked to
@@ -3729,14 +3771,19 @@ final class QueuePlaybackCoordinator {
     /// Asks to sign in to [resolver] (the shared `PluginSignInPrompt`, through
     /// `RootView`'s alert) and, on a sign-in, presses Play on [track] once.
     @MainActor
-    private func askToSignIn(resolver: String, track: Track, personAsked: Bool) {
+    private func askToSignIn(resolver: String, track: Track, personAsked: Bool, signedOutTrack: Bool = false) {
         let requests = playRequestCount
         Task { @MainActor [weak self] in
-            let retry = (try? await IosContainer.companion.shared.promptPluginSignIn(
-                resolverId: resolver, personAsked: personAsked,
-                onMessage: { message in
-                    Task { @MainActor in self?.notice = Notice(message: message) }
-                }))?.boolValue ?? false
+            let onMessage: (String) -> Void = { message in
+                Task { @MainActor in self?.notice = Notice(message: message) }
+            }
+            let container = IosContainer.companion.shared
+            // A track only a signed-out plug-in has (desktop #1624): no
+            // hiccup retry, and Play once the plug-in is back in playback.
+            let retry = signedOutTrack
+                ? ((try? await container.promptSignInForSignedOutTrack(resolverId: resolver, onMessage: onMessage))?.boolValue ?? false)
+                : ((try? await container.promptPluginSignIn(
+                    resolverId: resolver, personAsked: personAsked, onMessage: onMessage))?.boolValue ?? false)
             guard let self, retry, self.currentTrack?.id == track.id, self.playRequestCount == requests,
                   !self.isStarting, self.loadOnPlay?.track.id == track.id else { return }
             NSLog("QUEUE '\(track.title)': signed in to \(resolver); playing it again")

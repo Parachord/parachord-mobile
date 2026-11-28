@@ -1686,10 +1686,18 @@ shared; iOS supplies AVPlayer and the sheet.
   `IosPluginStream`: `play` with the URL, `settings` / `startFailed` (stop on
   the track for Play with its message; `EmbedRefusal.startFailedMessage`), or
   `refused` (another source, else the plug-in's words; `refusedMessage`), or
-  `notSignedIn`, which the router's `signInFirst` turns into the sign-in prompt
-  when the shared `PluginSignInPrompt` would ask (root `CLAUDE.md` → "A play
-  refused as not signed in asks to sign in"; `RootView`'s alert, the
-  coordinator's `askToSignIn`), else a refused source.
+  `notSignedIn`, which the router's `signInFirst(resolver, hasOther)` turns
+  into the sign-in prompt when the shared `PluginSignInPrompt` would ask (root
+  `CLAUDE.md` → "A play refused as not signed in asks to sign in"; `RootView`'s
+  alert, the coordinator's `askToSignIn`), else a refused source. With a later
+  source from another plug-in (`hasOther`) nothing is asked: the plug-in leaves
+  playback (`signedOutWithOtherSource`, `.moveOn`; `.retry` is its hiccup rule,
+  once) and the played source's notice says "You’re signed out of X. Playing
+  via Y." with Sign in (`signedOutFallbackNotice`, `Notice.signInResolver`).
+  A tapped track whose only source is a signed-out plug-in asks to sign in from
+  the `.noPlayableSource` branch (`signedOutTrackResolver`,
+  `promptSignInForSignedOutTrack`). Root `CLAUDE.md` → "A signed-out plug-in
+  leaves playback".
 - **The URL lives for one play.** It goes to `IosAVPlayer.load` and nowhere
   else: the track, the resolver cache and the saved queue carry only the
   placeholder (`subsonic:track:<id>`), and the log line is

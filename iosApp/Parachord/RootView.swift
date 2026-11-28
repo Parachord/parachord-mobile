@@ -336,7 +336,17 @@ struct ContentView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let label = n.actionLabel, let url = n.actionUrl.flatMap(URL.init(string:)) {
+                    if let label = n.actionLabel, let resolver = n.signInResolver {
+                        // Sign in to the plug-in (desktop #1624's toast action).
+                        Button(label) {
+                            coordinator.notice = nil
+                            IosContainer.companion.shared.signInFromNotice(resolverId: resolver) { message in
+                                Task { @MainActor in coordinator.notice = .init(message: message) }
+                            }
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(PC.accentSoft)
+                    } else if let label = n.actionLabel, let url = n.actionUrl.flatMap(URL.init(string:)) {
                         Button(label) {
                             coordinator.notice = nil
                             UIApplication.shared.open(url)

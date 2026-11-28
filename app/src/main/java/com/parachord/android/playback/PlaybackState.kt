@@ -135,4 +135,9 @@ data class PlaybackNotice(
     val message: String,
     val actionLabel: String? = null,
     val actionUrl: String? = null,
+    /**
+     * The action is Sign in to this plug-in (desktop #1624: "You’re signed out
+     * of X. Playing via Y."), not a link: the shared `PluginSignInPrompt.signInChosen`.
+     */
+    val signInResolver: String? = null,
 )

@@ -322,6 +322,11 @@ class IosContainer private constructor() {
         private const val SPOTIFY_STRIKES_KEY = "spotify_rate_limit_strikes"
         /** How long [weeklyCovers] waits for a weekly playlist's tracks to load. */
         private const val WEEKLY_COVERS_WAIT_MS = 15_000L
+
+        /** [signedOutWithOtherSource]'s answers. */
+        const val SIGNED_OUT_RETRY = "retry"
+        const val SIGNED_OUT_MOVE_ON = "moveOn"
+        const val SIGNED_OUT_REFUSED = "refused"
     }
 
     /** App-wide coroutine scope for fire-and-forget settings writes. */
@@ -3939,6 +3944,79 @@ class IosContainer private constructor() {
         val outcome = pluginSignInPrompt.afterRefusal(resolverId, name, personAsked)
         outcome.message?.let(onMessage)
         return outcome.result == com.parachord.shared.plugin.SignInPromptResult.RETRY
+    }
+
+    private fun pluginName(resolverId: String): String =
+        pluginManager.plugins.value.firstOrNull { it.id == resolverId }?.name
+            ?: com.parachord.shared.playback.resolverDisplayName(resolverId)
+
+    /**
+     * [resolverId] refused a play as not signed in and the track has another
+     * source (desktop #1624): nothing is asked. [SIGNED_OUT_RETRY] when the
+     * plug-in's hiccup rule says try it once more quietly ([retried] false
+     * only), [SIGNED_OUT_MOVE_ON] when it's now out of playback (move to the
+     * next source, with [signedOutFallbackNotice]), [SIGNED_OUT_REFUSED] when
+     * the plug-in can't sign in (an ordinary refused source).
+     */
+    @Throws(Throwable::class)
+    suspend fun signedOutWithOtherSource(resolverId: String, personAsked: Boolean, retried: Boolean): String {
+        if (!pluginSignInPrompt.canSignIn(resolverId)) return SIGNED_OUT_REFUSED
+        val outcome = pluginSignInPrompt.afterRefusal(
+            resolverId, pluginName(resolverId), personAsked, ask = false, forcePrompt = retried,
+        )
+        return if (outcome.result == com.parachord.shared.plugin.SignInPromptResult.RETRY && !retried) SIGNED_OUT_RETRY
+        else SIGNED_OUT_MOVE_ON
+    }
+
+    /** "You’re signed out of X. Playing via Y.", the first time this session for [resolverId]; else null. */
+    fun signedOutFallbackNotice(resolverId: String, playedResolver: String): String? =
+        if (pluginSignInPrompt.firstFallbackNotice(resolverId)) {
+            com.parachord.shared.plugin.SignInPromptCopy.signedOutPlayingVia(
+                pluginName(resolverId), com.parachord.shared.playback.resolverDisplayName(playedResolver),
+            )
+        } else {
+            null
+        }
+
+    /** The notice's Sign in ([signedOutFallbackNotice]): asks, then signs in. [onMessage] gets the sign-in's words. */
+    fun signInFromNotice(resolverId: String, onMessage: (String) -> Unit) {
+        appScope.launch {
+            try {
+                pluginSignInPrompt.signInChosen(resolverId, pluginName(resolverId)).message?.let(onMessage)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w("IosContainer", "Sign in from the notice failed: ${e.message?.take(120)}")
+            }
+        }
+    }
+
+    /**
+     * The signed-out plug-in a track with no playable source could play from
+     * (desktop #1624), when it would be asked about now; null otherwise.
+     */
+    @Throws(Throwable::class)
+    suspend fun signedOutTrackResolver(sources: List<com.parachord.shared.resolver.ResolvedSource>): String? {
+        val id = com.parachord.shared.plugin.signedOutSourceResolver(sources, pluginStatusStore.signedOutNow())
+            ?: return null
+        return id.takeIf { pluginSignInPrompt.wouldAsk(it, personAsked = true) }
+    }
+
+    /** "Sign in to X in Settings to play this track." */
+    fun notSignedInMessage(resolverId: String): String =
+        com.parachord.shared.playback.drm.PluginDrmMessages.refused(
+            com.parachord.shared.playback.drm.PluginDrmOutcome.NOT_SIGNED_IN, pluginName(resolverId), planMessage = null,
+        )
+
+    /**
+     * Asks to sign in to [resolverId] for a track only it has (no hiccup
+     * retry); true once it signed in and is back in playback (3 s at most).
+     */
+    @Throws(Throwable::class)
+    suspend fun promptSignInForSignedOutTrack(resolverId: String, onMessage: (String) -> Unit): Boolean {
+        val outcome = pluginSignInPrompt.afterRefusal(resolverId, pluginName(resolverId), personAsked = true, forcePrompt = true)
+        outcome.message?.let(onMessage)
+        if (outcome.result != com.parachord.shared.plugin.SignInPromptResult.RETRY) return false
+        return pluginStatusStore.awaitBackInPlayback(resolverId)
     }
 
     /** The question up now (or null), for `RootView`'s alert. */
