@@ -377,13 +377,17 @@ fun PlaylistDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Secondary buttons (design system: outlined pill, primary text),
+                        // as the recommended playlist's Save.
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             page.actions.forEach { action ->
-                                TextButton(
+                                androidx.compose.material3.OutlinedButton(
                                     onClick = { viewModel.performLinkAction(action) },
                                     enabled = !linkBusy,
+                                    shape = RoundedCornerShape(24.dp),
                                 ) {
-                                    Text(action.label, color = MaterialTheme.colorScheme.primary)
+                                    Text(action.label, color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                         }

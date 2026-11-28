@@ -1127,12 +1127,18 @@ struct SavedPlaylistDetailView: View {
             if let link = model.linkPage {
                 Text(link.line).font(.system(size: 13)).foregroundStyle(PC.fg2)
                     .multilineTextAlignment(.center)
-                HStack(spacing: 16) {
+                // Secondary buttons (design system: outlined pill, primary text),
+                // as the recommended playlist's Save.
+                HStack(spacing: 8) {
                     ForEach(link.actions, id: \.id) { action in
-                        Button(action.label) { model.performLinkAction(action) }
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(PC.accent)
-                            .disabled(model.linkBusy)
+                        Button { model.performLinkAction(action) } label: {
+                            Text(action.label)
+                                .font(.system(size: 14, weight: .medium)).foregroundStyle(PC.fg1)
+                                .padding(.horizontal, 18).frame(height: 40)
+                                .overlay(Capsule().strokeBorder(PC.border))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.linkBusy)
                     }
                 }
             }
