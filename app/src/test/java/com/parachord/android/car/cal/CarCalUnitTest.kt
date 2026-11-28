@@ -3,8 +3,15 @@ package com.parachord.android.car.cal
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.car.app.model.CarIcon
+import com.parachord.android.deeplink.DeepLinkHandler
+import com.parachord.android.deeplink.DeepLinkNavEvent
+import com.parachord.android.deeplink.DeepLinkViewModel
+import com.parachord.android.playback.PlaybackService
+import com.parachord.android.ui.ParachordActivity
 import com.parachord.android.data.metadata.MetadataService
 import com.parachord.android.data.repository.LibraryRepository
 import com.parachord.android.data.repository.WeeklyPlaylistsRepository
@@ -21,13 +28,17 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -36,6 +47,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -272,5 +284,75 @@ class CarCalUnitTest {
         verify(exactly = 1) { controller.playQueue(tracks, 0, null, true) }
 
         collectJob.cancel()
+    }
+
+    // ── Manifest AAOS trampoline & Media Center preferences ──────────
+
+    @Test fun `PlaybackService declares CalMediaActivityComponent pointing at CarAppActivity`() {
+        val app = RuntimeEnvironment.getApplication()
+        val pm = app.packageManager
+        val serviceInfo = pm.getServiceInfo(
+            ComponentName(app.packageName, PlaybackService::class.java.name),
+            PackageManager.GET_META_DATA,
+        )
+        val raw = serviceInfo.metaData?.getString("androidx.car.app.media.CalMediaActivityComponent")
+        assertNotNull("PlaybackService must declare CalMediaActivityComponent for AAOS MediaDispatcherActivity", raw)
+        val target = ComponentName.unflattenFromString(raw!!)
+        assertEquals(ComponentName(app.packageName, CarLauncherMode.CAR_APP_ACTIVITY), target)
+        // Disabled by default so phones never offer CarAppActivity.
+        assertNull("CarAppActivity must be disabled by default", pm.resolveActivity(Intent().setComponent(target), 0))
+        // MediaDispatcherActivity resolves with MATCH_DISABLED_COMPONENTS (512).
+        val resolved = pm.resolveActivity(Intent().setComponent(target), PackageManager.MATCH_DISABLED_COMPONENTS)
+        assertNotNull("CarAppActivity must be resolvable with MATCH_DISABLED_COMPONENTS", resolved)
+    }
+
+    @Test fun `ACTION_APPLICATION_PREFERENCES resolves to exported parked-only ParachordActivity`() {
+        val app = RuntimeEnvironment.getApplication()
+        val pm = app.packageManager
+        val intent = Intent(Intent.ACTION_APPLICATION_PREFERENCES).setPackage(app.packageName)
+        val resolved = pm.resolveActivity(intent, PackageManager.GET_META_DATA)
+        assertNotNull("AAOS Media Center requires an APPLICATION_PREFERENCES activity", resolved)
+        assertEquals(ParachordActivity::class.java.name, resolved!!.activityInfo.name)
+        assertTrue(resolved.activityInfo.exported)
+        assertFalse(
+            "ParachordActivity must remain parked-only (no distractionOptimized=true)",
+            resolved.activityInfo.metaData?.getBoolean("distractionOptimized", false) == true,
+        )
+    }
+
+    @Test fun `ACTION_APPLICATION_PREFERENCES maps to parachord settings and buffers on cold launch`() = runTest {
+        val uri = ParachordActivity.resolveLaunchUri(Intent(Intent.ACTION_APPLICATION_PREFERENCES))
+        assertEquals(Uri.parse("parachord://settings"), uri)
+
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(mainDispatcher)
+        try {
+            val vm = DeepLinkViewModel(
+                deepLinkHandler = DeepLinkHandler(),
+                externalLinkResolver = mockk(relaxed = true),
+                playbackController = mockk(relaxed = true),
+                playbackStateHolder = PlaybackStateHolder(),
+                queueManager = mockk(relaxed = true),
+                resolverManager = mockk(relaxed = true),
+                resolverScoring = mockk(relaxed = true),
+                playlistImportManager = mockk(relaxed = true),
+                chatService = mockk(relaxed = true),
+                protocolPlayHandler = mockk(relaxed = true),
+                protocolPlayTeardown = mockk(relaxed = true),
+                playRadioDispatcher = mockk(relaxed = true),
+                listenAlongDispatcher = mockk(relaxed = true),
+                friendsRepository = mockk(relaxed = true),
+                pluginManager = mockk(relaxed = true),
+                trackResolverCache = mockk(relaxed = true),
+                lockedLinkNotifier = mockk(relaxed = true),
+            )
+            // Cold launch: handleUri runs BEFORE navEvents is collected.
+            vm.handleUri(uri!!)
+            advanceUntilIdle()
+            assertNull(vm.pendingConfirmation.value)
+            assertEquals(DeepLinkNavEvent.Settings, vm.navEvents.first())
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }

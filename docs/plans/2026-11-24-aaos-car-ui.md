@@ -83,6 +83,19 @@ Verified live on the emulator (instrumented build): `fetched bitmap=true bytes=2
 - **Shared car parity**: Library tab draws `CarBrowse.children(CarIds.ROOT)` with `CalBrowseScreen` drilling into Playlists, Loved Songs, and opened playlists (Shuffle + tracks) via `CarBrowse.playRequest`. Recommendation tap dispatch moved to shared `recommendationItemPlay` (`shared/.../recommendations/RecommendationQueues.kt`), used by both `RecommendationsViewModel` and `CalPlaybackBridge`.
 - **Desktop icons & lifecycle hardening**: Tab and row icons replaced with vectors from `DesktopIcons.kt` (`ic_car_library`, `ic_car_play`, `ic_car_search`, `ic_car_settings`, `ic_car_radio`, `ic_car_playlist`). `CalMediaSession` binds `MediaPlaybackManager` token registration to its lifecycle via `PlaybackService.sessionCompatTokenFlow` and displays `CalPlaybackBridge.messages` via `CarToast`. `CalArt` uses a bounded 64-entry `LruCache` of 128px `CarIcon`s + `loadedUrls` flow, and all CAL list screens cap rows via `ConstraintManager.CONTENT_LIMIT_TYPE_LIST`.
 
+## Round 7 — Volvo EX90 `MediaDispatcherActivity` trampoline & Media Center Settings gear
+
+Real-car testing on a Volvo EX90 (Android 15, `VolvoCars/moose_vcc_gas`, `android.software.car.templates_host.media` present, `GoogleTemplatesHost` signed with `c241ffbc…`) showed the EX90 opening Volvo's legacy Media Center (`VccCarMediaApp`) instead of our CAL 1.8 UI, with no Settings button to open the full app.
+
+Decompiling the EX90's `VolvoOsScalableUiLauncherRelease.apk` and `VccCarMediaApp.apk` revealed the exact cause:
+- Volvo's launcher (`MediaTemplatePredicateImpl` + `CarMediaIntentCreatorImpl`) routes every `androidx.car.app.launchable = true` app through `com.android.car.media`'s `MediaDispatcherActivity` (`android.car.intent.action.MEDIA_TEMPLATE`) rather than launching `CarAppActivity` directly as stock `CarLauncher` did on the emulator.
+- `MediaDispatcherActivity.maybeLaunchCalComponentForMediaSource` checks `hasSystemFeature("android.software.car.templates_host.media")` and reads `PlaybackService`'s `<meta-data android:name="androidx.car.app.media.CalMediaActivityComponent">` — if present, it resolves the component with `MATCH_DISABLED_COMPONENTS`, enables it, and launches it; if absent, it logs `"Application did not set CarAppActivity component"` and falls back to legacy `MediaActivity`.
+- Legacy `MediaActivity` (`ViewControllerBase.updateSourcePreferences`) only renders its top-right Settings gear when the package has an exported activity handling `android.intent.action.APPLICATION_PREFERENCES`.
+
+Fix:
+- Added `<meta-data android:name="androidx.car.app.media.CalMediaActivityComponent" android:value="${applicationId}/androidx.car.app.activity.CarAppActivity" />` to `PlaybackService`.
+- Added an `android.intent.action.APPLICATION_PREFERENCES` intent filter to `ParachordActivity` and routed it to `parachord://settings` in `handleDeepLink` (parked-only automatically enforced by AAOS since `ParachordActivity` has no `distractionOptimized`).
+
 ## Known limitations (v1)
 
 - Not yet tested on a real vehicle (Volvo EX90): the drive-mode gate on `ParachordActivity` vs `distractionOptimized="true"` on `CarAppActivity` when shifting out of Park, real audio playback, and cold-install first-launch launcher flip.

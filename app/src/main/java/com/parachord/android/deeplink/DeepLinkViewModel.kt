@@ -17,12 +17,12 @@ import com.parachord.android.playback.QueueManager
 import com.parachord.android.playlist.PlaylistImportManager
 import com.parachord.android.resolver.ResolverManager
 import com.parachord.android.resolver.ResolverScoring
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 private const val TAG = "DeepLinkViewModel"
@@ -112,8 +112,11 @@ class DeepLinkViewModel constructor(
     private val lockedLinkNotifier: LockedLinkNotifier,
 ) : ViewModel() {
 
-    private val _navEvents = MutableSharedFlow<DeepLinkNavEvent>()
-    val navEvents: SharedFlow<DeepLinkNavEvent> = _navEvents.asSharedFlow()
+    // Buffered Channel so cold-start navigation events (e.g. ACTION_APPLICATION_PREFERENCES
+    // or a launch deep link) emitted before ParachordAppContent's collector subscribes
+    // are queued rather than dropped.
+    private val _navEvents = Channel<DeepLinkNavEvent>(Channel.BUFFERED)
+    val navEvents: Flow<DeepLinkNavEvent> = _navEvents.receiveAsFlow()
 
     private val _pendingConfirmation = MutableStateFlow<DeepLinkConfirmation?>(null)
     val pendingConfirmation: StateFlow<DeepLinkConfirmation?> = _pendingConfirmation.asStateFlow()
@@ -151,7 +154,7 @@ class DeepLinkViewModel constructor(
         val text = ChatPrompt.cap(prompt)
         if (text.isBlank()) return
         chatService.setPendingChatPrompt(text, fromApp = true)
-        viewModelScope.launch { _navEvents.emit(DeepLinkNavEvent.Chat(text)) }
+        viewModelScope.launch { _navEvents.send(DeepLinkNavEvent.Chat(text)) }
     }
 
     /** User confirmed the pending action. */
@@ -227,7 +230,7 @@ class DeepLinkViewModel constructor(
                     )
                     val source = resolverScoring.selectBest(sources)
                     if (source == null) {
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Could not find: ${action.artist} - ${action.title}"))
+                        _navEvents.send(DeepLinkNavEvent.Toast("Could not find: ${action.artist} - ${action.title}"))
                     } else {
                         // Apply the same teardown sequence as play/album +
                         // play/playlist — exit spinoff, stop listen-along,
@@ -285,24 +288,24 @@ class DeepLinkViewModel constructor(
                             appleMusicId = source.appleMusicId,
                         )
                         queueManager.addToQueue(listOf(trackEntity))
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Added to queue: ${action.title}"))
+                        _navEvents.send(DeepLinkNavEvent.Toast("Added to queue: ${action.title}"))
                     } else {
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Could not find: ${action.artist} - ${action.title}"))
+                        _navEvents.send(DeepLinkNavEvent.Toast("Could not find: ${action.artist} - ${action.title}"))
                     }
                 }
 
                 is DeepLinkAction.QueueClear -> {
                     queueManager.clearQueue()
-                    _navEvents.emit(DeepLinkNavEvent.Toast("Queue cleared"))
+                    _navEvents.send(DeepLinkNavEvent.Toast("Queue cleared"))
                 }
 
                 is DeepLinkAction.Shuffle -> {
                     // Through the controller, so a spinoff or Listen Along
                     // refuses it (shared shuffleAllowed) like the button does.
                     if (playbackController.setShuffle(action.enabled)) {
-                        _navEvents.emit(DeepLinkNavEvent.Toast("Shuffle ${if (action.enabled) "on" else "off"}"))
+                        _navEvents.send(DeepLinkNavEvent.Toast("Shuffle ${if (action.enabled) "on" else "off"}"))
                     } else {
-                        _navEvents.emit(DeepLinkNavEvent.Toast(com.parachord.shared.playback.PlaybackMessages.SHUFFLE_UNAVAILABLE))
+                        _navEvents.send(DeepLinkNavEvent.Toast(com.parachord.shared.playback.PlaybackMessages.SHUFFLE_UNAVAILABLE))
                     }
                 }
 
@@ -313,11 +316,11 @@ class DeepLinkViewModel constructor(
 
                 // ── Navigation ────────────────────────────────────────────
 
-                is DeepLinkAction.NavigateHome -> _navEvents.emit(DeepLinkNavEvent.Home)
+                is DeepLinkAction.NavigateHome -> _navEvents.send(DeepLinkNavEvent.Home)
 
-                is DeepLinkAction.NavigateArtist -> _navEvents.emit(DeepLinkNavEvent.Artist(action.name))
+                is DeepLinkAction.NavigateArtist -> _navEvents.send(DeepLinkNavEvent.Artist(action.name))
 
-                is DeepLinkAction.NavigateAlbum -> _navEvents.emit(DeepLinkNavEvent.Album(action.title, action.artist))
+                is DeepLinkAction.NavigateAlbum -> _navEvents.send(DeepLinkNavEvent.Album(action.title, action.artist))
 
                 is DeepLinkAction.NavigateLibrary -> {
                     val tab = when (action.tab) {
@@ -325,46 +328,46 @@ class DeepLinkViewModel constructor(
                         "artists" -> 2
                         else -> 0
                     }
-                    _navEvents.emit(DeepLinkNavEvent.Library(tab))
+                    _navEvents.send(DeepLinkNavEvent.Library(tab))
                 }
 
                 is DeepLinkAction.NavigateHistory ->
-                    _navEvents.emit(DeepLinkNavEvent.History(action.tab?.segment, action.period))
+                    _navEvents.send(DeepLinkNavEvent.History(action.tab?.segment, action.period))
 
                 // A desktop link names the friend by username (#470).
                 is DeepLinkAction.NavigateFriend -> {
                     val friend = friendsRepository.findFriendForLink(action.id)
-                    _navEvents.emit(
+                    _navEvents.send(
                         if (friend == null) DeepLinkNavEvent.Toast("Friend not found: ${action.id}")
                         else DeepLinkNavEvent.Friend(friend.id, action.tab?.segment, action.period)
                     )
                 }
 
-                is DeepLinkAction.NavigateRecommendations -> _navEvents.emit(DeepLinkNavEvent.Recommendations)
+                is DeepLinkAction.NavigateRecommendations -> _navEvents.send(DeepLinkNavEvent.Recommendations)
 
-                is DeepLinkAction.NavigateCharts -> _navEvents.emit(DeepLinkNavEvent.Charts)
+                is DeepLinkAction.NavigateCharts -> _navEvents.send(DeepLinkNavEvent.Charts)
 
-                is DeepLinkAction.NavigateCriticalDarlings -> _navEvents.emit(DeepLinkNavEvent.CriticalDarlings)
+                is DeepLinkAction.NavigateCriticalDarlings -> _navEvents.send(DeepLinkNavEvent.CriticalDarlings)
 
-                is DeepLinkAction.NavigatePlaylists -> _navEvents.emit(DeepLinkNavEvent.Playlists)
+                is DeepLinkAction.NavigatePlaylists -> _navEvents.send(DeepLinkNavEvent.Playlists)
 
-                is DeepLinkAction.NavigatePlaylist -> _navEvents.emit(DeepLinkNavEvent.Playlist(action.id))
+                is DeepLinkAction.NavigatePlaylist -> _navEvents.send(DeepLinkNavEvent.Playlist(action.id))
 
-                is DeepLinkAction.NavigateSettings -> _navEvents.emit(DeepLinkNavEvent.Settings)
+                is DeepLinkAction.NavigateSettings -> _navEvents.send(DeepLinkNavEvent.Settings)
 
-                is DeepLinkAction.NavigateSearch -> _navEvents.emit(DeepLinkNavEvent.Search(action.query))
+                is DeepLinkAction.NavigateSearch -> _navEvents.send(DeepLinkNavEvent.Search(action.query))
 
                 is DeepLinkAction.NavigateChat -> {
                     if (action.prompt != null) {
                         chatService.setPendingChatPrompt(action.prompt)
                     }
-                    _navEvents.emit(DeepLinkNavEvent.Chat(action.prompt))
+                    _navEvents.send(DeepLinkNavEvent.Chat(action.prompt))
                 }
 
                 // ── Import ────────────────────────────────────────────────
 
                 is DeepLinkAction.ImportPlaylist ->
-                    _navEvents.emit(DeepLinkNavEvent.ImportPlaylistLink(action.url, confirmsExternalLink = true))
+                    _navEvents.send(DeepLinkNavEvent.ImportPlaylistLink(action.url, confirmsExternalLink = true))
 
                 // ── External URL lookups ──────────────────────────────────
 
@@ -374,7 +377,7 @@ class DeepLinkViewModel constructor(
                 is DeepLinkAction.SpotifyArtist -> resolveAndNavigateSpotifyArtist(action.artistId)
                 is DeepLinkAction.AppleMusicSong -> resolveAndPlayAppleMusicSong(action.songId)
                 is DeepLinkAction.AppleMusicAlbum -> resolveAndNavigateAppleMusicAlbum(action.albumId)
-                is DeepLinkAction.AppleMusicPlaylist -> _navEvents.emit(
+                is DeepLinkAction.AppleMusicPlaylist -> _navEvents.send(
                     DeepLinkNavEvent.ImportPlaylistLink(
                         "https://music.apple.com/us/playlist/imported/${action.playlistId}",
                         confirmsExternalLink = false,
@@ -406,19 +409,19 @@ class DeepLinkViewModel constructor(
      */
     private suspend fun dispatchProtocolPlay(action: DeepLinkAction.PlayAlbum) {
         when (val r = protocolPlayHandler.handle(action)) {
-            is ProtocolPlayResult.Started -> _navEvents.emit(
+            is ProtocolPlayResult.Started -> _navEvents.send(
                 DeepLinkNavEvent.Toast("Playing ${r.displayName} (${r.trackCount} tracks)")
             )
-            is ProtocolPlayResult.Failed -> _navEvents.emit(DeepLinkNavEvent.Toast(r.reason))
+            is ProtocolPlayResult.Failed -> _navEvents.send(DeepLinkNavEvent.Toast(r.reason))
         }
     }
 
     private suspend fun dispatchProtocolPlay(action: DeepLinkAction.PlayPlaylist) {
         when (val r = protocolPlayHandler.handle(action)) {
-            is ProtocolPlayResult.Started -> _navEvents.emit(
+            is ProtocolPlayResult.Started -> _navEvents.send(
                 DeepLinkNavEvent.Toast("Playing ${r.displayName} (${r.trackCount} tracks)")
             )
-            is ProtocolPlayResult.Failed -> _navEvents.emit(DeepLinkNavEvent.Toast(r.reason))
+            is ProtocolPlayResult.Failed -> _navEvents.send(DeepLinkNavEvent.Toast(r.reason))
         }
     }
 
@@ -433,13 +436,13 @@ class DeepLinkViewModel constructor(
      * count once the pool is built.
      */
     private suspend fun dispatchPlayRadio(action: DeepLinkAction.PlayRadio) {
-        _navEvents.emit(DeepLinkNavEvent.Toast("Building radio…", longDuration = true))
+        _navEvents.send(DeepLinkNavEvent.Toast("Building radio…", longDuration = true))
         when (val r = playRadioDispatcher.dispatch(action)) {
             is PlayRadioResult.StartedModeB -> {
                 // Mode B doesn't need a follow-up toast — the banner shows
                 // the radio name. (The acknowledgment above is enough.)
             }
-            is PlayRadioResult.StartedModeC -> _navEvents.emit(
+            is PlayRadioResult.StartedModeC -> _navEvents.send(
                 // No track count — radio stations are seeded with a small
                 // initial pool and refill on the fly, so "(5 tracks)" would
                 // misrepresent the station as a fixed-length playlist.
@@ -447,10 +450,10 @@ class DeepLinkViewModel constructor(
             )
             // No seed for an artist-only link (#397): desktop's exact wording, and
             // the dispatcher returned before clearing the queue.
-            is PlayRadioResult.NoSeed -> _navEvents.emit(
+            is PlayRadioResult.NoSeed -> _navEvents.send(
                 DeepLinkNavEvent.Toast(com.parachord.shared.playback.noSpinoffSeedMessage(r.artist))
             )
-            is PlayRadioResult.Failed -> _navEvents.emit(
+            is PlayRadioResult.Failed -> _navEvents.send(
                 DeepLinkNavEvent.Toast("Radio failed: ${r.reason}")
             )
         }
@@ -464,14 +467,14 @@ class DeepLinkViewModel constructor(
      * lookup misses and we have to round-trip the now-playing API.
      */
     private suspend fun dispatchListenAlong(action: DeepLinkAction.ListenAlong) {
-        _navEvents.emit(DeepLinkNavEvent.Toast("Catching up to ${action.user}…", longDuration = true))
+        _navEvents.send(DeepLinkNavEvent.Toast("Catching up to ${action.user}…", longDuration = true))
         when (val r = listenAlongDispatcher.dispatch(action)) {
             is ListenAlongResult.Started -> {
                 // MainActivity collects this and calls
                 // mainViewModel.startListenAlong(friend), which
                 // replaces any active session before starting the new
                 // loop — the swap is atomic.
-                _navEvents.emit(DeepLinkNavEvent.StartListenAlong(r.friend))
+                _navEvents.send(DeepLinkNavEvent.StartListenAlong(r.friend))
             }
             is ListenAlongResult.NotPlaying -> {
                 val serviceLabel = when (r.service) {
@@ -479,11 +482,11 @@ class DeepLinkViewModel constructor(
                     "listenbrainz" -> "ListenBrainz"
                     else -> r.service
                 }
-                _navEvents.emit(
+                _navEvents.send(
                     DeepLinkNavEvent.Toast("${r.username} is not currently listening on $serviceLabel")
                 )
             }
-            is ListenAlongResult.Failed -> _navEvents.emit(
+            is ListenAlongResult.Failed -> _navEvents.send(
                 DeepLinkNavEvent.Toast("Listen along failed: ${r.reason}")
             )
         }
@@ -533,22 +536,22 @@ class DeepLinkViewModel constructor(
         if (result != null) {
             playbackController.playTrack(result.track)
         } else {
-            _navEvents.emit(DeepLinkNavEvent.Toast("Could not load Spotify track"))
+            _navEvents.send(DeepLinkNavEvent.Toast("Could not load Spotify track"))
         }
     }
 
     private suspend fun resolveAndNavigateSpotifyAlbum(albumId: String) {
         val result = externalLinkResolver.resolveSpotifyAlbum(albumId)
         if (result != null) {
-            _navEvents.emit(DeepLinkNavEvent.Album(result.title, result.artist))
+            _navEvents.send(DeepLinkNavEvent.Album(result.title, result.artist))
         } else {
-            _navEvents.emit(DeepLinkNavEvent.Toast("Could not load Spotify album"))
+            _navEvents.send(DeepLinkNavEvent.Toast("Could not load Spotify album"))
         }
     }
 
     /** A Spotify playlist link opened in Parachord imports it, asking first how it updates (#689). */
     private suspend fun resolveAndNavigateSpotifyPlaylist(playlistId: String) {
-        _navEvents.emit(DeepLinkNavEvent.ImportPlaylistLink("https://open.spotify.com/playlist/$playlistId", confirmsExternalLink = false))
+        _navEvents.send(DeepLinkNavEvent.ImportPlaylistLink("https://open.spotify.com/playlist/$playlistId", confirmsExternalLink = false))
     }
 
     private suspend fun resolveAndNavigateSpotifyArtist(artistId: String) {
@@ -556,10 +559,10 @@ class DeepLinkViewModel constructor(
         val result = externalLinkResolver.resolveSpotifyArtist(artistId)
         if (result != null) {
             Log.d(TAG, "Resolved Spotify artist '$artistId' → '${result.name}'")
-            _navEvents.emit(DeepLinkNavEvent.Artist(result.name))
+            _navEvents.send(DeepLinkNavEvent.Artist(result.name))
         } else {
             Log.w(TAG, "Failed to resolve Spotify artist '$artistId'")
-            _navEvents.emit(DeepLinkNavEvent.Toast("Could not load Spotify artist. Make sure Spotify is connected in Settings."))
+            _navEvents.send(DeepLinkNavEvent.Toast("Could not load Spotify artist. Make sure Spotify is connected in Settings."))
         }
     }
 
@@ -568,16 +571,16 @@ class DeepLinkViewModel constructor(
         if (result != null) {
             playbackController.playTrack(result.track)
         } else {
-            _navEvents.emit(DeepLinkNavEvent.Toast("Could not load Apple Music song"))
+            _navEvents.send(DeepLinkNavEvent.Toast("Could not load Apple Music song"))
         }
     }
 
     private suspend fun resolveAndNavigateAppleMusicAlbum(albumId: String) {
         val result = externalLinkResolver.resolveAppleMusicAlbum(albumId)
         if (result != null) {
-            _navEvents.emit(DeepLinkNavEvent.Album(result.title, result.artist))
+            _navEvents.send(DeepLinkNavEvent.Album(result.title, result.artist))
         } else {
-            _navEvents.emit(DeepLinkNavEvent.Toast("Could not load Apple Music album"))
+            _navEvents.send(DeepLinkNavEvent.Toast("Could not load Apple Music album"))
         }
     }
 }

@@ -249,6 +249,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+
+            <!-- AAOS Media Center's Settings gear (for cars without the CAL 1.8
+                 media templates host, or whenever Media Center opens Parachord)
+                 and Android's App Info -> Additional settings. ParachordActivity
+                 declares no distractionOptimized meta-data, so AAOS enforces the
+                 parked-only gate automatically. -->
+            <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!--
@@ -286,6 +296,19 @@
             <meta-data
                 android:name="androidx.car.app.launchable"
                 android:value="true" />
+            <!--
+                The AAOS MediaDispatcherActivity trampoline into our CAL 1.8
+                drive UI: OEM launchers (such as Volvo EX90's) route opted-in
+                media apps through com.android.car.media's MediaDispatcherActivity,
+                which checks hasSystemFeature(templates_host.media) and reads
+                this meta-data to resolve (with MATCH_DISABLED_COMPONENTS),
+                enable, and start CarAppActivity instead of falling back to the
+                legacy Media Center browse UI. Older AAOS cars without the
+                templates host ignore it and stay in Media Center.
+            -->
+            <meta-data
+                android:name="androidx.car.app.media.CalMediaActivityComponent"
+                android:value="${applicationId}/androidx.car.app.activity.CarAppActivity" />
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
