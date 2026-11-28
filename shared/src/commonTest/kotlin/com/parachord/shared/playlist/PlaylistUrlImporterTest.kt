@@ -115,7 +115,21 @@ class PlaylistUrlImporterTest {
         assertTrue(imp.isImported("https://open.spotify.com/playlist/P1?si=xyz"))
     }
 
-    @Test fun `the answer reaches a hosted XSPF import`() = runTest {
+    @Test fun `a recommended playlist saves kept updated with the card's cover — and is found under its old key too`() = runTest {
+        val imp = importer()
+        val r = imp.importFromUrl("https://open.spotify.com/playlist/P1", savedKey = "rec-spotify-P1", autoUpdate = true, coverArt = "https://img/card.jpg")
+        val p = saved.single().first
+        assertEquals("spotify-import-rec-spotify-P1", r.playlistId)
+        assertEquals("https://img/card.jpg", p.artworkUrl)
+        assertEquals(true, p.autoUpdate)
+        assertEquals(PlaylistUpdateMode.AUTO, playlistUpdateMode(p))
+        // A copy saved under the key before links were stored is still found by it.
+        saved[0] = p.copy(sourceUrl = null) to saved[0].second
+        assertNull(imp.findImported("https://open.spotify.com/playlist/P1"))
+        assertEquals(r.playlistId, imp.findImported("https://open.spotify.com/playlist/P1", savedKey = "rec-spotify-P1")?.id)
+    }
+
+        @Test fun `the answer reaches a hosted XSPF import`() = runTest {
         importer(pluginLookup = { null }).importFromUrl("https://example.com/list.xspf", autoUpdate = false)
         assertEquals(listOf<Boolean?>(false), hostedModes)
     }

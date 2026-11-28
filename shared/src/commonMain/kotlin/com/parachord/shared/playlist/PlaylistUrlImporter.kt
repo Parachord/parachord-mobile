@@ -78,7 +78,13 @@ class PlaylistUrlImporter(
      * link imported again, a recommended playlist's Save), which keeps what
      * the playlist did, or the old default for a new one.
      */
-    suspend fun importFromUrl(rawUrl: String, savedKey: String? = null, autoUpdate: Boolean? = null): XspfImportResult {
+    suspend fun importFromUrl(
+        rawUrl: String,
+        savedKey: String? = null,
+        autoUpdate: Boolean? = null,
+        /** The cover a card showed, kept over the lookup's own (a recommended playlist's save, #865). */
+        coverArt: String? = null,
+    ): XspfImportResult {
         val url = normalizePlaylistUrl(rawUrl)
         Log.d(TAG, "Importing playlist from $url")
         // An Achordion playlist is an XSPF document at its own endpoint: import
@@ -92,7 +98,7 @@ class PlaylistUrlImporter(
             }
             return importHostedXspf(url, autoUpdate)
         }
-        return save(play, url, savedKey?.takeIf { it.isNotBlank() }, autoUpdate)
+        return save(play, url, savedKey?.takeIf { it.isNotBlank() }, autoUpdate, coverArt)
     }
 
     /**
@@ -100,11 +106,20 @@ class PlaylistUrlImporter(
      * again (desktop's `isPlaylistLinkImported`): a playlist carries the link,
      * or a service import was saved under its key before links were stored.
      */
-    suspend fun isImported(rawUrl: String): Boolean {
+    suspend fun isImported(rawUrl: String): Boolean = findImported(rawUrl) != null
+
+    /**
+     * The playlist [rawUrl] was imported as: one carrying the link (as given or
+     * cleaned), a service import keyed to the link, or, with [savedKey], one
+     * saved under that key before links were stored (a recommended playlist).
+     */
+    suspend fun findImported(rawUrl: String, savedKey: String? = null): Playlist? {
         val url = normalizePlaylistUrl(rawUrl)
         val link = (classifyPlaylistUrl(url) as? PlaylistUrlKind.Achordion)?.xspfUrl ?: url
-        return findLinkImport(link, linkImportKey(url)) != null ||
-            (link != cleanPlaylistLink(link) && findLinkImport(cleanPlaylistLink(link), linkImportKey(url)) != null)
+        val key = linkImportKey(url)
+        return findLinkImport(link, key)
+            ?: cleanPlaylistLink(link).takeIf { it != link }?.let { findLinkImport(it, key) }
+            ?: savedKey?.takeIf { it.isNotBlank() }?.let { findLinkImport(link, it) }
     }
 
     /**
@@ -139,7 +154,13 @@ class PlaylistUrlImporter(
         return true
     }
 
-    private suspend fun save(play: ResolvedProtocolPlay, url: String, savedKey: String?, autoUpdate: Boolean?): XspfImportResult {
+    private suspend fun save(
+        play: ResolvedProtocolPlay,
+        url: String,
+        savedKey: String?,
+        autoUpdate: Boolean?,
+        coverArt: String? = null,
+    ): XspfImportResult {
         val provider = play.providerId ?: "link"
         val source = "$provider-import"
         val id = "$source-${savedKey ?: linkImportKey(url)}"
@@ -165,7 +186,7 @@ class PlaylistUrlImporter(
             Playlist(
                 id = id,
                 name = play.displayName,
-                artworkUrl = play.albumArt ?: tracks.firstOrNull()?.artworkUrl,
+                artworkUrl = coverArt ?: play.albumArt ?: tracks.firstOrNull()?.artworkUrl,
                 trackCount = tracks.size,
                 sourceUrl = cleanPlaylistLink(url),
                 sourceContentHash = signature,

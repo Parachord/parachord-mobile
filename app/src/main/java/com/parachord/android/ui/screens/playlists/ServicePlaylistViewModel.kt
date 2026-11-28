@@ -8,13 +8,13 @@ import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.data.repository.LibraryRepository
 import com.parachord.android.playback.PlaybackController
 import com.parachord.android.playback.PlaybackStateHolder
-import com.parachord.android.playlist.PlaylistImportManager
 import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.shared.deeplink.ProviderPlaylistResolver
 import com.parachord.shared.model.Resource
 import com.parachord.shared.recommendations.RecommendationCopy
 import com.parachord.shared.recommendations.playlistCovers
-import com.parachord.shared.recommendations.recommendedPlaylistKey
+import com.parachord.shared.playlist.ServicePlaylistSave
+import com.parachord.shared.playlist.ServicePlaylistSaver
 import com.parachord.shared.recommendations.servicePlaylistContext
 import com.parachord.shared.recommendations.servicePlaylistTracks
 import kotlinx.coroutines.CancellationException
@@ -43,7 +43,7 @@ sealed class ServicePlaylistEvent {
 class ServicePlaylistViewModel(
     savedStateHandle: SavedStateHandle,
     private val providerPlaylistResolver: ProviderPlaylistResolver,
-    private val playlistImportManager: PlaylistImportManager,
+    private val servicePlaylistSaver: ServicePlaylistSaver,
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val playbackStateHolder: PlaybackStateHolder,
@@ -140,26 +140,30 @@ class ServicePlaylistViewModel(
     private var savedPlaylistId: String? = null
 
     /**
-     * Saves the playlist through the link importer under its stable key ([recommendedPlaylistKey]),
-     * then asks the screen to open the saved one. A playlist already saved from this link (an
-     * earlier visit) is opened instead of imported again. A save that went through stays "saving"
-     * and remembers the playlist, so another tap before the screen navigates opens it at once.
+     * Saves the playlist through the shared [ServicePlaylistSaver] (#865), the same save the
+     * Recommendations card's "Save to Playlists" runs: kept updated from its link, with the
+     * card's cover. Then asks the screen to open the saved one; a playlist already saved from
+     * this link is opened instead. A save that went through stays "saving" and remembers the
+     * playlist, so another tap before the screen navigates opens it at once.
      */
     fun save() {
         savedPlaylistId?.let { _events.tryEmit(ServicePlaylistEvent.Saved(it, title)); return }
         if (_saving.value) return
         _saving.value = true
         viewModelScope.launch {
-            try {
-                val result = playlistImportManager.importFromUrl(url, savedKey = recommendedPlaylistKey(url))
-                savedPlaylistId = result.playlistId
-                _events.tryEmit(ServicePlaylistEvent.Saved(result.playlistId, title))
+            val result = try {
+                servicePlaylistSaver.save(url, title, image)
             } catch (e: CancellationException) {
                 _saving.value = false
                 throw e
-            } catch (e: Exception) {
+            }
+            val id = result.playlistId
+            if (id != null && (result.outcome == ServicePlaylistSave.Outcome.SAVED || result.outcome == ServicePlaylistSave.Outcome.ALREADY)) {
+                savedPlaylistId = id
+                _events.tryEmit(ServicePlaylistEvent.Saved(id, title))
+            } else {
                 _saving.value = false
-                _events.tryEmit(ServicePlaylistEvent.Message(RecommendationCopy.couldntSave(title)))
+                result.message?.let { _events.tryEmit(ServicePlaylistEvent.Message(it)) }
             }
         }
     }

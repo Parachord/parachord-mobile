@@ -5,13 +5,10 @@ import com.parachord.android.data.repository.LibraryRepository
 import com.parachord.android.playback.PlaybackController
 import com.parachord.android.playback.PlaybackState
 import com.parachord.android.playback.PlaybackStateHolder
-import com.parachord.android.playlist.ImportResult
-import com.parachord.android.playlist.PlaylistImportManager
 import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.shared.deeplink.ProviderPlaylistResolver
-import com.parachord.shared.recommendations.recommendedPlaylistKey
+import com.parachord.shared.playlist.ServicePlaylistSaver
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -29,10 +26,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 
-/** Save imports once: a second tap opens the saved playlist, and only a failure re-enables Save. */
+/**
+ * Save imports once through the shared saver (#865), kept updated with the card's cover:
+ * a second tap opens the saved playlist, and only a failure re-enables Save.
+ */
 class ServicePlaylistViewModelSaveTest {
     private val dispatcher = StandardTestDispatcher()
-    private val importer = mockk<PlaylistImportManager>()
+    private val imports = mutableListOf<Pair<String, String?>>()
+    private var failImport = false
+    private val saver = ServicePlaylistSaver(
+        findSaved = { null },
+        importKeptUpdated = { url, cover ->
+            imports += url to cover
+            if (failImport) throw IllegalStateException("x")
+            "pl-1"
+        },
+    )
 
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
@@ -47,21 +56,21 @@ class ServicePlaylistViewModelSaveTest {
         val resolver = mockk<ProviderPlaylistResolver>()
         coEvery { resolver.resolve(any()) } returns null
         return ServicePlaylistViewModel(
-            SavedStateHandle(mapOf("url" to "https://x/p", "name" to "Mix", "source" to "Plug")),
-            resolver, importer, library, mockk(relaxed = true), holder, cache,
+            SavedStateHandle(mapOf("url" to "https://x/p", "name" to "Mix", "source" to "Plug", "image" to "https://img/c.jpg")),
+            resolver, saver, library, mockk(relaxed = true), holder, cache,
         )
     }
 
     @Test
     fun `a second save after success opens the saved playlist without importing again`() = runTest(dispatcher) {
-        coEvery { importer.importFromUrl("https://x/p", recommendedPlaylistKey("https://x/p")) } returns ImportResult("pl-1", "Mix", 3)
         val vm = vm()
         val events = mutableListOf<ServicePlaylistEvent>()
         val job = launch(dispatcher) { vm.events.collect { events += it } }
         advanceUntilIdle()
         vm.save(); advanceUntilIdle()
         vm.save(); advanceUntilIdle()
-        coVerify(exactly = 1) { importer.importFromUrl(any(), any()) }
+        // One import, with the card's cover.
+        assertEquals(listOf<Pair<String, String?>>("https://x/p" to "https://img/c.jpg"), imports)
         assertEquals(listOf(ServicePlaylistEvent.Saved("pl-1", "Mix")), events.take(1))
         assertEquals(2, events.size)
         assertTrue(vm.saving.value)
@@ -70,14 +79,14 @@ class ServicePlaylistViewModelSaveTest {
 
     @Test
     fun `a failed save re-enables save and says it could not save`() = runTest(dispatcher) {
-        coEvery { importer.importFromUrl(any(), any()) } throws IllegalStateException("x")
+        failImport = true
         val vm = vm()
         val events = mutableListOf<ServicePlaylistEvent>()
         val job = launch(dispatcher) { vm.events.collect { events += it } }
         advanceUntilIdle()
         vm.save(); advanceUntilIdle()
         assertFalse(vm.saving.value)
-        assertEquals(listOf<ServicePlaylistEvent>(ServicePlaylistEvent.Message("Couldn’t save Mix")), events)
+        assertEquals(listOf<ServicePlaylistEvent>(ServicePlaylistEvent.Message("Couldn’t save the playlist. Try again.")), events)
         job.cancel()
     }
 }

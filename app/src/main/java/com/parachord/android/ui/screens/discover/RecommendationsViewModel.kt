@@ -66,6 +66,7 @@ class RecommendationsViewModel(
     private val friendsRepository: FriendsRepository,
     playbackStateHolder: PlaybackStateHolder,
     private val historyMixesRepository: com.parachord.shared.repository.HistoryMixesRepository,
+    private val servicePlaylistSaver: com.parachord.shared.playlist.ServicePlaylistSaver,
 ) : ViewModel() {
 
     companion object {
@@ -183,6 +184,21 @@ class RecommendationsViewModel(
 
     fun queueServicePlaylist(item: RecommendationItem) = withItemQueue(item, announceLoading = false) { q ->
         playbackController.addToQueue(q.tracks)
+    }
+
+    /**
+     * The card menu's Save to Playlists (#865): saves the playlist kept updated without
+     * opening it, through the same shared saver as the opened view's Save, and says so in
+     * the app's snackbar with an Open action.
+     */
+    fun saveServicePlaylist(item: RecommendationItem) {
+        viewModelScope.launch {
+            val result = servicePlaylistSaver.save(item.url, item.name, item.imageUrl)
+            val message = result.message ?: return@launch
+            playbackController.showNotice(
+                com.parachord.android.playback.PlaybackNotice(message, result.openLabel, result.openLink),
+            )
+        }
     }
 
     private fun withItemQueue(

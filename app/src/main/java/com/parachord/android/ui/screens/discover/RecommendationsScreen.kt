@@ -522,7 +522,13 @@ private fun PageContent(
             title = item.name,
             subtitle = null,
             onDismiss = { playlistMenu = null },
-            entries = listOf(
+            entries = listOfNotNull(
+                // Save to Playlists first, as desktop's menu (#865); only a playlist with a link can be saved.
+                if (item.url != null) {
+                    MenuEntry(AppIcon.ListPlus, com.parachord.shared.playlist.SavePlaylistCopy.SAVE_TO_PLAYLISTS) {
+                        viewModel.saveServicePlaylist(item)
+                    }
+                } else null,
                 MenuEntry(AppIcon.Play, RecommendationCopy.PLAY) { viewModel.playServicePlaylist(item) },
                 MenuEntry(AppIcon.QueueAdd, RecommendationCopy.ADD_TO_QUEUE) { viewModel.queueServicePlaylist(item) },
             ),

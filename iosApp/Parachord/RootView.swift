@@ -611,7 +611,16 @@ struct ContentView: View {
         case "navCharts": tab = .home; homePendingRoute = .pop
         case "navCritical": tab = .home; homePendingRoute = .critical
         case "navPlaylists": tab = .playlists
-        case "navPlaylist": if let id = cmd.id { tab = .home; homePendingRoute = .playlist(id: id, title: "") }
+        case "navPlaylist":
+            // A saved playlist opens its page (as on Android and desktop: a saved playlist's
+            // Open, #865); any other id is a weekly playlist.
+            if let id = cmd.id {
+                Task {
+                    let saved = (try? await IosContainer.companion.shared.hasSavedPlaylist(id: id))?.boolValue ?? false
+                    tab = .home
+                    homePendingRoute = saved ? .savedPlaylist(id: id) : .playlist(id: id, title: "")
+                }
+            }
         case "navSettings": settings = SettingsDestination()
         case "navSearch": tab = .search; pendingSearchQuery = cmd.query   // #256 prefill
         case "navChat":
