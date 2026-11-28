@@ -786,6 +786,29 @@ extension View {
     func pcListColumn() -> some View { modifier(PCListColumn()) }
 }
 
+/// A release's type badge off the art (desktop's `.release-badge`, the shared
+/// `ReleaseBadgeSpec`; Android's `ReleaseTypeBadge`): the type in capitals in
+/// its colour, on a tint of it.
+struct PCReleaseBadge: View {
+    let type: String
+
+    private var spec: ReleaseBadgeSpec { ReleaseBadgeSpec.shared }
+
+    var body: some View {
+        let color = PC.releaseType(type)
+        Text(spec.label(type: type))
+            .font(.system(size: CGFloat(spec.TEXT_SIZE), weight: .semibold))
+            .tracking(CGFloat(spec.TEXT_SIZE) * CGFloat(spec.LETTER_SPACING_EM))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(color)
+            .padding(.horizontal, CGFloat(spec.PADDING_H))
+            .padding(.vertical, CGFloat(spec.PADDING_V))
+            .background(color.opacity(Double(spec.TINT_ALPHA)),
+                        in: RoundedRectangle(cornerRadius: CGFloat(spec.RADIUS)))
+    }
+}
+
 /// The status pill (desktop `badge.js`, the shared `BadgeSpec`; Android's
 /// `ParachordBadge`): a tone's colours, or, with `color`, the service's colour
 /// as a tint and a dot with primary text. `description` is read out in place

@@ -181,7 +181,7 @@ fun FriendDetailScreen(
                 Text(
                     text = "Listening activity from ${resolverDisplayName(currentFriend.service)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
+                    color = MaterialTheme.colorScheme.tertiary,
                 )
                 if (!isFollowed) {
                     Spacer(modifier = Modifier.height(12.dp))

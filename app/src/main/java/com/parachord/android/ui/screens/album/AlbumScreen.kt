@@ -265,25 +265,15 @@ fun AlbumScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.padding(top = 2.dp),
                                 ) {
-                                    detail.releaseType?.let { type ->
-                                        val badgeColor = releaseTypeBadgeColor(type)
-                                        Text(
-                                            text = type.uppercase(),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            letterSpacing = 0.5.sp,
-                                            color = badgeColor,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(badgeColor.copy(alpha = 0.18f))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
+                                    // Desktop's release badge: none for a plain Album.
+                                    detail.releaseType?.takeIf { com.parachord.shared.ui.ReleaseBadgeSpec.showsOnAlbumPage(it) }?.let { type ->
+                                        com.parachord.android.ui.components.ReleaseTypeBadge(type)
                                     }
                                     detail.year?.let { year ->
                                         Text(
                                             text = "$year",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.outline,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.tertiary,
                                         )
                                     }
                                 }
@@ -293,7 +283,7 @@ fun AlbumScreen(
                                     Text(
                                         text = "Track list from $source",
                                         fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.outline,
+                                        color = MaterialTheme.colorScheme.tertiary,
                                         modifier = Modifier.padding(top = 4.dp),
                                     )
                                 }
@@ -378,7 +368,7 @@ fun AlbumScreen(
                             Text(
                                 text = "Source: ${providers.split("+").distinct().joinToString(", ")}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline,
+                                color = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             )
                         }
@@ -520,8 +510,6 @@ private fun AlbumOptionsSheet(
     }
 }
 
-private fun releaseTypeBadgeColor(type: String): Color =
-    com.parachord.android.ui.theme.releaseTypeColor(type) // one map, shared (DesignTokens)
 
 private fun formatDuration(ms: Long): String {
     val totalSeconds = ms / 1000

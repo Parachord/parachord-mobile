@@ -72,3 +72,33 @@ object PlaylistSyncBadges {
         else -> null
     }
 }
+
+/**
+ * A release's type badge off the art (desktop's `.release-badge`, the album
+ * page's type and the release list rows): capitals in the type's colour
+ * ([DesignTokens.releaseTypeColor]) on a [TINT_ALPHA] tint of it, radius
+ * [RADIUS]. One per platform: Android `ReleaseTypeBadge`, iOS `PCReleaseBadge`.
+ * On the art it's [CardPill] instead. Desktop's text is 10 px; mobile's type
+ * scale starts at 11.
+ */
+object ReleaseBadgeSpec {
+    const val TEXT_SIZE = 11
+    const val TEXT_WEIGHT = 600
+    /** Desktop's `letter-spacing: 0.08em`. */
+    const val LETTER_SPACING_EM = 0.08f
+    const val PADDING_V = 3
+    const val PADDING_H = 8
+    const val RADIUS = 4
+    /** Desktop's `color-mix(… 8%, transparent)`. */
+    const val TINT_ALPHA = 0.08f
+
+    /** The badge's words: "EP", else the type in capitals. */
+    fun label(type: String): String = if (type.equals("ep", ignoreCase = true)) "EP" else type.uppercase()
+
+    /**
+     * Whether the album page shows the badge (desktop #1238): only Live, EP,
+     * Single, Compilation and the like say what they are; "Album" isn't
+     * worth a badge.
+     */
+    fun showsOnAlbumPage(type: String?): Boolean = !type.isNullOrBlank() && !type.equals("album", ignoreCase = true)
+}

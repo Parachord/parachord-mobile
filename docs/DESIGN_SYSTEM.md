@@ -110,6 +110,8 @@ Hero titles are uppercase, light weight, wide tracking (the collapsed desktop he
 
 One map for every screen (Fresh Drops, an artist's discography, an album page, Home): `DesignTokens.releaseTypeColor`. Album `#6366f1`, EP `#a855f7`, Single `#db2777` (desktop's Fresh Drops chips), Live `#d97706`, Compilation `#0eb3a0`, anything else `#9ca3af`. A second map on a platform is a bug.
 
+Off the art, a release's type is desktop's `.release-badge` (`ReleaseBadgeSpec`; Android `ReleaseTypeBadge`, iOS `PCReleaseBadge`): the type in capitals ("EP" as written) in its colour on an 8% tint of it, 11 / 600, letter-spacing 0.08 em, padding 3 / 8, radius 4 (desktop's text is 10). The album page shows it only for a type that isn't Album (`showsOnAlbumPage`, desktop #1238), with the year beside it in text-tertiary; Fresh Drops' rows show it for every type. On the art it's `CardPill`. Text never uses Material's `outline`: it's the border token in both themes.
+
 ---
 
 ## 2. Scales
@@ -188,6 +190,7 @@ Each of these is one shared component per platform. A screen uses it; it never r
 | Reason badge (on a card's art) | `CardSpec.REASON_*` | `ReasonBadge` | `HomeReasonBadge` |
 | Friend avatar / listener | `FriendAvatarSpec`, `FriendCard` | `FriendAvatar`, `ListenerCard` | `PCFriendAvatar`, `PCListenerCard` |
 | Status pill | `BadgeSpec`, `PlaylistSyncBadges` | `ParachordBadge` | `PCBadge` |
+| Release type badge (off the art) | `ReleaseBadgeSpec` | `ReleaseTypeBadge` | `PCReleaseBadge` |
 | Play button over art | `ArtPlayButtonSpec` | `ArtPlayButton` | `PCArtPlayButton` |
 | Empty / error state | `StateSpec`, `UiMessages` | `EmptyState`, `ErrorState` | `PCEmptyState`, `PCErrorState` |
 | Track menu | `TrackMenu` | `TrackContextMenu` | `pcTrackContextMenu` |

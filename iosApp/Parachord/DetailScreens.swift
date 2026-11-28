@@ -683,13 +683,12 @@ struct AlbumScreen: View {
                     Text(model.artist).font(.system(size: 16, weight: .medium)).foregroundStyle(PC.fg2)
                 }
                 HStack(spacing: 10) {
-                    if let rt = model.detail?.releaseType {
-                        Text(rt.uppercased()).font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(PC.accent).padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(PC.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                    // Desktop's release badge: none for a plain Album.
+                    if let rt = model.detail?.releaseType, ReleaseBadgeSpec.shared.showsOnAlbumPage(type: rt) {
+                        PCReleaseBadge(type: rt)
                     }
                     if let year = model.detail?.year {
-                        Text(String(year.intValue)).font(.system(size: 14)).foregroundStyle(PC.fg3)
+                        Text(String(year.intValue)).font(.system(size: 12)).foregroundStyle(PC.fg3)
                     }
                 }
                 // The providers couldn't supply this list; a plugin's catalog did (#424).
