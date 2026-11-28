@@ -1167,16 +1167,36 @@ class IosContainer private constructor() {
     suspend fun importPlaylistFromUrl(url: String, savedKey: String): com.parachord.shared.playlist.XspfImportResult =
         playlistUrlImporter.importFromUrl(url, savedKey)
 
-    /** Saves a recommended service playlist under its key; never throws (a failure is a null id). */
-    @Throws(Throwable::class)
-    suspend fun saveRecommendedPlaylist(url: String): IosSaveResult = try {
-        IosSaveResult(importPlaylistFromUrl(url, recommendedPlaylistKey(url)).playlistId)
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w("IosContainer", "saveRecommendedPlaylist failed: ${e.message}")
-        IosSaveResult(null)
+    /** Saves a recommended playlist kept updated (#865); the same saver as Android's, shared. */
+    private val servicePlaylistSaver: com.parachord.shared.playlist.ServicePlaylistSaver by lazy {
+        com.parachord.shared.playlist.ServicePlaylistSaver(
+            findSaved = { u -> playlistUrlImporter.findImported(u, recommendedPlaylistKey(u)) },
+            importKeptUpdated = { u, cover ->
+                playlistUrlImporter.importFromUrl(u, savedKey = recommendedPlaylistKey(u), autoUpdate = true, coverArt = cover).playlistId
+            },
+        )
     }
+
+    /**
+     * Save a recommended service playlist, kept updated, without opening it (#865): the card
+     * menu's Save to Playlists and the opened view's Save. Never throws; the result carries
+     * what to say and the Open action's link (`parachord://playlist/<id>`).
+     */
+    @Throws(Throwable::class)
+    suspend fun saveServicePlaylist(url: String, name: String, coverArt: String?): IosServicePlaylistSave {
+        val r = servicePlaylistSaver.save(url, name, coverArt)
+        return IosServicePlaylistSave(
+            outcome = r.outcome.name,
+            message = r.message,
+            playlistId = r.playlistId,
+            openLabel = r.openLabel,
+            openLink = r.openLink,
+        )
+    }
+
+    /** Whether a saved playlist has this id (a `parachord://playlist/<id>` link opens it; else a weekly playlist). */
+    @Throws(Throwable::class)
+    suspend fun hasSavedPlaylist(id: String): Boolean = playlistDao.getById(id) != null
 
     /** The key a recommended service playlist is saved under (shared `recommendedPlaylistKey`). */
     fun recommendedPlaylistKey(url: String): String =
@@ -5479,3 +5499,12 @@ data class IosImportOutcome(val playlistId: String?, val playlistName: String, v
 data class IosPlaylistLinkPage(val line: String, val keptUpdated: Boolean, val actions: List<IosLinkAction>)
 
 data class IosLinkAction(val id: String, val label: String)
+
+/** A recommended playlist's save (#865, shared `ServicePlaylistSave`): `outcome` is SAVED, ALREADY, BUSY, FAILED or NO_LINK. */
+data class IosServicePlaylistSave(
+    val outcome: String,
+    val message: String?,
+    val playlistId: String?,
+    val openLabel: String?,
+    val openLink: String?,
+)

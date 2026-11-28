@@ -61,16 +61,19 @@ final class ServicePlaylistViewModel {
             ResolveRequest(artist: t.artist, title: t.title, album: t.album), order: index)
     }
 
-    enum SaveOutcome { case saved(String), alreadySaving, failed }
+    enum SaveOutcome { case saved(String), alreadySaving, failed(String?) }
 
-    /// Saves (or returns the earlier copy). Disabled only while an import is in flight.
+    /// Saves kept updated, through the same shared saver as the card's Save to Playlists (#865),
+    /// or returns the earlier copy. Disabled only while an import is in flight.
     func save() async -> SaveOutcome {
         if let id = savedId { return .saved(id) }
         guard !saving else { return .alreadySaving }
         saving = true
         defer { saving = false }
-        let r = try? await container.saveRecommendedPlaylist(url: url)
-        guard let id = r?.playlistId else { return .failed }
+        guard let r = try? await container.saveServicePlaylist(url: url, name: name, coverArt: image) else { return .failed(nil) }
+        guard let id = r.playlistId, r.outcome == "SAVED" || r.outcome == "ALREADY" else {
+            return r.outcome == "BUSY" ? .alreadySaving : .failed(r.message)
+        }
         savedId = id
         return .saved(id)
     }
@@ -161,8 +164,8 @@ struct ServicePlaylistView: View {
                 route = .savedPlaylist(id: id)
             case .alreadySaving:
                 break
-            case .failed:
-                coordinator.notice = QueuePlaybackCoordinator.Notice(message: copy.couldntSave(name: model.name), showInCar: false)
+            case .failed(let message):
+                coordinator.notice = QueuePlaybackCoordinator.Notice(message: message ?? copy.couldntSave(name: model.name), showInCar: false)
             }
         }
     }

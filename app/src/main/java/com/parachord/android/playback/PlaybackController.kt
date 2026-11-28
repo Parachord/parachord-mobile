@@ -4528,6 +4528,11 @@ class PlaybackController constructor(
     /** Playback messages for the UI that carry an action (a snackbar). */
     val notices: kotlinx.coroutines.flow.SharedFlow<PlaybackNotice> = _notices
 
+    /** Show a message with an action in the app's snackbar (a saved playlist's Open, #865). */
+    fun showNotice(notice: PlaybackNotice) {
+        _notices.tryEmit(notice)
+    }
+
     /**
      * Resolve an unresolved track on-the-fly at play time.
      * Used for ephemeral tracks (weekly playlists, recommendations) that haven't

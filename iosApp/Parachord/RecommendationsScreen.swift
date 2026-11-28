@@ -501,6 +501,12 @@ private struct RecCardFor: View {
     private var playlist: some View {
         RecPlaylistCard(item: item, width: width, onOpen: openPlaylist)
             .contextMenu {
+                // Save to Playlists first, as desktop's menu (#865); only a playlist with a link can be saved.
+                if item.url != nil {
+                    Button { saveService() } label: {
+                        Label(SavePlaylistCopy.shared.SAVE_TO_PLAYLISTS, systemImage: "text.badge.plus")
+                    }
+                }
                 Button { playService(queue: false) } label: {
                     Label(RecommendationCopy.shared.PLAY, systemImage: "play.fill")
                 }
@@ -515,6 +521,19 @@ private struct RecCardFor: View {
             actions.open(.servicePlaylist(url: url, name: item.name, source: item.sourceName, image: item.imageUrl))
         } else {
             playService(queue: false)
+        }
+    }
+
+    /// Saves the playlist kept updated without opening it (#865, the shared saver), and says so with Open.
+    private func saveService() {
+        guard let url = item.url else { return }
+        let name = item.name
+        let cover = item.imageUrl
+        Task {
+            guard let r = try? await container.saveServicePlaylist(url: url, name: name, coverArt: cover),
+                  let message = r.message else { return }
+            coordinator.notice = QueuePlaybackCoordinator.Notice(
+                message: message, actionLabel: r.openLabel, actionUrl: r.openLink, showInCar: false)
         }
     }
 

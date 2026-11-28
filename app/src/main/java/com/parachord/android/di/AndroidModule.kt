@@ -1434,6 +1434,21 @@ val androidModule = module {
             setLastCheckedAt = { id, at -> settings.setPlaylistLinkCheckedAt(id, at) },
         )
     }
+    // Saves a recommended playlist kept updated, from its card or its opened view (#865).
+    single {
+        val importer = get<com.parachord.shared.playlist.PlaylistUrlImporter>()
+        com.parachord.shared.playlist.ServicePlaylistSaver(
+            findSaved = { url -> importer.findImported(url, com.parachord.shared.recommendations.recommendedPlaylistKey(url)) },
+            importKeptUpdated = { url, cover ->
+                importer.importFromUrl(
+                    url,
+                    savedKey = com.parachord.shared.recommendations.recommendedPlaylistKey(url),
+                    autoUpdate = true,
+                    coverArt = cover,
+                ).playlistId
+            },
+        )
+    }
     single { com.parachord.android.deeplink.AndroidProtocolPlayTeardown(playbackController = get()) }
     single<com.parachord.shared.deeplink.ProtocolPlayTeardown> { get<com.parachord.android.deeplink.AndroidProtocolPlayTeardown>() }
     // Listen Along lives as long as the process, not a screen (#611).

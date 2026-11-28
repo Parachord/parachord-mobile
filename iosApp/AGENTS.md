@@ -221,7 +221,7 @@ These all compile-fail or mis-render at the Swift boundary.
   commonMain suspend function without it (matched by name; Swift's own
   functions with a colliding name go in its `SWIFT_NAMES`). A function
   that must never fail still gets the annotation and catches inside
-  (rethrowing `CancellationException`), as `saveRecommendedPlaylist` does.
+  (rethrowing `CancellationException`), as `saveServicePlaylist` does.
 - **Collecting a `Flow` from Swift**: Swift can't `collect` a suspend
   Flow. Use `FlowWatcher` (in `IosContainer.kt`) — it launches the
   collection on a scope and forwards each emission to a Swift `(Any?) ->
@@ -362,10 +362,14 @@ first one's, and pull-to-refresh and Try again reload without resetting it.
 
 **A recommended playlist opens in `ServicePlaylistView`** (`PCRoute.servicePlaylist`,
 Android's `ServicePlaylistScreen`): "Recommended by <service>", Play, and Save,
-which calls `IosContainer.saveRecommendedPlaylist(url)` under the shared
-`recommendedPlaylistKey`, so a second Save opens the first copy. It never throws:
-a failure is a null id, shown as a failure, while a double tap while saving is
-ignored. Its header shows the card's cover, else the lookup's own
+which calls `IosContainer.saveServicePlaylist(url, name, coverArt)` (the shared
+`ServicePlaylistSaver`, #865): kept updated from its link, with the card's cover,
+under the shared `recommendedPlaylistKey`, so a second Save opens the first copy.
+The card's long-press menu offers the same save as **Save to Playlists**, first,
+without opening the view; its notice has an Open action (`parachord://playlist/<id>`,
+which `navPlaylist` opens as the saved playlist when one has that id, else as a
+weekly playlist). It never throws: a failure comes back with its message, while a
+double tap while saving is ignored. Its header shows the card's cover, else the lookup's own
 (`IosRecQueueResult.cover`), else a mosaic of the first track covers, as
 Android's. Now Playing's "Playing from" returns to it through `pcRouteForContext`
 (`playbackContextDestination`). A Listener who isn't a saved friend opens as an
