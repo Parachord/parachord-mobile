@@ -51,6 +51,8 @@ struct ContentView: View {
     @State private var dlConfirm: IosDeepLinkCommand?
     /// "Sign in to X?" after a play a plug-in refused as not signed in (#775).
     @State private var signInPrompt = SignInPromptModel()
+    /// Last.fm / ListenBrainz status notices (#718): kept until dismissed, in their own banner.
+    @State private var statusNotices = ScrobblerStatusNoticeModel()
     @Environment(\.scenePhase) private var rootScenePhase
     @Environment(\.verticalSizeClass) private var rootVSize
     /// The window's size, handed to every screen as `pcLayoutWidth` /
@@ -293,6 +295,7 @@ struct ContentView: View {
             IosContainer.companion.shared.phoneAppInFront = phase == .active
         }
         .task { signInPrompt.start() }
+        .task { statusNotices.start() }
         .alert(signInPrompt.request?.title ?? "",
                isPresented: Binding(get: { signInPrompt.request != nil },
                                     set: { if !$0 { signInPrompt.answer(false) } })) {
@@ -330,6 +333,31 @@ struct ContentView: View {
         // "Playing via X", or "Open in SoundCloud" when nothing else can.
         // Android shows the same as a toast / snackbar.
         .overlay(alignment: .bottom) {
+          VStack(spacing: 0) {
+            // Last.fm unavailable or a sign-in turned down (#718, desktop parachord#1696):
+            // its own banner, so it never holds up or replaces a playback notice.
+            if let s = statusNotices.current {
+                HStack(spacing: 12) {
+                    Text(s.message)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(s.actionLabel) {
+                        statusNotices.dismiss(s)
+                        settings = SettingsDestination(service: s.pluginId)
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(PC.accentSoft)
+                    Button { withAnimation(.easeInOut(duration: 0.25)) { statusNotices.dismiss(s) } } label: {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("Dismiss")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.88)))
+                .padding(.horizontal, 16).padding(.bottom, coordinator.notice == nil ? 140 : 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let n = coordinator.notice {
                 HStack(spacing: 12) {
                     Text(n.message)
@@ -368,6 +396,7 @@ struct ContentView: View {
                     }
                 }
             }
+          }
         }
         // #235 On-Air triggers: refresh every friend's now-playing and auto-pin
         // on-air friends into the sidebar (auto-unpin when they go offline),
@@ -950,6 +979,31 @@ struct SettingsDestination: Identifiable {
     var tab: String? = nil
 }
 
+
+/// Last.fm's and ListenBrainz's status notices (#718, shared `ScrobblerStatus.takeNotices`):
+/// each state's notice once per session, held until the person dismisses it or opens the
+/// plug-in, shown one at a time.
+@MainActor @Observable
+final class ScrobblerStatusNoticeModel {
+    private(set) var queue: [ScrobblerStatusNotice] = []
+    @ObservationIgnored private var watch: Cancellable?
+
+    var current: ScrobblerStatusNotice? { queue.first }
+
+    func start() {
+        guard watch == nil else { return }
+        watch = IosContainer.companion.shared.watchScrobblerStatus { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.queue.append(contentsOf: IosContainer.companion.shared.takeScrobblerStatusNotices())
+            }
+        }
+    }
+
+    func dismiss(_ notice: ScrobblerStatusNotice) {
+        if let i = queue.firstIndex(of: notice) { queue.remove(at: i) }
+    }
+}
 
 /// The shared `PluginSignInPrompt`'s pending question, for `RootView`'s alert (#775).
 @MainActor @Observable
