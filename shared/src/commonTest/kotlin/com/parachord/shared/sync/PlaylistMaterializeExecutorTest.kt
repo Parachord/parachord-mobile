@@ -326,4 +326,70 @@ class PlaylistMaterializeExecutorTest {
         assertTrue(provider.replaceCalls.isEmpty())
         assertEquals(MaterializeResult(added = 0, removed = 0, pendingAdds = 0, unsupportedRemoves = 0), result)
     }
+
+    // ── Add-only: never append an id the remote already holds ──────────────
+    // An add-only remote (Apple Music) keeps every track it has; a canonical track
+    // whose metadata doesn't match the remote copy's (no shared ISRC, MBID or name)
+    // diffs as an add, and its resolved catalog id is one the remote already lists.
+    // Appending it would add a copy every cycle.
+
+    @Test
+    fun `Unsupported — an add whose id the remote already holds is not appended`() = runTest {
+        // canonical = {a, b}; remote = {a, x}. b resolves to "x", which the remote has.
+        val provider = FakeProvider(features(TrackRemoveMode.Unsupported))
+        val result = materializeToProvider(
+            provider = provider,
+            externalId = "ext",
+            canonical = listOf(t("a"), t("b")),
+            remote = listOf(t("a"), t("x")),
+            resolveNativeId = { if (it.trackRecordingMbid == "b") "x" else it.trackRecordingMbid },
+        )
+        assertTrue(provider.addCalls.isEmpty(), "appended ${provider.addCalls}")
+        assertEquals(0, result.added)
+        assertEquals(0, result.pendingAdds)
+    }
+
+    @Test
+    fun `Unsupported — repeats are counted — a second copy the playlist wants is appended once`() = runTest {
+        // b and c both resolve to "x"; the remote holds one unmatched "x".
+        val provider = FakeProvider(features(TrackRemoveMode.Unsupported))
+        materializeToProvider(
+            provider = provider,
+            externalId = "ext",
+            canonical = listOf(t("a"), t("b"), t("c")),
+            remote = listOf(t("a"), t("x")),
+            resolveNativeId = { if (it.trackRecordingMbid in setOf("b", "c")) "x" else it.trackRecordingMbid },
+        )
+        assertEquals(listOf(listOf("x")), provider.addCalls)
+    }
+
+    @Test
+    fun `Unsupported — a remote copy that already matches a canonical track isn't counted twice`() = runTest {
+        // canonical a and b both resolve to "a"; the remote's single "a" is a's copy, so b's is appended.
+        val provider = FakeProvider(features(TrackRemoveMode.Unsupported))
+        materializeToProvider(
+            provider = provider,
+            externalId = "ext",
+            canonical = listOf(t("a"), t("b")),
+            remote = listOf(t("a")),
+            resolveNativeId = { "a" },
+        )
+        assertEquals(listOf(listOf("a")), provider.addCalls)
+    }
+
+    @Test
+    fun `Unsupported — a remote copy under another id but the same ISRC is not appended again`() = runTest {
+        // Apple lists the song under catalog id "x2" though "x1" was posted; the ISRC says it's the same song.
+        val provider = FakeProvider(features(TrackRemoveMode.Unsupported))
+        val canonicalB = t("b").copy(trackIsrc = "USAAA2600001")
+        val remoteB = t("x2").copy(trackTitle = "Other name", trackArtist = "Other artist", trackIsrc = "USAAA2600001")
+        materializeToProvider(
+            provider = provider,
+            externalId = "ext",
+            canonical = listOf(t("a"), canonicalB),
+            remote = listOf(t("a"), remoteB),
+            resolveNativeId = { if (it.trackRecordingMbid == "b") "x1" else it.trackRecordingMbid },
+        )
+        assertTrue(provider.addCalls.isEmpty(), "appended ${provider.addCalls}")
+    }
 }

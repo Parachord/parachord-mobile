@@ -238,6 +238,10 @@ class AppleMusicSyncProvider(
         return all
     }
 
+    /** The `offset` a `next` link names (`…/tracks?offset=200`), or null if it names none. */
+    private fun nextPageOffset(next: String): Int? =
+        Regex("[?&]offset=(\\d+)").find(next)?.groupValues?.get(1)?.toIntOrNull()
+
     override suspend fun fetchPlaylistTracks(
         externalPlaylistId: String,
     ): List<com.parachord.shared.model.PlaylistTrack> {
@@ -247,6 +251,17 @@ class AppleMusicSyncProvider(
         // (`/me/library/playlists/{id}/tracks?limit=100` with `data.next`
         // pagination). This is the canonical Apple-documented endpoint
         // for library-playlist tracks.
+        //
+        // The read is all or nothing. A push to Apple Music can only append,
+        // and it appends what this read doesn't show ([AppendOnlyPush]), so a
+        // read that stopped partway made every track past the cut look missing
+        // and they were appended again. So: `next` decides whether there's more,
+        // never the page's size (a short page with `next` set isn't the end), and
+        // the next page is read at the offset `next` names; a 404 or an empty
+        // page after the first page, while `next` said there was more, throws.
+        // Only a 404 on the first page is an empty playlist: that's how Apple
+        // answers `/tracks` for a valid playlist with no tracks (see
+        // [remotePlaylistExists]).
         val all = mutableListOf<com.parachord.shared.model.PlaylistTrack>()
         var offset = 0
         while (true) {
@@ -258,19 +273,31 @@ class AppleMusicSyncProvider(
                     offset = offset,
                 )
             } catch (e: AmHttpException) {
-                if (e.status == 404) {
-                    Log.w(TAG, "AM playlist $externalPlaylistId /tracks 404 at offset=$offset; " +
-                        "returning ${all.size} tracks collected so far")
+                if (e.status == 404 && offset == 0) {
+                    Log.w(TAG, "AM playlist $externalPlaylistId /tracks 404 on the first page; reading it as empty")
                     break
                 }
-                Log.w(TAG, "AM playlist $externalPlaylistId /tracks failed at offset=$offset", e)
+                Log.w(TAG, "AM playlist $externalPlaylistId /tracks HTTP ${e.status} at offset=$offset " +
+                    "after ${all.size} track(s); not returning a partial list")
                 throw e
             }
-            for ((index, am) in resp.data.withIndex()) {
-                all.add(am.toPlaylistTrack(playlistId = localPlaylistId, position = offset + index))
+            for (am in resp.data) {
+                all.add(am.toPlaylistTrack(playlistId = localPlaylistId, position = all.size))
             }
-            if (resp.next == null || resp.data.size < PAGE_SIZE) break
-            offset += resp.data.size
+            val next = resp.next ?: break
+            if (resp.data.isEmpty()) {
+                throw IllegalStateException(
+                    "Apple Music playlist $externalPlaylistId: an empty page at offset=$offset says there's more; " +
+                        "not returning a partial list of ${all.size} track(s)",
+                )
+            }
+            val nextOffset = nextPageOffset(next) ?: (offset + resp.data.size)
+            if (nextOffset <= offset) {
+                throw IllegalStateException(
+                    "Apple Music playlist $externalPlaylistId: next page offset $nextOffset doesn't move past $offset",
+                )
+            }
+            offset = nextOffset
         }
         if (all.isNotEmpty()) return all
 
