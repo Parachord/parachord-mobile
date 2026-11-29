@@ -117,6 +117,28 @@ class CarBrowseTest {
     }
 
     @Test
+    fun `collection radio plays every row when the merged list never arrives`() = runTest {
+        val repo = com.parachord.shared.library.CollectionRepository(
+            tracks = kotlinx.coroutines.flow.MutableStateFlow(listOf(tr("a"))),
+            albums = kotlinx.coroutines.flow.MutableStateFlow(emptyList()),
+            artists = kotlinx.coroutines.flow.MutableStateFlow(emptyList()),
+            kv = com.parachord.shared.store.KvStore(com.russhwolf.settings.MapSettings()),
+            deleteSavedAlbum = {},
+            scope = backgroundScope,
+            dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+        )
+        repo.rebuild = { _, _, _, _ -> throw IllegalStateException("never builds") }
+        val tracks = mergedOrEveryRow(merged = { repo.awaitSongs() }, everyRow = { listOf(tr("a"), tr("b")) })
+        assertEquals(listOf("a", "b"), tracks.map { it.id })
+    }
+
+    @Test
+    fun `collection radio uses the merged list when it arrives`() = runTest {
+        val tracks = mergedOrEveryRow(merged = { listOf(tr("m")) }, everyRow = { error("not asked") })
+        assertEquals(listOf("m"), tracks.map { it.id })
+    }
+
+    @Test
     fun `collection radio plays the merged collection — one track per song`() = runTest {
         val savedRoads = Track(id = "spotify-r", title = "Roads", artist = "Portishead", album = "Dummy", resolver = "spotify")
         val fileRoads = Track(

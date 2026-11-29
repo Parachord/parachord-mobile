@@ -167,6 +167,34 @@ class CollectionRepositoryTest {
     }
 
     @Test
+    fun `a rebuild that throws keeps the collector going`() = runTest {
+        tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"))
+        val repo = repo()
+        var calls = 0
+        repo.rebuild = { t, al, ar, h ->
+            calls++
+            if (calls == 1) throw IllegalStateException("bad row")
+            CollectionRepository.build(t, al, ar, h)
+        }
+        settle()
+        assertTrue(repo.songs.value.isEmpty())
+        tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"), file("2", "Mysterons", "Portishead", "Dummy"))
+        settle()
+        assertEquals(setOf("local-1", "local-2"), repo.songs.value.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a rebuild that throws leaves the last good lists`() = runTest {
+        tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"))
+        val repo = repo()
+        settle()
+        repo.rebuild = { _, _, _, _ -> throw IllegalStateException("bad row") }
+        tracks.value = emptyList()
+        settle()
+        assertEquals(listOf("local-1"), repo.songs.value.map { it.id })
+    }
+
+    @Test
     fun `awaitSongs waits for the first build`() = runTest {
         tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"))
         val repo = repo()

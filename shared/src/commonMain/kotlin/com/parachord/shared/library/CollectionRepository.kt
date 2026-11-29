@@ -6,6 +6,8 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.repository.LibraryRepository
 import com.parachord.shared.repository.isScannedLocalFile
 import com.parachord.shared.store.KvStore
+import com.parachord.shared.platform.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +91,17 @@ class CollectionRepository(
             }
                 .debounce(DEBOUNCE_MS)
                 .collect { inputs ->
-                    val snap = build(inputs.tracks, inputs.albums, inputs.artists, inputs.hidden)
+                    // A rebuild that throws is logged and leaves the last good
+                    // lists; the next change rebuilds again. Without the catch the
+                    // collector ended for the process and awaitSongs never returned.
+                    val snap = try {
+                        rebuild(inputs.tracks, inputs.albums, inputs.artists, inputs.hidden)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Collection rebuild failed: ${e.message}", e)
+                        return@collect
+                    }
                     _songs.value = snap.songs
                     _albums.value = snap.albums
                     _artists.value = snap.artists
@@ -97,6 +109,9 @@ class CollectionRepository(
                 }
         }
     }
+
+    /** The rebuild; tests swap it to make one throw. */
+    internal var rebuild: (List<Track>, List<Album>, List<Artist>, Set<String>) -> Snapshot = ::build
 
     private class Inputs(val tracks: List<Track>, val albums: List<Album>, val artists: List<Artist>, val hidden: Set<String>)
 
@@ -135,6 +150,7 @@ class CollectionRepository(
 
     companion object {
         const val DEBOUNCE_MS = 100L
+        private const val TAG = "CollectionRepository"
 
         // A scanner row from before the migration ran (Android's MediaScanner).
         private const val SCANNER_ALBUM_PREFIX = "local-album-"
