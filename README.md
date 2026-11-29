@@ -147,6 +147,7 @@ Apple Music's API can't delete or rename playlists or remove tracks from them, s
 
 ### Scrobbling
 - **ListenBrainz**, **Last.fm** and **Libre.fm**, plus optional pushing of loved tracks to ListenBrainz and Last.fm.
+- **A listen that doesn't go through is kept.** If a service is down, signed out or turns Parachord's key down (Last.fm refuses keys without Pro from 1 Dec 2026), the listen is queued and sent later (up to 500 listens, 14 days, 10 tries), and Parachord says so once instead of failing silently.
 - **MBID enrichment.** Tracks get MusicBrainz identifiers in the background from ListenBrainz's MBID Mapper. If the mapper is down, the lookup falls back to ListenBrainz's acr-lookup service, or to MusicBrainz by ISRC. Scrobbles include `recording_mbid`, `artist_mbids` and `release_mbid`.
 
 ### Sharing
