@@ -79,6 +79,10 @@ final class AppBootstrap {
         await coordinator.restoreQueue()
 
         watchCurrentTrackArtwork(coordinator)
+
+        // One-time rescan that fills the file tags on files scanned before they
+        // were stored (#713). The shared rule decides; it never asks for access.
+        MediaLibraryScanner.shared.rescanTagsOnce()
     }
 
     /// Wire the DJ-chat tool surface to the playback coordinator (#223). The

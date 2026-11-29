@@ -56,7 +56,8 @@ func pcTrack(from t: TrackSearchResult, albumArtist: String? = nil) -> Track {
         resolver: nil, spotifyUri: nil, soundcloudId: nil,
         spotifyId: t.spotifyId, appleMusicId: nil, isrc: nil, recordingMbid: t.mbid,
         artistMbid: nil, releaseMbid: nil, crossResolverEnrichedAt: nil, inCollection: true,
-        albumArtist: AlbumArtistForTrackKt.trackAlbumArtist(trackArtist: t.artist, albumArtist: albumArtist)
+        albumArtist: AlbumArtistForTrackKt.trackAlbumArtist(trackArtist: t.artist, albumArtist: albumArtist),
+        fileAlbumArtist: nil, discNumber: nil, trackNumber: nil, year: nil
     )
 }
 

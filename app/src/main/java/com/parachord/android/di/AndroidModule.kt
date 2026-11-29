@@ -273,6 +273,21 @@ val androidModule = module {
         } catch (_: Exception) {
             // Column already present (idempotent on repeat launches).
         }
+        // File tags of local files (#713): album artist, disc, track and year.
+        // New installs get them from Track.sq's CREATE TABLE. After the #705
+        // inCollection ALTER, so the columns stay in the CREATE's order (SELECT *).
+        for (alter in listOf(
+            "ALTER TABLE tracks ADD COLUMN fileAlbumArtist TEXT",
+            "ALTER TABLE tracks ADD COLUMN discNumber INTEGER",
+            "ALTER TABLE tracks ADD COLUMN trackNumber INTEGER",
+            "ALTER TABLE tracks ADD COLUMN year INTEGER",
+        )) {
+            try {
+                driver.execute(null, alter, 0)
+            } catch (_: Exception) {
+                // Column already present (idempotent on repeat launches).
+            }
+        }
         // ListenBrainz playlist sync (#156): trackRecordingMbid carries the
         // recording MBID per-row so LB push/pull can identify tracks by MBID
         // (LB's only stable ID). New installs get the column from
@@ -1533,7 +1548,7 @@ val androidModule = module {
     singleOf(::SyncScheduler)
     singleOf(::HostedPlaylistPoller)
     single { HostedPlaylistScheduler(androidContext(), get(), get()) }
-    singleOf(::MediaScanner)
+    single { MediaScanner(get(), get(), get()) }
     singleOf(::PlaylistImportManager)
 
     // ── Widget ───────────────────────────────────────────────────────

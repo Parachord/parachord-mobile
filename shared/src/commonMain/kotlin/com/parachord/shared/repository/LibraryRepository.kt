@@ -157,7 +157,15 @@ class LibraryRepository(
     suspend fun addScannedLocalTracks(tracks: List<Track>) {
         val rows = tracks.map { track ->
             val existing = trackDao.getById(track.id)
-            track.copy(inCollection = existing?.inCollection == true)
+            // A rescan writes the file's tags (#713); a tag the scan couldn't read
+            // keeps what the row had, so a failed read never erases it.
+            track.copy(
+                inCollection = existing?.inCollection == true,
+                fileAlbumArtist = track.fileAlbumArtist ?: existing?.fileAlbumArtist,
+                discNumber = track.discNumber ?: existing?.discNumber,
+                trackNumber = track.trackNumber ?: existing?.trackNumber,
+                year = track.year ?: existing?.year,
+            )
         }
         trackDao.insertAll(rows)
         mbidEnrichBatch(rows)

@@ -24,6 +24,7 @@ class ParachordApplication : Application() {
     private val settingsStore: com.parachord.android.data.store.SettingsStore by inject()
     private val sqlDriver: app.cash.sqldelight.db.SqlDriver by inject()
     private val kvStore: com.parachord.shared.store.KvStore by inject()
+    private val mediaScanner: com.parachord.android.data.scanner.MediaScanner by inject()
     private val pluginStatusStore: com.parachord.shared.plugin.PluginStatusStore by inject()
     private val syncScheduler: com.parachord.android.sync.SyncScheduler by inject()
 
@@ -104,6 +105,17 @@ class ParachordApplication : Application() {
                 }
             } catch (_: Exception) {
                 // Retried next launch (the flag is only set on success).
+            }
+        }
+
+        // One-time rescan that fills the file tags (#713) on files scanned before
+        // they were stored. Only for a library that has scanned files and the
+        // audio permission already granted; never asks. Never fail startup on it.
+        appScope.launch {
+            try {
+                mediaScanner.rescanOnceForTags()
+            } catch (_: Exception) {
+                // Retried next launch.
             }
         }
 

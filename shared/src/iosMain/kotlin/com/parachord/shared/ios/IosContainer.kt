@@ -2030,6 +2030,23 @@ class IosContainer private constructor() {
     }
 
     /** Number of scanned local-library tracks currently in the DB (Settings display). */
+    /**
+     * The one-time rescan that fills the file tags on files scanned before they
+     * were stored (#713): true when the Music-library scan should run now (shared
+     * [com.parachord.shared.library.LocalTagsRescan] rule). [canRead] is whether
+     * Music-library access is already granted; this never asks.
+     */
+    @Throws(Throwable::class)
+    suspend fun shouldRescanLocalTags(canRead: Boolean): Boolean =
+        com.parachord.shared.library.LocalTagsRescan.decide(
+            kv = kvStore,
+            scannedFileCount = { trackDao.getAll().first().count { it.resolver == "localfiles" && it.id.startsWith("local-") } },
+            canRead = canRead,
+        ) == com.parachord.shared.library.LocalTagsRescan.Action.SCAN
+
+    @Throws(Throwable::class)
+    suspend fun markLocalTagsRescanned() = com.parachord.shared.library.LocalTagsRescan.markDone(kvStore)
+
     @Throws(Throwable::class)
     suspend fun localTrackCount(): Int = trackDao.getAll().first().count { it.resolver == "localfiles" }
 
