@@ -1796,6 +1796,29 @@ Home's Recent Loves use the shared `recentLoves` (undated loves last); the love-
 CarPlay's Loved Songs leave unloved files out. Removing a heart from a file keeps
 its row. Root `CLAUDE.md` → "Local files are the library, not loves".
 
+The Collection tabs draw the shared merge (#713): `CollectionModel` watches
+`IosContainer.watchCollectionTracks` / `watchCollectionAlbums` /
+`watchCollectionArtists`, which read `CollectionRepository`. Albums and artists
+arrive as the flat DTOs `IosCollectionAlbum` and `IosCollectionArtist`
+(`shared/iosMain/.../IosCollection.kt`; `artworkUrl` / `imageUrl` is the stored
+cover else the one looked up, `year` and `trackCount` are 0 for none, `rowId`
+keys the card); each keeps the shared card internally, so sorting
+(`collectionAlbumCards` / `collectionArtistCards`), Remove
+(`removeCollectionAlbum`) and Play / Queue (`collectionAlbumQueue`) hand the DTO
+back to Kotlin and copy no rule into Swift. iOS never wrote album rows, so
+local albums now show on its Albums tab for the first time, and a card without
+art asks for a cover or photo as it appears (`collectionAlbumShown` /
+`collectionArtistShown`, memory only). The album menu on that tab offers
+"Remove from Collection" (`pcAlbumContextMenu`'s `onRemove`), which hides a
+local-only album. `MediaLibraryScanner` reads each file's album artist, disc
+and track number and year (an imported file's from its AVAsset metadata) and
+rescans scanned files once after the update (`rescanTagsOnce`, KvStore
+`local_tags_rescan_713`, never prompting). The album page and an artist's
+discography fall back to your files through the shared flows
+(`albumDetailFlow`, `watchArtistAlbums`), and `toggleAlbumCollection` returns the
+"already in your collection" message when nothing was saved, which the views
+show as a notice.
+
 ## Home: drawn from the shared session
 
 Home's rules (jump back in, sections, playlist freshness, history mixes,
