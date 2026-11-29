@@ -32,6 +32,8 @@ class ListenBrainzSyncProvider(
 ) : SyncProvider {
     companion object {
         const val PROVIDER_ID = "listenbrainz"
+        /** This service's place in the playlist source rule's order ([PlaylistSourceRule], desktop's `playlistRules.sourceRank`). */
+        const val SOURCE_RANK = 3
         private const val TAG = "ListenBrainzSyncProvider"
     }
 
@@ -40,6 +42,7 @@ class ListenBrainzSyncProvider(
 
     override val features: ProviderFeatures = ProviderFeatures(
         snapshots = SnapshotKind.DateString,         // LB returns last_modified_at ISO string
+        sourceRank = SOURCE_RANK,
         supportsFollow = false,                       // V2
         supportsPlaylistDelete = true,                // POST /1/playlist/{mbid}/delete
         supportsPlaylistRename = true,                // POST /1/playlist/edit/{mbid}

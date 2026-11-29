@@ -98,6 +98,8 @@ class AppleMusicSyncProvider(
 
     companion object {
         const val PROVIDER_ID = "applemusic"
+        /** This service's place in the playlist source rule's order ([PlaylistSourceRule], desktop's `playlistRules.sourceRank`). */
+        const val SOURCE_RANK = 2
         private const val TAG = "AppleMusicSyncProvider"
         private const val PAGE_SIZE = 100
         /** Polite pacing — Apple Music rate-limits aggressive callers. */
@@ -113,6 +115,7 @@ class AppleMusicSyncProvider(
         track.appleMusicId?.takeIf { com.parachord.shared.resolver.isAppleMusicCatalogId(it) }
     override val features = ProviderFeatures(
         snapshots = SnapshotKind.DateString,
+        sourceRank = SOURCE_RANK,
         // Apple has no follow/unfollow API for artists.
         supportsFollow = false,
         // PATCH/PUT/DELETE on library playlists all return 401 in

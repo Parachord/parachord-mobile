@@ -305,6 +305,13 @@ data class ProviderFeatures(
     val trackRemoveMode: TrackRemoveMode = TrackRemoveMode.ReplaceOnly,
     /** Whether the provider preserves explicit track order on push (Spotify = true). */
     val canReorder: Boolean = false,
+    /**
+     * This service's place in [PlaylistSourceRule]'s order, for a playlist you
+     * own on several services (lower wins; Spotify 1, Apple Music 2,
+     * ListenBrainz 3; desktop's `playlistRules.sourceRank`, parachord#1707).
+     * Null comes after every ranked service.
+     */
+    val sourceRank: Int? = null,
 )
 
 /**

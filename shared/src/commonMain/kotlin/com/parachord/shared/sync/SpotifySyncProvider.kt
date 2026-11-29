@@ -39,6 +39,8 @@ class SpotifySyncProvider(
     companion object {
         private const val TAG = "SpotifySyncProvider"
         const val PROVIDER_ID = "spotify"
+        /** This service's place in the playlist source rule's order ([PlaylistSourceRule], desktop's `playlistRules.sourceRank`). */
+        const val SOURCE_RANK = 1
         private const val BATCH_SIZE = 50
         private const val PLAYLIST_TRACK_BATCH_SIZE = 100
         private const val MAX_RETRIES = 5
@@ -50,6 +52,7 @@ class SpotifySyncProvider(
     override fun nativeTrackId(track: Track): String? = track.spotifyId
     override val features = ProviderFeatures(
         snapshots = SnapshotKind.Opaque,
+        sourceRank = SOURCE_RANK,
         supportsFollow = true,
         supportsPlaylistDelete = true,
         supportsPlaylistRename = true,

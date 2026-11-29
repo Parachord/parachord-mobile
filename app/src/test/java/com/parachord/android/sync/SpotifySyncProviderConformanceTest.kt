@@ -45,6 +45,8 @@ class SpotifySyncProviderConformanceTest {
             // Spotify removes by track URI and preserves explicit order on push.
             trackRemoveMode = TrackRemoveMode.ByNativeId,
             canReorder = true,
+            // Its place in the playlist source rule's order (#884).
+            sourceRank = 1,
         )
         assertEquals(expected, provider.features)
     }
