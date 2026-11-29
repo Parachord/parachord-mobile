@@ -80,7 +80,10 @@ class ResolverCoordinator(
     /**
      * The loaded plugins. Suspends until the plugin system has loaded (the
      * platform binding awaits `PluginManager.ensureInitialized()`), so a
-     * resolve made at launch still asks the `.axe` resolvers (#598).
+     * resolve made at launch still asks the `.axe` resolvers (#598). While the
+     * JS runtime isn't ready the bindings pass the plugins it would load
+     * (`PluginManager.resolutionPlugins`), whose resolves throw, so they land
+     * in [ResolveReport.failed] and are retried rather than left out (#873).
      */
     private val getPlugins: suspend () -> List<PluginManager.PluginInfo>,
     private val resolveSpotify: suspend (query: String, target: MatchTarget) -> ResolvedSource?,

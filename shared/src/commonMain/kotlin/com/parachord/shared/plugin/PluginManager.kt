@@ -1,5 +1,6 @@
 package com.parachord.shared.plugin
 
+import kotlin.concurrent.Volatile
 import com.parachord.shared.platform.Log
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,6 +148,7 @@ class PluginManager constructor(
     val allLoadedPlugins: StateFlow<List<PluginInfo>> = _allLoadedPlugins.asStateFlow()
 
     private val initMutex = Mutex()
+    @Volatile
     private var initialized = false
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -184,7 +186,8 @@ class PluginManager constructor(
             // initialize() returns once the runtime is ready or has given up; if
             // it gave up, don't wait on `ready` (that waited forever, holding
             // this lock), leave `initialized` false so a later call retries,
-            // and let plugin calls answer empty meanwhile.
+            // and let plugin calls answer empty meanwhile (resolve and search
+            // throw instead, so the resolve is retried: #873).
             jsRuntime.initialize()
             if (!jsRuntime.ready.value) {
                 Log.w(TAG, "JS runtime isn't ready; plugins unavailable for now")
@@ -248,19 +251,7 @@ class PluginManager constructor(
     private suspend fun loadPlugins() {
         // Freshly loaded resolvers start with an empty config.
         configMutex.withLock { appliedConfigs.clear() }
-        val bundled = readBundledPlugins()
-        val cached = readCachedPlugins()
-
-        // Deduplicate by semver — higher version wins
-        val all = mutableMapOf<String, Pair<String, String>>() // id → (version, axeJson)
-        for ((id, version, axeJson) in bundled + cached) {
-            val existing = all[id]
-            if (existing == null || compareSemver(version, existing.first) > 0) {
-                all[id] = version to axeJson
-            }
-        }
-
-        Log.d(TAG, "Loading ${all.size} plugins (${bundled.size} bundled, ${cached.size} cached)")
+        val all = readPluginFiles()
 
         // this.host.appVersion() reads it (the plugin-host-supplier block).
         jsRuntime.evaluate("window.__parachordAppVersion = '${escapeForJs(appVersion)}';")
@@ -358,6 +349,50 @@ class PluginManager constructor(
 
     private data class PluginEntry(val id: String, val version: String, val axeJson: String)
 
+    /** The bundled and cached `.axe` files, one per id: the higher version wins. id → (version, axeJson). */
+    private fun readPluginFiles(): Map<String, Pair<String, String>> {
+        val bundled = readBundledPlugins()
+        val cached = readCachedPlugins()
+        val all = mutableMapOf<String, Pair<String, String>>()
+        for ((id, version, axeJson) in bundled + cached) {
+            val existing = all[id]
+            if (existing == null || compareSemver(version, existing.first) > 0) {
+                all[id] = version to axeJson
+            }
+        }
+        Log.d(TAG, "Found ${all.size} plugins (${bundled.size} bundled, ${cached.size} cached)")
+        return all
+    }
+
+    /** What [loadPlugins] would load, read from disk without the JS runtime. Cached: only asked while it isn't up. */
+    private var expectedPluginsCache: List<PluginInfo>? = null
+
+    private fun expectedPlugins(): List<PluginInfo> = expectedPluginsCache ?: readPluginFiles().values
+        .filter { (_, axeJson) -> PluginCompat.missingHostBridges(parseRequires(axeJson), hostBridges).isEmpty() }
+        .mapNotNull { (_, axeJson) -> parsePluginInfo(axeJson) }
+        .filter { it.capabilities["mobile"] != false }
+        .sortedBy { it.name }
+        .also { expectedPluginsCache = it }
+
+    /**
+     * The plugins resolution asks (#873). Once the plugin system is up, the
+     * loaded ones. While the JS runtime isn't ready, the ones it would load,
+     * read from disk: each is still asked, and each throws
+     * [PluginUnavailableException] from [resolve], so the fan-out records it as
+     * failed and retries it, instead of leaving it out and saving the track as
+     * if it had answered.
+     */
+    suspend fun resolutionPlugins(): List<PluginInfo> {
+        ensureInitialized()
+        return if (initialized) plugins.value else expectedPlugins()
+    }
+
+    /** Throws [PluginUnavailableException] unless the plugin system is up and [resolverId] is loaded (#873). */
+    fun requireLoaded(resolverId: String) {
+        if (!initialized) throw PluginUnavailableException("Plugins aren't available yet; '$resolverId' wasn't asked")
+        if (plugins.value.none { it.id == resolverId }) throw PluginUnavailableException("Plugin '$resolverId' isn't loaded")
+    }
+
     private fun readBundledPlugins(): List<PluginEntry> {
         val entries = mutableListOf<PluginEntry>()
         try {
@@ -424,16 +459,18 @@ class PluginManager constructor(
 
     /**
      * A resolver plugin's `search(query, config)`: the raw JSON array of its
-     * tracks, or null when it answered nothing, isn't loaded or has no `search`.
+     * tracks, or null when it answered nothing or has no `search`.
      * Uses the unique-key poll (the bare async IIFE this used to evaluate came
      * back as the unresolved Promise once the plugin awaited a real fetch).
      *
      * A plugin whose config isn't complete isn't asked (null). Throws when the
-     * plugin threw or didn't answer in time: a search that couldn't answer, not
-     * one with no results.
+     * plugin threw or didn't answer in time, or isn't available (the runtime
+     * isn't ready, the plugin isn't loaded: [PluginUnavailableException]): a
+     * search that couldn't answer, not one with no results.
      */
     suspend fun search(resolverId: String, query: String): String? {
         ensureInitialized()
+        requireLoaded(resolverId)
         if (!isPluginConfigured(resolverId)) {
             Log.d(TAG, "Plugin '$resolverId' isn't configured; skipping search")
             return null
@@ -442,7 +479,7 @@ class PluginManager constructor(
             "srch",
             // One expression (see [getStreamUrl]).
             "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
-                "if (!r || !r.search) return null; " +
+                "if (!r) throw new Error('not loaded'); if (!r.search) return null; " +
                 "return await r.search('${escapeForJs(query)}', r.config || {}); })()",
             attempts = LOOKUP_POLL_ATTEMPTS,
             throwOnFailure = true,
@@ -456,11 +493,14 @@ class PluginManager constructor(
      * Android) as soon as the plugin awaits a real fetch, so every plugin
      * resolve that searched came back empty.
      *
-     * Throws when the plugin threw or didn't answer in time (#566): that's a
-     * resolver that couldn't answer, not one with no match.
+     * Throws when the plugin threw or didn't answer in time (#566), or when it
+     * couldn't be asked: the JS runtime isn't ready or the plugin isn't loaded
+     * ([PluginUnavailableException], #873). That's a resolver that couldn't
+     * answer, not one with no match; null is only ever "asked, found nothing".
      */
     suspend fun resolve(resolverId: String, artist: String, title: String, album: String?): String? {
         ensureInitialized()
+        requireLoaded(resolverId)
         // A plugin whose config isn't complete stays out of resolution (plan
         // parachord-mobile#664): it would only answer empty, recording a miss
         // for every track while the user hasn't set it up.
@@ -475,7 +515,7 @@ class PluginManager constructor(
         return pollAsync(
             "res",
             "await (async () => { const r = window.__resolverLoader.getResolver('$idEsc'); " +
-                "if (!r || !r.resolve) return null; " +
+                "if (!r) throw new Error('not loaded'); if (!r.resolve) return null; " +
                 "return await r.resolve('$artistEsc', '$titleEsc', $albumEsc, r.config || {}); })()",
             attempts = LOOKUP_POLL_ATTEMPTS,
             throwOnFailure = true,
@@ -1069,7 +1109,7 @@ class PluginManager constructor(
             // One expression (see [getStreamUrl]): a statement list here is a
             // syntax error inside pollAsync's `var result = …` wrapper.
             "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
-                "if (!r || !r.search) return null; " +
+                "if (!r) throw new Error('not loaded'); if (!r.search) return null; " +
                 "return await r.search('test', r.config || {}); })()",
             attempts = LOOKUP_POLL_ATTEMPTS,
             throwOnFailure = true,

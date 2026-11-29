@@ -65,6 +65,12 @@ class IosResolverRuntime(
      * ([ResolvedSource.pluginFields]) ride along for the plugin to read back.
      */
     private val playsThroughStreamUrl: (String) -> Boolean = { false },
+    /**
+     * Throws when [resolverId] can't be asked: the plugins aren't loaded yet, or
+     * this one isn't (`PluginManager.requireLoaded`, #873). Its throw makes the
+     * coordinator record the plugin as failed, so it's asked again.
+     */
+    private val requireLoaded: (String) -> Unit = {},
 ) : ResolverRuntime {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -164,6 +170,9 @@ class IosResolverRuntime(
         title: String,
         album: String?,
     ): ResolvedSource? {
+        // The runtime not ready or the plugin not loaded is a resolver that
+        // couldn't answer, never "found nothing" (#873).
+        requireLoaded(resolverId)
         val key = "res_${callCounter++}"
         val a = artist.jsEsc()
         val t = title.jsEsc()
@@ -177,7 +186,8 @@ class IosResolverRuntime(
                 (async () => {
                     try {
                         var r = window.__resolverLoader.getResolver('$resolverId');
-                        if (!r || !r.resolve) { window.__resolveResults['$key'] = 'null'; return; }
+                        if (!r) throw new Error('not loaded');
+                        if (!r.resolve) { window.__resolveResults['$key'] = 'null'; return; }
                         var result = await r.resolve('$a', '$t', $alb, r.config || {});
                         window.__resolveResults['$key'] = result ? JSON.stringify(result) : 'null';
                     } catch (e) {

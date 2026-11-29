@@ -4180,6 +4180,8 @@ class IosContainer private constructor() {
             refreshSoundCloudAfterRejection = { soundCloudAuth.refreshAfterRejection(it) },
             // A stream built at play time (no URL in the result): getStreamUrl or FairPlay.
             playsThroughStreamUrl = { playsThroughStreamUrl(it) || playsThroughFairPlay(it) },
+            // A plugin that couldn't be asked throws, so it's retried (#873).
+            requireLoaded = { pluginManager.requireLoaded(it) },
         )
     }
 
@@ -4233,7 +4235,9 @@ class IosContainer private constructor() {
             scoring = resolverScoring,
             getActive = { settingsStore.getActiveResolvers() },
             getDisabled = { settingsStore.getDisabledPlugins() },
-            getPlugins = { pluginManager.ensureInitialized(); pluginManager.plugins.value },
+            // While the JS runtime isn't up, the plugins it would load, so each
+            // is asked, throws, and is retried (#873).
+            getPlugins = { pluginManager.resolutionPlugins() },
             // Single source of truth — same lambda reused by resolveSingle, so the
             // Spotify gate can't drift between the two paths.
             resolveSpotify = resolveSpotify,
