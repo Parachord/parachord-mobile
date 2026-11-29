@@ -217,6 +217,29 @@ class CollectionRepositoryTest {
     }
 
     @Test
+    fun `an album saved moments ago is removed from its page before the next rebuild`() = runTest {
+        tracks.value = listOf(file("1", "Anything", "Phoebe Bridgers", "Anything"))
+        val repo = repo()
+        settle()
+        // Saved just now: the last rebuild hasn't seen it.
+        albums.value = listOf(savedAlbum("Anything - EP", "Phoebe Bridgers"))
+        repo.removeAlbumNamed("Anything", "Phoebe Bridgers")
+        assertEquals(listOf("Anything - EP"), deleted.map { it.title })
+        assertEquals(setOf("phoebebridgers:anything"), HiddenLocalAlbums.read(kv))
+    }
+
+    @Test
+    fun `an album is removed from its page while every rebuild fails`() = runTest {
+        tracks.value = listOf(file("1", "Anything", "Phoebe Bridgers", "Anything"))
+        albums.value = listOf(savedAlbum("Anything", "Phoebe Bridgers"))
+        val repo = repo()
+        repo.rebuild = { _, _, _, _ -> throw IllegalStateException("bad row") }
+        repo.removeAlbumNamed("Anything", "Phoebe Bridgers")
+        assertEquals(listOf("Anything"), deleted.map { it.title })
+        assertEquals(setOf("phoebebridgers:anything"), HiddenLocalAlbums.read(kv))
+    }
+
+    @Test
     fun `a search hit for a local-only album plays the card's files`() = runTest {
         tracks.value = listOf(
             file("1", "Roads", "Portishead", "Dummy", track = 2),

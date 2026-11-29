@@ -46,9 +46,6 @@ final class MediaLibraryScanner {
         Task { @MainActor in libraryCount = Int((try? await container.localTrackCount()) ?? 0) }
     }
 
-    /// The one-time rescan that fills the file tags on files scanned before they
-    /// were stored (#713). The shared rule decides; this never asks for access
-    /// and never runs for a library with no scanned files.
     /// A scan or import is running (or access is being asked for), so another
     /// must not start: two would write the same rows.
     private var isBusy: Bool {
@@ -58,6 +55,9 @@ final class MediaLibraryScanner {
         }
     }
 
+    /// The one-time rescan that fills the file tags on files scanned before they
+    /// were stored (#713). The shared rule decides; this never asks for access
+    /// and never runs for a library with no scanned files.
     func rescanTagsOnce() {
         if isBusy { return }
         Task { @MainActor in

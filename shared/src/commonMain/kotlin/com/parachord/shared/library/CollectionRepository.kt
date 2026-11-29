@@ -76,12 +76,12 @@ class CollectionRepository(
         val localByKey: Map<String, CollectionAlbum> = localAlbums.filter { it.key != null }.associateBy { it.key!! }
     }
 
+    // The stored rows, read at a call that mustn't wait for a rebuild ([removeAlbumNamed]).
+    private val trackRows: Flow<List<Track>> = tracks
+    private val albumRows: Flow<List<Album>> = albums
+
     private val snapshot = MutableStateFlow<Snapshot?>(null)
 
-    // The saved albums the last rebuild was given, kept even when it threw, so a
-    // removal can still find every saved copy.
-    @kotlin.concurrent.Volatile
-    private var lastSavedAlbums: List<Album> = emptyList()
     private val _songs = MutableStateFlow<List<Track>>(emptyList())
     private val _albums = MutableStateFlow<List<CollectionAlbum>>(emptyList())
     private val _artists = MutableStateFlow<List<CollectionArtist>>(emptyList())
@@ -102,7 +102,6 @@ class CollectionRepository(
             }
                 .debounce(DEBOUNCE_MS)
                 .collect { inputs ->
-                    lastSavedAlbums = inputs.albums.filterNot { it.id.startsWith(SCANNER_ALBUM_PREFIX) }
                     // A rebuild that throws is logged and leaves the last good
                     // lists; the next change rebuilds again. Without the catch the
                     // collector ended for the process and awaitSongs never returned.
@@ -160,18 +159,20 @@ class CollectionRepository(
     /**
      * Remove from an album page or a menu outside the Collection: the same as
      * [removeAlbum] on the album's card (every saved copy goes, "X - EP" with
-     * "X", and its files' album is hidden), found by [title] and [artist]'s
-     * identity. With no card for it, the saved copies the identity names go.
-     * Waits for the first rebuild at most [PAGE_WAIT_MS]; without one the saved
-     * copies still go and nothing is hidden.
+     * "X", and its files' album is hidden), by [title] and [artist]'s identity.
+     * The saved albums and the files are read from the database at the call,
+     * not from the last rebuild, which lags each write and stops following
+     * them while rebuilds fail: an album saved moments before is still found.
      */
     suspend fun removeAlbumNamed(title: String, artist: String) {
         val key = CollectionLibrary.albumIdentity(artist, title)
-        val snap = snapshot.value ?: withTimeoutOrNull(PAGE_WAIT_MS) { current() }
-        val saved = snap?.savedAlbums ?: lastSavedAlbums
-        val card = snap?.albums?.firstOrNull { key != null && it.key == key }
-            ?: CollectionAlbum(Album(id = CollectionLibrary.collectionAlbumId(title, artist), title = title, artist = artist), key, emptyList(), null, false)
-        val plan = CollectionLibrary.planAlbumRemoval(card, snap?.localKeys ?: emptySet(), saved)
+        val saved = albumRows.first().filterNot { it.id.startsWith(SCANNER_ALBUM_PREFIX) }
+        val hasFiles = key != null && trackRows.first().any { isScannedLocalFile(it) && CollectionLibrary.trackAlbumKey(it) == key }
+        val card = CollectionAlbum(
+            Album(id = CollectionLibrary.collectionAlbumId(title, artist), title = title, artist = artist),
+            key, emptyList(), null, false,
+        )
+        val plan = CollectionLibrary.planAlbumRemoval(card, if (hasFiles) setOf(key!!) else emptySet(), saved)
         plan.hideKey?.let { hideLocalAlbum(it) }
         val byId = saved.associateBy { it.id }
         for (id in plan.unsaveIds) byId[id]?.let { deleteSavedAlbum(it) }
