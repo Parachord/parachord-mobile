@@ -118,6 +118,8 @@ final class SettingsViewModel {
     var lastFmConnected = false
     var lastFmError: String?
     var lastFmBusy = false
+    /// Last.fm's and ListenBrainz's status lines (#718, shared `ScrobblerStatus`); nil while each works.
+    var scrobblerStatus = IosScrobblerStatus(lastFmLine: nil, lastFmOffersSignIn: false, listenBrainzLine: nil)
     /// Loved-tracks push (#125, shared `LovesPushService`): services whose
     /// toggle is on, and the backfill's progress (one run at a time, any service).
     var lovePushEnabled: Set<String> = []
@@ -391,6 +393,7 @@ final class SettingsViewModel {
             self?.lastFmConnected = (v as? Bool) ?? ((v as? KotlinBoolean)?.boolValue ?? false) })
         subs.append(container.watchLovePushEnabled { [weak self] ids in self?.lovePushEnabled = Set(ids) })
         subs.append(container.watchLoveBackfill { [weak self] state in self?.loveBackfill = state })
+        subs.append(container.watchScrobblerStatus { [weak self] status in self?.scrobblerStatus = status })
         subs.append(watcher.watch(flow: container.getSoundCloudConnectedFlow()) { [weak self] v in
             self?.soundCloudConnected = (v as? Bool) ?? ((v as? KotlinBoolean)?.boolValue ?? false)
             self?.recomputeResolvers()   // sign-in / sign-out (or a dead refresh token) moves it in/out
@@ -633,6 +636,8 @@ final class SettingsViewModel {
                           !username.isEmpty {
                     try? await store.setListenBrainzToken(token: value)
                     try? await store.setListenBrainzUsername(username: username)
+                    // Send what was queued for ListenBrainz meanwhile (#718).
+                    container.scrobbleManager.retryQueued(scrobblerId: "listenbrainz")
                     values[id] = value
                 } else {
                     values[id] = previous
@@ -1384,8 +1389,24 @@ private struct PluginConfigSheet: View {
 
     @ViewBuilder private var lastFmSection: some View {
         Section {
+            if let line = model.scrobblerStatus.lastFmLine { scrobblerStatusLine(line) }
             if model.lastFmConnected {
-                Label("Last.fm connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                if !model.scrobblerStatus.lastFmOffersSignIn {
+                    Label("Last.fm connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                if model.scrobblerStatus.lastFmOffersSignIn {
+                    // Last.fm signed the user out (#718): the same sign-in as Connect.
+                    Button { model.connectLastFm() } label: {
+                        HStack {
+                            if model.lastFmBusy { ProgressView().controlSize(.small) }
+                            Text(LastFmCopy.shared.SIGN_IN_AGAIN).bold().frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent).tint(ResolverColor.solid("lastfm"))
+                    .disabled(model.lastFmBusy)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    if let e = model.lastFmError { Text(e).font(.caption).foregroundStyle(.red) }
+                }
                 Button("Disconnect", role: .destructive) { model.disconnectLastFm() }
             } else {
                 Button { model.connectLastFm() } label: {
@@ -1394,7 +1415,7 @@ private struct PluginConfigSheet: View {
                         Text("Connect Last.fm").bold().frame(maxWidth: .infinity)
                     }
                 }
-                .buttonStyle(.borderedProminent).tint(Color(uiColor: UIColor(hex: 0xD51007)))
+                .buttonStyle(.borderedProminent).tint(ResolverColor.solid("lastfm"))
                 .disabled(model.lastFmBusy)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 if let e = model.lastFmError { Text(e).font(.caption).foregroundStyle(.red) }
@@ -1518,8 +1539,19 @@ private struct PluginConfigSheet: View {
         }
     }
 
+    /// A scrobbler's "unavailable" or "signed you out" line, in the warning text colour (#718).
+    private func scrobblerStatusLine(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(PC.textWarning)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder private var keySection: some View {
         Section {
+            if service.id == "listenbrainz", let line = model.scrobblerStatus.listenBrainzLine {
+                scrobblerStatusLine(line)
+            }
             SecureField(keyPlaceholder, text: $draft)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             if service.id == "soundcloud" {

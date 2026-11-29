@@ -230,12 +230,43 @@ class ListenBrainzClient(
         musicServiceName: String? = null,
         spotifyId: String? = null,
         isrc: String? = null,
-    ): Boolean {
+    ): Boolean = try {
+        submitListensStatus(
+            token, artist, title, release, recordingMbid, artistMbids, releaseMbid, durationMs,
+            listenedAt, originUrl, musicService, musicServiceName, spotifyId, isrc,
+        ) in 200..299
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Log.w(TAG, "submitListens failed: ${e.message}")
+        false
+    }
+
+    /**
+     * Same request as [submitListens], but returns the HTTP status so a caller can tell a
+     * rejected token (401) from other failures (#718). Throws on a network failure.
+     */
+    suspend fun submitListensStatus(
+        token: String,
+        artist: String,
+        title: String,
+        release: String? = null,
+        recordingMbid: String? = null,
+        artistMbids: List<String> = emptyList(),
+        releaseMbid: String? = null,
+        durationMs: Long? = null,
+        listenedAt: Long? = null,
+        originUrl: String? = null,
+        musicService: String? = null,
+        musicServiceName: String? = null,
+        spotifyId: String? = null,
+        isrc: String? = null,
+    ): Int {
         // Normalize up-front: uppercase, keep ONLY a canonical ISRC. A bad value is
         // omitted entirely (never null/""/malformed) so Achordion can key a
         // mapper-less listen on the exact recording (#216 / achordion#77).
         val normalizedIsrc = isrc?.trim()?.uppercase()?.takeIf { ISRC_REGEX.matches(it) }
-        return try {
+        run {
             val payload = buildJsonObject {
                 put("listen_type", if (listenedAt == null) "playing_now" else "single")
                 putJsonArray("payload") {
@@ -280,12 +311,7 @@ class ListenBrainzClient(
             if (!response.status.isSuccess()) {
                 Log.w(TAG, "submitListens($artist - $title) → HTTP ${response.status.value}")
             }
-            response.status.isSuccess()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.w(TAG, "submitListens failed: ${e.message}")
-            false
+            return response.status.value
         }
     }
 

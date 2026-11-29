@@ -51,6 +51,7 @@ class MainViewModel constructor(
     private val pluginSyncService: com.parachord.android.plugin.PluginSyncService,
     private val listenAlongManager: com.parachord.android.playback.ListenAlongManager,
     trackResolverCache: com.parachord.android.resolver.TrackResolverCache,
+    private val scrobblerStatusNotices: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices,
 ) : ViewModel() {
 
     companion object {
@@ -101,6 +102,15 @@ class MainViewModel constructor(
     private val _isOnTour = MutableStateFlow(false)
     val isOnTour: StateFlow<Boolean> = _isOnTour.asStateFlow()
     private var lastCheckedArtist: String? = null
+
+    /** Last.fm / ListenBrainz status notices waiting to be shown, first shown first (#718, shared). */
+    val statusNotices: StateFlow<List<com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice>> =
+        scrobblerStatusNotices.notices
+
+    /** Dismissed or acted on: removes only that notice. */
+    fun dismissStatusNotice(notice: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice) {
+        scrobblerStatusNotices.dismiss(notice)
+    }
 
     /** Pinned friends for the sidebar drawer (on-air auto-pins + manual pins). */
     val friends: StateFlow<List<FriendEntity>> = friendsRepository.getPinnedFriends()

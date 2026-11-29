@@ -79,6 +79,17 @@ class ScrobbleManager(
     private val resolvedSourcesFor: (Track) -> List<ResolvedSource> = { emptyList() },
     /** How long the scrobble-time MBID lookup may hold a listen ([MBID_LOOKUP_BUDGET_MS]). */
     private val mbidLookupBudgetMs: Long = MBID_LOOKUP_BUDGET_MS,
+    /**
+     * The listens a scrobbler didn't take, sent later (#718). Retried at
+     * [startObserving] (desktop's launch pass), after a scrobble to that
+     * scrobbler goes through, and after signing in to it ([retryQueued]).
+     */
+    private val failedQueue: FailedScrobbleQueue? = null,
+    /**
+     * Which services turned down the sign-in (#718). Not Last.fm: its refused
+     * key or session is `LastFmStatus`'s. Null leaves it unrecorded.
+     */
+    private val signInNotices: ScrobblerSignInNotices? = null,
 ) {
     companion object {
         private const val TAG = "ScrobbleManager"
@@ -105,6 +116,7 @@ class ScrobbleManager(
             },
     )
     private var observeJob: Job? = null
+    private val scrobblersById: Map<String, Scrobbler> = scrobblers.associateBy { it.id }
 
     // Track state for scrobble threshold logic.
     @Volatile private var currentTrackId: String? = null
@@ -122,6 +134,7 @@ class ScrobbleManager(
      * PlaybackController.connect; iOS: container init).
      */
     fun startObserving() {
+        retryQueued()
         observeJob?.cancel()
         observeJob = scope.launch {
             combine(playbackStateFlow, settingsStore.scrobblingEnabled) { state, enabled ->
@@ -131,6 +144,17 @@ class ScrobbleManager(
                 processPlaybackState(state)
             }
         }
+    }
+
+    /**
+     * Send the queued listens for [scrobblerId], or for every scrobbler (#718).
+     * Called after a sign-in to that service is saved. Fire-and-forget.
+     */
+    fun retryQueued(scrobblerId: String? = null) {
+        // A new sign-in to that service ends its rejected state.
+        scrobblerId?.let { signInNotices?.clear(it) }
+        val queue = failedQueue ?: return
+        scope.launch { queue.retry(scrobblersById, only = scrobblerId) }
     }
 
     /** Whether [trackId] is the track playing and its scrobble was submitted (#657). */
@@ -266,7 +290,11 @@ class ScrobbleManager(
                 try {
                     if (scrobbler.isEnabled()) scrobbler.sendNowPlaying(enrichedTrack, durationMs)
                 } catch (e: Exception) {
-                    Log.e(TAG, "${scrobbler.displayName}: now playing failed", e)
+                    if (isExpectedScrobblerFailure(e)) {
+                        Log.w(TAG, "${scrobbler.displayName}: now playing failed: ${e.message}")
+                    } else {
+                        Log.e(TAG, "${scrobbler.displayName}: now playing failed", e)
+                    }
                 }
             }
         }
@@ -281,10 +309,30 @@ class ScrobbleManager(
         for (scrobbler in scrobblers) {
             scope.launch {
                 try {
-                    if (scrobbler.isEnabled()) scrobbler.submitScrobble(enrichedTrack, timestamp, durationMs)
+                    if (!scrobbler.isEnabled()) return@launch
+                    scrobbler.submitScrobble(enrichedTrack, timestamp, durationMs)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.e(TAG, "${scrobbler.displayName}: scrobble failed", e)
+                    // Every failure is queued (desktop's submitScrobble), a
+                    // rejected sign-in too: the queue holds it until it works.
+                    Log.e(TAG, "${scrobbler.displayName}: scrobble failed, queued for retry: ${e.message}")
+                    // ListenBrainz's held failure is a turned down sign-in.
+                    // Last.fm's is LastFmStatus's; Libre.fm shares Last.fm's
+                    // reply codes (a refused key is not a sign-out), so neither
+                    // is marked here.
+                    if (e is ScrobbleSubmitException && e.holds && scrobbler.id == "listenbrainz") {
+                        signInNotices?.markRejected(scrobbler.id)
+                    }
+                    failedQueue?.add(scrobbler.id, enrichedTrack, timestamp, durationMs, e.message)
+                    return@launch
                 }
+                signInNotices?.clear(scrobbler.id)
+                // It went through: send what was waiting for this scrobbler
+                // (desktop parachord#1696). The pass calls submitScrobble itself,
+                // so its own sends never start another one.
+                val queue = failedQueue ?: return@launch
+                if (queue.count(scrobbler.id) > 0) queue.retry(scrobblersById, only = scrobbler.id)
             }
         }
         dispatchToPlugins("scrobble", enrichedTrack)

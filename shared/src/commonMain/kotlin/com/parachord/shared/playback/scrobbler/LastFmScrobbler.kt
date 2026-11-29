@@ -5,6 +5,7 @@ import com.parachord.shared.config.AppConfig
 import com.parachord.shared.model.Track
 import com.parachord.shared.platform.Log
 import com.parachord.shared.settings.SettingsStore
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Last.fm scrobbler — signed POSTs through the shared [LastFmClient] (#193, KMP).
@@ -33,7 +34,7 @@ class LastFmScrobbler(
 
     override suspend fun sendNowPlaying(track: Track, durationMs: Long?) {
         val sessionKey = settingsStore.getLastFmSessionKey() ?: return
-        val ok = lastFmClient.updateNowPlaying(
+        lastFmClient.updateNowPlaying(
             artist = track.artist,
             title = track.title,
             apiKey = apiKey,
@@ -45,24 +46,30 @@ class LastFmScrobbler(
             // unreliable metadata track.duration.
             durationSec = durationMs?.let { it / 1000 },
         )
-        if (ok) Log.d(TAG, "Now playing: ${track.artist} - ${track.title}")
+        Log.d(TAG, "Now playing: ${track.artist} - ${track.title}")
     }
 
     override suspend fun submitScrobble(track: Track, timestamp: Long, durationMs: Long?) {
         val sessionKey = settingsStore.getLastFmSessionKey() ?: return
-        val ok = lastFmClient.scrobble(
-            artist = track.artist,
-            title = track.title,
-            timestamp = timestamp,
-            apiKey = apiKey,
-            sessionKey = sessionKey,
-            sharedSecret = sharedSecret,
-            album = track.album,
-            recordingMbid = track.recordingMbid,
-            // Engine duration in ms → seconds for Last.fm (#347).
-            durationSec = durationMs?.let { it / 1000 },
-        )
-        if (ok) Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
+        try {
+            lastFmClient.scrobble(
+                artist = track.artist,
+                title = track.title,
+                timestamp = timestamp,
+                apiKey = apiKey,
+                sessionKey = sessionKey,
+                sharedSecret = sharedSecret,
+                album = track.album,
+                recordingMbid = track.recordingMbid,
+                // Engine duration in ms → seconds for Last.fm (#347).
+                durationSec = durationMs?.let { it / 1000 },
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw scrobbleFailure(t)
+        }
+        Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
     }
 
     /**
@@ -73,7 +80,7 @@ class LastFmScrobbler(
     override suspend fun loveTrack(track: Track) {
         val sessionKey = settingsStore.getLastFmSessionKey()
             ?: throw IllegalStateException("Last.fm not authenticated (no session key)")
-        val ok = lastFmClient.loveTrack(
+        lastFmClient.loveTrack(
             artist = track.artist,
             title = track.title,
             apiKey = apiKey,
@@ -81,9 +88,6 @@ class LastFmScrobbler(
             sharedSecret = sharedSecret,
             recordingMbid = track.recordingMbid,
         )
-        if (!ok) {
-            throw RuntimeException("Last.fm track.love returned API error for '${track.artist} - ${track.title}'")
-        }
         Log.d(TAG, "Loved on Last.fm: ${track.artist} — ${track.title}")
     }
 }

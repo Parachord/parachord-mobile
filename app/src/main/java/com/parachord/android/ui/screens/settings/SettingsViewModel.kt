@@ -46,7 +46,27 @@ class SettingsViewModel constructor(
     private val pluginUserConfig: com.parachord.shared.plugin.PluginUserConfig,
     private val pluginStatusStore: com.parachord.shared.plugin.PluginStatusStore,
     private val playbackController: com.parachord.android.playback.PlaybackController,
+    private val scrobbleManager: com.parachord.shared.playback.scrobbler.ScrobbleManager,
+    private val lastFmStatus: com.parachord.shared.api.LastFmStatus,
+    private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
 ) : ViewModel() {
+
+    // ── Scrobbler status (#718) ──────────────────────────────────────
+    /** Session invalid and the key works: offer Sign in again (shared `ScrobblerStatus`). */
+    val lastFmOffersSignIn: StateFlow<Boolean> =
+        kotlinx.coroutines.flow.combine(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid) { key, session ->
+            com.parachord.shared.playback.scrobbler.ScrobblerStatus.offersLastFmSignIn(key, session)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Last.fm's status line, null while it works (shared `ScrobblerStatus`). */
+    val lastFmStatusLine: StateFlow<String?> =
+        kotlinx.coroutines.flow.combine(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid) { key, session ->
+            com.parachord.shared.playback.scrobbler.ScrobblerStatus.lastFmLine(key, session)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val listenBrainzStatusLine: StateFlow<String?> = scrobblerSignInNotices.rejected
+        .map { com.parachord.shared.playback.scrobbler.ScrobblerStatus.listenBrainzLine(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // ── N-way multimaster (dev) ──────────────────────────────────────
     /** Dev opt-in for the N-way playlist sync engine. Default OFF. While ON,
@@ -932,6 +952,8 @@ class SettingsViewModel constructor(
                 settingsStore.setListenBrainzToken(token)
                 settingsStore.setListenBrainzUsername(username)
                 Log.d("SettingsVM", "ListenBrainz connected as: $username")
+                // Send what was queued for ListenBrainz meanwhile (#718).
+                scrobbleManager.retryQueued("listenbrainz")
             } else {
                 listenBrainzAuthError.value = UiMessages.LISTENBRAINZ_INVALID_TOKEN
             }
@@ -953,6 +975,9 @@ class SettingsViewModel constructor(
             val result = libreFmScrobbler.authenticate(username, password)
             if (result == null) {
                 libreFmAuthError.value = "Authentication failed. Check your credentials."
+            } else {
+                // Send what was queued for Libre.fm meanwhile (#718).
+                scrobbleManager.retryQueued("librefm")
             }
         }
     }

@@ -5,6 +5,7 @@ import com.parachord.shared.api.AppleMusicClient
 import com.parachord.shared.api.AppleMusicLibraryClient
 import com.parachord.shared.api.GeoLocationClient
 import com.parachord.shared.api.LastFmClient
+import com.parachord.shared.api.LastFmStatus
 import com.parachord.shared.api.ListenBrainzClient
 import com.parachord.shared.api.MusicBrainzClient
 import com.parachord.shared.api.SeatGeekClient
@@ -78,7 +79,23 @@ val sharedModule = module {
             saveStrikes = { value -> kv.setLong(SPOTIFY_GATE_STRIKES_KEY, value.toLong()) },
         )
     }
-    single { LastFmClient(get()) }
+    single { LastFmStatus() }
+    single { com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices() }
+    // Status notices waiting to be shown (#718). A lazy single: it's created with the first
+    // screen that shows them (MainViewModel), and reads the statuses' current state then,
+    // so a refusal still in force when it starts is shown; one that cleared before isn't.
+    single {
+        com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices(
+            get(), get(),
+            kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        com.parachord.shared.platform.Log.e("ScrobblerStatusNotices", "Status notices failed", e)
+                    },
+            ),
+        )
+    }
+    single { LastFmClient(get(), get()) }
     single { MusicBrainzClient(get()) }
     single { TicketmasterClient(get()) }
     single { SeatGeekClient(get()) }

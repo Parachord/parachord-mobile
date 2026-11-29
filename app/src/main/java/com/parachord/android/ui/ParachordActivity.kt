@@ -382,6 +382,25 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
         }
     }
 
+    // Last.fm / ListenBrainz status (#718): state in MainViewModel, its own host, so it
+    // can stay until dismissed without holding the playback notices.
+    val statusSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val statusNotices by mainViewModel.statusNotices.collectAsStateWithLifecycle()
+    val statusNotice = statusNotices.firstOrNull()
+    LaunchedEffect(statusNotice) {
+        val notice = statusNotice ?: return@LaunchedEffect
+        val result = statusSnackbarHostState.showSnackbar(
+            message = notice.message,
+            actionLabel = notice.actionLabel,
+            withDismissAction = true,
+            duration = androidx.compose.material3.SnackbarDuration.Indefinite,
+        )
+        mainViewModel.dismissStatusNotice(notice)
+        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+            navController.navigate(Routes.settings(notice.pluginId)) { launchSingleTop = true }
+        }
+    }
+
     // Navigate to Settings when Apple Music sign-in is required
     LaunchedEffect(Unit) {
         mainViewModel.navigateToSettings.collect {
@@ -593,7 +612,12 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
             },
         ) {
             Scaffold(
-                snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) },
+                snackbarHost = {
+                    Column {
+                        androidx.compose.material3.SnackbarHost(statusSnackbarHostState)
+                        androidx.compose.material3.SnackbarHost(snackbarHostState)
+                    }
+                },
                 bottomBar = {
                     if (showBottomBar) {
                         Column {

@@ -34,7 +34,7 @@ class MetadataProviders(
 ) {
     val musicBrainz = MusicBrainzProvider(musicBrainzClient)
     val wikipedia = WikipediaProvider(musicBrainzClient, musicBrainz, httpClient, knownArtistMbid = knownArtistMbid)
-    val lastFm = LastFmProvider(lastFmClient, lastFmApiKey)
+    val lastFm = LastFmProvider(lastFmClient, lastFmApiKey, lastFmClient.status)
     val discogs = DiscogsProvider(httpClient, settingsStore)
     val spotify = SpotifyProvider(spotifyClient, settingsStore)
     val appleMusicArtist = AppleMusicArtistProvider(httpClient, appleMusicDeveloperToken)

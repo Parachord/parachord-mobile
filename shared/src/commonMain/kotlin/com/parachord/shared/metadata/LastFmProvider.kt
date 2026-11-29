@@ -1,6 +1,7 @@
 package com.parachord.shared.metadata
 
 import com.parachord.shared.api.LastFmClient
+import com.parachord.shared.api.LastFmStatus
 import com.parachord.shared.api.bestImageUrl
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -11,19 +12,25 @@ import kotlinx.coroutines.coroutineScope
  * Rich artist bios, images, similar artists, and tags. Requires a
  * Last.fm API key — passed in via constructor (Android sources it from
  * [com.parachord.shared.config.AppConfig.lastFmApiKey], iOS will do the
- * same once the iOS DI module is wired up). When the key is blank,
- * [isAvailable] returns false and the cascading [MetadataService] skips
+ * same once the iOS DI module is wired up). When the key is blank or
+ * Last.fm refused it ([LastFmStatus.keyRefused]), [isAvailable] returns false and the cascading [MetadataService] skips
  * this provider entirely.
  */
 class LastFmProvider(
     private val api: LastFmClient,
     private val apiKey: String,
+    private val status: LastFmStatus = api.status,
 ) : MetadataProvider {
 
     override val name = "lastfm"
     override val priority = 10
 
-    override suspend fun isAvailable(): Boolean = apiKey.isNotBlank()
+    /**
+     * Not while Last.fm refuses the key (#718): [MetadataService] then leaves it out,
+     * so a discography from the others is complete and cached under a key without
+     * Last.fm. Once any Last.fm call answers again the status clears and it is asked.
+     */
+    override suspend fun isAvailable(): Boolean = apiKey.isNotBlank() && !status.keyRefused.value
 
     override suspend fun searchTracks(query: String, limit: Int): List<TrackSearchResult> =
         try {
@@ -130,22 +137,24 @@ class LastFmProvider(
             emptyList()
         }
 
-    override suspend fun getArtistAlbums(artistName: String, limit: Int): List<AlbumSearchResult> =
-        try {
-            val albums = api.getArtistTopAlbums(artist = artistName, apiKey = apiKey, limit = limit)
-                .topalbums?.album ?: emptyList()
-            albums.map { a ->
-                AlbumSearchResult(
-                    title = a.name,
-                    artist = a.artist?.name ?: artistName,
-                    artworkUrl = a.image.bestImageUrl(),
-                    mbid = a.mbid?.takeIf { it.isNotBlank() },
-                    provider = name,
-                )
-            }
-        } catch (_: Exception) {
-            emptyList()
+    /**
+     * Throws when Last.fm couldn't answer (a refused key, a failed request, #718):
+     * [MetadataService] then doesn't cache a discography built without it, and an
+     * empty one reads "unavailable", not "no discography". Error 6 is an empty list.
+     */
+    override suspend fun getArtistAlbums(artistName: String, limit: Int): List<AlbumSearchResult> {
+        val albums = api.getArtistTopAlbums(artist = artistName, apiKey = apiKey, limit = limit)
+            .topalbums?.album ?: emptyList()
+        return albums.map { a ->
+            AlbumSearchResult(
+                title = a.name,
+                artist = a.artist?.name ?: artistName,
+                artworkUrl = a.image.bestImageUrl(),
+                mbid = a.mbid?.takeIf { it.isNotBlank() },
+                provider = name,
+            )
         }
+    }
 
     override suspend fun getArtistInfo(artistName: String): ArtistInfo? = coroutineScope {
         try {

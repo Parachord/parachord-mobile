@@ -418,7 +418,7 @@ struct CollectionView: View {
     /// `timestampSeconds` is seconds-since-epoch (Friend.cachedTrackTimestamp).
     private func serviceBadge(_ service: String) -> (String, Color) {
         switch service {
-        case "lastfm":       return ("Last.fm", Color(uiColor: UIColor(hex: 0xD51007)))
+        case "lastfm":       return ("Last.fm", ResolverColor.solid("lastfm"))
         case "listenbrainz": return ("ListenBrainz", Color(uiColor: UIColor(hex: 0xEB743B)))
         default:             return (service, PC.fg3)
         }

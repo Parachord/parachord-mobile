@@ -18,6 +18,7 @@ import com.parachord.shared.plugin.PluginSyncService
 import com.parachord.shared.api.AchordionClient
 import com.parachord.shared.api.AppleMusicClient
 import com.parachord.shared.api.LastFmClient
+import com.parachord.shared.api.LastFmStatus
 import com.parachord.shared.metadata.AlbumDetail
 import com.parachord.shared.metadata.AlbumCatalogLoader
 import com.parachord.shared.metadata.AlbumSearchResult
@@ -2079,7 +2080,43 @@ class IosContainer private constructor() {
             clientId = appConfig.parachordClient,
         )
     }
-    val lastFmClient: LastFmClient by lazy { LastFmClient(httpClient) }
+    val lastFmStatus: LastFmStatus by lazy { LastFmStatus() }
+    /** Services (not Last.fm) that turned down the sign-in (#718). */
+    val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices by lazy {
+        com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices()
+    }
+    val lastFmClient: LastFmClient by lazy { LastFmClient(httpClient, lastFmStatus) }
+
+    /**
+     * Last.fm's and ListenBrainz's status (#718) for the settings sheets: each one's line
+     * (null while it works) and whether Last.fm's session is invalid (Sign in again).
+     */
+    fun watchScrobblerStatus(onEach: (IosScrobblerStatus) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(
+            combine(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid, scrobblerSignInNotices.rejected) { key, session, rejected ->
+                IosScrobblerStatus(
+                    lastFmLine = com.parachord.shared.playback.scrobbler.ScrobblerStatus.lastFmLine(key, session),
+                    lastFmOffersSignIn = com.parachord.shared.playback.scrobbler.ScrobblerStatus.offersLastFmSignIn(key, session),
+                    listenBrainzLine = com.parachord.shared.playback.scrobbler.ScrobblerStatus.listenBrainzLine(rejected),
+                )
+            },
+        ) { (it as? IosScrobblerStatus)?.let(onEach) }
+
+    /** The status notices waiting to be shown (#718), shared with Android's rules. */
+    val scrobblerStatusNotices: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices by lazy {
+        com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices(lastFmStatus, scrobblerSignInNotices, appScope)
+    }
+
+    /** The waiting status notices, first shown first (#718). */
+    fun watchScrobblerStatusNotices(onEach: (List<com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice>) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(scrobblerStatusNotices.notices) { value ->
+            @Suppress("UNCHECKED_CAST")
+            onEach((value as? List<com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice>) ?: emptyList())
+        }
+
+    fun dismissScrobblerStatusNotice(notice: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice) {
+        scrobblerStatusNotices.dismiss(notice)
+    }
     val chartsRepository: ChartsRepository by lazy {
         ChartsRepository(
             appleMusicClient, lastFmClient, lastFmApiKey = appConfig.lastFmApiKey,
@@ -3091,6 +3128,7 @@ class IosContainer private constructor() {
     suspend fun connectLibreFm(username: String, password: String): Boolean {
         val key = libreFmClient.authenticate(username, password) ?: return false
         settingsStore.setLibreFmSession(key)
+        scrobbleManager.retryQueued("librefm")
         return true
     }
     @Throws(Throwable::class)
@@ -3110,6 +3148,10 @@ class IosContainer private constructor() {
             ?: return false
         settingsStore.setLastFmSession(result.key)
         result.name?.let { settingsStore.setLastFmUsername(it) }
+        // A new sign-in clears the session state and sends what was queued
+        // for Last.fm meanwhile (#718).
+        lastFmClient.status.signedIn()
+        scrobbleManager.retryQueued("lastfm")
         return true
     }
     @Throws(Throwable::class)
@@ -3308,6 +3350,12 @@ class IosContainer private constructor() {
             // Native Achordion track-links submit on scrobble (#215) — reliable
             // link-cache pre-warm independent of the achordion .axe JS plugin.
             achordionClient = achordionClient,
+            signInNotices = scrobblerSignInNotices,
+            // Listens a scrobbler didn't take, sent later (#718).
+            failedQueue = com.parachord.shared.playback.scrobbler.FailedScrobbleQueue(
+                load = { kvStore.getStringOrNull(com.parachord.shared.playback.scrobbler.FailedScrobbleQueue.KV_KEY) },
+                save = { kvStore.setString(com.parachord.shared.playback.scrobbler.FailedScrobbleQueue.KV_KEY, it) },
+            ),
         )
     }
 
@@ -5589,4 +5637,12 @@ data class IosServicePlaylistSave(
     val playlistId: String?,
     val openLabel: String?,
     val openLink: String?,
+)
+
+/** Last.fm's and ListenBrainz's settings lines (#718): null while each works. */
+data class IosScrobblerStatus(
+    val lastFmLine: String?,
+    /** Session invalid and the key works: offer Sign in again, hide "Last.fm connected". */
+    val lastFmOffersSignIn: Boolean,
+    val listenBrainzLine: String?,
 )

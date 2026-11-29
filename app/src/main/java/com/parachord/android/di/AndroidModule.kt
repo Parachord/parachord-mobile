@@ -456,7 +456,16 @@ val androidModule = module {
     // SoundCloudAuth is passed lazily: it needs the HttpClient, whose token
     // refresher needs OAuthManager (an eager get() is a cycle that crashed
     // every launch, #500).
-    single { OAuthManager(get(), get(), get(), get(), lazy { get<com.parachord.shared.api.auth.SoundCloudAuth>() }) }
+    single {
+        OAuthManager(
+            get(), get(), get(), get(),
+            soundCloudAuthLazy = lazy { get<com.parachord.shared.api.auth.SoundCloudAuth>() },
+            // Lazy: the Last.fm client and the scrobblers need the HttpClient, whose refresher needs
+            // OAuthManager (#718; the #500 cycle).
+            lastFmClientLazy = lazy { get<com.parachord.shared.api.LastFmClient>() },
+            scrobbleManagerLazy = lazy { get<ScrobbleManager>() },
+        )
+    }
     singleOf(::NetworkMonitor)
 
     // Auth providers for the shared Ktor HTTP client (OAuthRefreshPlugin, etc.)
@@ -497,6 +506,14 @@ val androidModule = module {
             // per-service link, not just the flat trio (#276).
             resolvedSourcesFor = { track ->
                 get<TrackResolverCache>().getSources(track.title, track.artist) ?: emptyList()
+            },
+            signInNotices = get(),
+            // Listens a scrobbler didn't take, sent later (#718).
+            failedQueue = get<com.parachord.shared.store.KvStore>().let { kv ->
+                com.parachord.shared.playback.scrobbler.FailedScrobbleQueue(
+                    load = { kv.getStringOrNull(com.parachord.shared.playback.scrobbler.FailedScrobbleQueue.KV_KEY) },
+                    save = { kv.setString(com.parachord.shared.playback.scrobbler.FailedScrobbleQueue.KV_KEY, it) },
+                )
             },
         )
     }

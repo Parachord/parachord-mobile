@@ -4,6 +4,7 @@ import com.parachord.shared.ui.UiMessages
 import com.parachord.shared.api.LastFmClient
 import com.parachord.shared.api.LastFmHiddenListeningException
 import com.parachord.shared.api.LastFmRateLimitedException
+import com.parachord.shared.api.LastFmUnavailableException
 import com.parachord.shared.api.ListenBrainzClient
 import com.parachord.shared.api.bestImageUrl
 import com.parachord.shared.db.dao.FriendDao
@@ -513,20 +514,36 @@ class FriendsRepository(
 
     /**
      * Refresh a friend's "now playing" / most recent track.
-     * Updates the cached track in Room.
+     * Updates the cached track in Room. Never throws (but for cancellation):
+     * a failed request leaves the cached track as it was.
      */
     suspend fun refreshFriendActivity(friend: Friend) = withContext(Dispatchers.Default) {
         try {
+            refreshFriendActivityInCycle(friend)
+        } catch (e: LastFmRateLimitedException) {
+            // Logged at debug by [refreshFriendActivityInCycle].
+        } catch (e: LastFmUnavailableException) {
+            // Logged at debug by [refreshFriendActivityInCycle].
+        }
+    }
+
+    /**
+     * [refreshFriendActivity], but a Last.fm rate limit or a refused key (#718)
+     * is rethrown so [refreshAllActivity] can skip the cycle's remaining Last.fm
+     * friends: every one of those calls would fail the same way. Expected under
+     * load (the [LastFmClient] rate-limit gate is doing its job), so logged at
+     * debug, not as a stack trace per friend every 2 minutes.
+     */
+    private suspend fun refreshFriendActivityInCycle(friend: Friend) {
+        try {
             refreshActivity(friend, strict = false)
         } catch (e: LastFmRateLimitedException) {
-            // Expected transient under load — the [LastFmClient] rate-limit
-            // gate is doing its job (cooldown is active, short-circuiting
-            // further calls without a network hit). Demote to debug so a
-            // user with 60+ Last.fm friends doesn't see a stack-trace burst
-            // every 2-minute refresh cycle. Re-thrown from the call below
-            // so [refreshAllActivity] can short-circuit the rest of the
-            // cycle's Last.fm friends.
             Log.d(TAG, "Last.fm rate-limited for ${friend.username} (cooldown active) — skipping")
+            throw e
+        } catch (e: LastFmUnavailableException) {
+            Log.d(TAG, "Last.fm unavailable (key refused) for ${friend.username} — skipping")
+            throw e
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to refresh activity for ${friend.username}", e)
@@ -546,24 +563,26 @@ class FriendsRepository(
      * Called periodically (every 2 minutes) by MainViewModel.
      *
      * Skips remaining Last.fm friends in the cycle once the rate-limit gate
-     * trips — those calls would all throw [LastFmRateLimitedException]
-     * synchronously without making a network call, but the noise still
-     * accumulates in logcat and wastes a few hundred coroutine launches
-     * every cycle. ListenBrainz friends are unaffected (separate API +
-     * separate gate) so the loop continues for them.
+     * trips or Last.fm refuses the API key (#718) — those calls would all fail
+     * the same way, and the noise still accumulates in logcat and wastes a few
+     * hundred coroutine launches every cycle. ListenBrainz friends are
+     * unaffected (separate API + separate gate) so the loop continues for them.
      */
     suspend fun refreshAllActivity() = withContext(Dispatchers.Default) {
         val allFriends = friendDao.getAllFriendsSync()
-        var lastFmRateLimited = false
+        var lastFmStopped = false
         for (friend in allFriends) {
-            if (lastFmRateLimited && friend.service == "lastfm") continue
+            if (lastFmStopped && friend.service == "lastfm") continue
             try {
-                refreshFriendActivity(friend)
+                refreshFriendActivityInCycle(friend)
             } catch (e: LastFmRateLimitedException) {
-                // First trip of the cycle — log once at debug, then suppress
-                // for the rest of this cycle's Last.fm friends.
-                lastFmRateLimited = true
+                lastFmStopped = true
                 Log.d(TAG, "Last.fm rate-limit tripped; skipping remaining Last.fm friends this cycle")
+            } catch (e: LastFmUnavailableException) {
+                lastFmStopped = true
+                Log.d(TAG, "Last.fm unavailable; skipping remaining Last.fm friends this cycle")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to refresh ${friend.username}", e)
             }

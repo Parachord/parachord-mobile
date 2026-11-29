@@ -8,7 +8,6 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Parameters
-import io.ktor.http.isSuccess
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -88,7 +87,10 @@ fun isLastFmHiddenListening(status: Int, body: String?): Boolean {
 /** Result of a successful Last.fm `auth.getSession`: the session key + username. */
 data class LastFmSessionResult(val key: String, val name: String?)
 
-class LastFmClient(private val httpClient: HttpClient) {
+class LastFmClient(
+    private val httpClient: HttpClient,
+    val status: LastFmStatus = LastFmStatus(),
+) {
 
     companion object {
         private const val BASE_URL = "https://ws.audioscrobbler.com/2.0/"
@@ -126,10 +128,34 @@ class LastFmClient(private val httpClient: HttpClient) {
                            // error 6). See LastFmClientParamsTest.
             parameter("format", "json")
         }
-        gate.handleResponse(response) { LastFmRateLimitedException(it) }
         val body = response.bodyAsText()
+        val reply = classifyLastFmReply(response.status.value, body)
+        gate.handleResponse(response, isRateLimited = { reply == LastFmReplyClass.RATE_LIMITED }) { LastFmRateLimitedException(it) }
+        throwForReply(reply, response.status.value, body, signed = false, recordStatus = true)
         inspect(response.status.value, body)
         json.decodeFromString(deserializer, body)
+    }
+
+    /** Last.fm's `error` code in [body], or null. */
+    private fun errorCode(body: String): Int? = try {
+        json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content?.toIntOrNull()
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Records [reply] on [status] (only for the Last.fm key: [recordStatus]) and throws for
+     * everything but [LastFmReplyClass.OK]. Rate limits never reach here (the gate threw).
+     */
+    private fun throwForReply(reply: LastFmReplyClass, httpStatus: Int, body: String, signed: Boolean, recordStatus: Boolean) {
+        if (recordStatus) status.record(reply, signed)
+        when (reply) {
+            LastFmReplyClass.OK -> Unit
+            LastFmReplyClass.KEY_REFUSED -> throw LastFmUnavailableException()
+            LastFmReplyClass.SESSION_INVALID -> throw LastFmSessionInvalidException()
+            LastFmReplyClass.RATE_LIMITED -> throw LastFmRateLimitedException(null)
+            LastFmReplyClass.FAILED -> throw LastFmRequestFailedException(httpStatus, errorCode(body))
+        }
     }
 
     // ── Scrobbling (#193, shared so iOS scrobbles too) ──────────────────────
@@ -143,7 +169,7 @@ class LastFmClient(private val httpClient: HttpClient) {
         sessionKey: String,
         sharedSecret: String,
         apiUrl: String,
-    ): Boolean = gate.withPermit(exceptionFactory = { LastFmRateLimitedException(it) }) {
+    ) = gate.withPermit(exceptionFactory = { LastFmRateLimitedException(it) }) {
         val all = params.toMutableMap()
         all["api_key"] = apiKey
         all["sk"] = sessionKey
@@ -153,8 +179,23 @@ class LastFmClient(private val httpClient: HttpClient) {
             url = apiUrl,
             formParameters = Parameters.build { all.forEach { (k, v) -> append(k, v) } },
         )
-        gate.handleResponse(response) { LastFmRateLimitedException(it) }
-        response.status.isSuccess() && !response.bodyAsText().contains("\"error\"")
+        val body = response.bodyAsText()
+        val reply = classifyLastFmReply(response.status.value, body)
+        gate.handleResponse(response, isRateLimited = { reply == LastFmReplyClass.RATE_LIMITED }) { LastFmRateLimitedException(it) }
+        // Libre.fm (own apiUrl) never changes Last.fm's status.
+        throwForReply(reply, response.status.value, body, signed = true, recordStatus = apiUrl == BASE_URL)
+    }
+
+    /**
+     * Classifies a sign-in reply (#718): arms the gate on a rate limit (which throws, as a
+     * 429 always did), records the key's state for Last.fm's own URL, and returns the class.
+     * The sign-in methods answer null for anything but [LastFmReplyClass.OK].
+     */
+    private fun signInReply(response: HttpResponse, body: String, recordStatus: Boolean): LastFmReplyClass {
+        val reply = classifyLastFmReply(response.status.value, body)
+        gate.handleResponse(response, isRateLimited = { reply == LastFmReplyClass.RATE_LIMITED }) { LastFmRateLimitedException(it) }
+        if (recordStatus) status.record(reply, signed = false)
+        return reply
     }
 
     suspend fun updateNowPlaying(
@@ -162,7 +203,7 @@ class LastFmClient(private val httpClient: HttpClient) {
         apiKey: String, sessionKey: String, sharedSecret: String,
         album: String? = null, recordingMbid: String? = null, durationSec: Long? = null,
         apiUrl: String = BASE_URL,
-    ): Boolean = postSigned(
+    ): Unit = postSigned(
         buildMap {
             put("method", "track.updateNowPlaying"); put("artist", artist); put("track", title)
             if (!album.isNullOrBlank()) put("album", album)
@@ -176,7 +217,7 @@ class LastFmClient(private val httpClient: HttpClient) {
         apiKey: String, sessionKey: String, sharedSecret: String,
         album: String? = null, recordingMbid: String? = null, durationSec: Long? = null,
         apiUrl: String = BASE_URL,
-    ): Boolean = postSigned(
+    ): Unit = postSigned(
         buildMap {
             put("method", "track.scrobble")
             put("artist[0]", artist); put("track[0]", title); put("timestamp[0]", timestamp.toString())
@@ -190,7 +231,7 @@ class LastFmClient(private val httpClient: HttpClient) {
         artist: String, title: String,
         apiKey: String, sessionKey: String, sharedSecret: String,
         recordingMbid: String? = null, apiUrl: String = BASE_URL,
-    ): Boolean = postSigned(
+    ): Unit = postSigned(
         buildMap {
             put("method", "track.love"); put("artist", artist); put("track", title)
             if (!recordingMbid.isNullOrBlank()) put("mbid", recordingMbid)
@@ -219,9 +260,8 @@ class LastFmClient(private val httpClient: HttpClient) {
             url = apiUrl,
             formParameters = Parameters.build { all.forEach { (k, v) -> append(k, v) } },
         )
-        gate.handleResponse(response) { LastFmRateLimitedException(it) }
         val body = response.bodyAsText()
-        if (!response.status.isSuccess() || body.contains("\"error\"")) {
+        if (signInReply(response, body, recordStatus = apiUrl == BASE_URL) != LastFmReplyClass.OK) {
             null
         } else {
             try {
@@ -250,9 +290,8 @@ class LastFmClient(private val httpClient: HttpClient) {
                 parameter("api_sig", LastFmSigning.apiSig(params, sharedSecret))
                 parameter("format", "json")
             }
-            gate.handleResponse(response) { LastFmRateLimitedException(it) }
             val body = response.bodyAsText()
-            if (!response.status.isSuccess() || body.contains("\"error\"")) {
+            if (signInReply(response, body, recordStatus = true) != LastFmReplyClass.OK) {
                 null
             } else {
                 try {

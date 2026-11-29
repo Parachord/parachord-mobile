@@ -45,6 +45,17 @@ class OAuthManager constructor(
      * SoundCloud sign-in or token refresh, long after startup.
      */
     soundCloudAuthLazy: Lazy<SoundCloudAuth>,
+    /**
+     * The shared Last.fm client: the sign-in's session exchange goes through
+     * it, so its reply is classified like every other (#718). Lazy: it needs
+     * the shared HttpClient, whose token refresher needs this class (#500).
+     */
+    private val lastFmClientLazy: Lazy<com.parachord.shared.api.LastFmClient>? = null,
+    /**
+     * Lazy for the same reason as SoundCloudAuth: the scrobblers need the
+     * shared HttpClient, whose token refresher needs this class (#718).
+     */
+    private val scrobbleManagerLazy: Lazy<com.parachord.shared.playback.scrobbler.ScrobbleManager>? = null,
 ) {
     private val soundCloudAuth: SoundCloudAuth by soundCloudAuthLazy
 
@@ -458,41 +469,32 @@ class OAuthManager constructor(
 
     private suspend fun handleLastFmCallback(uri: Uri): Boolean {
         val token = uri.getQueryParameter("token") ?: return false
+        val client = lastFmClientLazy?.value ?: return false
 
         return try {
-            val apiKey = BuildConfig.LASTFM_API_KEY
-            val secret = BuildConfig.LASTFM_SHARED_SECRET
-
-            // Build the API signature: md5(api_key{val}method{val}token{val}{secret})
-            val sigInput = "api_key${apiKey}methodauth.getSessiontoken${token}${secret}"
-            val apiSig = md5(sigInput)
-
-            val url = Uri.parse("https://ws.audioscrobbler.com/2.0/")
-                .buildUpon()
-                .appendQueryParameter("method", "auth.getSession")
-                .appendQueryParameter("api_key", apiKey)
-                .appendQueryParameter("token", token)
-                .appendQueryParameter("api_sig", apiSig)
-                .appendQueryParameter("format", "json")
-                .build()
-
-            val request = Request.Builder().url(url.toString()).get().build()
-            val response = okHttpClient.newCall(request).execute()
-            val responseBody = response.body?.string() ?: return false
-
-            if (!response.isSuccessful) {
-                Log.e(TAG, "Last.fm session exchange failed: ${com.parachord.shared.api.SecretRedaction.redactSecrets(responseBody)}")
+            // The shared client signs the exchange and classifies the reply
+            // like every other Last.fm call (#718): a refused key, a rate
+            // limit or a bad token answers null, and a reply that works
+            // clears the key's refused state.
+            val session = client.getSession(
+                token = token,
+                apiKey = BuildConfig.LASTFM_API_KEY,
+                sharedSecret = BuildConfig.LASTFM_SHARED_SECRET,
+            ) ?: run {
+                Log.e(TAG, "Last.fm session exchange failed")
                 return false
             }
-
-            val sessionResponse = json.decodeFromString<LastFmSessionResponse>(responseBody)
-            val sessionKey = sessionResponse.session?.key ?: return false
-            settingsStore.setLastFmSession(sessionKey)
-            sessionResponse.session.name?.let { settingsStore.setLastFmUsername(it) }
-            Log.d(TAG, "Last.fm auth successful (user: ${sessionResponse.session.name})")
+            settingsStore.setLastFmSession(session.key)
+            session.name?.let { settingsStore.setLastFmUsername(it) }
+            Log.d(TAG, "Last.fm auth successful (user: ${session.name})")
+            // A new sign-in clears the session state and sends what was
+            // queued for Last.fm meanwhile (#718).
+            client.status.signedIn()
+            scrobbleManagerLazy?.value?.retryQueued("lastfm")
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Last.fm session exchange error", e)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Last.fm session exchange error: ${e.message}")
             false
         }
     }
@@ -567,11 +569,6 @@ class OAuthManager constructor(
         val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray())
         return android.util.Base64.encodeToString(digest, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
     }
-
-    private fun md5(input: String): String {
-        val digest = MessageDigest.getInstance("MD5").digest(input.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }
-    }
 }
 
 /**
@@ -599,15 +596,4 @@ private data class SpotifyRefreshResponse(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String? = null,
     @SerialName("expires_in") val expiresIn: Long? = null,
-)
-
-@Serializable
-private data class LastFmSessionResponse(
-    val session: LastFmSession? = null,
-)
-
-@Serializable
-private data class LastFmSession(
-    val key: String,
-    val name: String? = null,
 )
