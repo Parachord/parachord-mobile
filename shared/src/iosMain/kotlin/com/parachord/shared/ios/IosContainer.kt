@@ -2096,15 +2096,27 @@ class IosContainer private constructor() {
             combine(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid, scrobblerSignInNotices.rejected) { key, session, rejected ->
                 IosScrobblerStatus(
                     lastFmLine = com.parachord.shared.playback.scrobbler.ScrobblerStatus.lastFmLine(key, session),
-                    lastFmSessionInvalid = session,
+                    lastFmOffersSignIn = com.parachord.shared.playback.scrobbler.ScrobblerStatus.offersLastFmSignIn(key, session),
                     listenBrainzLine = com.parachord.shared.playback.scrobbler.ScrobblerStatus.listenBrainzLine(rejected),
                 )
             },
         ) { (it as? IosScrobblerStatus)?.let(onEach) }
 
-    /** The status notices to show now (#718), each once per session; call on every status change. */
-    fun takeScrobblerStatusNotices(): List<com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice> =
-        com.parachord.shared.playback.scrobbler.ScrobblerStatus.takeNotices(lastFmStatus, scrobblerSignInNotices)
+    /** The status notices waiting to be shown (#718), shared with Android's rules. */
+    val scrobblerStatusNotices: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices by lazy {
+        com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices(lastFmStatus, scrobblerSignInNotices, appScope)
+    }
+
+    /** The waiting status notices, first shown first (#718). */
+    fun watchScrobblerStatusNotices(onEach: (List<com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice>) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(scrobblerStatusNotices.notices) { value ->
+            @Suppress("UNCHECKED_CAST")
+            onEach((value as? List<com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice>) ?: emptyList())
+        }
+
+    fun dismissScrobblerStatusNotice(notice: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice) {
+        scrobblerStatusNotices.dismiss(notice)
+    }
     val chartsRepository: ChartsRepository by lazy {
         ChartsRepository(
             appleMusicClient, lastFmClient, lastFmApiKey = appConfig.lastFmApiKey,
@@ -5626,6 +5638,7 @@ data class IosServicePlaylistSave(
 /** Last.fm's and ListenBrainz's settings lines (#718): null while each works. */
 data class IosScrobblerStatus(
     val lastFmLine: String?,
-    val lastFmSessionInvalid: Boolean,
+    /** Session invalid and the key works: offer Sign in again, hide "Last.fm connected". */
+    val lastFmOffersSignIn: Boolean,
     val listenBrainzLine: String?,
 )

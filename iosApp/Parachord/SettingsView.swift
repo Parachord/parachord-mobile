@@ -119,7 +119,7 @@ final class SettingsViewModel {
     var lastFmError: String?
     var lastFmBusy = false
     /// Last.fm's and ListenBrainz's status lines (#718, shared `ScrobblerStatus`); nil while each works.
-    var scrobblerStatus = IosScrobblerStatus(lastFmLine: nil, lastFmSessionInvalid: false, listenBrainzLine: nil)
+    var scrobblerStatus = IosScrobblerStatus(lastFmLine: nil, lastFmOffersSignIn: false, listenBrainzLine: nil)
     /// Loved-tracks push (#125, shared `LovesPushService`): services whose
     /// toggle is on, and the backfill's progress (one run at a time, any service).
     var lovePushEnabled: Set<String> = []
@@ -1391,13 +1391,15 @@ private struct PluginConfigSheet: View {
         Section {
             if let line = model.scrobblerStatus.lastFmLine { scrobblerStatusLine(line) }
             if model.lastFmConnected {
-                Label("Last.fm connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                if model.scrobblerStatus.lastFmSessionInvalid {
+                if !model.scrobblerStatus.lastFmOffersSignIn {
+                    Label("Last.fm connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                if model.scrobblerStatus.lastFmOffersSignIn {
                     // Last.fm signed the user out (#718): the same sign-in as Connect.
                     Button { model.connectLastFm() } label: {
                         HStack {
                             if model.lastFmBusy { ProgressView().controlSize(.small) }
-                            Text("Sign in again").bold().frame(maxWidth: .infinity)
+                            Text(LastFmCopy.shared.SIGN_IN_AGAIN).bold().frame(maxWidth: .infinity)
                         }
                     }
                     .buttonStyle(.borderedProminent).tint(Color(uiColor: UIColor(hex: 0xD51007)))

@@ -52,22 +52,20 @@ class SettingsViewModel constructor(
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
-    val lastFmSessionInvalid: StateFlow<Boolean> = lastFmStatus.sessionInvalid
+    /** Session invalid and the key works: offer Sign in again (shared `ScrobblerStatus`). */
+    val lastFmOffersSignIn: StateFlow<Boolean> =
+        kotlinx.coroutines.flow.combine(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid) { key, session ->
+            com.parachord.shared.playback.scrobbler.ScrobblerStatus.offersLastFmSignIn(key, session)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    /** Last.fm's status line (null while it works): the key's refusal wins over the session's. */
+    /** Last.fm's status line, null while it works (shared `ScrobblerStatus`). */
     val lastFmStatusLine: StateFlow<String?> =
         kotlinx.coroutines.flow.combine(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid) { key, session ->
-            when {
-                key -> com.parachord.shared.api.LastFmCopy.KEY_REFUSED
-                session -> com.parachord.shared.api.LastFmCopy.SESSION_INVALID
-                else -> null
-            }
+            com.parachord.shared.playback.scrobbler.ScrobblerStatus.lastFmLine(key, session)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val listenBrainzStatusLine: StateFlow<String?> = scrobblerSignInNotices.rejected
-        .map {
-            if ("listenbrainz" in it) com.parachord.shared.playback.scrobbler.ScrobblerSignInCopy.signedOut("ListenBrainz") else null
-        }
+        .map { com.parachord.shared.playback.scrobbler.ScrobblerStatus.listenBrainzLine(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // ── N-way multimaster (dev) ──────────────────────────────────────

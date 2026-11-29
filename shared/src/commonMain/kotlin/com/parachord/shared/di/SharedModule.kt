@@ -81,6 +81,13 @@ val sharedModule = module {
     }
     single { LastFmStatus() }
     single { com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices() }
+    // Status notices waiting to be shown (#718): watches from app start, so none is lost.
+    single {
+        com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices(
+            get(), get(),
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+        )
+    }
     single { LastFmClient(get(), get()) }
     single { MusicBrainzClient(get()) }
     single { TicketmasterClient(get()) }

@@ -286,7 +286,7 @@ fun SettingsScreen(
     val libreFmAuthError by viewModel.libreFmAuthError.collectAsStateWithLifecycle()
     val listenBrainzAuthError by viewModel.listenBrainzAuthError.collectAsStateWithLifecycle()
     val lastFmStatusLine by viewModel.lastFmStatusLine.collectAsStateWithLifecycle()
-    val lastFmSessionInvalid by viewModel.lastFmSessionInvalid.collectAsStateWithLifecycle()
+    val lastFmOffersSignIn by viewModel.lastFmOffersSignIn.collectAsStateWithLifecycle()
     val listenBrainzStatusLine by viewModel.listenBrainzStatusLine.collectAsStateWithLifecycle()
     val disabledMetaProviders by viewModel.disabledMetaProviders.collectAsStateWithLifecycle()
     val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
@@ -388,7 +388,7 @@ fun SettingsScreen(
                     onListenBrainzDisconnect = { viewModel.disconnectListenBrainz() },
                     listenBrainzAuthError = listenBrainzAuthError,
                     lastFmStatusLine = lastFmStatusLine,
-                    lastFmSessionInvalid = lastFmSessionInvalid,
+                    lastFmOffersSignIn = lastFmOffersSignIn,
                     onLastFmSignInAgain = { viewModel.connectLastFm(BuildConfig.LASTFM_API_KEY) },
                     listenBrainzStatusLine = listenBrainzStatusLine,
                     onLibreFmConnect = { user, pass -> viewModel.connectLibreFm(user, pass) },
@@ -491,7 +491,7 @@ private fun PlugInsTab(
     onListenBrainzDisconnect: () -> Unit,
     listenBrainzAuthError: String?,
     lastFmStatusLine: String?,
-    lastFmSessionInvalid: Boolean,
+    lastFmOffersSignIn: Boolean,
     onLastFmSignInAgain: () -> Unit,
     listenBrainzStatusLine: String?,
     onLibreFmConnect: (String, String) -> Unit,
@@ -1051,7 +1051,7 @@ private fun PlugInsTab(
             onListenBrainzDisconnect = onListenBrainzDisconnect,
             listenBrainzAuthError = listenBrainzAuthError,
             lastFmStatusLine = lastFmStatusLine,
-            lastFmSessionInvalid = lastFmSessionInvalid,
+            lastFmOffersSignIn = lastFmOffersSignIn,
             onLastFmSignInAgain = onLastFmSignInAgain,
             listenBrainzStatusLine = listenBrainzStatusLine,
             onLibreFmConnect = onLibreFmConnect,
@@ -1372,7 +1372,7 @@ private fun PluginConfigSheet(
     onListenBrainzDisconnect: () -> Unit = {},
     listenBrainzAuthError: String? = null,
     lastFmStatusLine: String? = null,
-    lastFmSessionInvalid: Boolean = false,
+    lastFmOffersSignIn: Boolean = false,
     onLastFmSignInAgain: () -> Unit = {},
     listenBrainzStatusLine: String? = null,
     onLibreFmConnect: (String, String) -> Unit = { _, _ -> },
@@ -1616,7 +1616,7 @@ private fun PluginConfigSheet(
                     )
                     "lastfm" -> LastFmConfig(
                         statusLine = lastFmStatusLine,
-                        sessionInvalid = lastFmSessionInvalid,
+                        offersSignIn = lastFmOffersSignIn,
                         onSignInAgain = onLastFmSignInAgain,
                         isConnected = isConnected,
                         onToggle = onToggleConnection,
@@ -2629,7 +2629,7 @@ private fun PluginFieldsConfig(
 @Composable
 private fun LastFmConfig(
     statusLine: String?,
-    sessionInvalid: Boolean,
+    offersSignIn: Boolean,
     onSignInAgain: () -> Unit,
     isConnected: Boolean,
     onToggle: () -> Unit,
@@ -2654,24 +2654,26 @@ private fun LastFmConfig(
     ScrobblerStatusLine(statusLine)
 
     if (isConnected) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = Success,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Last.fm connected",
-                style = MaterialTheme.typography.bodySmall,
-                color = Success,
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        if (sessionInvalid) {
+        // While Last.fm has signed the user out (#718), "connected" would be wrong: offer Sign in again.
+        if (!offersSignIn) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Success,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Last.fm connected",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Success,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        } else {
             TextButton(onClick = onSignInAgain) {
-                Text("Sign in again", color = MaterialTheme.colorScheme.primary)
+                Text(com.parachord.shared.api.LastFmCopy.SIGN_IN_AGAIN, color = MaterialTheme.colorScheme.primary)
             }
         }
         TextButton(onClick = onToggle) {

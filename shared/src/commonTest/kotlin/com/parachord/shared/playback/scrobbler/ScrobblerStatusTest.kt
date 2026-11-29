@@ -42,3 +42,50 @@ class ScrobblerStatusTest {
         assertTrue(ScrobblerStatus.takeNotices(lastFm, signIn).isEmpty())
     }
 }
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class ScrobblerStatusNoticesTest {
+    private val lastFmNotice = ScrobblerStatusNotice(LastFmCopy.KEY_REFUSED, "Open Last.fm", "lastfm")
+    private val lbNotice =
+        ScrobblerStatusNotice(ScrobblerSignInCopy.signedOut("ListenBrainz"), "Open ListenBrainz", "listenbrainz")
+
+    @Test
+    fun bothNoticesQueue() = kotlinx.coroutines.test.runTest(kotlinx.coroutines.test.UnconfinedTestDispatcher()) {
+        val lastFm = LastFmStatus()
+        val signIn = ScrobblerSignInNotices()
+        val holder = ScrobblerStatusNotices(lastFm, signIn, backgroundScope)
+        lastFm.record(LastFmReplyClass.KEY_REFUSED, signed = false)
+        signIn.markRejected("listenbrainz")
+        assertEquals(listOf(lastFmNotice, lbNotice), holder.notices.value)
+    }
+
+    @Test
+    fun dismissRemovesOnlyThatNotice() = kotlinx.coroutines.test.runTest(kotlinx.coroutines.test.UnconfinedTestDispatcher()) {
+        val lastFm = LastFmStatus()
+        val signIn = ScrobblerSignInNotices()
+        val holder = ScrobblerStatusNotices(lastFm, signIn, backgroundScope)
+        lastFm.record(LastFmReplyClass.KEY_REFUSED, signed = false)
+        signIn.markRejected("listenbrainz")
+        holder.dismiss(lastFmNotice)
+        assertEquals(listOf(lbNotice), holder.notices.value)
+        lastFm.record(LastFmReplyClass.OK, signed = false)
+        lastFm.record(LastFmReplyClass.KEY_REFUSED, signed = false)
+        assertEquals(listOf(lbNotice), holder.notices.value)
+    }
+
+    @Test
+    fun aNoticeRaisedBeforeAnyoneCollectsIsKept() = kotlinx.coroutines.test.runTest(kotlinx.coroutines.test.UnconfinedTestDispatcher()) {
+        val lastFm = LastFmStatus()
+        val signIn = ScrobblerSignInNotices()
+        lastFm.record(LastFmReplyClass.KEY_REFUSED, signed = false)
+        val holder = ScrobblerStatusNotices(lastFm, signIn, backgroundScope)
+        assertEquals(listOf(lastFmNotice), holder.notices.value)
+    }
+
+    @Test
+    fun signInAgainOnlyWhileTheSessionAloneIsTheProblem() {
+        assertTrue(ScrobblerStatus.offersLastFmSignIn(keyRefused = false, sessionInvalid = true))
+        assertTrue(!ScrobblerStatus.offersLastFmSignIn(keyRefused = true, sessionInvalid = true))
+        assertTrue(!ScrobblerStatus.offersLastFmSignIn(keyRefused = false, sessionInvalid = false))
+    }
+}

@@ -49,4 +49,6 @@ object LastFmCopy {
             "Your scrobbles are saved and will be sent once it works again."
     const val SESSION_INVALID =
         "Last.fm signed you out. Sign in again to keep scrobbling. Your scrobbles are saved."
+    /** The settings button that runs Last.fm's sign-in again while its session is invalid. */
+    const val SIGN_IN_AGAIN = "Sign in again"
 }

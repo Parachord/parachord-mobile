@@ -385,7 +385,8 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
     // Last.fm / ListenBrainz status (#718): state in MainViewModel, its own host, so it
     // can stay until dismissed without holding the playback notices.
     val statusSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
-    val statusNotice by mainViewModel.statusNotice.collectAsStateWithLifecycle()
+    val statusNotices by mainViewModel.statusNotices.collectAsStateWithLifecycle()
+    val statusNotice = statusNotices.firstOrNull()
     LaunchedEffect(statusNotice) {
         val notice = statusNotice ?: return@LaunchedEffect
         val result = statusSnackbarHostState.showSnackbar(

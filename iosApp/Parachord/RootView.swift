@@ -980,28 +980,25 @@ struct SettingsDestination: Identifiable {
 }
 
 
-/// Last.fm's and ListenBrainz's status notices (#718, shared `ScrobblerStatus.takeNotices`):
-/// each state's notice once per session, held until the person dismisses it or opens the
-/// plug-in, shown one at a time.
+/// Last.fm's and ListenBrainz's status notices (#718): draws the shared
+/// `ScrobblerStatusNotices` list (each state's notice once per session, held until the
+/// person dismisses it or opens the plug-in), first one shown.
 @MainActor @Observable
 final class ScrobblerStatusNoticeModel {
-    private(set) var queue: [ScrobblerStatusNotice] = []
+    private(set) var notices: [ScrobblerStatusNotice] = []
     @ObservationIgnored private var watch: Cancellable?
 
-    var current: ScrobblerStatusNotice? { queue.first }
+    var current: ScrobblerStatusNotice? { notices.first }
 
     func start() {
         guard watch == nil else { return }
-        watch = IosContainer.companion.shared.watchScrobblerStatus { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.queue.append(contentsOf: IosContainer.companion.shared.takeScrobblerStatusNotices())
-            }
+        watch = IosContainer.companion.shared.watchScrobblerStatusNotices { [weak self] list in
+            Task { @MainActor in self?.notices = list }
         }
     }
 
     func dismiss(_ notice: ScrobblerStatusNotice) {
-        if let i = queue.firstIndex(of: notice) { queue.remove(at: i) }
+        IosContainer.companion.shared.dismissScrobblerStatusNotice(notice: notice)
     }
 }
 

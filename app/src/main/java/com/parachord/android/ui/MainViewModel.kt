@@ -51,8 +51,7 @@ class MainViewModel constructor(
     private val pluginSyncService: com.parachord.android.plugin.PluginSyncService,
     private val listenAlongManager: com.parachord.android.playback.ListenAlongManager,
     trackResolverCache: com.parachord.android.resolver.TrackResolverCache,
-    private val lastFmStatus: com.parachord.shared.api.LastFmStatus,
-    private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
+    private val scrobblerStatusNotices: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices,
 ) : ViewModel() {
 
     companion object {
@@ -104,15 +103,13 @@ class MainViewModel constructor(
     val isOnTour: StateFlow<Boolean> = _isOnTour.asStateFlow()
     private var lastCheckedArtist: String? = null
 
-    /** A scrobbler status notice waiting to be shown (#718). */
-    data class StatusNotice(val message: String, val actionLabel: String, val pluginId: String)
+    /** Last.fm / ListenBrainz status notices waiting to be shown, first shown first (#718, shared). */
+    val statusNotices: StateFlow<List<com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice>> =
+        scrobblerStatusNotices.notices
 
-    private val _statusNotice = MutableStateFlow<StatusNotice?>(null)
-    val statusNotice: StateFlow<StatusNotice?> = _statusNotice.asStateFlow()
-
-    /** Dismissed or acted on: clear it if it is still the one shown. */
-    fun dismissStatusNotice(notice: StatusNotice) {
-        _statusNotice.compareAndSet(notice, null)
+    /** Dismissed or acted on: removes only that notice. */
+    fun dismissStatusNotice(notice: com.parachord.shared.playback.scrobbler.ScrobblerStatusNotice) {
+        scrobblerStatusNotices.dismiss(notice)
     }
 
     /** Pinned friends for the sidebar drawer (on-air auto-pins + manual pins). */
@@ -121,21 +118,6 @@ class MainViewModel constructor(
 
     init {
         playbackController.connect()
-
-        // Last.fm unavailable or a sign-in turned down (#718): one notice per state per
-        // session, held as state until the person dismisses it.
-        viewModelScope.launch {
-            kotlinx.coroutines.flow.merge(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid).collect {
-                lastFmStatus.takeNotice()?.let { _statusNotice.value = StatusNotice(it, "Open Last.fm", "lastfm") }
-            }
-        }
-        viewModelScope.launch {
-            scrobblerSignInNotices.rejected.collect {
-                scrobblerSignInNotices.takeNotice("listenbrainz")?.let {
-                    _statusNotice.value = StatusNotice(it, "Open ListenBrainz", "listenbrainz")
-                }
-            }
-        }
 
         // Initialize .axe plugin system and sync updates from marketplace
         viewModelScope.launch {
