@@ -709,4 +709,16 @@ class CollectionLibraryTest {
             assertEquals(SyncTrackMatch.albumKey(s), CollectionLibrary.albumKey(s), "albumKey for <$s>")
         }
     }
+
+    @Test
+    fun `album search matches the title or the artist ignoring case`() {
+        fun c(title: String, artist: String) = CollectionAlbum(
+            Album(id = CollectionLibrary.collectionAlbumId(title, artist), title = title, artist = artist),
+            CollectionLibrary.albumIdentity(artist, title), emptyList(), null, isLocal = true,
+        )
+        val list = listOf(c("Dummy", "Portishead"), c("Anything", "Phoebe Bridgers"), c("Punisher", "Phoebe Bridgers"))
+        assertEquals(listOf("Anything", "Punisher"), CollectionLibrary.searchAlbums(list, "PHOEBE").map { it.title })
+        assertEquals(listOf("Dummy"), CollectionLibrary.searchAlbums(list, " dum ").map { it.title })
+        assertEquals(emptyList(), CollectionLibrary.searchAlbums(list, "  "))
+    }
 }

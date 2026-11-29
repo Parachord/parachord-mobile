@@ -66,6 +66,11 @@ class LibraryLinkSortTest {
             resolverScoring = mockk<ResolverScoring>(relaxed = true),
             settingsStore = settings,
             trackResolverCache = cache,
+            collection = mockk<com.parachord.shared.library.CollectionRepository>(relaxed = true) {
+                every { songs } returns MutableStateFlow(emptyList())
+                every { albums } returns MutableStateFlow(emptyList())
+                every { artists } returns MutableStateFlow(emptyList())
+            },
         )
     }
 

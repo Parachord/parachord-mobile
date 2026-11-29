@@ -6,6 +6,7 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.store.KvStore
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -237,5 +238,40 @@ class CollectionRepositoryTest {
         println("CollectionRepository rebuild of $n tracks: $elapsed")
         assertEquals(n, snap.songs.size)
         assertTrue(elapsed.inWholeMilliseconds < REBUILD_BUDGET_MS, "rebuild took $elapsed")
+    }
+
+    @Test
+    fun `search finds each song once — the saved row with the file folded in`() = runTest {
+        tracks.value = listOf(
+            saved("a", "Roads", "Portishead", "Dummy"),
+            file("1", "Roads", "Portishead", "Dummy"),
+            file("2", "Mysterons", "Portishead", "Dummy"),
+        )
+        val repo = repo()
+        settle()
+        val hits = mutableListOf<List<Track>>()
+        val job = backgroundScope.launch(StandardTestDispatcher(testScheduler)) { repo.searchSongs("roads").collect { hits += it } }
+        settle()
+        assertEquals(listOf("spotify-a"), hits.last().map { it.id })
+        job.cancel()
+    }
+
+    @Test
+    fun `search finds local albums and leaves hidden ones out`() = runTest {
+        tracks.value = listOf(
+            file("1", "Roads", "Portishead", "Dummy"),
+            file("2", "Machine Gun", "Portishead", "Third"),
+        )
+        albums.value = listOf(savedAlbum("Anything", "Phoebe Bridgers"))
+        val repo = repo()
+        settle()
+        val hits = mutableListOf<List<Album>>()
+        val job = backgroundScope.launch(StandardTestDispatcher(testScheduler)) { repo.searchAlbums("portishead").collect { hits += it } }
+        settle()
+        assertEquals(setOf("Dummy", "Third"), hits.last().map { it.title }.toSet())
+        repo.hideLocalAlbum(CollectionLibrary.albumIdentity("Portishead", "Third")!!)
+        settle()
+        assertEquals(listOf("Dummy"), hits.last().map { it.title })
+        job.cancel()
     }
 }

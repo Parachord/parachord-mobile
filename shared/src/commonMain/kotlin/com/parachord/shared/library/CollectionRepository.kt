@@ -20,7 +20,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import com.parachord.shared.search.LibraryTrackSearch
 
 /**
  * The Collection both apps draw (#713): the saved songs, albums and artists
@@ -46,7 +50,7 @@ class CollectionRepository(
     private val kv: KvStore,
     private val deleteSavedAlbum: suspend (Album) -> Unit,
     scope: CoroutineScope,
-    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     /** The production wiring: a removed album's saved copies go through [LibraryRepository.deleteAlbumWithSync]. */
     constructor(
@@ -119,6 +123,17 @@ class CollectionRepository(
 
     /** The merged songs once the first rebuild is done (Collection Radio on a cold start). */
     suspend fun awaitSongs(): List<Track> = current().songs
+
+    /**
+     * Search's Library rows over the merged songs ([LibraryTrackSearch]'s match
+     * and order), so a song saved and on file is one row. Follows the lists.
+     */
+    fun searchSongs(query: String): Flow<List<Track>> =
+        songs.map { LibraryTrackSearch.search(it, query) }.distinctUntilChanged().flowOn(dispatcher)
+
+    /** Search's Library albums over the merged cards ([CollectionLibrary.searchAlbums]); hidden albums stay out. */
+    fun searchAlbums(query: String): Flow<List<Album>> =
+        albums.map { CollectionLibrary.searchAlbums(it, query) }.distinctUntilChanged().flowOn(dispatcher)
 
     /**
      * "Remove from Collection" on an album card ([CollectionLibrary.planAlbumRemoval]):

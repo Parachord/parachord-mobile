@@ -90,6 +90,30 @@ object CollectionSort {
         }
     }
 
+    /**
+     * The merged Albums tab (#713): [albums]' sort and filter over each card's
+     * album (a saved copy, or one built from the files), local-only cards included.
+     */
+    fun albumCards(list: List<CollectionAlbum>, sort: AlbumSort, query: String): List<CollectionAlbum> {
+        val f = list.filter { matches(query, it.album.title, it.album.artist) }
+        return when (sort) {
+            AlbumSort.ALPHA_ASC -> f.sortedBy { it.album.title.lowercase() }
+            AlbumSort.ALPHA_DESC -> f.sortedByDescending { it.album.title.lowercase() }
+            AlbumSort.ARTIST -> f.sortedBy { it.album.artist.lowercase() }
+            AlbumSort.RECENT -> f.sortedByDescending { it.album.addedAt }
+        }
+    }
+
+    /** The merged Artists tab (#713): [artists]' sort and filter, local-only artists included. */
+    fun artistCards(list: List<CollectionArtist>, sort: ArtistSort, query: String): List<CollectionArtist> {
+        val f = list.filter { matches(query, it.artist.name) }
+        return when (sort) {
+            ArtistSort.ALPHA_ASC -> f.sortedBy { it.artist.name.lowercase() }
+            ArtistSort.ALPHA_DESC -> f.sortedByDescending { it.artist.name.lowercase() }
+            ArtistSort.RECENT -> f.sortedByDescending { it.artist.addedAt }
+        }
+    }
+
     fun tracks(list: List<Track>, sort: TrackSort, query: String): List<Track> {
         val f = list.filter { matches(query, it.title, it.artist, it.album) }
         return when (sort) {

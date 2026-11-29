@@ -4,7 +4,6 @@ import kotlinx.coroutines.Job
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.parachord.android.data.db.entity.AlbumEntity
 import com.parachord.android.data.db.entity.ArtistEntity
 import com.parachord.android.data.db.entity.PlaylistEntity
 import com.parachord.android.data.db.entity.TrackEntity
@@ -24,6 +23,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import com.parachord.shared.library.CollectionAlbum
+import com.parachord.shared.library.CollectionArtist
+import com.parachord.shared.library.CollectionRepository
+import com.parachord.shared.platform.randomUUID
 import kotlinx.coroutines.launch
 /**
  * The songs' sort a Collection link asks for (its `sort` argument, a
@@ -53,10 +57,15 @@ class LibraryViewModel constructor(
     private val resolverScoring: ResolverScoring,
     private val settingsStore: SettingsStore,
     private val trackResolverCache: TrackResolverCache,
+    private val collection: CollectionRepository,
 ) : ViewModel() {
 
     companion object {
         private const val TAG = "LibraryViewModel"
+
+        /** [lookedUpArt]'s keys. */
+        fun albumArtKey(title: String, artist: String): String = "album|${title.trim().lowercase()}|${artist.trim().lowercase()}"
+        fun artistArtKey(name: String): String = "artist|${name.trim().lowercase()}"
     }
 
     // Track which items have been enriched this session to avoid re-triggering
@@ -70,14 +79,25 @@ class LibraryViewModel constructor(
     /** Track keys with a resolution in flight — drives the row art skeleton (e.g. after a metadata edit). */
     val resolvingKeys: StateFlow<Set<String>> = trackResolverCache.inFlightKeys
 
-    val tracks: StateFlow<List<TrackEntity>> = repository.getAllTracks()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /**
+     * The Collection's three lists (#713): saved music and local files merged
+     * by the shared [CollectionRepository], one row per song, one card per
+     * album, local-only artists unfollowed. Never stored; heart, save and
+     * remove act on the records each row stands for.
+     */
+    val tracks: StateFlow<List<TrackEntity>> = collection.songs
 
-    val artists: StateFlow<List<ArtistEntity>> = repository.getAllArtists()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val artists: StateFlow<List<CollectionArtist>> = collection.artists
 
-    val albums: StateFlow<List<AlbumEntity>> = repository.getAllAlbums()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val albums: StateFlow<List<CollectionAlbum>> = collection.albums
+
+    /**
+     * Covers and photos looked up for cards with no stored row to write them to
+     * (a local-only album or artist), kept in memory for the screen. Keyed by
+     * [albumArtKey] / [artistArtKey].
+     */
+    private val _lookedUpArt = MutableStateFlow<Map<String, String>>(emptyMap())
+    val lookedUpArt: StateFlow<Map<String, String>> = _lookedUpArt
 
     val playlists: StateFlow<List<PlaylistEntity>> = repository.getAllPlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -161,18 +181,18 @@ class LibraryViewModel constructor(
 
     // --- Sorted + filtered followed artists (ArtistEntity only) ---
 
-    val sortedArtists: StateFlow<List<ArtistEntity>> = combine(
+    val sortedArtists: StateFlow<List<CollectionArtist>> = combine(
         artists, _artistSort, _searchQuery,
     ) { list, sort, query ->
-        com.parachord.shared.library.CollectionSort.artists(list, sort, query)
+        com.parachord.shared.library.CollectionSort.artistCards(list, sort, query)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // --- Sorted + filtered albums ---
 
-    val sortedAlbums: StateFlow<List<AlbumEntity>> = combine(
+    val sortedAlbums: StateFlow<List<CollectionAlbum>> = combine(
         albums, _albumSort, _searchQuery,
     ) { list, sort, query ->
-        com.parachord.shared.library.CollectionSort.albums(list, sort, query)
+        com.parachord.shared.library.CollectionSort.albumCards(list, sort, query)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // --- Sorted + filtered tracks ---
@@ -188,7 +208,11 @@ class LibraryViewModel constructor(
         if (artistName in enrichedArtists) return
         enrichedArtists.add(artistName)
         viewModelScope.launch {
-            imageEnrichmentService.enrichArtistImage(artistName)
+            // Saved rows get the photo written; a local-only artist has no row,
+            // so it's kept here for the card.
+            imageEnrichmentService.enrichArtistImage(artistName)?.let { url ->
+                _lookedUpArt.update { it + (artistArtKey(artistName) to url) }
+            }
         }
     }
 
@@ -198,7 +222,9 @@ class LibraryViewModel constructor(
         if (key in enrichedAlbums) return
         enrichedAlbums.add(key)
         viewModelScope.launch {
-            imageEnrichmentService.enrichAlbumArt(albumTitle, artistName)
+            imageEnrichmentService.enrichAlbumArt(albumTitle, artistName)?.let { url ->
+                _lookedUpArt.update { it + (albumArtKey(albumTitle, artistName) to url) }
+            }
         }
     }
 
@@ -237,23 +263,54 @@ class LibraryViewModel constructor(
         }
     }
 
-    fun removeAlbumFromCollection(album: AlbumEntity) {
+    /**
+     * "Remove from Collection" on an album card (#713, desktop's
+     * `collection-album` menu): every saved copy the card stands for is
+     * removed, and its local files' album is hidden. A local-only card is only
+     * hidden: nothing is written, deleted or sent to a service.
+     */
+    fun removeAlbumFromCollection(album: CollectionAlbum) {
         viewModelScope.launch {
-            repository.deleteAlbumWithSync(album)
+            collection.removeAlbum(album)
         }
     }
 
-    fun removeArtistFromCollection(artist: ArtistEntity) {
+    /**
+     * The artist card's heart. A saved artist is removed as before; one known
+     * only from files is followed (the user's own choice), as from the
+     * artist page. Artists can't be hidden.
+     */
+    fun toggleArtistCollection(artist: CollectionArtist) {
         viewModelScope.launch {
-            repository.deleteArtistWithSync(artist)
+            if (artist.isLocal) {
+                repository.addArtistToCollection(
+                    ArtistEntity(
+                        id = "manual-${randomUUID()}",
+                        name = artist.artist.name,
+                        imageUrl = artist.artist.imageUrl ?: _lookedUpArt.value[artistArtKey(artist.artist.name)],
+                    ),
+                )
+            } else {
+                repository.deleteArtistWithSync(artist.artist)
+            }
         }
     }
+
+    /**
+     * An album card's tracks: the card's own when it merges copies or files
+     * (its saved songs and files, one row per song, in disc and track order,
+     * desktop's `album.tracks`), else the saved album's stored tracks.
+     */
+    private suspend fun albumCardTracks(album: CollectionAlbum): List<TrackEntity> =
+        album.tracks ?: repository.getAlbumTracks(album.album.id).first()
 
     /** Play all tracks from an album in the collection. */
-    fun playAlbum(albumId: String, albumTitle: String, albumArtist: String) {
+    fun playAlbum(album: CollectionAlbum) {
+        val albumTitle = album.album.title
+        val albumArtist = album.album.artist
         viewModelScope.launch {
             try {
-                val albumTracks = repository.getAlbumTracks(albumId).first()
+                val albumTracks = albumCardTracks(album)
                 if (albumTracks.isEmpty()) return@launch
                 playbackController.playQueue(
                     albumTracks,
@@ -267,10 +324,10 @@ class LibraryViewModel constructor(
     }
 
     /** Add all tracks from an album to the queue without interrupting playback. */
-    fun queueAlbum(albumId: String) {
+    fun queueAlbum(album: CollectionAlbum) {
         viewModelScope.launch {
             try {
-                val albumTracks = repository.getAlbumTracks(albumId).first()
+                val albumTracks = albumCardTracks(album)
                 if (albumTracks.isEmpty()) return@launch
                 playbackController.addToQueue(albumTracks)
             } catch (e: Exception) {

@@ -570,6 +570,19 @@ object CollectionLibrary {
     }
 
     /**
+     * Search's "Library albums" over the merged Albums tab: the cards whose
+     * title or artist contains [query], ignoring case, in the tab's order. The
+     * same match as the old SQL `LIKE` over the albums table, which only ever
+     * saw saved albums (and, on Android, the scanner's rows).
+     */
+    fun searchAlbums(albums: List<CollectionAlbum>, query: String): List<Album> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        return albums.filter { it.album.title.contains(q, ignoreCase = true) || it.album.artist.contains(q, ignoreCase = true) }
+            .map { it.album }
+    }
+
+    /**
      * The saved record that already stands for [album], or null (desktop's
      * `findSavedAlbumCopy`): the same id, or the same identity ("X - EP" saved
      * for "X", and the reverse). Saving an album checks it, so a second copy of

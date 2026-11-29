@@ -5318,8 +5318,9 @@ class IosContainer private constructor() {
             scope = appScope,
             catalog = metadataService.asSearchCatalog(),
             artwork = searchArtwork,
-            localTracks = { q -> trackDao.search(q) },
-            localAlbums = { q -> albumDao.search(q) },
+            // The merged Collection (#713): a song saved and on file is one row.
+            localTracks = { q -> collectionRepository.searchSongs(q) },
+            localAlbums = { q -> collectionRepository.searchAlbums(q) },
         )
 
     /** [makeSearchSession]'s state, flattened for Swift, on the main thread. */
