@@ -3623,7 +3623,7 @@ class SyncEngine constructor(
                     if (canShortCircuit) {
                         Log.d(TAG, "Skip-unchanged: '${playlist.name}' on $providerId — remote already matches (${externalTrackIds.size} tracks)")
                     } else {
-                        provider.replacePlaylistTracks(externalId, externalTrackIds)
+                        provider.replacePlaylistTracksNamed(externalId, pushedTracks(tracks, providerId))
                     }
                 }
 
@@ -3703,6 +3703,20 @@ class SyncEngine constructor(
         AppleMusicSyncProvider.PROVIDER_ID -> tracks.mapNotNull { it.trackAppleMusicId }
         ListenBrainzSyncProvider.PROVIDER_ID -> tracks.mapNotNull { it.trackRecordingMbid }
         else -> emptyList()
+    }
+
+    /**
+     * [extractExternalTrackIds] with each track's name ([trackNameKey]), for
+     * [SyncProvider.replacePlaylistTracksNamed]: the same ids in the same order.
+     */
+    private fun pushedTracks(tracks: List<PlaylistTrack>, providerId: String): List<PushedTrack> {
+        val id: (PlaylistTrack) -> String? = when (providerId) {
+            SpotifySyncProvider.PROVIDER_ID -> { t -> t.trackSpotifyUri }
+            AppleMusicSyncProvider.PROVIDER_ID -> { t -> t.trackAppleMusicId }
+            ListenBrainzSyncProvider.PROVIDER_ID -> { t -> t.trackRecordingMbid }
+            else -> { _ -> null }
+        }
+        return tracks.mapNotNull { t -> id(t)?.let { PushedTrack(it, trackNameKey(t.trackArtist, t.trackTitle)) } }
     }
 
     /**
@@ -3989,7 +4003,7 @@ class SyncEngine constructor(
                 hydrationBudgetMutex.withLock { heldPushes += "${playlist.id}|${provider.id}" }
                 return
             }
-            val snapshotId = provider.replacePlaylistTracks(externalId, externalTrackIds)
+            val snapshotId = provider.replacePlaylistTracksNamed(externalId, pushedTracks(tracks, provider.id))
 
             // Spotify-specific scalars stay write-through for backward compat
             // (per Decision 5). For other providers, only the link's

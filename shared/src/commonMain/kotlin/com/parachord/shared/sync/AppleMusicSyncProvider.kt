@@ -389,16 +389,38 @@ class AppleMusicSyncProvider(
     override suspend fun replacePlaylistTracks(
         externalPlaylistId: String,
         externalTrackIds: List<String>,
+    ): String? = replacePlaylistTracksNamed(externalPlaylistId, externalTrackIds.map { PushedTrack(it, null) })
+
+    override suspend fun replacePlaylistTracksNamed(
+        externalPlaylistId: String,
+        tracks: List<PushedTrack>,
     ): String? {
+        val externalTrackIds = tracks.map { it.id }
         if (externalTrackIds.isEmpty()) {
             // PUT with empty list would clear; if PUT is unsupported we
             // can't clear via append either. Log + return without action.
             Log.w(TAG, "Empty track list for $externalPlaylistId; not pushing (PUT may be unsupported)")
             return getPlaylistSnapshotId(externalPlaylistId)
         }
-        val body = AmTracksRequest(externalTrackIds.map { AmTrackReference(it, "songs") })
+
+        // What the playlist holds, read once. A song Apple lists under another
+        // id than the one posted is matched by name ([AppendOnlyPush.plan]).
+        var present: List<PushedTrack>? = null
 
         if (!amPutUnsupportedForSession) {
+            // Read first so a replace keeps the id Apple already has for such a
+            // song. If the read fails, the replace still goes out with our ids:
+            // a replace rewrites the whole list, so it can't duplicate anything.
+            present = try {
+                readPresent(externalPlaylistId)
+            } catch (e: AppleMusicReauthRequiredException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't read Apple Music playlist $externalPlaylistId before the replace; replacing by our ids", e)
+                null
+            }
+            val putIds = present?.let { AppendOnlyPush.plan(it, tracks).replaceIds } ?: externalTrackIds
+            val body = AmTracksRequest(putIds.map { AmTrackReference(it, "songs") })
             delay(INTER_REQUEST_DELAY_MS)
             val resp = api.replacePlaylistTracks(externalPlaylistId, body)
             if (resp.status.isSuccess()) {
@@ -415,7 +437,7 @@ class AppleMusicSyncProvider(
             } else {
                 val errBody = try { resp.bodyAsText().take(500) } catch (e: Exception) { "<body read failed>" }
                 Log.w(TAG, "replacePlaylistTracks PUT($externalPlaylistId) HTTP ${resp.status.value}: $errBody " +
-                    "| sent ${externalTrackIds.size} id(s) type=songs, sample=${externalTrackIds.take(6)}")
+                    "| sent ${putIds.size} id(s) type=songs, sample=${putIds.take(6)}")
                 throw AmHttpException(resp.status.value)
             }
         }
@@ -423,10 +445,12 @@ class AppleMusicSyncProvider(
         // POST-append fallback. Removals stay on the remote — accept this.
         // Append only what the playlist doesn't hold yet (shared
         // [AppendOnlyPush]): appending the whole list again duplicated every
-        // track on every push (#802). If the playlist can't be read, append
-        // nothing and fail the push, so it's retried rather than guessed.
-        val present = try {
-            fetchPlaylistTracks(externalPlaylistId).mapNotNull { it.trackAppleMusicId }
+        // track on every push (#802), and a song Apple lists under another id
+        // was appended on every push until names counted (#883). If the
+        // playlist can't be read in full, append nothing and fail the push, so
+        // it's retried rather than guessed.
+        val held = present ?: try {
+            readPresent(externalPlaylistId)
         } catch (e: AppleMusicReauthRequiredException) {
             throw e
         } catch (e: Exception) {
@@ -435,24 +459,30 @@ class AppleMusicSyncProvider(
                 e,
             )
         }
-        val missing = AppendOnlyPush.missingIds(present, externalTrackIds)
+        val missing = AppendOnlyPush.plan(held, tracks).toAppend
         if (missing.isEmpty()) {
             Log.d(TAG, "Apple Music playlist $externalPlaylistId already holds all ${externalTrackIds.size} track(s); nothing to append")
             return getPlaylistSnapshotId(externalPlaylistId)
         }
-        Log.d(TAG, "Appending ${missing.size} of ${externalTrackIds.size} track(s) to Apple Music playlist $externalPlaylistId (${present.size} already there)")
+        Log.d(TAG, "Appending ${missing.size} of ${externalTrackIds.size} track(s) to Apple Music playlist $externalPlaylistId (${held.size} already there)")
         val appendBody = AmTracksRequest(missing.map { AmTrackReference(it, "songs") })
         delay(INTER_REQUEST_DELAY_MS)
         val resp = api.appendPlaylistTracks(externalPlaylistId, appendBody)
         if (!resp.status.isSuccess()) {
             val errBody = try { resp.bodyAsText().take(500) } catch (e: Exception) { "<body read failed>" }
             Log.w(TAG, "replacePlaylistTracks POST-append($externalPlaylistId) HTTP ${resp.status.value}: $errBody " +
-                "| sent ${externalTrackIds.size} id(s) type=songs, sample=${externalTrackIds.take(6)}")
+                "| sent ${missing.size} id(s) type=songs, sample=${missing.take(6)}")
             if (resp.status.value == 401) throw AppleMusicReauthRequiredException()
             throw AmHttpException(resp.status.value)
         }
         return getPlaylistSnapshotId(externalPlaylistId)
     }
+
+    /** The playlist's tracks as Apple lists them: catalog id and name. Throws on a read that doesn't complete. */
+    private suspend fun readPresent(externalPlaylistId: String): List<PushedTrack> =
+        fetchPlaylistTracks(externalPlaylistId).mapNotNull { t ->
+            t.trackAppleMusicId?.let { PushedTrack(it, trackNameKey(t.trackArtist, t.trackTitle)) }
+        }
 
     /**
      * Append [externalTrackIds] (catalog song IDs) non-destructively via the

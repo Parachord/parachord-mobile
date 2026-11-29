@@ -40,14 +40,22 @@ class AppleMusicPartialReadTest {
     private class Recorder {
         val appended = mutableListOf<String>()
         val trackOffsets = mutableListOf<Int>()
+        val put = mutableListOf<String>()
     }
 
-    private fun provider(rec: Recorder, pages: (Int) -> Pair<HttpStatusCode, String>): AppleMusicSyncProvider {
+    private fun provider(
+        rec: Recorder,
+        putStatus: HttpStatusCode = HttpStatusCode.Unauthorized,
+        pages: (Int) -> Pair<HttpStatusCode, String>,
+    ): AppleMusicSyncProvider {
         val engine = MockEngine { req ->
             val path = req.url.encodedPath
             when {
-                path.endsWith("/tracks") && req.method == HttpMethod.Put ->
-                    respond("", HttpStatusCode.Unauthorized, json)
+                path.endsWith("/tracks") && req.method == HttpMethod.Put -> {
+                    val body = (req.body as io.ktor.http.content.TextContent).text
+                    rec.put += Regex("\"id\":\"([^\"]+)\"").findAll(body).map { it.groupValues[1] }
+                    respond("", putStatus, json)
+                }
                 path.endsWith("/tracks") && req.method == HttpMethod.Post -> {
                     val body = (req.body as io.ktor.http.content.TextContent).text
                     rec.appended += Regex("\"id\":\"([^\"]+)\"").findAll(body).map { it.groupValues[1] }
@@ -133,5 +141,31 @@ class AppleMusicPartialReadTest {
         assertEquals(40, p.fetchPlaylistTracks("p.1").size)
         p.replacePlaylistTracks("p.1", (1..42).map { "$it" })
         assertEquals(listOf("41", "42"), rec.appended)
+    }
+
+    // ── A song Apple lists under another id (#883, desktop parachord#1706) ──
+
+    private val winterSleep = """{"data":[
+        {"id":"i.a","type":"library-songs","attributes":{"name":"We're Sleeping","artistName":"Winter Sleep",
+          "playParams":{"id":"i.a","kind":"song","isLibrary":true,"catalogId":"1091770108"}}}]}"""
+
+    private val intendedNamed = listOf(
+        PushedTrack("1091770000", trackNameKey("Winter Sleep", "We're Sleeping")),
+        PushedTrack("2222", trackNameKey("Winter Sleep", "Cold Hands")),
+    )
+
+    @Test fun aSongAppleListsUnderAnotherId_isNotAppendedAgain() = runTest {
+        val rec = Recorder()
+        val p = provider(rec) { HttpStatusCode.OK to winterSleep }
+        p.replacePlaylistTracksNamed("p.1", intendedNamed)
+        assertEquals(listOf("2222"), rec.appended, "only the different song by the same artist")
+    }
+
+    @Test fun aReplace_keepsTheIdAppleAlreadyHas() = runTest {
+        val rec = Recorder()
+        val p = provider(rec, putStatus = HttpStatusCode.NoContent) { HttpStatusCode.OK to winterSleep }
+        p.replacePlaylistTracksNamed("p.1", intendedNamed)
+        assertEquals(listOf("1091770108", "2222"), rec.put)
+        assertEquals(emptyList(), rec.appended)
     }
 }
