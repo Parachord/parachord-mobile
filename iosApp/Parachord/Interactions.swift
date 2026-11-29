@@ -90,11 +90,15 @@ extension View {
         title: String, artist: String, artworkUrl: String? = nil,
         coordinator: QueuePlaybackCoordinator,
         onGoToAlbum: (() -> Void)? = nil,
-        onGoToArtist: (() -> Void)? = nil
+        onGoToArtist: (() -> Void)? = nil,
+        onPlay: (() -> Void)? = nil,
+        onQueue: (() -> Void)? = nil,
+        onRemove: (() -> Void)? = nil
     ) -> some View {
         contextMenu {
             PCAlbumMenuItems(title: title, artist: artist, artworkUrl: artworkUrl,
-                             coordinator: coordinator, onGoToAlbum: onGoToAlbum, onGoToArtist: onGoToArtist)
+                             coordinator: coordinator, onGoToAlbum: onGoToAlbum, onGoToArtist: onGoToArtist,
+                             onPlay: onPlay, onQueue: onQueue, onRemove: onRemove)
         }
     }
 
@@ -268,11 +272,17 @@ private struct PCAlbumMenuItems: View {
     let coordinator: QueuePlaybackCoordinator
     var onGoToAlbum: (() -> Void)?
     var onGoToArtist: (() -> Void)?
+    /// The Collection tab's card plays its own tracks (#713) instead of the catalog's.
+    var onPlay: (() -> Void)? = nil
+    var onQueue: (() -> Void)? = nil
+    /// The Collection tab's card: always "Remove from Collection" (desktop's
+    /// collection-album menu), in place of the add/remove toggle.
+    var onRemove: (() -> Void)? = nil
     private let container = IosContainer.companion.shared
 
     var body: some View {
-        Button { play(queue: false) } label: { Label("Play Album", systemImage: "play.fill") }
-        Button { play(queue: true) } label: { Label("Queue Album", systemImage: "text.append") }
+        Button { if let onPlay { onPlay() } else { play(queue: false) } } label: { Label("Play Album", systemImage: "play.fill") }
+        Button { if let onQueue { onQueue() } else { play(queue: true) } } label: { Label("Queue Album", systemImage: "text.append") }
         if let onGoToAlbum {
             Button { onGoToAlbum() } label: { Label("Go to Album", systemImage: "square.stack") }
         }
@@ -280,7 +290,13 @@ private struct PCAlbumMenuItems: View {
             Button { onGoToArtist() } label: { Label("Go to Artist", systemImage: "music.mic") }
         }
         Divider()
-        PCCollectionToggleButton(target: .album(title: title, artist: artist, artworkUrl: artworkUrl))
+        if let onRemove {
+            Button(role: .destructive) { onRemove() } label: {
+                Label("Remove from Collection", systemImage: "heart.slash")
+            }
+        } else {
+            PCCollectionToggleButton(target: .album(title: title, artist: artist, artworkUrl: artworkUrl))
+        }
         // Android `AlbumContextMenu` onShare: an Achordion album link (the
         // lookup URL when no release-group MBID is known, as on Android).
         Divider()

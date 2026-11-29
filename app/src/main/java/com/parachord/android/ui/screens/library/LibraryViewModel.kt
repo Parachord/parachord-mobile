@@ -62,15 +62,7 @@ class LibraryViewModel constructor(
 
     companion object {
         private const val TAG = "LibraryViewModel"
-
-        /** [lookedUpArt]'s keys. */
-        fun albumArtKey(title: String, artist: String): String = "album|${title.trim().lowercase()}|${artist.trim().lowercase()}"
-        fun artistArtKey(name: String): String = "artist|${name.trim().lowercase()}"
     }
-
-    // Track which items have been enriched this session to avoid re-triggering
-    private val enrichedArtists = mutableSetOf<String>()
-    private val enrichedAlbums = mutableSetOf<String>()
 
     /** Resolver badge names for UI display — shared across all screens via TrackResolverCache. */
     val trackResolvers: StateFlow<Map<String, List<String>>> = trackResolverCache.trackResolvers
@@ -92,12 +84,15 @@ class LibraryViewModel constructor(
     val albums: StateFlow<List<CollectionAlbum>> = collection.albums
 
     /**
-     * Covers and photos looked up for cards with no stored row to write them to
-     * (a local-only album or artist), kept in memory for the screen. Keyed by
-     * [albumArtKey] / [artistArtKey].
+     * Covers and photos looked up for cards that came without one, kept in
+     * memory for the screen (the shared [CollectionArtLookup], iOS's too).
      */
-    private val _lookedUpArt = MutableStateFlow<Map<String, String>>(emptyMap())
-    val lookedUpArt: StateFlow<Map<String, String>> = _lookedUpArt
+    private val artLookup = com.parachord.shared.library.CollectionArtLookup(
+        albumArt = { title, artist -> imageEnrichmentService.enrichAlbumArt(title, artist) },
+        artistImage = { name -> imageEnrichmentService.enrichArtistImage(name) },
+        scope = viewModelScope,
+    )
+    val lookedUpArt: StateFlow<Map<String, String>> = artLookup.looked
 
     val playlists: StateFlow<List<PlaylistEntity>> = repository.getAllPlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -203,30 +198,11 @@ class LibraryViewModel constructor(
         com.parachord.shared.library.CollectionSort.tracks(list, sort, query)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** Lazily fetch an artist image if not already enriched this session. */
-    fun enrichArtistImageIfNeeded(artistName: String) {
-        if (artistName in enrichedArtists) return
-        enrichedArtists.add(artistName)
-        viewModelScope.launch {
-            // Saved rows get the photo written; a local-only artist has no row,
-            // so it's kept here for the card.
-            imageEnrichmentService.enrichArtistImage(artistName)?.let { url ->
-                _lookedUpArt.update { it + (artistArtKey(artistName) to url) }
-            }
-        }
-    }
+    /** An artist card came on screen: look its photo up if it has none. */
+    fun artistShown(card: CollectionArtist) = artLookup.artistShown(card)
 
-    /** Lazily fetch album artwork if not already enriched this session. */
-    fun enrichAlbumArtIfNeeded(albumTitle: String, artistName: String) {
-        val key = "$albumTitle|$artistName"
-        if (key in enrichedAlbums) return
-        enrichedAlbums.add(key)
-        viewModelScope.launch {
-            imageEnrichmentService.enrichAlbumArt(albumTitle, artistName)?.let { url ->
-                _lookedUpArt.update { it + (albumArtKey(albumTitle, artistName) to url) }
-            }
-        }
-    }
+    /** An album card came on screen: look its cover up if it has none. */
+    fun albumShown(card: CollectionAlbum) = artLookup.albumShown(card)
 
     fun playTrack(track: TrackEntity) {
         val allTracks = tracks.value
@@ -287,7 +263,7 @@ class LibraryViewModel constructor(
                     ArtistEntity(
                         id = "manual-${randomUUID()}",
                         name = artist.artist.name,
-                        imageUrl = artist.artist.imageUrl ?: _lookedUpArt.value[artistArtKey(artist.artist.name)],
+                        imageUrl = com.parachord.shared.library.CollectionArtLookup.artistPhoto(artist, artLookup.looked.value),
                     ),
                 )
             } else {
@@ -302,7 +278,7 @@ class LibraryViewModel constructor(
      * desktop's `album.tracks`), else the saved album's stored tracks.
      */
     private suspend fun albumCardTracks(album: CollectionAlbum): List<TrackEntity> =
-        album.tracks ?: repository.getAlbumTracks(album.album.id).first()
+        com.parachord.shared.library.CollectionLibrary.albumCardTracks(album) { id -> repository.getAlbumTracks(id).first() }
 
     /** Play all tracks from an album in the collection. */
     fun playAlbum(album: CollectionAlbum) {

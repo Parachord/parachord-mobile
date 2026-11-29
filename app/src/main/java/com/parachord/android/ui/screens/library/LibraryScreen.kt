@@ -259,12 +259,10 @@ fun CollectionScreen(
                             ) {
                                 items(sortedArtists, key = { it.artist.id }) { card ->
                                     val artist = card.artist
-                                    val imageUrl = artist.imageUrl ?: lookedUpArt[LibraryViewModel.artistArtKey(artist.name)]
-                                    // Trigger lazy image enrichment for artists with no image
+                                    val imageUrl = com.parachord.shared.library.CollectionArtLookup.artistPhoto(card, lookedUpArt)
+                                    // Look the photo up for a card that came without one
                                     if (imageUrl == null) {
-                                        LaunchedEffect(artist.id) {
-                                            viewModel.enrichArtistImageIfNeeded(artist.name)
-                                        }
+                                        LaunchedEffect(artist.id) { viewModel.artistShown(card) }
                                     }
 
                                     var showMenu by remember { mutableStateOf(false) }
@@ -339,12 +337,10 @@ fun CollectionScreen(
                             ) {
                                 items(sortedAlbums, key = { "${it.key}|${it.album.id}" }) { card ->
                                     val album = card.album
-                                    val artworkUrl = album.artworkUrl ?: lookedUpArt[LibraryViewModel.albumArtKey(album.title, album.artist)]
-                                    // Trigger lazy artwork enrichment for albums with no artwork
+                                    val artworkUrl = com.parachord.shared.library.CollectionArtLookup.albumCover(card, lookedUpArt)
+                                    // Look the cover up for a card that came without one
                                     if (artworkUrl == null) {
-                                        LaunchedEffect(album.id) {
-                                            viewModel.enrichAlbumArtIfNeeded(album.title, album.artist)
-                                        }
+                                        LaunchedEffect(album.id) { viewModel.albumShown(card) }
                                     }
 
                                     var showMenu by remember { mutableStateOf(false) }

@@ -594,6 +594,14 @@ object CollectionLibrary {
     }
 
     /**
+     * What an album card's Play and Queue play: the card's own tracks when it
+     * merges copies or files (one row per song, disc and track order,
+     * desktop's `album.tracks`), else the saved album's stored tracks.
+     */
+    suspend fun albumCardTracks(card: CollectionAlbum, storedTracks: suspend (albumId: String) -> List<Track>): List<Track> =
+        card.tracks ?: storedTracks(card.album.id)
+
+    /**
      * What "Remove from Collection" does to [album] (desktop's
      * `planAlbumRemoval`). A local-only album is hidden and nothing else. A
      * saved album that is also local is unsaved and hidden, or it would come

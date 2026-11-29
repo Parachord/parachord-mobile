@@ -5,9 +5,12 @@ import Shared
 //
 // Mirrors Android's LibraryScreen / LibraryViewModel + the shared
 // LibraryRepository's NON-SYNC slice: four tabs, per-tab sort, a shared
-// free-text filter, and a header Sync action. Reads come from the DAO-backed
-// facade on IosContainer (watchCollection{Tracks,Albums,Artists,Friends}); the
-// model subscribes ONCE for the app lifetime (CriticalDarlingsModel pattern).
+// free-text filter, and a header Sync action. Songs, Albums and Artists are
+// the shared CollectionRepository's merged lists (#713: saved music and local
+// files as one, Android's too), watched through IosContainer
+// (watchCollection{Tracks,Albums,Artists,Friends}); the model subscribes ONCE
+// for the app lifetime (CriticalDarlingsModel pattern). Sorting, filtering,
+// looked-up covers, Remove and an album card's tracks are all shared.
 //
 // Known gaps: friend-detail navigation has no iOS screen yet (#196) — rows show
 // activity + offer remove but don't push. The header Sync refreshes friend
@@ -30,8 +33,8 @@ final class CollectionModel {
     private let container = IosContainer.companion.shared
 
     var tracks: [Track] = []
-    var albums: [Album] = []
-    var artists: [Artist] = []
+    var albums: [IosCollectionAlbum] = []
+    var artists: [IosCollectionArtist] = []
     var friends: [Friend] = []
 
     // Per-tab sort — persisted across launches via the shared SettingsStore (#250),
@@ -106,14 +109,24 @@ final class CollectionModel {
     func pickTrackSort(_ sort: TrackSort) { linkTrackSort = nil; trackSort = sort }
     /// The visit ended.
     func endLinkTrackSort() { linkTrackSort = nil }
-    var sortedAlbums: [Album] { CollectionSort.shared.albums(list: albums, sort: albumSort, query: searchQuery) }
-    var sortedArtists: [Artist] { CollectionSort.shared.artists(list: artists, sort: artistSort, query: searchQuery) }
+    var sortedAlbums: [IosCollectionAlbum] { container.collectionAlbumCards(list: albums, sort: albumSort, query: searchQuery) }
+    var sortedArtists: [IosCollectionArtist] { container.collectionArtistCards(list: artists, sort: artistSort, query: searchQuery) }
     var sortedFriends: [Friend] { CollectionSort.shared.friends(list: friends, sort: friendSort, query: searchQuery) }
 
     // ── Mutations — LOCAL only (sync propagation lands with #194). ──────
     func removeTrack(_ t: Track)   { Task { try? await container.removeTrackFromCollection(track: t) } }
-    func removeAlbum(_ a: Album)   { Task { try? await container.removeAlbumFromCollection(album: a) } }
-    func removeArtist(_ a: Artist) { Task { try? await container.removeArtistFromCollection(artist: a) } }
+    /// Remove on an album card (#713): its saved copies go, its files' album is hidden.
+    func removeAlbum(_ a: IosCollectionAlbum) { Task { try? await container.removeCollectionAlbum(album: a) } }
+    /// Play or queue an album card's own tracks (merged copies and files).
+    func playAlbum(_ a: IosCollectionAlbum, queue: Bool, coordinator: QueuePlaybackCoordinator) {
+        Task {
+            guard let q = try? await container.collectionAlbumQueue(album: a) else { return }
+            if queue { q.tracks.forEach { coordinator.addToQueue($0) } }
+            else { coordinator.setQueue(q.tracks, startIndex: 0, context: q.context) }
+        }
+    }
+    func albumShown(_ a: IosCollectionAlbum) { container.collectionAlbumShown(album: a) }
+    func artistShown(_ a: IosCollectionArtist) { container.collectionArtistShown(artist: a) }
     func removeFriend(_ f: Friend) { Task { try? await container.removeFriend(friendId: f.id) } }
     func pinFriend(_ f: Friend, _ pinned: Bool) { Task { try? await container.pinFriend(friendId: f.id, pinned: pinned) } }
 }
@@ -310,23 +323,30 @@ struct CollectionView: View {
     private var albumsGrid: some View {
         let items = model.sortedAlbums
         return LazyVGrid(columns: PCLayout.columns(layoutWidth, gutter: homeGutter, spacing: 12), spacing: 16) {
-            ForEach(items, id: \.id) { a in
+            ForEach(items, id: \.rowId) { a in
                 Button { path.append(.album(title: a.title, artist: a.artist)) } label: {
                     PCAlbumCard(title: a.title, artist: albumSubtitle(a), artworkUrl: a.artworkUrl, width: nil)
                 }
                 .buttonStyle(.plain)
+                .onAppear { if a.artworkUrl == nil { model.albumShown(a) } }
+                // The Collection's album menu always offers Remove (desktop's
+                // collection-album menu): a local-only card is hidden, nothing saved (#713).
                 .pcAlbumContextMenu(title: a.title, artist: a.artist, artworkUrl: a.artworkUrl,
                     coordinator: coordinator,
                     onGoToAlbum: { path.append(.album(title: a.title, artist: a.artist)) },
-                    onGoToArtist: { path.append(.artist(a.artist)) })
+                    onGoToArtist: { path.append(.artist(a.artist)) },
+                    onPlay: { model.playAlbum(a, queue: false, coordinator: coordinator) },
+                    onQueue: { model.playAlbum(a, queue: true, coordinator: coordinator) },
+                    onRemove: { model.removeAlbum(a) })
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8).padding(.bottom, 130)
         .overlay { if items.isEmpty { emptyState(icon: "square.stack", text: "No saved albums yet.").padding(.top, 60) } }
     }
 
-    private func albumSubtitle(_ a: Album) -> String {
-        if let n = a.trackCount?.intValue {
+    private func albumSubtitle(_ a: IosCollectionAlbum) -> String {
+        let n = Int(a.trackCount)
+        if n > 0 {
             return "\(a.artist) · \(n) \(n == 1 ? "track" : "tracks")"
         }
         return a.artist
@@ -341,6 +361,7 @@ struct CollectionView: View {
                     PCArtistCard(name: a.name, imageUrl: a.imageUrl, width: nil)
                 }
                 .buttonStyle(.plain)
+                .onAppear { if a.imageUrl == nil { model.artistShown(a) } }
                 .pcArtistContextMenu(name: a.name, imageUrl: a.imageUrl, coordinator: coordinator,
                     onGoToArtist: { path.append(.artist(a.name)) })
             }

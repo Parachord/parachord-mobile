@@ -146,6 +146,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import com.parachord.shared.library.CollectionArtLookup
+import com.parachord.shared.library.CollectionLibrary
+import com.parachord.shared.library.CollectionSort
+import com.parachord.shared.library.AlbumSort
+import com.parachord.shared.library.ArtistSort
 import kotlinx.datetime.todayIn
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -1388,12 +1393,73 @@ class IosContainer private constructor() {
     // the #194 epic). Decision recorded in docs/plans/2026-06-17-ios-collection-195.md.
     // Reads are reactive (FlowWatcher → Swift callback, cancel on disappear).
 
+    // The three lists are the shared CollectionRepository's (#713): saved
+    // music and local files merged, one row per song, one card per album,
+    // local-only artists unfollowed. Android's Collection draws the same.
     fun watchCollectionTracks(onEach: (List<Track>) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(trackDao.getAll()) { onEach((it as? List<Track>) ?: emptyList()) }
-    fun watchCollectionAlbums(onEach: (List<Album>) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(albumDao.getAll()) { onEach((it as? List<Album>) ?: emptyList()) }
-    fun watchCollectionArtists(onEach: (List<Artist>) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(artistDao.getAll()) { onEach((it as? List<Artist>) ?: emptyList()) }
+        FlowWatcher(appScope).watch(collectionRepository.songs) { onEach((it as? List<Track>) ?: emptyList()) }
+    fun watchCollectionAlbums(onEach: (List<IosCollectionAlbum>) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(
+            combine(collectionRepository.albums, collectionArtLookup.looked) { cards, looked ->
+                cards.map { IosCollectionAlbum(it, CollectionArtLookup.albumCover(it, looked)) }
+            },
+        ) { onEach((it as? List<IosCollectionAlbum>) ?: emptyList()) }
+    fun watchCollectionArtists(onEach: (List<IosCollectionArtist>) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(
+            combine(collectionRepository.artists, collectionArtLookup.looked) { cards, looked ->
+                cards.map { IosCollectionArtist(it, CollectionArtLookup.artistPhoto(it, looked)) }
+            },
+        ) { onEach((it as? List<IosCollectionArtist>) ?: emptyList()) }
+
+    /** Covers and photos for the Collection's cards that came without one (shared with Android). */
+    private val collectionArtLookup: CollectionArtLookup by lazy {
+        CollectionArtLookup(
+            albumArt = { title, artist -> imageEnrichmentService.enrichAlbumArt(title, artist) },
+            artistImage = { name -> imageEnrichmentService.enrichArtistImage(name) },
+            scope = appScope,
+        )
+    }
+
+    /** An album card came on screen: look its cover up if it has none. */
+    fun collectionAlbumShown(album: IosCollectionAlbum) = collectionArtLookup.albumShown(album.card)
+
+    /** An artist card came on screen: look its photo up if it has none. */
+    fun collectionArtistShown(artist: IosCollectionArtist) = collectionArtLookup.artistShown(artist.card)
+
+    /** The Albums tab in its sort, filtered (the shared `CollectionSort.albumCards`). */
+    fun collectionAlbumCards(list: List<IosCollectionAlbum>, sort: AlbumSort, query: String): List<IosCollectionAlbum> {
+        val byCard = list.associateBy { it.card }
+        return CollectionSort.albumCards(list.map { it.card }, sort, query).mapNotNull { byCard[it] }
+    }
+
+    /** The Artists tab in its sort, filtered (the shared `CollectionSort.artistCards`). */
+    fun collectionArtistCards(list: List<IosCollectionArtist>, sort: ArtistSort, query: String): List<IosCollectionArtist> {
+        val byCard = list.associateBy { it.card }
+        return CollectionSort.artistCards(list.map { it.card }, sort, query).mapNotNull { byCard[it] }
+    }
+
+    /**
+     * "Remove from Collection" on an album card: every saved copy it stands for
+     * is removed, and its local files' album is hidden; a local-only card is
+     * only hidden (`CollectionRepository.removeAlbum`).
+     */
+    @Throws(Throwable::class)
+    suspend fun removeCollectionAlbum(album: IosCollectionAlbum) { collectionRepository.removeAlbum(album.card) }
+
+    /**
+     * What an album card's Play and Queue play: its own tracks (merged copies
+     * and files), else the saved album's stored tracks, under the album page's
+     * context. Null when it has none.
+     */
+    @Throws(Throwable::class)
+    suspend fun collectionAlbumQueue(album: IosCollectionAlbum): com.parachord.shared.playback.CatalogQueue? {
+        val tracks = CollectionLibrary.albumCardTracks(album.card) { id -> libraryRepository.getAlbumTracks(id).first() }
+        if (tracks.isEmpty()) return null
+        return com.parachord.shared.playback.CatalogQueue(
+            tracks,
+            com.parachord.shared.playback.CatalogQueues.albumContext(album.title, album.artist),
+        )
+    }
     fun watchCollectionFriends(onEach: (List<Friend>) -> Unit): Cancellable =
         FlowWatcher(appScope).watch(friendsRepository.getAllFriends()) { onEach((it as? List<Friend>) ?: emptyList()) }
 
@@ -2069,8 +2135,6 @@ class IosContainer private constructor() {
     // player, search) whose id isn't the library row's, so resolve the row first.
     @Throws(Throwable::class)
     suspend fun removeTrackFromCollection(track: Track) { libraryRepository.removeFromCollection(track) }
-    @Throws(Throwable::class)
-    suspend fun removeAlbumFromCollection(album: Album) { libraryRepository.deleteAlbumWithSync(album) }
     @Throws(Throwable::class)
     suspend fun removeArtistFromCollection(artist: Artist) { libraryRepository.deleteArtistWithSync(artist) }
 
