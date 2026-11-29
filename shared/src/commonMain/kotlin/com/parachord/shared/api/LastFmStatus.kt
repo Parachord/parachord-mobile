@@ -53,7 +53,7 @@ class LastFmStatus(@Suppress("unused") private val nowMs: () -> Long = ::current
             else -> return null
         }
         var first = false
-        noticed.update { if (key in it) it else { first = true; it + key } }
+        noticed.update { first = key !in it; it + key }
         return if (first) copy else null
     }
 

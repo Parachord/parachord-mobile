@@ -18,6 +18,7 @@ import com.parachord.shared.plugin.PluginSyncService
 import com.parachord.shared.api.AchordionClient
 import com.parachord.shared.api.AppleMusicClient
 import com.parachord.shared.api.LastFmClient
+import com.parachord.shared.api.LastFmStatus
 import com.parachord.shared.metadata.AlbumDetail
 import com.parachord.shared.metadata.AlbumCatalogLoader
 import com.parachord.shared.metadata.AlbumSearchResult
@@ -2079,7 +2080,8 @@ class IosContainer private constructor() {
             clientId = appConfig.parachordClient,
         )
     }
-    val lastFmClient: LastFmClient by lazy { LastFmClient(httpClient) }
+    val lastFmStatus: LastFmStatus by lazy { LastFmStatus() }
+    val lastFmClient: LastFmClient by lazy { LastFmClient(httpClient, lastFmStatus) }
     val chartsRepository: ChartsRepository by lazy {
         ChartsRepository(
             appleMusicClient, lastFmClient, lastFmApiKey = appConfig.lastFmApiKey,

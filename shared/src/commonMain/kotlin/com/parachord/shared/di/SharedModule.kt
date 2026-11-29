@@ -5,6 +5,7 @@ import com.parachord.shared.api.AppleMusicClient
 import com.parachord.shared.api.AppleMusicLibraryClient
 import com.parachord.shared.api.GeoLocationClient
 import com.parachord.shared.api.LastFmClient
+import com.parachord.shared.api.LastFmStatus
 import com.parachord.shared.api.ListenBrainzClient
 import com.parachord.shared.api.MusicBrainzClient
 import com.parachord.shared.api.SeatGeekClient
@@ -78,7 +79,8 @@ val sharedModule = module {
             saveStrikes = { value -> kv.setLong(SPOTIFY_GATE_STRIKES_KEY, value.toLong()) },
         )
     }
-    single { LastFmClient(get()) }
+    single { LastFmStatus() }
+    single { LastFmClient(get(), get()) }
     single { MusicBrainzClient(get()) }
     single { TicketmasterClient(get()) }
     single { SeatGeekClient(get()) }

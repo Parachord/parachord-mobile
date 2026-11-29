@@ -32,7 +32,7 @@ class LibreFmScrobbler(
 
     override suspend fun sendNowPlaying(track: Track, durationMs: Long?) {
         val sessionKey = settingsStore.getLibreFmSessionKey() ?: return
-        val ok = lastFmClient.updateNowPlaying(
+        lastFmClient.updateNowPlaying(
             artist = track.artist,
             title = track.title,
             apiKey = API_KEY,
@@ -44,12 +44,12 @@ class LibreFmScrobbler(
             durationSec = durationMs?.let { it / 1000 },
             apiUrl = API_URL,
         )
-        if (ok) Log.d(TAG, "Now playing: ${track.artist} - ${track.title}")
+        Log.d(TAG, "Now playing: ${track.artist} - ${track.title}")
     }
 
     override suspend fun submitScrobble(track: Track, timestamp: Long, durationMs: Long?) {
         val sessionKey = settingsStore.getLibreFmSessionKey() ?: return
-        val ok = lastFmClient.scrobble(
+        lastFmClient.scrobble(
             artist = track.artist,
             title = track.title,
             timestamp = timestamp,
@@ -62,7 +62,7 @@ class LibreFmScrobbler(
             durationSec = durationMs?.let { it / 1000 },
             apiUrl = API_URL,
         )
-        if (ok) Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
+        Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
     }
 
     /**
