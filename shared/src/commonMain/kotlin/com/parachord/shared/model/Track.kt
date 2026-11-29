@@ -74,6 +74,19 @@ data class Track(
      * and the saved queue; not a database column, so a saved track loses it.
      */
     val albumArtist: String? = null,
+    /**
+     * A local file's own album-artist tag (#713), the artist its album groups
+     * under in the Collection ("Various Artists" for a compilation). Not
+     * [albumArtist], which is a catalog album's credit on a track with its own
+     * artist (#839). Null for anything but a scanned file.
+     */
+    val fileAlbumArtist: String? = null,
+    /** A local file's disc number tag (#713); null when unknown. */
+    val discNumber: Int? = null,
+    /** A local file's track number tag (#713); null when unknown. */
+    val trackNumber: Int? = null,
+    /** A local file's year tag (#713); null when unknown. */
+    val year: Int? = null,
 ) {
     /**
      * Derive all available resolvers from stored IDs.
