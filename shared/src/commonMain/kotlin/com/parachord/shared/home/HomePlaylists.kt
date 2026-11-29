@@ -2,6 +2,7 @@ package com.parachord.shared.home
 
 import com.parachord.shared.format.TimeAgo
 import com.parachord.shared.model.Playlist
+import com.parachord.shared.playlist.PlaylistSorting
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
@@ -12,9 +13,12 @@ import kotlinx.datetime.toLocalDateTime
 private const val DAY_MS = 86_400_000L
 private const val BADGE_WINDOW_MS = 7 * DAY_MS
 
-/** When a playlist's tracks last changed: `tracksChangedAt`, else `lastModified`, else `createdAt`, else 0. */
-fun playlistFreshness(p: Playlist): Long =
-    p.tracksChangedAt ?: p.lastModified.takeIf { it > 0 } ?: p.createdAt.takeIf { it > 0 } ?: 0L
+/**
+ * When a playlist's tracks last changed: `tracksChangedAt`, else `createdAt`, else 0. The
+ * same rule as the Playlists list's "Recently Modified" ([PlaylistSorting.modifiedTime]):
+ * never `lastModified`, which every sync pull stamps whether or not a track changed.
+ */
+fun playlistFreshness(p: Playlist): Long = PlaylistSorting.modifiedTime(p.tracksChangedAt, p.createdAt)
 
 /** The [limit] playlists whose tracks changed most recently; ties keep input order. */
 fun freshestPlaylists(list: List<Playlist>, limit: Int = 6): List<Playlist> =

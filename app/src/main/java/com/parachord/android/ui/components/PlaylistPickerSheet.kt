@@ -1,5 +1,6 @@
 package com.parachord.android.ui.components
 
+import com.parachord.shared.playlist.PlaylistSorting
 import com.parachord.android.ui.theme.FillAccent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,7 +85,7 @@ fun PlaylistPickerSheet(
                 PickerSort.RECENT -> filtered.sortedByDescending { it.createdAt }
                 PickerSort.NAME -> filtered.sortedBy { it.name.lowercase() }
                 PickerSort.MODIFIED -> filtered.sortedByDescending {
-                    if (it.lastModified > 0L) it.lastModified else it.updatedAt
+                    PlaylistSorting.modifiedTime(it.tracksChangedAt, it.createdAt)
                 }
             }
         }
