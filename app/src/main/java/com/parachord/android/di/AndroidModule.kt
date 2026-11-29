@@ -785,7 +785,9 @@ val androidModule = module {
             scoring = sharedScoring,
             getActive = { settingsStore.getActiveResolvers() },
             getDisabled = { settingsStore.getDisabledPlugins() },
-            getPlugins = { pluginManager.ensureInitialized(); pluginManager.plugins.value },
+            // While the JS runtime isn't up, the plugins it would load, so each
+            // is asked, throws, and is retried (#873).
+            getPlugins = { pluginManager.resolutionPlugins() },
             resolveSpotify = { query, target ->
                 val token = settingsStore.getSpotifyAccessToken()
                 if (token.isNullOrBlank()) {

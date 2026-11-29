@@ -500,4 +500,51 @@ class ResolverCoordinatorTest {
         assertEquals(setOf("applemusic", "soundcloud"), done.sources.map { it.resolver }.toSet())
         assertTrue("soundcloud" in done.asked)
     }
+
+    // --- #873: a plugin that couldn't be asked is failed, not a miss ---
+
+    /** `.axe` resolves throw [com.parachord.shared.plugin.PluginUnavailableException] until [pluginsUp], as `PluginManager.resolve` does. */
+    private class PluginsDownRuntime(private val axes: Map<String, ResolvedSource>) : ResolverRuntime {
+        var pluginsUp = false
+        val askedAxe = mutableListOf<String>()
+        override val nativeResolverIds = setOf("applemusic")
+        override suspend fun resolveNative(
+            resolverId: String, query: String, targetTitle: String?, targetArtist: String?, album: String?,
+        ): ResolvedSource? = source("applemusic", matchedTitle = "Clover", matchedArtist = "Tundra 212")
+        override suspend fun resolveAxe(
+            resolverId: String, query: String, targetTitle: String?, targetArtist: String?, album: String?,
+        ): ResolvedSource? {
+            askedAxe += resolverId
+            if (!pluginsUp) throw com.parachord.shared.plugin.PluginUnavailableException("Plugins aren't available yet")
+            return axes[resolverId]
+        }
+        private fun source(resolver: String, matchedTitle: String, matchedArtist: String) = ResolvedSource(
+            url = "u-$resolver", sourceType = resolver, resolver = resolver, confidence = 0.9,
+            matchedTitle = matchedTitle, matchedArtist = matchedArtist,
+        )
+    }
+
+    @Test
+    fun `plugins that couldn't be asked are failed — and the retry asks them once they're up`() = runTest {
+        val runtime = PluginsDownRuntime(
+            axes = mapOf(
+                "bandcamp" to source("bandcamp", matchedTitle = "Clover", matchedArtist = "Tundra 212"),
+                "soundcloud" to source("soundcloud", matchedTitle = "Clover", matchedArtist = "Tundra 212"),
+            ),
+        )
+        // The plugins the runtime would load (PluginManager.resolutionPlugins reads them from disk while it's down).
+        val c = coordinator(runtime, plugins = listOf(plugin("bandcamp"), plugin("soundcloud")))
+
+        val first = c.resolveScoredReport("Tundra 212 Clover", "Clover", "Tundra 212")
+        assertEquals(listOf("applemusic"), first.sources.map { it.resolver })
+        assertEquals(setOf("bandcamp", "soundcloud"), first.failed)
+        assertFalse(first.missed.any { it == "bandcamp" || it == "soundcloud" }, "a plugin that wasn't asked isn't a miss")
+
+        runtime.pluginsUp = true
+        runtime.askedAxe.clear()
+        val retry = c.resolveScoredReport("Tundra 212 Clover", "Clover", "Tundra 212", onlyResolvers = first.failed)
+        assertEquals(setOf("bandcamp", "soundcloud"), runtime.askedAxe.toSet())
+        assertEquals(setOf("bandcamp", "soundcloud"), retry.sources.map { it.resolver }.toSet())
+        assertEquals(emptySet(), retry.failed)
+    }
 }

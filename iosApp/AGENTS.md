@@ -530,7 +530,7 @@ A cached row whose entry lacks an active resolver asks just that resolver
 again when the row appears (`resolveSingleResolver`, merged in). How long it
 waits depends on why it's missing (#566): a resolver that answered "no match"
 waits 30 minutes, one that couldn't answer (offline, a Spotify cooldown, a
-plugin that threw or timed out) waits 2, 4, 8 … 60 minutes (shared
+plugin that threw, timed out or wasn't loaded yet, #873) waits 2, 4, 8 … 60 minutes (shared
 `ResolverRetry`). The full resolve reports both (`resolveSourcesReport` →
 `ResolveReport.missed` / `.failed`), and `resolveSingleResolver` throws for a
 resolver that couldn't answer, so Swift catches it rather than reading a nil.

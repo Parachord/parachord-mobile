@@ -7,6 +7,14 @@ package com.parachord.shared.plugin
  */
 class PluginNotReadyException(message: String) : IllegalStateException(message)
 
+/**
+ * The plugin couldn't be asked at all (#873): the JS runtime isn't ready, or
+ * the plugin isn't loaded. A resolver that couldn't answer, not a miss, so the
+ * resolve is retried ([com.parachord.shared.resolver.ResolveReport.failed])
+ * rather than cached as if the plugin had found nothing.
+ */
+class PluginUnavailableException(message: String) : IllegalStateException(message)
+
 /** The plugin needs an account (sign-in or config) before it can answer. */
 fun needsAccount(plugin: PluginManager.PluginInfo): Boolean = plugin.requiresAuth
 
