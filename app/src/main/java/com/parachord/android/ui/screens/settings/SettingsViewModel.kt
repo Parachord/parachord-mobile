@@ -46,6 +46,7 @@ class SettingsViewModel constructor(
     private val pluginUserConfig: com.parachord.shared.plugin.PluginUserConfig,
     private val pluginStatusStore: com.parachord.shared.plugin.PluginStatusStore,
     private val playbackController: com.parachord.android.playback.PlaybackController,
+    private val scrobbleManager: com.parachord.shared.playback.scrobbler.ScrobbleManager,
 ) : ViewModel() {
 
     // ── N-way multimaster (dev) ──────────────────────────────────────
@@ -932,6 +933,8 @@ class SettingsViewModel constructor(
                 settingsStore.setListenBrainzToken(token)
                 settingsStore.setListenBrainzUsername(username)
                 Log.d("SettingsVM", "ListenBrainz connected as: $username")
+                // Send what was queued for ListenBrainz meanwhile (#718).
+                scrobbleManager.retryQueued("listenbrainz")
             } else {
                 listenBrainzAuthError.value = UiMessages.LISTENBRAINZ_INVALID_TOKEN
             }
@@ -953,6 +956,9 @@ class SettingsViewModel constructor(
             val result = libreFmScrobbler.authenticate(username, password)
             if (result == null) {
                 libreFmAuthError.value = "Authentication failed. Check your credentials."
+            } else {
+                // Send what was queued for Libre.fm meanwhile (#718).
+                scrobbleManager.retryQueued("librefm")
             }
         }
     }

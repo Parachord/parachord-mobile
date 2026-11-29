@@ -45,6 +45,13 @@ class OAuthManager constructor(
      * SoundCloud sign-in or token refresh, long after startup.
      */
     soundCloudAuthLazy: Lazy<SoundCloudAuth>,
+    /** Cleared by a new Last.fm sign-in (#718). */
+    private val lastFmStatus: com.parachord.shared.api.LastFmStatus? = null,
+    /**
+     * Lazy for the same reason as SoundCloudAuth: the scrobblers need the
+     * shared HttpClient, whose token refresher needs this class (#718).
+     */
+    private val scrobbleManagerLazy: Lazy<com.parachord.shared.playback.scrobbler.ScrobbleManager>? = null,
 ) {
     private val soundCloudAuth: SoundCloudAuth by soundCloudAuthLazy
 
@@ -490,6 +497,10 @@ class OAuthManager constructor(
             settingsStore.setLastFmSession(sessionKey)
             sessionResponse.session.name?.let { settingsStore.setLastFmUsername(it) }
             Log.d(TAG, "Last.fm auth successful (user: ${sessionResponse.session.name})")
+            // A new sign-in clears the session state and sends what was
+            // queued for Last.fm meanwhile (#718).
+            lastFmStatus?.signedIn()
+            scrobbleManagerLazy?.value?.retryQueued("lastfm")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Last.fm session exchange error", e)

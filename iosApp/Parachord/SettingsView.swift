@@ -633,6 +633,8 @@ final class SettingsViewModel {
                           !username.isEmpty {
                     try? await store.setListenBrainzToken(token: value)
                     try? await store.setListenBrainzUsername(username: username)
+                    // Send what was queued for ListenBrainz meanwhile (#718).
+                    container.scrobbleManager.retryQueued(scrobblerId: "listenbrainz")
                     values[id] = value
                 } else {
                     values[id] = previous

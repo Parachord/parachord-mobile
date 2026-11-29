@@ -3093,6 +3093,7 @@ class IosContainer private constructor() {
     suspend fun connectLibreFm(username: String, password: String): Boolean {
         val key = libreFmClient.authenticate(username, password) ?: return false
         settingsStore.setLibreFmSession(key)
+        scrobbleManager.retryQueued("librefm")
         return true
     }
     @Throws(Throwable::class)
@@ -3112,6 +3113,10 @@ class IosContainer private constructor() {
             ?: return false
         settingsStore.setLastFmSession(result.key)
         result.name?.let { settingsStore.setLastFmUsername(it) }
+        // A new sign-in clears the session state and sends what was queued
+        // for Last.fm meanwhile (#718).
+        lastFmClient.status.signedIn()
+        scrobbleManager.retryQueued("lastfm")
         return true
     }
     @Throws(Throwable::class)
@@ -3310,6 +3315,11 @@ class IosContainer private constructor() {
             // Native Achordion track-links submit on scrobble (#215) — reliable
             // link-cache pre-warm independent of the achordion .axe JS plugin.
             achordionClient = achordionClient,
+            // Listens a scrobbler didn't take, sent later (#718).
+            failedQueue = com.parachord.shared.playback.scrobbler.FailedScrobbleQueue(
+                load = { kvStore.getStringOrNull(com.parachord.shared.playback.scrobbler.FailedScrobbleQueue.KV_KEY) },
+                save = { kvStore.setString(com.parachord.shared.playback.scrobbler.FailedScrobbleQueue.KV_KEY, it) },
+            ),
         )
     }
 
