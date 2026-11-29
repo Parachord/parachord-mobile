@@ -48,3 +48,8 @@ Today both apps parse `{"error":10}` into the ordinary response type, so callers
 ## Not code
 
 The accounts owning the mobile and desktop keys need Last.fm Pro (or a partner exception) by 1 December.
+
+## Added after desktop parachord#1696
+
+- The notice stays until dismissed and carries an "Open Last.fm" action to the Last.fm settings.
+- A ListenBrainz token the service turns down (401 on submit) is told the same way: "ListenBrainz signed you out. Sign in again to keep scrobbling. Your scrobbles are saved.", with "Open ListenBrainz", once per session, and a line in its settings section until a scrobble goes through or a new token is saved. Its scrobbles are held in the queue meanwhile.

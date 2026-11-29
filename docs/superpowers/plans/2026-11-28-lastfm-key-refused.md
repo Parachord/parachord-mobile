@@ -125,6 +125,24 @@
 - [ ] **Step 4: Run** the test, then `./gradlew :shared:testDebugUnitTest :app:testDebugUnitTest :shared:iosSimulatorArm64Test` → PASS (includes `KoinModuleVerifyTest`).
 - [ ] **Step 5: Commit** `Scrobbling: queue a failed listen and send it later, on every service (#718)`.
 
+### Task 4b: ListenBrainz sign-in rejection notice
+
+**Files:**
+- Create: `shared/src/commonMain/kotlin/com/parachord/shared/playback/scrobbler/ScrobblerSignInNotices.kt`
+- Modify: `ListenBrainzScrobbler.kt`, `ScrobbleManager.kt` or the queue (whichever sees the result), the ListenBrainz token-save paths on both apps (Android `SettingsViewModel`, iOS `IosContainer`), `SharedModule.kt` / `AndroidModule.kt` / `IosContainer.kt` wiring
+- Test: `shared/src/commonTest/kotlin/com/parachord/shared/playback/scrobbler/ScrobblerSignInNoticesTest.kt`
+
+**Interfaces:**
+- Consumes: Task 3's `ScrobbleSubmitException(holds = true)` from ListenBrainz on a 401.
+- Produces: `class ScrobblerSignInNotices` with `val rejected: StateFlow<Set<String>>` (scrobbler ids whose sign-in the service turned down), `fun markRejected(scrobblerId: String)`, `fun clear(scrobblerId: String)`, `fun takeNotice(scrobblerId: String): String?` (the copy the first time per id per session, else null). `object ScrobblerSignInCopy { fun signedOut(displayName: String): String }` = "<Name> signed you out. Sign in again to keep scrobbling. Your scrobbles are saved." (ListenBrainz: "ListenBrainz signed you out. Sign in again to keep scrobbling. Your scrobbles are saved.").
+- Used only for ListenBrainz here; Last.fm keeps `LastFmStatus.sessionInvalid` (three 9s rule).
+
+- [ ] **Step 1: Write failing tests**: a ListenBrainz 401 on submit marks `listenbrainz` rejected; a later successful submit clears it; saving a new token clears it; `takeNotice("listenbrainz")` returns the copy once per session (null after a clear and a second rejection, the same ruling as Task 1); the exact copy.
+- [ ] **Step 2: Run** the test → FAIL.
+- [ ] **Step 3: Implement** and wire one instance per platform (explicit `single { … }`).
+- [ ] **Step 4: Run** `./gradlew :shared:testDebugUnitTest :app:testDebugUnitTest :shared:iosSimulatorArm64Test` → PASS.
+- [ ] **Step 5: Commit** `ListenBrainz: say when it turned down the sign-in (#718)`.
+
 ### Task 5: Callers treat "unavailable" as a failure, never as empty
 
 **Files (audit each; change only where needed):** `shared/.../repository/{FriendsRepository,FreshDropsRepository,ConcertArtistSeed,HistoryRepository,ChartsRepository}.kt`, `shared/.../playback/{SpinoffSeed,SpinoffPool}.kt`, `shared/.../metadata/LastFmProvider.kt`, `app/.../data/repository/ChartsRepository.kt`, `app/.../playback/PlaybackController.kt`, `IosContainer.kt` (its direct `lastFmClient` calls).
@@ -148,7 +166,7 @@
 - Consumes: `LastFmClient.status` (inject `LastFmStatus` from Koin).
 
 - [ ] **Step 1:** `SettingsViewModel` exposes `lastFmKeyRefused` and `lastFmSessionInvalid` from `LastFmStatus`. `LastFmConfig` shows `LastFmCopy.KEY_REFUSED` in the warning colour token while refused, and `LastFmCopy.SESSION_INVALID` with the existing Connect button while invalid.
-- [ ] **Step 2:** `MainViewModel` collects `keyRefused` and `sessionInvalid`; on each `true`, calls `status.takeNotice()` and shows it when non-null.
+- [ ] **Step 2:** `MainViewModel` collects `keyRefused` and `sessionInvalid`; on each `true`, calls `status.takeNotice()` and shows it when non-null, persistent until dismissed, with an "Open Last.fm" action opening the Last.fm plug-in settings (desktop parachord#1696). It also collects `ScrobblerSignInNotices.rejected` and shows `takeNotice("listenbrainz")` the same way with "Open ListenBrainz". The ListenBrainz settings section shows the copy while rejected.
 - [ ] **Step 3: Run** `./gradlew :app:testDebugUnitTest` and `./gradlew installDebug`; on the device, check the settings section draws with no status (nothing new shows).
 - [ ] **Step 4: Commit** `Android: say when Last.fm is unavailable (#718)`.
 
@@ -159,7 +177,7 @@
 - Modify: `iosApp/Parachord/SettingsView.swift` (`lastFmSection`, ~l.1385), the root notice path that `RootView` / the coordinator already uses for notices
 
 - [ ] **Step 1:** `SettingsViewModel` (Swift) watches the status; `lastFmSection` shows the same two lines as Android in `PC`'s warning colour.
-- [ ] **Step 2:** The root watches it too and shows `takeLastFmNotice()` through the existing notice.
+- [ ] **Step 2:** The root watches it too and shows `takeLastFmNotice()` through the existing notice, persistent until dismissed, with an "Open Last.fm" action (desktop parachord#1696). Same for ListenBrainz through `ScrobblerSignInNotices` ("Open ListenBrainz"), and its settings section shows the copy while rejected.
 - [ ] **Step 3: Build** for the simulator (the iOS build command in `iosApp/AGENTS.md`) → succeeds; open Settings › Plug-Ins › Last.fm, nothing new shows.
 - [ ] **Step 4: Commit** `iOS: say when Last.fm is unavailable (#718)`.
 
