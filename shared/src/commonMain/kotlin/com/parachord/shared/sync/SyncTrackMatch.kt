@@ -82,11 +82,7 @@ object SyncTrackMatch {
         return ta.isNotEmpty() && ta == normalizeStr(b.title)
     }
 
-    private fun nameKey(t: Track): String? {
-        val artist = normalizeStr(t.artist)
-        val title = normalizeStr(t.title)
-        return if (artist.isNotEmpty() && title.isNotEmpty()) "$artist\u0000$title" else null
-    }
+    private fun nameKey(t: Track): String? = trackNameKey(t.artist, t.title)
 
     /**
      * The keeper of rows for one recording: a row the user saved (no sync
@@ -223,4 +219,14 @@ object SyncTrackMatch {
 
         return Result(healed, merged, claimed, unmatched, duplicates)
     }
+}
+
+/**
+ * Sync's name identity for a track: artist and title through [normalizeStr],
+ * null when either is blank. Desktop's `nameKey` (`sync-engine/track-identity.js`).
+ */
+fun trackNameKey(artist: String?, title: String?): String? {
+    val a = normalizeStr(artist)
+    val t = normalizeStr(title)
+    return if (a.isNotEmpty() && t.isNotEmpty()) "$a\u0000$t" else null
 }

@@ -238,6 +238,10 @@ class AppleMusicSyncProvider(
         return all
     }
 
+    /** The `offset` a `next` link names (`…/tracks?offset=200`), or null if it names none. */
+    private fun nextPageOffset(next: String): Int? =
+        Regex("[?&]offset=(\\d+)").find(next)?.groupValues?.get(1)?.toIntOrNull()
+
     override suspend fun fetchPlaylistTracks(
         externalPlaylistId: String,
     ): List<com.parachord.shared.model.PlaylistTrack> {
@@ -247,6 +251,17 @@ class AppleMusicSyncProvider(
         // (`/me/library/playlists/{id}/tracks?limit=100` with `data.next`
         // pagination). This is the canonical Apple-documented endpoint
         // for library-playlist tracks.
+        //
+        // The read is all or nothing. A push to Apple Music can only append,
+        // and it appends what this read doesn't show ([AppendOnlyPush]), so a
+        // read that stopped partway made every track past the cut look missing
+        // and they were appended again. So: `next` decides whether there's more,
+        // never the page's size (a short page with `next` set isn't the end), and
+        // the next page is read at the offset `next` names; a 404 or an empty
+        // page after the first page, while `next` said there was more, throws.
+        // Only a 404 on the first page is an empty playlist: that's how Apple
+        // answers `/tracks` for a valid playlist with no tracks (see
+        // [remotePlaylistExists]).
         val all = mutableListOf<com.parachord.shared.model.PlaylistTrack>()
         var offset = 0
         while (true) {
@@ -258,19 +273,31 @@ class AppleMusicSyncProvider(
                     offset = offset,
                 )
             } catch (e: AmHttpException) {
-                if (e.status == 404) {
-                    Log.w(TAG, "AM playlist $externalPlaylistId /tracks 404 at offset=$offset; " +
-                        "returning ${all.size} tracks collected so far")
+                if (e.status == 404 && offset == 0) {
+                    Log.w(TAG, "AM playlist $externalPlaylistId /tracks 404 on the first page; reading it as empty")
                     break
                 }
-                Log.w(TAG, "AM playlist $externalPlaylistId /tracks failed at offset=$offset", e)
+                Log.w(TAG, "AM playlist $externalPlaylistId /tracks HTTP ${e.status} at offset=$offset " +
+                    "after ${all.size} track(s); not returning a partial list")
                 throw e
             }
-            for ((index, am) in resp.data.withIndex()) {
-                all.add(am.toPlaylistTrack(playlistId = localPlaylistId, position = offset + index))
+            for (am in resp.data) {
+                all.add(am.toPlaylistTrack(playlistId = localPlaylistId, position = all.size))
             }
-            if (resp.next == null || resp.data.size < PAGE_SIZE) break
-            offset += resp.data.size
+            val next = resp.next ?: break
+            if (resp.data.isEmpty()) {
+                throw IllegalStateException(
+                    "Apple Music playlist $externalPlaylistId: an empty page at offset=$offset says there's more; " +
+                        "not returning a partial list of ${all.size} track(s)",
+                )
+            }
+            val nextOffset = nextPageOffset(next) ?: (offset + resp.data.size)
+            if (nextOffset <= offset) {
+                throw IllegalStateException(
+                    "Apple Music playlist $externalPlaylistId: next page offset $nextOffset doesn't move past $offset",
+                )
+            }
+            offset = nextOffset
         }
         if (all.isNotEmpty()) return all
 
@@ -362,16 +389,38 @@ class AppleMusicSyncProvider(
     override suspend fun replacePlaylistTracks(
         externalPlaylistId: String,
         externalTrackIds: List<String>,
+    ): String? = replacePlaylistTracksNamed(externalPlaylistId, externalTrackIds.map { PushedTrack(it, null) })
+
+    override suspend fun replacePlaylistTracksNamed(
+        externalPlaylistId: String,
+        tracks: List<PushedTrack>,
     ): String? {
+        val externalTrackIds = tracks.map { it.id }
         if (externalTrackIds.isEmpty()) {
             // PUT with empty list would clear; if PUT is unsupported we
             // can't clear via append either. Log + return without action.
             Log.w(TAG, "Empty track list for $externalPlaylistId; not pushing (PUT may be unsupported)")
             return getPlaylistSnapshotId(externalPlaylistId)
         }
-        val body = AmTracksRequest(externalTrackIds.map { AmTrackReference(it, "songs") })
+
+        // What the playlist holds, read once. A song Apple lists under another
+        // id than the one posted is matched by name ([AppendOnlyPush.plan]).
+        var present: List<PushedTrack>? = null
 
         if (!amPutUnsupportedForSession) {
+            // Read first so a replace keeps the id Apple already has for such a
+            // song. If the read fails, the replace still goes out with our ids:
+            // a replace rewrites the whole list, so it can't duplicate anything.
+            present = try {
+                readPresent(externalPlaylistId)
+            } catch (e: AppleMusicReauthRequiredException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't read Apple Music playlist $externalPlaylistId before the replace; replacing by our ids", e)
+                null
+            }
+            val putIds = present?.let { AppendOnlyPush.plan(it, tracks).replaceIds } ?: externalTrackIds
+            val body = AmTracksRequest(putIds.map { AmTrackReference(it, "songs") })
             delay(INTER_REQUEST_DELAY_MS)
             val resp = api.replacePlaylistTracks(externalPlaylistId, body)
             if (resp.status.isSuccess()) {
@@ -388,7 +437,7 @@ class AppleMusicSyncProvider(
             } else {
                 val errBody = try { resp.bodyAsText().take(500) } catch (e: Exception) { "<body read failed>" }
                 Log.w(TAG, "replacePlaylistTracks PUT($externalPlaylistId) HTTP ${resp.status.value}: $errBody " +
-                    "| sent ${externalTrackIds.size} id(s) type=songs, sample=${externalTrackIds.take(6)}")
+                    "| sent ${putIds.size} id(s) type=songs, sample=${putIds.take(6)}")
                 throw AmHttpException(resp.status.value)
             }
         }
@@ -396,10 +445,12 @@ class AppleMusicSyncProvider(
         // POST-append fallback. Removals stay on the remote — accept this.
         // Append only what the playlist doesn't hold yet (shared
         // [AppendOnlyPush]): appending the whole list again duplicated every
-        // track on every push (#802). If the playlist can't be read, append
-        // nothing and fail the push, so it's retried rather than guessed.
-        val present = try {
-            fetchPlaylistTracks(externalPlaylistId).mapNotNull { it.trackAppleMusicId }
+        // track on every push (#802), and a song Apple lists under another id
+        // was appended on every push until names counted (#883). If the
+        // playlist can't be read in full, append nothing and fail the push, so
+        // it's retried rather than guessed.
+        val held = present ?: try {
+            readPresent(externalPlaylistId)
         } catch (e: AppleMusicReauthRequiredException) {
             throw e
         } catch (e: Exception) {
@@ -408,24 +459,30 @@ class AppleMusicSyncProvider(
                 e,
             )
         }
-        val missing = AppendOnlyPush.missingIds(present, externalTrackIds)
+        val missing = AppendOnlyPush.plan(held, tracks).toAppend
         if (missing.isEmpty()) {
             Log.d(TAG, "Apple Music playlist $externalPlaylistId already holds all ${externalTrackIds.size} track(s); nothing to append")
             return getPlaylistSnapshotId(externalPlaylistId)
         }
-        Log.d(TAG, "Appending ${missing.size} of ${externalTrackIds.size} track(s) to Apple Music playlist $externalPlaylistId (${present.size} already there)")
+        Log.d(TAG, "Appending ${missing.size} of ${externalTrackIds.size} track(s) to Apple Music playlist $externalPlaylistId (${held.size} already there)")
         val appendBody = AmTracksRequest(missing.map { AmTrackReference(it, "songs") })
         delay(INTER_REQUEST_DELAY_MS)
         val resp = api.appendPlaylistTracks(externalPlaylistId, appendBody)
         if (!resp.status.isSuccess()) {
             val errBody = try { resp.bodyAsText().take(500) } catch (e: Exception) { "<body read failed>" }
             Log.w(TAG, "replacePlaylistTracks POST-append($externalPlaylistId) HTTP ${resp.status.value}: $errBody " +
-                "| sent ${externalTrackIds.size} id(s) type=songs, sample=${externalTrackIds.take(6)}")
+                "| sent ${missing.size} id(s) type=songs, sample=${missing.take(6)}")
             if (resp.status.value == 401) throw AppleMusicReauthRequiredException()
             throw AmHttpException(resp.status.value)
         }
         return getPlaylistSnapshotId(externalPlaylistId)
     }
+
+    /** The playlist's tracks as Apple lists them: catalog id and name. Throws on a read that doesn't complete. */
+    private suspend fun readPresent(externalPlaylistId: String): List<PushedTrack> =
+        fetchPlaylistTracks(externalPlaylistId).mapNotNull { t ->
+            t.trackAppleMusicId?.let { PushedTrack(it, trackNameKey(t.trackArtist, t.trackTitle)) }
+        }
 
     /**
      * Append [externalTrackIds] (catalog song IDs) non-destructively via the

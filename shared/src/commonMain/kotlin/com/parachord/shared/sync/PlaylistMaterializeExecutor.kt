@@ -94,10 +94,13 @@ suspend fun materializeToProvider(
 
         TrackRemoveMode.Unsupported -> {
             unsupportedRemoves = diff.removeKeys.size
-            // Adds still apply — the remote is add-only, not read-only.
+            // Adds still apply — the remote is add-only, not read-only. But only ids
+            // the remote doesn't already hold among the copies it keeps (see
+            // [addOnlyIds]), or a song listed there under other metadata is
+            // appended again every cycle.
             val resolved = resolveAdds(diff.addKeys, keyToCanonical, resolveNativeId)
             pendingAdds = resolved.pending
-            added = appendAdds(provider, externalId, resolved.ids)
+            added = appendAdds(provider, externalId, addOnlyIds(provider, diff.removeKeys, remote, remRepr, resolved.ids))
         }
 
         TrackRemoveMode.ReplaceOnly -> {
@@ -143,8 +146,10 @@ suspend fun materializeToProvider(
                 if (diff.removeKeys.isNotEmpty()) unsupportedRemoves = diff.removeKeys.size
                 pendingAdds = addCoverageGap
                 // Preserve canonical add order (HashMap iteration order is unspecified).
+                // No remove runs here, so the remote keeps its unmatched copies: skip
+                // ids it already holds, as the add-only path does.
                 val orderedAddIds = diff.addKeys.mapNotNull { resolvedAdds[it] }
-                added = appendAdds(provider, externalId, orderedAddIds)
+                added = appendAdds(provider, externalId, addOnlyIds(provider, diff.removeKeys, remote, remRepr, orderedAddIds))
             }
         }
     }
@@ -198,6 +203,38 @@ private suspend fun resolveAdds(
         if (nid.isNullOrBlank()) pending++ else ids.add(nid)
     }
     return ResolvedAdds(ids, pending)
+}
+
+/**
+ * The resolved add [ids] to append to a remote that keeps every track it has (an
+ * add-only remote, or a pass that skips its removes): those not already among the
+ * remote's copies that match no canonical track, counting repeats
+ * ([AppendOnlyPush.missingIds]). A canonical track whose name, ISRC and MBID don't
+ * match its remote copy diffs as an add every cycle, though its catalog id resolves
+ * to the copy the remote lists; appending it each time duplicated it. Remote copies
+ * that match a canonical track by identity stand for that track and aren't counted.
+ * A copy Apple lists under another catalog id is caught by the diff's identity
+ * match (the same ISRC, MBID or name) before this; one that shares neither id nor
+ * identity can't be told apart.
+ */
+private fun addOnlyIds(
+    provider: SyncProvider,
+    removeKeys: List<String>,
+    remote: List<PlaylistTrack>,
+    remoteKeys: List<String>,
+    ids: List<String>,
+): List<String> {
+    if (ids.isEmpty() || removeKeys.isEmpty()) return ids
+    val unmatched = removeKeys.toHashSet()
+    // Every unmatched remote copy (not just the first per key), so repeats count.
+    val present = remote.indices
+        .filter { remoteKeys[it] in unmatched }
+        .mapNotNull { provider.nativeIdOf(remote[it])?.takeIf { id -> id.isNotBlank() } }
+    val toAppend = AppendOnlyPush.missingIds(present, ids)
+    if (toAppend.size < ids.size) {
+        Log.d(TAG, "materializeToProvider: ${ids.size - toAppend.size} add(s) already on ${provider.id}'s copy under other metadata; not appending")
+    }
+    return toAppend
 }
 
 /** Append guard: only call the provider when there's at least one id. */

@@ -81,6 +81,17 @@ interface SyncProvider {
         externalTrackIds: List<String>,
     ): String?
 
+    /**
+     * [replacePlaylistTracks] with each track's name as well as its id. A
+     * provider that can only append (Apple Music) uses the names to see a song
+     * it already lists under another id ([AppendOnlyPush.plan]); the rest
+     * replace by id.
+     */
+    suspend fun replacePlaylistTracksNamed(
+        externalPlaylistId: String,
+        tracks: List<PushedTrack>,
+    ): String? = replacePlaylistTracks(externalPlaylistId, tracks.map { it.id })
+
     // ── Incremental add/remove primitives (incremental-materialization) ──
     // The materialize executor (Task 5) calls these to apply a per-provider,
     // non-destructive diff instead of a wholesale replace. Removal dispatch is
