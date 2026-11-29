@@ -42,3 +42,6 @@ class IosCollectionArtist internal constructor(
     val isLocal: Boolean get() = card.isLocal
     val key: String get() = card.key
 }
+
+/** The Albums and Artists tabs' counts (every card, before the filter). */
+data class IosCollectionCounts(val albums: Int, val artists: Int)

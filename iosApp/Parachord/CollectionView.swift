@@ -33,8 +33,14 @@ final class CollectionModel {
     private let container = IosContainer.companion.shared
 
     var tracks: [Track] = []
-    var albums: [IosCollectionAlbum] = []
-    var artists: [IosCollectionArtist] = []
+    /// The Albums and Artists tabs as shown: sorted and filtered in Kotlin, off
+    /// the main thread, once per change of the cards, sort or filter (#713). A
+    /// cover found later arrives without a re-sort.
+    private(set) var sortedAlbums: [IosCollectionAlbum] = []
+    private(set) var sortedArtists: [IosCollectionArtist] = []
+    /// Every card, before the filter (the tab labels).
+    private(set) var albumCount = 0
+    private(set) var artistCount = 0
     var friends: [Friend] = []
 
     // Per-tab sort — persisted across launches via the shared SettingsStore (#250),
@@ -46,21 +52,35 @@ final class CollectionModel {
         didSet { if !loadingSorts { Task { try? await container.setTracksSort(sort: trackSort.name) } } }
     }
     var albumSort: CollectionAlbumSort = AlbumSort.companion.DEFAULT {
-        didSet { if !loadingSorts { Task { try? await container.setAlbumsSort(sort: albumSort.name) } } }
+        didSet {
+            pushCardView()
+            if !loadingSorts { Task { try? await container.setAlbumsSort(sort: albumSort.name) } }
+        }
     }
     var artistSort: CollectionArtistSort = ArtistSort.companion.DEFAULT {
-        didSet { if !loadingSorts { Task { try? await container.setArtistsSort(sort: artistSort.name) } } }
+        didSet {
+            pushCardView()
+            if !loadingSorts { Task { try? await container.setArtistsSort(sort: artistSort.name) } }
+        }
     }
     var friendSort: CollectionFriendSort = FriendSort.companion.DEFAULT {
         didSet { if !loadingSorts { Task { try? await container.setFriendsSort(sort: friendSort.name) } } }
     }
 
     // Free-text filter shared across tabs (mirrors LibraryViewModel._searchQuery).
-    var searchQuery: String = ""
+    var searchQuery: String = "" {
+        didSet { if searchQuery != oldValue { pushCardView() } }
+    }
+
+    /// Hands the sorts and filter to Kotlin, which sorts the cards again.
+    private func pushCardView() {
+        container.setCollectionView(albumSort: albumSort, artistSort: artistSort, query: searchQuery)
+    }
 
     private var trackSub: Cancellable?
     private var albumSub: Cancellable?
     private var artistSub: Cancellable?
+    private var countSub: Cancellable?
     private var friendSub: Cancellable?
     private var started = false
 
@@ -69,8 +89,13 @@ final class CollectionModel {
         started = true
         loadSorts()
         trackSub = container.watchCollectionTracks { [weak self] list in self?.tracks = list }
-        albumSub = container.watchCollectionAlbums { [weak self] list in self?.albums = list }
-        artistSub = container.watchCollectionArtists { [weak self] list in self?.artists = list }
+        pushCardView()
+        albumSub = container.watchCollectionAlbums { [weak self] list in self?.sortedAlbums = list }
+        artistSub = container.watchCollectionArtists { [weak self] list in self?.sortedArtists = list }
+        countSub = container.watchCollectionCounts { [weak self] c in
+            self?.albumCount = Int(c.albums)
+            self?.artistCount = Int(c.artists)
+        }
         friendSub = container.watchCollectionFriends { [weak self] list in self?.friends = list }
     }
 
@@ -109,8 +134,6 @@ final class CollectionModel {
     func pickTrackSort(_ sort: TrackSort) { linkTrackSort = nil; trackSort = sort }
     /// The visit ended.
     func endLinkTrackSort() { linkTrackSort = nil }
-    var sortedAlbums: [IosCollectionAlbum] { container.collectionAlbumCards(list: albums, sort: albumSort, query: searchQuery) }
-    var sortedArtists: [IosCollectionArtist] { container.collectionArtistCards(list: artists, sort: artistSort, query: searchQuery) }
     var sortedFriends: [Friend] { CollectionSort.shared.friends(list: friends, sort: friendSort, query: searchQuery) }
 
     // ── Mutations — LOCAL only (sync propagation lands with #194). ──────
@@ -199,8 +222,8 @@ struct CollectionView: View {
     }
 
     private var tabLabels: [String] {
-        ["Artists (\(model.artists.count))",
-         "Albums (\(model.albums.count))",
+        ["Artists (\(model.artistCount))",
+         "Albums (\(model.albumCount))",
          "Songs (\(model.tracks.count))",
          "Friends (\(model.friends.count))"]
     }

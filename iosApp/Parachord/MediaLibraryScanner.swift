@@ -49,10 +49,22 @@ final class MediaLibraryScanner {
     /// The one-time rescan that fills the file tags on files scanned before they
     /// were stored (#713). The shared rule decides; this never asks for access
     /// and never runs for a library with no scanned files.
+    /// A scan or import is running (or access is being asked for), so another
+    /// must not start: two would write the same rows.
+    private var isBusy: Bool {
+        switch phase {
+        case .scanning, .requesting, .importing: return true
+        default: return false
+        }
+    }
+
     func rescanTagsOnce() {
+        if isBusy { return }
         Task { @MainActor in
             let canRead = MPMediaLibrary.authorizationStatus() == .authorized
             guard (try? await container.shouldRescanLocalTags(canRead: canRead))?.boolValue == true else { return }
+            // A scan the user started while the rule was being read fills the tags too.
+            if isBusy { return }
             await runScan()
             if case .done = phase { try? await container.markLocalTagsRescanned() }
         }
