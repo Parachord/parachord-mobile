@@ -130,22 +130,24 @@ class LastFmProvider(
             emptyList()
         }
 
-    override suspend fun getArtistAlbums(artistName: String, limit: Int): List<AlbumSearchResult> =
-        try {
-            val albums = api.getArtistTopAlbums(artist = artistName, apiKey = apiKey, limit = limit)
-                .topalbums?.album ?: emptyList()
-            albums.map { a ->
-                AlbumSearchResult(
-                    title = a.name,
-                    artist = a.artist?.name ?: artistName,
-                    artworkUrl = a.image.bestImageUrl(),
-                    mbid = a.mbid?.takeIf { it.isNotBlank() },
-                    provider = name,
-                )
-            }
-        } catch (_: Exception) {
-            emptyList()
+    /**
+     * Throws when Last.fm couldn't answer (a refused key, a failed request, #718):
+     * [MetadataService] then doesn't cache a discography built without it, and an
+     * empty one reads "unavailable", not "no discography". Error 6 is an empty list.
+     */
+    override suspend fun getArtistAlbums(artistName: String, limit: Int): List<AlbumSearchResult> {
+        val albums = api.getArtistTopAlbums(artist = artistName, apiKey = apiKey, limit = limit)
+            .topalbums?.album ?: emptyList()
+        return albums.map { a ->
+            AlbumSearchResult(
+                title = a.name,
+                artist = a.artist?.name ?: artistName,
+                artworkUrl = a.image.bestImageUrl(),
+                mbid = a.mbid?.takeIf { it.isNotBlank() },
+                provider = name,
+            )
         }
+    }
 
     override suspend fun getArtistInfo(artistName: String): ArtistInfo? = coroutineScope {
         try {
