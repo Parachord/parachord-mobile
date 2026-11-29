@@ -80,6 +80,7 @@ val sharedModule = module {
         )
     }
     single { LastFmStatus() }
+    single { com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices() }
     single { LastFmClient(get(), get()) }
     single { MusicBrainzClient(get()) }
     single { TicketmasterClient(get()) }

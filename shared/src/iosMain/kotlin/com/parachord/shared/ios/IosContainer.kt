@@ -2081,6 +2081,10 @@ class IosContainer private constructor() {
         )
     }
     val lastFmStatus: LastFmStatus by lazy { LastFmStatus() }
+    /** Services (not Last.fm) that turned down the sign-in (#718). */
+    val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices by lazy {
+        com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices()
+    }
     val lastFmClient: LastFmClient by lazy { LastFmClient(httpClient, lastFmStatus) }
     val chartsRepository: ChartsRepository by lazy {
         ChartsRepository(
@@ -3315,6 +3319,7 @@ class IosContainer private constructor() {
             // Native Achordion track-links submit on scrobble (#215) — reliable
             // link-cache pre-warm independent of the achordion .axe JS plugin.
             achordionClient = achordionClient,
+            signInNotices = scrobblerSignInNotices,
             // Listens a scrobbler didn't take, sent later (#718).
             failedQueue = com.parachord.shared.playback.scrobbler.FailedScrobbleQueue(
                 load = { kvStore.getStringOrNull(com.parachord.shared.playback.scrobbler.FailedScrobbleQueue.KV_KEY) },

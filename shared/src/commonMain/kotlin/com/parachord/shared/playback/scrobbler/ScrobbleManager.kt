@@ -85,6 +85,11 @@ class ScrobbleManager(
      * scrobbler goes through, and after signing in to it ([retryQueued]).
      */
     private val failedQueue: FailedScrobbleQueue? = null,
+    /**
+     * Which services turned down the sign-in (#718). Not Last.fm: its refused
+     * key or session is `LastFmStatus`'s. Null leaves it unrecorded.
+     */
+    private val signInNotices: ScrobblerSignInNotices? = null,
 ) {
     companion object {
         private const val TAG = "ScrobbleManager"
@@ -146,6 +151,8 @@ class ScrobbleManager(
      * Called after a sign-in to that service is saved. Fire-and-forget.
      */
     fun retryQueued(scrobblerId: String? = null) {
+        // A new sign-in to that service ends its rejected state.
+        scrobblerId?.let { signInNotices?.clear(it) }
         val queue = failedQueue ?: return
         scope.launch { queue.retry(scrobblersById, only = scrobblerId) }
     }
@@ -306,9 +313,15 @@ class ScrobbleManager(
                     // Every failure is queued (desktop's submitScrobble), a
                     // rejected sign-in too: the queue holds it until it works.
                     Log.e(TAG, "${scrobbler.displayName}: scrobble failed, queued for retry: ${e.message}")
+                    // A held failure from any service but Last.fm is a turned
+                    // down sign-in (Last.fm's is shown by LastFmStatus).
+                    if (e is ScrobbleSubmitException && e.holds && scrobbler.id != "lastfm") {
+                        signInNotices?.markRejected(scrobbler.id)
+                    }
                     failedQueue?.add(scrobbler.id, enrichedTrack, timestamp, durationMs, e.message)
                     return@launch
                 }
+                signInNotices?.clear(scrobbler.id)
                 // It went through: send what was waiting for this scrobbler
                 // (desktop parachord#1696). The pass calls submitScrobble itself,
                 // so its own sends never start another one.

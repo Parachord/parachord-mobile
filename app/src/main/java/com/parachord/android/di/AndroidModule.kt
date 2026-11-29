@@ -507,6 +507,7 @@ val androidModule = module {
             resolvedSourcesFor = { track ->
                 get<TrackResolverCache>().getSources(track.title, track.artist) ?: emptyList()
             },
+            signInNotices = get(),
             // Listens a scrobbler didn't take, sent later (#718).
             failedQueue = get<com.parachord.shared.store.KvStore>().let { kv ->
                 com.parachord.shared.playback.scrobbler.FailedScrobbleQueue(

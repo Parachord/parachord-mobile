@@ -44,6 +44,7 @@ class ScrobbleFailedQueueManagerTest {
     @Volatile private var stored: String? = null
     private val queue = FailedScrobbleQueue(load = { stored }, save = { stored = it })
     private val scrobbler = FakeScrobbler("lastfm")
+    private val notices = com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices()
     private val state = MutableStateFlow(ScrobbleState(currentTrack = null, isPlaying = false, position = 0, duration = 0))
 
     private val manager = ScrobbleManager(
@@ -57,6 +58,7 @@ class ScrobbleFailedQueueManagerTest {
             coEvery { lookupRecordingMbid(any(), any(), any(), any()) } returns com.parachord.shared.metadata.RecordingMbidLookup.NotFound
         },
         failedQueue = queue,
+        signInNotices = notices,
     )
 
     private val song = Track(id = "t1", title = "Live", artist = "Act", recordingMbid = "m1", releaseMbid = "r1")
@@ -126,4 +128,53 @@ class ScrobbleFailedQueueManagerTest {
         assertEquals(1, queue.count("listenbrainz"))
         assertEquals(0, queue.count("lastfm"))
     }
+
+    @Test
+    fun aHeldFailureFromAnotherServiceMarksItRejectedAndASuccessClearsIt() = runBlocking {
+        val lb = FakeScrobbler("listenbrainz")
+        val m = managerFor(lb)
+        lb.fail = { ScrobbleSubmitException(true, "HTTP 401") }
+        m.startObserving()
+        delay(200)
+        playPastThreshold()
+        until { "listenbrainz" in notices.rejected.value }
+        lb.fail = { null }
+        state.value = ScrobbleState(null, false, 0, 0)
+        val next = Track(id = "t2", title = "Next", artist = "Act", recordingMbid = "m2", releaseMbid = "r2")
+        state.value = ScrobbleState(next, isPlaying = true, position = 0, duration = 200_000)
+        delay(150)
+        state.value = ScrobbleState(next, isPlaying = true, position = 120_000, duration = 200_000)
+        until { notices.rejected.value.isEmpty() }
+    }
+
+    @Test
+    fun aHeldFailureFromLastFmIsNotMarked() = runBlocking {
+        scrobbler.fail = { ScrobbleSubmitException(true, "key refused") }
+        manager.startObserving()
+        delay(200)
+        playPastThreshold()
+        until { queue.count("lastfm") == 1 }
+        assertEquals(emptySet<String>(), notices.rejected.value)
+    }
+
+    @Test
+    fun retryQueuedAfterANewSignInClearsTheRejection() {
+        notices.markRejected("listenbrainz")
+        manager.retryQueued("listenbrainz")
+        assertEquals(emptySet<String>(), notices.rejected.value)
+    }
+
+    private fun managerFor(s: Scrobbler) = ScrobbleManager(
+        settingsStore = mockk { every { scrobblingEnabled } returns flowOf(true) },
+        playbackStateFlow = state,
+        scrobblers = setOf(s),
+        trackDao = mockk(relaxed = true),
+        mbidEnrichment = mockk<MbidEnrichmentService> {
+            coEvery { getCanonicalNames(any(), any()) } returns null
+            coEvery { getRecordingMbid(any(), any(), any()) } returns null
+            coEvery { lookupRecordingMbid(any(), any(), any(), any()) } returns com.parachord.shared.metadata.RecordingMbidLookup.NotFound
+        },
+        failedQueue = queue,
+        signInNotices = notices,
+    )
 }
