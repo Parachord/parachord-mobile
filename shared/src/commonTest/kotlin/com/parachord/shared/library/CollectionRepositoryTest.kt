@@ -168,6 +168,33 @@ class CollectionRepositoryTest {
     }
 
     @Test
+    fun `the album page's files are the merged songs`() = runTest {
+        tracks.value = listOf(
+            file("1", "Roads", "Portishead", "Dummy", track = 2),
+            file("2", "Mysterons", "Portishead", "Dummy", track = 1),
+            saved("s1", "Roads", "Portishead", "Dummy"),
+        )
+        val repo = repo()
+        settle()
+        val page = assertNotNull(repo.albumPageFiles("Dummy", "Portishead"))
+        assertEquals(listOf("Mysterons", "Roads"), localAlbumDetail(page).tracks.map { it.title })
+        assertNull(repo.albumPageFiles("Third", "Portishead"))
+    }
+
+    @Test
+    fun `the artist page's local albums leave Various Artists and saved-only albums out`() = runTest {
+        tracks.value = listOf(
+            file("1", "Roads", "Portishead", "Dummy"),
+            file("2", "Track", "Various Artists", "Mix"),
+        )
+        albums.value = listOf(savedAlbum("Third", "Portishead"))
+        val repo = repo()
+        settle()
+        assertEquals(listOf("Dummy"), repo.artistPageAlbums("portishead").map { it.album.title })
+        assertTrue(repo.artistPageAlbums("Various Artists").isEmpty())
+    }
+
+    @Test
     fun `a rebuild that throws keeps the collector going`() = runTest {
         tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"))
         val repo = repo()

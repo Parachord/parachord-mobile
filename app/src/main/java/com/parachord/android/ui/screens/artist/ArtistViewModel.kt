@@ -1,5 +1,6 @@
 package com.parachord.android.ui.screens.artist
 
+import com.parachord.android.data.repository.saveAlbumOrSayAlreadySaved
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import android.util.Log
@@ -26,6 +27,8 @@ import com.parachord.android.resolver.ResolverScoring
 import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.android.resolver.trackKey
 import kotlinx.coroutines.delay
+import com.parachord.shared.library.CollectionRepository
+import com.parachord.shared.library.withLocalDiscography
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,7 @@ class ArtistViewModel constructor(
     private val libraryRepository: LibraryRepository,
     private val trackResolverCache: TrackResolverCache,
     private val concertsRepository: ConcertsRepository,
+    private val collectionRepository: CollectionRepository,
 ) : ViewModel() {
 
     val artistName: String = savedStateHandle.get<String>("artistName") ?: ""
@@ -172,7 +176,8 @@ class ArtistViewModel constructor(
                 val albums = collectDiscography { _isLoading.value = false }
                 _albumsError.value = false
                 _isLoading.value = false
-                if (albums.isNotEmpty() && albums.none { it.year != null }) {
+                // Not for the local albums: asking the services again would only add lookups.
+                if (albums.isNotEmpty() && albums.none { it.year != null } && albums.any { it.provider != "localfiles" }) {
                     retryDiscography()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -200,7 +205,10 @@ class ArtistViewModel constructor(
      */
     private suspend fun collectDiscography(onFirst: () -> Unit = {}): List<AlbumSearchResult> {
         var albums = emptyList<AlbumSearchResult>()
-        metadataService.getArtistAlbumsProgressively(artistName, mbid = artistMbid).collect { found ->
+        // An artist no service knows, or whose discography failed with nothing
+        // to show, opens on the albums of theirs on the phone (#713).
+        val local = collectionRepository.artistPageAlbums(artistName, artistMbid)
+        withLocalDiscography(metadataService.getArtistAlbumsProgressively(artistName, mbid = artistMbid), local).collect { found ->
             albums = found.sortedByDescending { it.year ?: 0 }
             if (_albums.value.isEmpty() && albums.isNotEmpty()) onFirst()
             _albums.value = albums
@@ -389,7 +397,7 @@ class ArtistViewModel constructor(
                 artworkUrl = artworkUrl,
                 year = year,
             )
-            libraryRepository.addAlbumToCollection(album)
+            libraryRepository.saveAlbumOrSayAlreadySaved(album, playbackController)
         }
     }
 

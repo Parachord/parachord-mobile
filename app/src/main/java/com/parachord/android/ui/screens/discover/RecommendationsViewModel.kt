@@ -1,5 +1,6 @@
 package com.parachord.android.ui.screens.discover
 
+import com.parachord.android.data.repository.saveAlbumOrSayAlreadySaved
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -296,7 +297,7 @@ class RecommendationsViewModel(
                 libraryRepository.getAlbumByTitleAndArtist(item.name, artist)
                     ?.let { libraryRepository.deleteAlbumWithSync(it) }
             } else {
-                libraryRepository.addAlbumToCollection(album)
+                libraryRepository.saveAlbumOrSayAlreadySaved(album, playbackController)
             }
         }
     }

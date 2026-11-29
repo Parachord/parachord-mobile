@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import com.parachord.shared.metadata.hasArtistPage
 import com.parachord.shared.search.LibraryTrackSearch
 
 /**
@@ -163,8 +165,34 @@ class CollectionRepository(
         return snapshot.value?.localByKey?.get(key)
     }
 
+    /**
+     * The files the album page opens from when the services can't (#713): the
+     * merged card for [title] by [artist] when it has a track list, else the
+     * local album itself (hidden albums too), or null when the album has no
+     * files. Waits for the first rebuild at most [PAGE_WAIT_MS].
+     */
+    suspend fun albumPageFiles(title: String, artist: String): CollectionAlbum? {
+        val key = CollectionLibrary.albumIdentity(artist, title) ?: return null
+        val snap = withTimeoutOrNull(PAGE_WAIT_MS) { current() } ?: return null
+        return pageAlbum(snap.localByKey[key], snap.albums)
+    }
+
+    /**
+     * The artist page's albums from files, for an artist no service knows: the
+     * Collection's album cards by [name] that have files (hidden ones left out).
+     * Empty for a name with no artist page ([hasArtistPage]: "Various Artists").
+     */
+    suspend fun artistPageAlbums(name: String, mbid: String? = null): List<CollectionAlbum> {
+        if (!hasArtistPage(name, mbid)) return emptyList()
+        val snap = withTimeoutOrNull(PAGE_WAIT_MS) { current() } ?: return emptyList()
+        return localArtistAlbums(name, snap.albums.filter { it.key != null && it.key in snap.localKeys })
+    }
+
     companion object {
         const val DEBOUNCE_MS = 100L
+
+        /** How long a page waits for the first rebuild (a cold start) before it opens without files. */
+        const val PAGE_WAIT_MS = 3_000L
         private const val TAG = "CollectionRepository"
 
         // A scanner row from before the migration ran (Android's MediaScanner).

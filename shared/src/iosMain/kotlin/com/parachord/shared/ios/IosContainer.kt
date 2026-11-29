@@ -2142,15 +2142,17 @@ class IosContainer private constructor() {
     // construction live in Kotlin so the `hashCode()`-based ID matches Android
     // exactly (Swift's String.hashValue differs). year/trackCount use 0 as the
     // "unknown" sentinel to keep the Swift→Kotlin bridge on primitive Int.
+    /** Returns a message to show when nothing was saved because a copy is already there (#713), else null. */
     @Throws(Throwable::class)
-    suspend fun toggleAlbumCollection(title: String, artist: String, artworkUrl: String?, year: Int, trackCount: Int) {
+    suspend fun toggleAlbumCollection(title: String, artist: String, artworkUrl: String?, year: Int, trackCount: Int): String? {
         val existing = albumDao.getByTitleAndArtist(title, artist)
-        if (existing != null) { libraryRepository.deleteAlbumWithSync(existing); return }
-        libraryRepository.addAlbumToCollection(Album(
+        if (existing != null) { libraryRepository.deleteAlbumWithSync(existing); return null }
+        val saved = libraryRepository.addAlbumToCollection(Album(
             id = "album-${title.hashCode()}-${artist.hashCode()}",
             title = title, artist = artist, artworkUrl = artworkUrl,
             year = year.takeIf { it > 0 }, trackCount = trackCount.takeIf { it > 0 },
         ))
+        return if (saved) null else com.parachord.shared.library.CollectionCopy.albumAlreadySaved(title)
     }
 
     @Throws(Throwable::class)
@@ -2345,8 +2347,16 @@ class IosContainer private constructor() {
 
     /** The album page's track list as it loads: each provider's answer, and a
      *  plugin catalog's list when the providers can't supply one (#424). */
-    fun albumDetailFlow(albumTitle: String, artistName: String): Flow<AlbumDetail> =
-        metadataService.getAlbumTracksWithCatalogFallback(albumTitle, artistName)
+    fun albumDetailFlow(albumTitle: String, artistName: String): Flow<AlbumDetail> = kotlinx.coroutines.flow.flow {
+        // With the album's files on the phone the page opens from them, and only a
+        // provider answer for this same album replaces them (#713, as Android).
+        val files = collectionRepository.albumPageFiles(albumTitle, artistName)
+        emitAll(
+            com.parachord.shared.library.withLocalAlbumFallback(
+                metadataService.getAlbumTracksWithCatalogFallback(albumTitle, artistName), albumTitle, files,
+            ),
+        )
+    }
 
     /** [mbid]: the artist's MusicBrainz id when the caller has one (#478). */
     @Throws(Throwable::class)
@@ -2383,7 +2393,12 @@ class IosContainer private constructor() {
     ): Cancellable {
         val job = appScope.launch {
             val failed = try {
-                metadataService.getArtistAlbumsProgressively(artistName, 50, mbid).collect { onAlbums(it) }
+                // An artist no service knows (or whose discography failed with
+                // nothing shown) opens on their albums on the phone (#713).
+                val local = collectionRepository.artistPageAlbums(artistName, mbid)
+                com.parachord.shared.library.withLocalDiscography(
+                    metadataService.getArtistAlbumsProgressively(artistName, 50, mbid), local,
+                ).collect { onAlbums(it) }
                 false
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

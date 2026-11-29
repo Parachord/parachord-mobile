@@ -405,7 +405,9 @@ struct PCCollectionToggleButton: View {
                 if inCollection { try? await container.removeTrackFromCollection(track: t) }
                 else { try? await container.addTrackToCollection(track: t) }
             case .album(let title, let artist, let art):
-                try? await container.toggleAlbumCollection(title: title, artist: artist, artworkUrl: art, year: 0, trackCount: 0)
+                if let m = try? await container.toggleAlbumCollection(title: title, artist: artist, artworkUrl: art, year: 0, trackCount: 0) {
+                    AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: m, showInCar: false)
+                }
             case .artist(let name, let image):
                 try? await container.toggleArtistCollection(name: name, imageUrl: image)
             }

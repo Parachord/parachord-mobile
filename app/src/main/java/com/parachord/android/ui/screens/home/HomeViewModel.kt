@@ -1,5 +1,6 @@
 package com.parachord.android.ui.screens.home
 
+import com.parachord.android.data.repository.saveAlbumOrSayAlreadySaved
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -289,7 +290,7 @@ class HomeViewModel(
                 artist = artist,
                 artworkUrl = artworkUrl,
             )
-            repository.addAlbumToCollection(album)
+            repository.saveAlbumOrSayAlreadySaved(album, playbackController)
         }
     }
 

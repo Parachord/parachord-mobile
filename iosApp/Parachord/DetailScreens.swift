@@ -530,9 +530,11 @@ final class AlbumDetailModel {
 
     func toggleCollection() {
         Task {
-            try? await container.toggleAlbumCollection(
+            if let m = try? await container.toggleAlbumCollection(
                 title: title, artist: artist, artworkUrl: detail?.artworkUrl,
-                year: detail?.year?.int32Value ?? 0, trackCount: Int32(detail?.tracks.count ?? 0))
+                year: detail?.year?.int32Value ?? 0, trackCount: Int32(detail?.tracks.count ?? 0)) {
+                AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: m, showInCar: false)
+            }
         }
     }
 
