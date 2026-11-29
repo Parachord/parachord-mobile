@@ -103,9 +103,34 @@ class LocalLibraryNotLovesTest {
     fun `a rescan keeps a hearted file loved`() = runBlocking {
         repo.addScannedLocalTracks(listOf(file))
         repo.addToCollection(file)
-        repo.addScannedLocalTracks(listOf(file))
+        val hearted = trackDao.getById(file.id)!!
+        trackDao.update(hearted.copy(
+            recordingMbid = "rec-mbid", artistMbid = "art-mbid", releaseMbid = "rel-mbid",
+            spotifyId = "sp1", appleMusicId = "am1", soundcloudId = "sc1",
+        ))
+        trackDao.markCrossResolverEnriched(file.id, 99L)
+        // The scanner never knows the love date or the enrichment ids: it sends addedAt 0.
+        repo.addScannedLocalTracks(listOf(file.copy(addedAt = 0L, title = "Clover (retagged)")))
 
-        assertTrue(trackDao.getById(file.id)!!.inCollection)
+        val after = trackDao.getById(file.id)!!
+        assertTrue(after.inCollection)
+        assertEquals(hearted.addedAt, after.addedAt)
+        assertEquals("rec-mbid", after.recordingMbid)
+        assertEquals("art-mbid", after.artistMbid)
+        assertEquals("rel-mbid", after.releaseMbid)
+        assertEquals("sp1", after.spotifyId)
+        assertEquals("am1", after.appleMusicId)
+        assertEquals("sc1", after.soundcloudId)
+        assertEquals(99L, after.crossResolverEnrichedAt)
+        assertEquals("Clover (retagged)", after.title) // file-derived fields still come from the scan
+    }
+
+    @Test
+    fun `a rescan keeps an unhearted file's scan date`() = runBlocking {
+        repo.addScannedLocalTracks(listOf(file.copy(addedAt = 7L)))
+        repo.addScannedLocalTracks(listOf(file.copy(addedAt = 0L)))
+
+        assertEquals(7L, trackDao.getById(file.id)!!.addedAt)
     }
 
     @Test

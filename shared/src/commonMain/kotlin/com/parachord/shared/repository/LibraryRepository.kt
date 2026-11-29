@@ -157,17 +157,32 @@ class LibraryRepository(
     suspend fun addScannedLocalTracks(tracks: List<Track>) {
         val rows = tracks.map { track ->
             val existing = trackDao.getById(track.id)
-            // A rescan writes the file's tags (#713); a tag the scan couldn't read
-            // keeps what the row had, so a failed read never erases it.
-            track.copy(
-                inCollection = existing?.inCollection == true,
-                fileAlbumArtist = track.fileAlbumArtist ?: existing?.fileAlbumArtist,
-                discNumber = track.discNumber ?: existing?.discNumber,
-                trackNumber = track.trackNumber ?: existing?.trackNumber,
-                year = track.year ?: existing?.year,
+            // A rescan owns only what the file says: title, artist, album, length,
+            // cover, ISRC and the four tags (#713; a tag the scan couldn't read keeps
+            // what the row had). Everything else on an existing row is kept: the love
+            // and its date, the scan date, MBIDs, streaming ids and enrichment stamps.
+            if (existing == null) track.copy(inCollection = false)
+            else track.copy(
+                inCollection = existing.inCollection,
+                addedAt = existing.addedAt,
+                spotifyUri = existing.spotifyUri,
+                soundcloudId = existing.soundcloudId,
+                spotifyId = existing.spotifyId,
+                appleMusicId = existing.appleMusicId,
+                recordingMbid = existing.recordingMbid,
+                artistMbid = existing.artistMbid,
+                releaseMbid = existing.releaseMbid,
+                crossResolverEnrichedAt = existing.crossResolverEnrichedAt,
+                fileAlbumArtist = track.fileAlbumArtist ?: existing.fileAlbumArtist,
+                discNumber = track.discNumber ?: existing.discNumber,
+                trackNumber = track.trackNumber ?: existing.trackNumber,
+                year = track.year ?: existing.year,
             )
         }
         trackDao.insertAll(rows)
+        // The insert query has no crossResolverEnrichedAt column, so a replace drops
+        // it; put each kept stamp back.
+        for (row in rows) row.crossResolverEnrichedAt?.let { trackDao.markCrossResolverEnriched(row.id, it) }
         mbidEnrichBatch(rows)
     }
 

@@ -22,10 +22,3 @@ object MediaStoreTrackNumber {
 
 /** A tag number from a file: zero or negative is unset (iOS's AVAsset gives 0 for none). */
 fun tagNumberOrNull(raw: Int?): Int? = raw?.takeIf { it > 0 }
-
-/** A four-digit year from a tag or release date text ("2019", "2019-05-03"), else null. */
-fun tagYearOrNull(raw: String?): Int? {
-    val head = raw?.trim()?.take(4) ?: return null
-    if (head.length != 4 || !head.all { it in '0'..'9' }) return null
-    return head.toInt().takeIf { it > 0 }
-}

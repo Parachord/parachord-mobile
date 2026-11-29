@@ -22,12 +22,8 @@ class FileTagsTest {
         assertEquals(DiscTrack(2, null), MediaStoreTrackNumber.split(2000))
     }
 
-    @Test fun `tag numbers and years`() {
+    @Test fun `tag numbers`() {
         assertNull(tagNumberOrNull(0))
         assertEquals(4, tagNumberOrNull(4))
-        assertEquals(2019, tagYearOrNull("2019-05-03"))
-        assertNull(tagYearOrNull("May 2019"))
-        assertNull(tagYearOrNull(null))
-        assertNull(tagYearOrNull("0000"))
     }
 }
