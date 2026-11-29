@@ -44,9 +44,13 @@ class SyncPickerTest {
         assertFalse(SyncPickerRows.isPullProvider("listenbrainz"))
     }
 
-    @Test fun `recently modified falls back to the row's last write`() {
-        val rows = listOf(row("a", "A", updated = 50), row("b", "B", updated = 10, modified = 40), row("c", "C", updated = 60))
-        assertEquals(listOf("c", "a", "b"), PlaylistSorting.channelRows(rows, PlaylistSort.MODIFIED).map { it.localId })
+    @Test fun `recently modified falls back to the created date — not the row's last write`() {
+        val rows = listOf(
+            row("a", "A", created = 30, updated = 50),
+            row("b", "B", created = 20, updated = 10, modified = 90),
+            row("c", "C", created = 10, updated = 60),
+        )
+        assertEquals(listOf("a", "b", "c"), PlaylistSorting.channelRows(rows, PlaylistSort.MODIFIED).map { it.localId })
     }
 
     @Test fun `recently modified goes by when the tracks last changed`() {
@@ -54,7 +58,7 @@ class SyncPickerTest {
         val rows = listOf(
             row("a", "A", modified = 100, tracksChanged = 300),
             row("b", "B", modified = 900, tracksChanged = 200),
-            row("c", "C", modified = 250),
+            row("c", "C", created = 250, modified = 950),
         )
         assertEquals(listOf("a", "c", "b"), PlaylistSorting.channelRows(rows, PlaylistSort.MODIFIED).map { it.localId })
     }
@@ -65,14 +69,51 @@ class SyncPickerTest {
             Playlist(id = "y", name = "Y", lastModified = 500),
             Playlist(id = "z", name = "Z", createdAt = 50),
         )
-        assertEquals(listOf("y", "x", "z"), PlaylistSorting.playlists(list, PlaylistSort.MODIFIED, "").map { it.id })
+        assertEquals(listOf("x", "z", "y"), PlaylistSorting.playlists(list, PlaylistSort.MODIFIED, "").map { it.id })
     }
 
-    @Test fun `modified time falls through each stamp`() {
-        assertEquals(7L, PlaylistSorting.modifiedTime(7, 5, 3, 1))
-        assertEquals(5L, PlaylistSorting.modifiedTime(null, 5, 3, 1))
-        assertEquals(3L, PlaylistSorting.modifiedTime(0, 0, 3, 1))
-        assertEquals(1L, PlaylistSorting.modifiedTime(null, 0, 0, 1))
+    @Test fun `a sync that changed no tracks never moves a playlist up`() {
+        // A Spotify pull stamps lastModified and updatedAt on every playlist it
+        // touches; one never stamped with tracksChangedAt sorts by its created date.
+        val sync = 1_000_000L
+        val list = listOf(
+            Playlist(id = "edited", name = "Edited", createdAt = 10, tracksChangedAt = 500, lastModified = sync, updatedAt = sync),
+            Playlist(id = "pulled", name = "Pulled", createdAt = 300, lastModified = sync, updatedAt = sync),
+            Playlist(id = "old", name = "Old", createdAt = 200),
+        )
+        assertEquals(listOf("edited", "pulled", "old"), PlaylistSorting.playlists(list, PlaylistSort.MODIFIED, "").map { it.id })
+    }
+
+    // Desktop's vectors (tests/renderer/playlists-sort.test.js). Mobile has no
+    // addedAt, so the "added-only" row is left out.
+    @Test fun `desktop - by tracksChangedAt — not a lastModified a source save moved`() {
+        val list = listOf(
+            Playlist(id = "untouched-but-resolved", name = "U", tracksChangedAt = 100, lastModified = 9_000),
+            Playlist(id = "edited", name = "E", tracksChangedAt = 5_000, lastModified = 5_000),
+        )
+        assertEquals(listOf("edited", "untouched-but-resolved"), PlaylistSorting.playlists(list, PlaylistSort.MODIFIED, "").map { it.id })
+    }
+
+    @Test fun `desktop - a playlist never stamped falls back to when it was created — never lastModified`() {
+        val list = listOf(
+            Playlist(id = "created", name = "C", createdAt = 250, lastModified = 9_000),
+            Playlist(id = "modified-only", name = "M", lastModified = 9_000),
+            Playlist(id = "stamped", name = "S", tracksChangedAt = 400),
+        )
+        assertEquals(listOf("stamped", "created", "modified-only"), PlaylistSorting.playlists(list, PlaylistSort.MODIFIED, "").map { it.id })
+    }
+
+    @Test fun `desktop - one rule — shared with Home`() {
+        val p = Playlist(id = "p", name = "P", createdAt = 5, lastModified = 9)
+        assertEquals(5L, PlaylistSorting.modifiedTime(p.tracksChangedAt, p.createdAt))
+        assertEquals(PlaylistSorting.modifiedTime(p.tracksChangedAt, p.createdAt), com.parachord.shared.home.playlistFreshness(p))
+    }
+
+    @Test fun `modified time is tracks changed else created`() {
+        assertEquals(7L, PlaylistSorting.modifiedTime(7, 1))
+        assertEquals(1L, PlaylistSorting.modifiedTime(null, 1))
+        assertEquals(1L, PlaylistSorting.modifiedTime(0, 1))
+        assertEquals(0L, PlaylistSorting.modifiedTime(null, 0))
     }
 
     @Test fun `the playlists list filters by name and sorts`() {

@@ -26,32 +26,28 @@ object PlaylistSorting {
     fun playlists(list: List<Playlist>, sort: PlaylistSort, query: String): List<Playlist> {
         val q = query.trim()
         val f = if (q.isEmpty()) list else list.filter { it.name.contains(q, ignoreCase = true) }
-        return sorted(f, sort, { it.name }, { it.createdAt }) {
-            modifiedTime(it.tracksChangedAt, it.lastModified, it.updatedAt, it.createdAt)
-        }
+        return sorted(f, sort, { it.name }, { it.createdAt }) { modifiedTime(it.tracksChangedAt, it.createdAt) }
     }
 
     /** The sync picker's rows. */
     fun channelRows(list: List<ProviderChannelPlaylist>, sort: PlaylistSort): List<ProviderChannelPlaylist> =
-        sorted(list, sort, { it.name }, { it.createdAt }) {
-            modifiedTime(it.tracksChangedAt, it.lastModified, it.updatedAt, it.createdAt)
-        }
+        sorted(list, sort, { it.name }, { it.createdAt }) { modifiedTime(it.tracksChangedAt, it.createdAt) }
 
     /**
      * "Recently Modified" orders by when the tracks last changed
      * (`tracksChangedAt`: tracks added, removed or reordered, by an edit, a
-     * sync pull or a hosted link), else `lastModified`, else the row's last
-     * write, else when it was created; desktop's `playlists-sort.js`
-     * (#790, parachord#1626). `lastModified` alone moved on every sync pull,
-     * a first import and a hosted link whose text changed but not its tracks,
-     * so untouched playlists rose to the top. A rename alone doesn't move a
-     * playlist up, as on desktop.
+     * sync pull or a hosted link; `PlaylistTrackDao` stamps it only when the
+     * track keys change), else when the playlist was created. Never
+     * `lastModified` or `updatedAt`: a sync pull stamps both on every playlist
+     * it touches, tracks changed or not, so a playlist whose tracks haven't
+     * changed since stamping began (#790) jumped to the top after any sync.
+     * No stamp means a user's own edit either: an edit that changes tracks
+     * goes through the DAO and sets `tracksChangedAt`. A rename alone doesn't
+     * move a playlist up. Desktop's `playlistChangedAt` (`playlists-sort.js`,
+     * parachord#1626), and Home's freshest-first (`playlistFreshness`).
      */
-    fun modifiedTime(tracksChangedAt: Long?, lastModified: Long, updatedAt: Long, createdAt: Long): Long =
-        tracksChangedAt?.takeIf { it > 0L }
-            ?: lastModified.takeIf { it > 0L }
-            ?: updatedAt.takeIf { it > 0L }
-            ?: createdAt
+    fun modifiedTime(tracksChangedAt: Long?, createdAt: Long): Long =
+        tracksChangedAt?.takeIf { it > 0L } ?: createdAt.coerceAtLeast(0L)
 
     private fun <T> sorted(
         list: List<T>,
