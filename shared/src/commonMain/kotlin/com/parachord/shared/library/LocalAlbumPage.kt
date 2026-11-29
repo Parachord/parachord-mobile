@@ -7,8 +7,15 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.platform.Log
 import com.parachord.shared.playback.resolverDisplayName
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The album and artist pages from the user's files (#713, spec goals 7 and 8).
@@ -93,21 +100,66 @@ fun localArtistAlbums(artist: String, albums: List<CollectionAlbum>): List<Colle
  * ([providerAlbumAccepted]). A provider failure leaves the files on the page.
  * With no files the providers' answers pass unchanged.
  */
-fun withLocalAlbumFallback(answers: Flow<AlbumDetail>, requestedTitle: String, local: CollectionAlbum?): Flow<AlbumDetail> {
-    if (local == null || local.tracks.isNullOrEmpty()) return answers
-    return flow {
-        emit(localAlbumDetail(local))
-        try {
-            answers.collect { d ->
-                if (d.tracks.isNotEmpty() && providerAlbumAccepted(requestedTitle, d.title)) emit(d)
+fun withLocalAlbumFallback(answers: Flow<AlbumDetail>, requestedTitle: String, local: CollectionAlbum?): Flow<AlbumDetail> =
+    withLocalAlbumFallback(answers, requestedTitle) { local }
+
+/**
+ * The same, with the files looked up beside the providers (#713 review 1): the
+ * providers are asked at once, never after the lookup, so an album with no
+ * files loads as it did before the merge, and a slow or failed first rebuild
+ * delays nothing. While the lookup runs every answer shows. When files turn up
+ * and no answer for this album has shown yet, they replace what's there, and
+ * from then on only an accepted answer with tracks replaces them. A provider
+ * failure shows the files once they're known, and stays a failure without them.
+ * A lookup that throws counts as no files.
+ */
+fun withLocalAlbumFallback(
+    answers: Flow<AlbumDetail>,
+    requestedTitle: String,
+    local: suspend () -> CollectionAlbum?,
+): Flow<AlbumDetail> = channelFlow {
+    val lock = Mutex()
+    var acceptedShown = false
+    val files = async(start = CoroutineStart.UNDISPATCHED) { lookUpFiles(local)?.takeIf { !it.tracks.isNullOrEmpty() } }
+    launch(start = CoroutineStart.UNDISPATCHED) {
+        val f = files.await() ?: return@launch
+        lock.withLock { if (!acceptedShown) send(localAlbumDetail(f)) }
+    }
+    try {
+        answers.collect { d ->
+            lock.withLock {
+                val accepted = d.tracks.isNotEmpty() && providerAlbumAccepted(requestedTitle, d.title)
+                val known = files.isCompleted
+                val f = if (known) files.await() else null
+                when {
+                    !known || f == null -> {
+                        send(d)
+                        if (accepted) acceptedShown = true
+                    }
+                    accepted -> {
+                        send(d)
+                        acceptedShown = true
+                    }
+                }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w("LocalAlbumPage", "providers failed for '$requestedTitle'; the files stay: ${e.message}")
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (files.await() == null) throw e
+        Log.w("LocalAlbumPage", "providers failed for '$requestedTitle'; the files stay: ${e.message}")
     }
 }
+
+private suspend fun <T> lookUpFiles(local: suspend () -> T?): T? =
+    try {
+        local()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("LocalAlbumPage", "the files lookup failed: ${e.message}")
+        null
+    }
 
 /** A discography row for one of the user's albums (opens the album page by title and artist). */
 fun localAlbumSearchResult(album: CollectionAlbum): AlbumSearchResult =
@@ -128,27 +180,58 @@ fun localAlbumSearchResult(album: CollectionAlbum): AlbumSearchResult =
  * nothing shown, the local albums instead of an empty or failed discography.
  * With no local albums the providers' lists (and failures) pass unchanged.
  */
-fun withLocalDiscography(answers: Flow<List<AlbumSearchResult>>, local: List<CollectionAlbum>): Flow<List<AlbumSearchResult>> {
-    if (local.isEmpty()) return answers
-    return flow {
+fun withLocalDiscography(answers: Flow<List<AlbumSearchResult>>, local: List<CollectionAlbum>): Flow<List<AlbumSearchResult>> =
+    withLocalDiscography(answers) { local }
+
+/**
+ * The same, with the local albums looked up beside the providers (#713 review
+ * 1): the providers are asked at once, and the lookup is awaited only when they
+ * found nothing or failed. A lookup that throws counts as none.
+ */
+fun withLocalDiscography(
+    answers: Flow<List<AlbumSearchResult>>,
+    local: suspend () -> List<CollectionAlbum>,
+): Flow<List<AlbumSearchResult>> = flow {
+    coroutineScope {
+        val albums = async(start = CoroutineStart.UNDISPATCHED) { lookUpFiles(local).orEmpty() }
         var found = false
         try {
             answers.collect { list ->
-                if (list.isNotEmpty()) found = true
+                if (list.isNotEmpty() && !found) {
+                    found = true
+                    albums.cancel()
+                }
                 emit(list)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (found) throw e
+            if (found || albums.await().isEmpty()) throw e
             Log.w("LocalAlbumPage", "discography failed; showing the local albums: ${e.message}")
         }
-        if (!found) emit(local.map(::localAlbumSearchResult))
+        if (!found) {
+            val shown = albums.await()
+            if (shown.isNotEmpty()) emit(shown.map(::localAlbumSearchResult))
+        }
     }
 }
+
+/**
+ * Saves [album] (user intent) and answers what to say ([CollectionCopy.afterAlbumSave]),
+ * the one album save both apps call.
+ */
+suspend fun com.parachord.shared.repository.LibraryRepository.saveAlbumMessage(album: com.parachord.shared.model.Album): String? =
+    CollectionCopy.afterAlbumSave(album.title, addAlbumToCollection(album))
 
 /** What the Collection says about saving. */
 object CollectionCopy {
     /** Saving an album a copy of which is already saved ("X" while "X - EP" is). */
     fun albumAlreadySaved(title: String): String = "“$title” is already in your collection"
+
+    /**
+     * What to say after saving the album [title] ([LibraryRepository.addAlbumToCollection]'s
+     * answer [saved]): nothing when it was written, [albumAlreadySaved] when a
+     * copy was already there and nothing was. Both apps show this.
+     */
+    fun afterAlbumSave(title: String, saved: Boolean): String? = if (saved) null else albumAlreadySaved(title)
 }

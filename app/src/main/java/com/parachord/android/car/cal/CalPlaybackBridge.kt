@@ -9,6 +9,7 @@ import com.parachord.android.playback.PlaybackController
 import com.parachord.android.playback.PlaybackStateHolder
 import com.parachord.shared.car.CarBrowse
 import com.parachord.shared.deeplink.ProviderPlaylistResolver
+import com.parachord.shared.library.CollectionRepository
 import com.parachord.shared.metadata.TrackSearchResult
 import com.parachord.shared.metadata.toTrackEntity
 import com.parachord.shared.model.Album
@@ -40,6 +41,7 @@ class CalPlaybackBridge(
     private val stateHolder: PlaybackStateHolder,
     private val carBrowse: CarBrowse,
     private val libraryRepository: LibraryRepository,
+    private val collectionRepository: CollectionRepository,
     metadataService: MetadataService,
     private val weeklyPlaylistsRepository: WeeklyPlaylistsRepository,
     private val providerPlaylistResolver: ProviderPlaylistResolver,
@@ -114,11 +116,18 @@ class CalPlaybackBridge(
     fun playSearchLibraryAlbum(album: Album) = scope.launch {
         connectIfNeeded()
         try {
-            val tracks = libraryRepository.getAlbumTracks(album.id).first()
+            // The card's own tracks, as the phone plays it (#713): a local-only
+            // card's id names no stored tracks.
+            val tracks = collectionRepository.albumTracks(album) { id -> libraryRepository.getAlbumTracks(id).first() }
             if (tracks.isEmpty()) {
                 say("Couldn’t load ${album.title}")
             } else {
-                onMain { playbackController.playQueue(tracks, 0, CatalogQueues.albumContext(album.title, album.artist)) }
+                onMain {
+                    playbackController.playQueue(
+                        tracks, 0, CatalogQueues.albumContext(album.title, album.artist),
+                        shuffle = stateHolder.state.value.shuffleEnabled,
+                    )
+                }
             }
         } catch (e: CancellationException) {
             throw e

@@ -1620,6 +1620,7 @@ val androidModule = module {
             stateHolder = get(),
             carBrowse = get(),
             libraryRepository = get(),
+            collectionRepository = get(),
             metadataService = get(),
             weeklyPlaylistsRepository = get(),
             providerPlaylistResolver = get(),

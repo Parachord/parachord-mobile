@@ -69,6 +69,7 @@ class HomeViewModel(
     private val announcementsRepository: AnnouncementsRepository,
     private val imageEnrichmentService: ImageEnrichmentService,
     private val recommendationsRepository: RecommendationsRepository,
+    private val collectionRepository: com.parachord.shared.library.CollectionRepository,
 ) : ViewModel() {
 
     private companion object {
@@ -296,10 +297,8 @@ class HomeViewModel(
 
     fun removeAlbumFromCollection(title: String, artist: String) {
         viewModelScope.launch {
-            val existing = repository.getAlbumByTitleAndArtist(title, artist)
-            if (existing != null) {
-                repository.deleteAlbumWithSync(existing)
-            }
+            // Every saved copy (sync-aware) and its files' album hidden (#713).
+            collectionRepository.removeAlbumNamed(title, artist)
         }
     }
 }

@@ -54,6 +54,16 @@ class ParachordApplication : Application() {
         // battery-not-low. Idempotent via WorkManager KEEP policy.
         crossResolverEnrichmentScheduler.enable()
 
+        // Build the merged Collection now (#713), so its first rebuild has
+        // usually finished before a tab or an album page reads it.
+        appScope.launch {
+            try {
+                org.koin.core.context.GlobalContext.get().get<com.parachord.shared.library.CollectionRepository>()
+            } catch (e: Exception) {
+                com.parachord.shared.platform.Log.w("ParachordApplication", "Collection not started: ${e.message}")
+            }
+        }
+
         // Library sync's schedule (the 15-minute in-app timer and the hourly
         // worker) while any provider syncs. Both were started only when a
         // provider was switched on, so a schedule cancelled by an older build's

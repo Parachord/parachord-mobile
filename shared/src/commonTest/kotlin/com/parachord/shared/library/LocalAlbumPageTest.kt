@@ -4,12 +4,15 @@ import com.parachord.shared.metadata.AlbumDetail
 import com.parachord.shared.metadata.AlbumSearchResult
 import com.parachord.shared.metadata.TrackSearchResult
 import com.parachord.shared.model.Track
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -132,8 +135,90 @@ class LocalAlbumPageTest {
         assertEquals(listOf(emptyList<AlbumSearchResult>()), withLocalDiscography(flowOf(emptyList()), emptyList()).toList())
     }
 
+    // The files load beside the providers, never ahead of them (#713 review 1):
+    // an album with no files asks its providers at once, as before the merge.
+
+    @Test
+    fun `the providers start at once while the files are still loading`() = runTest {
+        val shownAt = mutableListOf<Long>()
+        val shown = withLocalAlbumFallback(
+            flowOf(answer("Local Album One", "A")),
+            "Local Album One",
+        ) { delay(3_000); null }.onEach { shownAt += testScheduler.currentTime }.toList()
+        assertEquals(listOf(answer("Local Album One", "A")), shown)
+        assertEquals(listOf(0L), shownAt)
+    }
+
+    @Test
+    fun `an answer for another album shown before the files arrive is replaced by them`() = runTest {
+        val local = localAlbum(file("A", "Local Album One"))
+        val wrong = answer("Test Band Live", "x")
+        val accepted = answer("Local Album One", "A", "B")
+        val shown = withLocalAlbumFallback(
+            flow { emit(wrong); delay(5_000); emit(answer("Test Band Live", "y")); emit(accepted) },
+            "Local Album One",
+        ) { delay(100); local }.toList()
+        assertEquals(listOf(wrong, localAlbumDetail(local), accepted), shown)
+    }
+
+    @Test
+    fun `an accepted answer before the files arrive keeps the page`() = runTest {
+        val local = localAlbum(file("A", "Local Album One"))
+        val accepted = answer("Local Album One", "A", "B")
+        val shown = withLocalAlbumFallback(flowOf(accepted), "Local Album One") { delay(100); local }.toList()
+        assertEquals(listOf(accepted), shown)
+    }
+
+    @Test
+    fun `a provider failure while the files load still shows the files`() = runTest {
+        val local = localAlbum(file("A", "Local Album One"))
+        val shown = withLocalAlbumFallback(flow<AlbumDetail> { throw IllegalStateException("offline") }, "Local Album One") {
+            delay(100); local
+        }.toList()
+        assertEquals(listOf(localAlbumDetail(local)), shown)
+    }
+
+    @Test
+    fun `a provider failure with no files is still a failure`() = runTest {
+        assertFailsWith<IllegalStateException> {
+            withLocalAlbumFallback(flow<AlbumDetail> { throw IllegalStateException("offline") }, "Local Album One") { null }.toList()
+        }
+    }
+
+    @Test
+    fun `a files lookup that throws leaves the providers' answers`() = runTest {
+        val a = answer("Local Album One", "A")
+        val shown = withLocalAlbumFallback(flowOf(a), "Local Album One") { throw IllegalStateException("db") }.toList()
+        assertEquals(listOf(a), shown)
+    }
+
+    @Test
+    fun `the discography starts at once and the local albums join when nothing was found`() = runTest {
+        val local = CollectionLibrary.deriveLocalAlbums(listOf(file("Old Friends", "Cardinal", artist = "Pinegrove")))
+        val shownAt = mutableListOf<Long>()
+        val shown = withLocalDiscography(flowOf(emptyList())) { delay(2_000); local }
+            .onEach { shownAt += testScheduler.currentTime }.toList()
+        assertEquals(listOf(emptyList(), listOf(localAlbumSearchResult(local.single()))), shown)
+        assertEquals(listOf(0L, 2_000L), shownAt)
+    }
+
+    @Test
+    fun `a found discography doesn't wait for the local albums`() = runTest {
+        val found = listOf(AlbumSearchResult(title = "Skylight", artist = "Pinegrove"))
+        var asked = false
+        val shown = withLocalDiscography(flowOf(found)) { asked = true; delay(10_000); emptyList() }.toList()
+        assertEquals(listOf(found), shown)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
     @Test
     fun `the already-saved message names the album`() {
         assertEquals("“Anything” is already in your collection", CollectionCopy.albumAlreadySaved("Anything"))
+    }
+
+    @Test
+    fun `a save says something only when nothing was written`() {
+        assertNull(CollectionCopy.afterAlbumSave("Anything", saved = true))
+        assertEquals("“Anything” is already in your collection", CollectionCopy.afterAlbumSave("Anything", saved = false))
     }
 }

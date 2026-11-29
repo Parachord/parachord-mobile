@@ -154,6 +154,7 @@ class CarCalUnitTest {
         stateHolder: PlaybackStateHolder = PlaybackStateHolder(),
         carBrowse: CarBrowse = mockk(relaxed = true),
         libraryRepository: LibraryRepository = mockk(relaxed = true),
+        collectionRepository: com.parachord.shared.library.CollectionRepository = mockk(relaxed = true),
         metadataService: MetadataService = mockk(relaxed = true),
         weeklyPlaylistsRepository: WeeklyPlaylistsRepository = mockk(relaxed = true),
         providerPlaylistResolver: ProviderPlaylistResolver = mockk(relaxed = true),
@@ -162,12 +163,41 @@ class CarCalUnitTest {
         stateHolder = stateHolder,
         carBrowse = carBrowse,
         libraryRepository = libraryRepository,
+        collectionRepository = collectionRepository,
         metadataService = metadataService,
         weeklyPlaylistsRepository = weeklyPlaylistsRepository,
         providerPlaylistResolver = providerPlaylistResolver,
         scope = testScope,
         postToMain = { it() },
     )
+
+    @Test fun `a library album search hit plays the card's tracks, not an albumId lookup`() = runTest {
+        // A local-only card's id names no stored tracks (#713 review 3).
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bridgeScope = TestScope(dispatcher)
+        val controller = mockk<PlaybackController>(relaxed = true)
+        val files2 = listOf(Track(id = "local-1", title = "Roads", artist = "Portishead", album = "Dummy", resolver = "localfiles")) + Track(id = "local-2", title = "Mysterons", artist = "Portishead", album = "Dummy", resolver = "localfiles")
+        val collection = com.parachord.shared.library.CollectionRepository(
+            tracks = kotlinx.coroutines.flow.MutableStateFlow(files2.map { it.copy(sourceUrl = "content://media/${it.id}", inCollection = false) }),
+            albums = kotlinx.coroutines.flow.MutableStateFlow(emptyList()),
+            artists = kotlinx.coroutines.flow.MutableStateFlow(emptyList()),
+            kv = com.parachord.shared.store.KvStore(com.russhwolf.settings.MapSettings()),
+            deleteSavedAlbum = {},
+            scope = backgroundScope,
+            dispatcher = dispatcher,
+        )
+        bridgeScope.testScheduler.advanceTimeBy(1_000)
+        bridgeScope.testScheduler.runCurrent()
+        val card = collection.albums.value.single().album
+        val bridge = makeBridge(bridgeScope, controller = controller, collectionRepository = collection)
+        val messages = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { bridge.messages.collect { messages.add(it) } }
+        bridge.playSearchLibraryAlbum(card)
+        bridgeScope.advanceUntilIdle()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), messages)
+        verify(exactly = 1) { controller.playQueue(match { q -> q.map { it.id }.toSet() == setOf("local-1", "local-2") }, 0, any(), any()) }
+    }
 
     @Test fun `toggleSpinoff ignores tap while pool is loading`() = runTest {
         val controller = mockk<PlaybackController>(relaxed = true)

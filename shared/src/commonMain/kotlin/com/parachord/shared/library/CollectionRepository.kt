@@ -77,6 +77,11 @@ class CollectionRepository(
     }
 
     private val snapshot = MutableStateFlow<Snapshot?>(null)
+
+    // The saved albums the last rebuild was given, kept even when it threw, so a
+    // removal can still find every saved copy.
+    @kotlin.concurrent.Volatile
+    private var lastSavedAlbums: List<Album> = emptyList()
     private val _songs = MutableStateFlow<List<Track>>(emptyList())
     private val _albums = MutableStateFlow<List<CollectionAlbum>>(emptyList())
     private val _artists = MutableStateFlow<List<CollectionArtist>>(emptyList())
@@ -97,6 +102,7 @@ class CollectionRepository(
             }
                 .debounce(DEBOUNCE_MS)
                 .collect { inputs ->
+                    lastSavedAlbums = inputs.albums.filterNot { it.id.startsWith(SCANNER_ALBUM_PREFIX) }
                     // A rebuild that throws is logged and leaves the last good
                     // lists; the next change rebuilds again. Without the catch the
                     // collector ended for the process and awaitSongs never returned.
@@ -151,6 +157,42 @@ class CollectionRepository(
         for (id in plan.unsaveIds) byId[id]?.let { deleteSavedAlbum(it) }
     }
 
+    /**
+     * Remove from an album page or a menu outside the Collection: the same as
+     * [removeAlbum] on the album's card (every saved copy goes, "X - EP" with
+     * "X", and its files' album is hidden), found by [title] and [artist]'s
+     * identity. With no card for it, the saved copies the identity names go.
+     * Waits for the first rebuild at most [PAGE_WAIT_MS]; without one the saved
+     * copies still go and nothing is hidden.
+     */
+    suspend fun removeAlbumNamed(title: String, artist: String) {
+        val key = CollectionLibrary.albumIdentity(artist, title)
+        val snap = snapshot.value ?: withTimeoutOrNull(PAGE_WAIT_MS) { current() }
+        val saved = snap?.savedAlbums ?: lastSavedAlbums
+        val card = snap?.albums?.firstOrNull { key != null && it.key == key }
+            ?: CollectionAlbum(Album(id = CollectionLibrary.collectionAlbumId(title, artist), title = title, artist = artist), key, emptyList(), null, false)
+        val plan = CollectionLibrary.planAlbumRemoval(card, snap?.localKeys ?: emptySet(), saved)
+        plan.hideKey?.let { hideLocalAlbum(it) }
+        val byId = saved.associateBy { it.id }
+        for (id in plan.unsaveIds) byId[id]?.let { deleteSavedAlbum(it) }
+    }
+
+    /**
+     * What [album] (a Collection card's album, as Search's "Library albums"
+     * hands it) plays: its card's tracks ([CollectionLibrary.albumCardTracks]),
+     * found by id, else by identity; else [storedTracks] for its id. A
+     * local-only card's id names no stored tracks, so a lookup by id alone
+     * played nothing (#713 review 3).
+     */
+    suspend fun albumTracks(album: Album, storedTracks: suspend (albumId: String) -> List<Track>): List<Track> {
+        val snap = snapshot.value ?: withTimeoutOrNull(PAGE_WAIT_MS) { current() }
+        val key = CollectionLibrary.albumIdentity(album.artist, album.title)
+        val card = snap?.albums?.let { cards ->
+            cards.firstOrNull { it.album.id == album.id } ?: cards.firstOrNull { key != null && it.key == key }
+        } ?: return storedTracks(album.id)
+        return CollectionLibrary.albumCardTracks(card, storedTracks)
+    }
+
     suspend fun hideLocalAlbum(key: String) = HiddenLocalAlbums.hide(kv, key)
 
     suspend fun unhideLocalAlbum(key: String) = HiddenLocalAlbums.unhide(kv, key)
@@ -169,7 +211,9 @@ class CollectionRepository(
      * The files the album page opens from when the services can't (#713): the
      * merged card for [title] by [artist] when it has a track list, else the
      * local album itself (hidden albums too), or null when the album has no
-     * files. Waits for the first rebuild at most [PAGE_WAIT_MS].
+     * files. Waits for the first rebuild at most [PAGE_WAIT_MS]; callers look
+     * it up beside the providers ([withLocalAlbumFallback]'s lambda form), so
+     * the wait never holds the providers back.
      */
     suspend fun albumPageFiles(title: String, artist: String): CollectionAlbum? {
         val key = CollectionLibrary.albumIdentity(artist, title) ?: return null
@@ -191,7 +235,7 @@ class CollectionRepository(
     companion object {
         const val DEBOUNCE_MS = 100L
 
-        /** How long a page waits for the first rebuild (a cold start) before it opens without files. */
+        /** How long a page's files lookup waits for the first rebuild (a cold start) before it counts as no files. */
         const val PAGE_WAIT_MS = 3_000L
         private const val TAG = "CollectionRepository"
 

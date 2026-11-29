@@ -207,8 +207,10 @@ class ArtistViewModel constructor(
         var albums = emptyList<AlbumSearchResult>()
         // An artist no service knows, or whose discography failed with nothing
         // to show, opens on the albums of theirs on the phone (#713).
-        val local = collectionRepository.artistPageAlbums(artistName, artistMbid)
-        withLocalDiscography(metadataService.getArtistAlbumsProgressively(artistName, mbid = artistMbid), local).collect { found ->
+        // Looked up beside the providers, so they're asked at once.
+        withLocalDiscography(metadataService.getArtistAlbumsProgressively(artistName, mbid = artistMbid)) {
+            collectionRepository.artistPageAlbums(artistName, artistMbid)
+        }.collect { found ->
             albums = found.sortedByDescending { it.year ?: 0 }
             if (_albums.value.isEmpty() && albums.isNotEmpty()) onFirst()
             _albums.value = albums
@@ -403,14 +405,8 @@ class ArtistViewModel constructor(
 
     fun removeAlbumFromCollection(title: String, artist: String) {
         viewModelScope.launch {
-            val existing = libraryRepository.getAlbumByTitleAndArtist(title, artist)
-            if (existing != null) {
-                // Sync-aware removal (#261), like Library/Home. A plain delete left the
-                // album's sync_sources row behind: the album was never removed from the
-                // provider, the orphan tripped SyncEngine's entity-count guard into a
-                // full-library refetch, and that refetch re-added the album.
-                libraryRepository.deleteAlbumWithSync(existing)
-            }
+            // Every saved copy (sync-aware, #261) and its files' album hidden (#713).
+            collectionRepository.removeAlbumNamed(title, artist)
         }
     }
 

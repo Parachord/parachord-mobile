@@ -195,6 +195,52 @@ class CollectionRepositoryTest {
     }
 
     @Test
+    fun `removing an album from its page removes every saved copy and hides its files`() = runTest {
+        tracks.value = listOf(file("1", "Anything", "Phoebe Bridgers", "Anything"))
+        albums.value = listOf(savedAlbum("Anything", "Phoebe Bridgers"), savedAlbum("Anything - EP", "Phoebe Bridgers"))
+        val repo = repo()
+        settle()
+        repo.removeAlbumNamed("Anything - EP", "Phoebe Bridgers")
+        settle()
+        assertEquals(setOf("Anything", "Anything - EP"), deleted.map { it.title }.toSet())
+        assertEquals(setOf("phoebebridgers:anything"), HiddenLocalAlbums.read(kv))
+    }
+
+    @Test
+    fun `removing a saved-only album from its page hides nothing`() = runTest {
+        albums.value = listOf(savedAlbum("Third", "Portishead"))
+        val repo = repo()
+        settle()
+        repo.removeAlbumNamed("Third", "Portishead")
+        assertEquals(listOf("Third"), deleted.map { it.title })
+        assertTrue(HiddenLocalAlbums.read(kv).isEmpty())
+    }
+
+    @Test
+    fun `a search hit for a local-only album plays the card's files`() = runTest {
+        tracks.value = listOf(
+            file("1", "Roads", "Portishead", "Dummy", track = 2),
+            file("2", "Mysterons", "Portishead", "Dummy", track = 1),
+        )
+        val repo = repo()
+        settle()
+        val hit = repo.albums.value.single().album
+        val played = repo.albumTracks(hit) { emptyList() }
+        assertEquals(setOf("local-1", "local-2"), played.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a saved album with no files plays its stored tracks`() = runTest {
+        albums.value = listOf(savedAlbum("Third", "Portishead"))
+        val repo = repo()
+        settle()
+        val stored = listOf(saved("x", "Silence", "Portishead", "Third"))
+        val asked = mutableListOf<String>()
+        assertEquals(stored, repo.albumTracks(repo.albums.value.single().album) { asked += it; stored })
+        assertEquals(listOf(CollectionLibrary.collectionAlbumId("Third", "Portishead")), asked)
+    }
+
+    @Test
     fun `a rebuild that throws keeps the collector going`() = runTest {
         tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"))
         val repo = repo()
