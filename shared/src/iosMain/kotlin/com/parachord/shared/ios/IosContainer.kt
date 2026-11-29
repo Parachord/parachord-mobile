@@ -146,6 +146,14 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import com.parachord.shared.library.CollectionArtLookup
+import com.parachord.shared.library.saveAlbumMessage
+import com.parachord.shared.library.CollectionLibrary
+import com.parachord.shared.library.CollectionSort
+import com.parachord.shared.library.AlbumSort
+import com.parachord.shared.library.ArtistSort
 import kotlinx.datetime.todayIn
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -552,8 +560,25 @@ class IosContainer private constructor() {
             // sends a love to each service whose toggle is on.
             pushLovedTrack = { track -> lovesPushService.pushLoved(track) },
             tombstones = tombstoneService,
+            kv = kvStore,
         )
     }
+
+    /** The Collection with the local library merged in (#713), the one both apps draw. */
+    val collectionRepository: com.parachord.shared.library.CollectionRepository by lazy {
+        com.parachord.shared.library.CollectionRepository(
+            tracks = trackDao.getAll(),
+            albums = albumDao.getAll(),
+            artists = artistDao.getAll(),
+            kv = kvStore,
+            libraryRepository = libraryRepository,
+            scope = appScope,
+        )
+    }
+
+    /** Builds the merged Collection at launch (#713), so its first rebuild has
+     *  usually finished before a tab or an album page reads it. */
+    fun startCollection() { collectionRepository }
 
     /** Per-playlist Sync menu backend — shared with Android (no drift). */
     private val playlistSyncChannelManager by lazy {
@@ -1375,12 +1400,87 @@ class IosContainer private constructor() {
     // the #194 epic). Decision recorded in docs/plans/2026-06-17-ios-collection-195.md.
     // Reads are reactive (FlowWatcher → Swift callback, cancel on disappear).
 
+    // The three lists are the shared CollectionRepository's (#713): saved
+    // music and local files merged, one row per song, one card per album,
+    // local-only artists unfollowed. Android's Collection draws the same.
     fun watchCollectionTracks(onEach: (List<Track>) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(trackDao.getAll()) { onEach((it as? List<Track>) ?: emptyList()) }
-    fun watchCollectionAlbums(onEach: (List<Album>) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(albumDao.getAll()) { onEach((it as? List<Album>) ?: emptyList()) }
-    fun watchCollectionArtists(onEach: (List<Artist>) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(artistDao.getAll()) { onEach((it as? List<Artist>) ?: emptyList()) }
+        FlowWatcher(appScope).watch(collectionRepository.songs) { onEach((it as? List<Track>) ?: emptyList()) }
+    /** The Albums and Artists tabs' sorts and filter, which [watchCollectionAlbums]
+     *  and [watchCollectionArtists] sort by (#713 review 2). */
+    private val collectionAlbumSort = MutableStateFlow(AlbumSort.DEFAULT)
+    private val collectionArtistSort = MutableStateFlow(ArtistSort.DEFAULT)
+    private val collectionQuery = MutableStateFlow("")
+
+    /** The Collection's sorts or filter changed: the tabs sort again, off the main thread. */
+    fun setCollectionView(albumSort: AlbumSort, artistSort: ArtistSort, query: String) {
+        collectionAlbumSort.value = albumSort
+        collectionArtistSort.value = artistSort
+        collectionQuery.value = query
+    }
+
+    /** The Albums tab sorted and filtered (shared `shownAlbumCards`): sorted once
+     *  per change of the cards, sort or filter; a found cover doesn't sort again. */
+    fun watchCollectionAlbums(onEach: (List<IosCollectionAlbum>) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(
+            com.parachord.shared.library.shownAlbumCards(
+                collectionRepository.albums, collectionAlbumSort, collectionQuery, collectionArtLookup.looked,
+            ).map { shown -> shown.map { IosCollectionAlbum(it.card, it.art) } }
+                .flowOn(kotlinx.coroutines.Dispatchers.Default),
+        ) { onEach((it as? List<IosCollectionAlbum>) ?: emptyList()) }
+
+    /** The Artists tab sorted and filtered (shared `shownArtistCards`). */
+    fun watchCollectionArtists(onEach: (List<IosCollectionArtist>) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(
+            com.parachord.shared.library.shownArtistCards(
+                collectionRepository.artists, collectionArtistSort, collectionQuery, collectionArtLookup.looked,
+            ).map { shown -> shown.map { IosCollectionArtist(it.card, it.art) } }
+                .flowOn(kotlinx.coroutines.Dispatchers.Default),
+        ) { onEach((it as? List<IosCollectionArtist>) ?: emptyList()) }
+
+    /** The Albums and Artists tabs' counts (every card, before the filter). */
+    fun watchCollectionCounts(onEach: (IosCollectionCounts) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(
+            combine(collectionRepository.albums, collectionRepository.artists) { al, ar -> IosCollectionCounts(al.size, ar.size) }
+                .distinctUntilChanged(),
+        ) { (it as? IosCollectionCounts)?.let(onEach) }
+
+    /** Covers and photos for the Collection's cards that came without one (shared with Android). */
+    private val collectionArtLookup: CollectionArtLookup by lazy {
+        CollectionArtLookup(
+            albumArt = { title, artist -> imageEnrichmentService.enrichAlbumArt(title, artist) },
+            artistImage = { name -> imageEnrichmentService.enrichArtistImage(name) },
+            scope = appScope,
+        )
+    }
+
+    /** An album card came on screen: look its cover up if it has none. */
+    fun collectionAlbumShown(album: IosCollectionAlbum) = collectionArtLookup.albumShown(album.card)
+
+    /** An artist card came on screen: look its photo up if it has none. */
+    fun collectionArtistShown(artist: IosCollectionArtist) = collectionArtLookup.artistShown(artist.card)
+
+    /**
+     * "Remove from Collection" on an album card: every saved copy it stands for
+     * is removed, and its local files' album is hidden; a local-only card is
+     * only hidden (`CollectionRepository.removeAlbum`).
+     */
+    @Throws(Throwable::class)
+    suspend fun removeCollectionAlbum(album: IosCollectionAlbum) { collectionRepository.removeAlbum(album.card) }
+
+    /**
+     * What an album card's Play and Queue play: its own tracks (merged copies
+     * and files), else the saved album's stored tracks, under the album page's
+     * context. Null when it has none.
+     */
+    @Throws(Throwable::class)
+    suspend fun collectionAlbumQueue(album: IosCollectionAlbum): com.parachord.shared.playback.CatalogQueue? {
+        val tracks = CollectionLibrary.albumCardTracks(album.card) { id -> libraryRepository.getAlbumTracks(id).first() }
+        if (tracks.isEmpty()) return null
+        return com.parachord.shared.playback.CatalogQueue(
+            tracks,
+            com.parachord.shared.playback.CatalogQueues.albumContext(album.title, album.artist),
+        )
+    }
     fun watchCollectionFriends(onEach: (List<Friend>) -> Unit): Cancellable =
         FlowWatcher(appScope).watch(friendsRepository.getAllFriends()) { onEach((it as? List<Friend>) ?: emptyList()) }
 
@@ -1852,7 +1952,7 @@ class IosContainer private constructor() {
     // as Android's Koin binding builds it (AndroidModule: CarBrowse(daoCarLibrarySource(...))).
     val carBrowse: com.parachord.shared.car.CarBrowse by lazy {
         com.parachord.shared.car.CarBrowse(
-            com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository),
+            com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
         )
     }
 
@@ -2030,6 +2130,23 @@ class IosContainer private constructor() {
     }
 
     /** Number of scanned local-library tracks currently in the DB (Settings display). */
+    /**
+     * The one-time rescan that fills the file tags on files scanned before they
+     * were stored (#713): true when the Music-library scan should run now (shared
+     * [com.parachord.shared.library.LocalTagsRescan] rule). [canRead] is whether
+     * Music-library access is already granted; this never asks.
+     */
+    @Throws(Throwable::class)
+    suspend fun shouldRescanLocalTags(canRead: Boolean): Boolean =
+        com.parachord.shared.library.LocalTagsRescan.decide(
+            kv = kvStore,
+            scannedFileCount = { trackDao.getAll().first().count { it.resolver == "localfiles" && it.id.startsWith("local-") } },
+            canRead = canRead,
+        ) == com.parachord.shared.library.LocalTagsRescan.Action.SCAN
+
+    @Throws(Throwable::class)
+    suspend fun markLocalTagsRescanned() = com.parachord.shared.library.LocalTagsRescan.markDone(kvStore)
+
     @Throws(Throwable::class)
     suspend fun localTrackCount(): Int = trackDao.getAll().first().count { it.resolver == "localfiles" }
 
@@ -2040,19 +2157,22 @@ class IosContainer private constructor() {
     @Throws(Throwable::class)
     suspend fun removeTrackFromCollection(track: Track) { libraryRepository.removeFromCollection(track) }
     @Throws(Throwable::class)
-    suspend fun removeAlbumFromCollection(album: Album) { libraryRepository.deleteAlbumWithSync(album) }
-    @Throws(Throwable::class)
     suspend fun removeArtistFromCollection(artist: Artist) { libraryRepository.deleteArtistWithSync(artist) }
 
     // Toggle album/artist collection from detail screens (#195 M4). ID + row
     // construction live in Kotlin so the `hashCode()`-based ID matches Android
     // exactly (Swift's String.hashValue differs). year/trackCount use 0 as the
     // "unknown" sentinel to keep the Swift→Kotlin bridge on primitive Int.
+    /** Returns a message to show when nothing was saved because a copy is already there (#713), else null. */
     @Throws(Throwable::class)
-    suspend fun toggleAlbumCollection(title: String, artist: String, artworkUrl: String?, year: Int, trackCount: Int) {
-        val existing = albumDao.getByTitleAndArtist(title, artist)
-        if (existing != null) { libraryRepository.deleteAlbumWithSync(existing); return }
-        libraryRepository.addAlbumToCollection(Album(
+    suspend fun toggleAlbumCollection(title: String, artist: String, artworkUrl: String?, year: Int, trackCount: Int): String? {
+        // Remove takes every saved copy ("X - EP" with "X") and hides the files'
+        // album, as the Collection's own Remove (#713), as Android's pages do.
+        if (albumDao.getByTitleAndArtist(title, artist) != null) {
+            collectionRepository.removeAlbumNamed(title, artist)
+            return null
+        }
+        return libraryRepository.saveAlbumMessage(Album(
             id = "album-${title.hashCode()}-${artist.hashCode()}",
             title = title, artist = artist, artworkUrl = artworkUrl,
             year = year.takeIf { it > 0 }, trackCount = trackCount.takeIf { it > 0 },
@@ -2252,7 +2372,12 @@ class IosContainer private constructor() {
     /** The album page's track list as it loads: each provider's answer, and a
      *  plugin catalog's list when the providers can't supply one (#424). */
     fun albumDetailFlow(albumTitle: String, artistName: String): Flow<AlbumDetail> =
-        metadataService.getAlbumTracksWithCatalogFallback(albumTitle, artistName)
+        // With the album's files on the phone the page opens from them, and only a
+        // provider answer for this same album replaces them (#713, as Android). The
+        // files are looked up beside the providers, never ahead of them.
+        com.parachord.shared.library.withLocalAlbumFallback(
+            metadataService.getAlbumTracksWithCatalogFallback(albumTitle, artistName), albumTitle,
+        ) { collectionRepository.albumPageFiles(albumTitle, artistName) }
 
     /** [mbid]: the artist's MusicBrainz id when the caller has one (#478). */
     @Throws(Throwable::class)
@@ -2289,7 +2414,11 @@ class IosContainer private constructor() {
     ): Cancellable {
         val job = appScope.launch {
             val failed = try {
-                metadataService.getArtistAlbumsProgressively(artistName, 50, mbid).collect { onAlbums(it) }
+                // An artist no service knows (or whose discography failed with
+                // nothing shown) opens on their albums on the phone (#713).
+                com.parachord.shared.library.withLocalDiscography(
+                    metadataService.getArtistAlbumsProgressively(artistName, 50, mbid),
+                ) { collectionRepository.artistPageAlbums(artistName, mbid) }.collect { onAlbums(it) }
                 false
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -5288,8 +5417,9 @@ class IosContainer private constructor() {
             scope = appScope,
             catalog = metadataService.asSearchCatalog(),
             artwork = searchArtwork,
-            localTracks = { q -> trackDao.search(q) },
-            localAlbums = { q -> albumDao.search(q) },
+            // The merged Collection (#713): a song saved and on file is one row.
+            localTracks = { q -> collectionRepository.searchSongs(q) },
+            localAlbums = { q -> collectionRepository.searchAlbums(q) },
         )
 
     /** [makeSearchSession]'s state, flattened for Swift, on the main thread. */

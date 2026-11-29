@@ -19,6 +19,9 @@ import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.android.resolver.trackKey
 import com.parachord.shared.metadata.trackAlbumArtist
 import com.parachord.shared.playback.CatalogQueues
+import com.parachord.android.data.repository.saveAlbumOrSayAlreadySaved
+import com.parachord.shared.library.CollectionRepository
+import com.parachord.shared.library.withLocalAlbumFallback
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +39,7 @@ class AlbumViewModel constructor(
     private val playbackStateHolder: com.parachord.android.playback.PlaybackStateHolder,
     private val trackResolverCache: TrackResolverCache,
     private val imageEnrichmentService: com.parachord.android.data.metadata.ImageEnrichmentService,
+    private val collectionRepository: CollectionRepository,
 ) : ViewModel() {
 
     companion object {
@@ -106,7 +110,14 @@ class AlbumViewModel constructor(
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                metadataService.getAlbumTracksWithCatalogFallback(albumTitle, artistName).collect { detail ->
+                // With the album's files on the phone, the page opens from them
+                // and only a provider answer for this same album replaces them
+                // (#713); with none, the providers' answers as before. The files
+                // are looked up beside the providers, never ahead of them.
+                val answers = metadataService.getAlbumTracksWithCatalogFallback(albumTitle, artistName)
+                withLocalAlbumFallback(answers, albumTitle) {
+                    collectionRepository.albumPageFiles(albumTitle, artistName)
+                }.collect { detail ->
                     // Keep the cover already on screen: a provider's cover only
                     // fills an empty one. Swapping it for another URL of the same
                     // album (the library's art, then MusicBrainz's, then whichever
@@ -295,21 +306,17 @@ class AlbumViewModel constructor(
                 year = detail.year,
                 trackCount = detail.tracks.size,
             )
-            libraryRepository.addAlbumToCollection(album)
+            libraryRepository.saveAlbumOrSayAlreadySaved(album, playbackController)
         }
     }
 
     fun removeAlbumFromCollection() {
         val detail = _albumDetail.value ?: return
         viewModelScope.launch {
-            val existing = libraryRepository.getAlbumByTitleAndArtist(detail.title, detail.artist)
-            if (existing != null) {
-                // Sync-aware removal (#261), like Library/Home. A plain delete left the
-                // album's sync_sources row behind: the album was never removed from the
-                // provider, the orphan tripped SyncEngine's entity-count guard into a
-                // full-library refetch, and that refetch re-added the album.
-                libraryRepository.deleteAlbumWithSync(existing)
-            }
+            // Every saved copy goes ("X - EP" with "X"), sync-aware (#261), and
+            // its files' album is hidden, so it doesn't come straight back as a
+            // local card (#713, as the Collection's own Remove).
+            collectionRepository.removeAlbumNamed(detail.title, detail.artist)
         }
     }
 

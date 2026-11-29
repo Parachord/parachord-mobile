@@ -55,6 +55,11 @@ actual class DriverFactory {
         if (addColumnIfMissing(driver, table = "tracks", column = "inCollection", type = "INTEGER NOT NULL DEFAULT 1")) {
             driver.execute(null, com.parachord.shared.db.LocalLibraryMigration.MARK_SCANNED_LOCAL_FILES_LIBRARY_ONLY, 0)
         }
+        // File tags of local files (#713); after inCollection, in the CREATE's order.
+        addColumnIfMissing(driver, table = "tracks", column = "fileAlbumArtist", type = "TEXT")
+        addColumnIfMissing(driver, table = "tracks", column = "discNumber", type = "INTEGER")
+        addColumnIfMissing(driver, table = "tracks", column = "trackNumber", type = "INTEGER")
+        addColumnIfMissing(driver, table = "tracks", column = "year", type = "INTEGER")
         // Track rows a removed playlist left behind (OrphanPlaylistTracks).
         driver.execute(null, com.parachord.shared.db.OrphanPlaylistTracks.DELETE_ORPHANS, 0)
         return driver

@@ -1,5 +1,6 @@
 package com.parachord.android.ui.screens.discover
 
+import com.parachord.android.data.repository.saveAlbumOrSayAlreadySaved
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -67,6 +68,7 @@ class RecommendationsViewModel(
     playbackStateHolder: PlaybackStateHolder,
     private val historyMixesRepository: com.parachord.shared.repository.HistoryMixesRepository,
     private val servicePlaylistSaver: com.parachord.shared.playlist.ServicePlaylistSaver,
+    private val collectionRepository: com.parachord.shared.library.CollectionRepository,
 ) : ViewModel() {
 
     companion object {
@@ -293,10 +295,10 @@ class RecommendationsViewModel(
         )
         viewModelScope.launch {
             if (isInCollection) {
-                libraryRepository.getAlbumByTitleAndArtist(item.name, artist)
-                    ?.let { libraryRepository.deleteAlbumWithSync(it) }
+                // Every saved copy (sync-aware) and its files' album hidden (#713).
+                collectionRepository.removeAlbumNamed(item.name, artist)
             } else {
-                libraryRepository.addAlbumToCollection(album)
+                libraryRepository.saveAlbumOrSayAlreadySaved(album, playbackController)
             }
         }
     }

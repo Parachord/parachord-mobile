@@ -273,6 +273,26 @@ val androidModule = module {
         } catch (_: Exception) {
             // Column already present (idempotent on repeat launches).
         }
+        // File tags of local files (#713): album artist, disc, track and year.
+        // New installs get them from Track.sq's CREATE TABLE. After the #705
+        // inCollection ALTER, so the columns stay in the CREATE's order (SELECT *).
+        for (alter in listOf(
+            "ALTER TABLE tracks ADD COLUMN fileAlbumArtist TEXT",
+            "ALTER TABLE tracks ADD COLUMN discNumber INTEGER",
+            "ALTER TABLE tracks ADD COLUMN trackNumber INTEGER",
+            "ALTER TABLE tracks ADD COLUMN year INTEGER",
+        )) {
+            try {
+                driver.execute(null, alter, 0)
+            } catch (_: Exception) {
+                // Column already present (idempotent on repeat launches).
+            }
+        }
+        // MediaScanner no longer writes album rows (#713): drop the ones it wrote,
+        // once, so local albums stop looking saved. iOS never wrote them.
+        kotlinx.coroutines.runBlocking {
+            com.parachord.shared.library.LocalAlbumRowsMigration.runOnce(get()) { sql -> driver.execute(null, sql, 0) }
+        }
         // ListenBrainz playlist sync (#156): trackRecordingMbid carries the
         // recording MBID per-row so LB push/pull can identify tracks by MBID
         // (LB's only stable ID). New installs get the column from
@@ -928,11 +948,32 @@ val androidModule = module {
             // returns immediately.
             pushLovedTrack = { track -> lovesPush.pushLoved(track) },
             tombstones = get(),
+            kv = get(),
+        )
+    }
+
+    // The Collection with the local library merged in (#713), the one both apps draw.
+    single {
+        val trackDao: com.parachord.shared.db.dao.TrackDao = get()
+        val albumDao: com.parachord.shared.db.dao.AlbumDao = get()
+        val artistDao: com.parachord.shared.db.dao.ArtistDao = get()
+        com.parachord.shared.library.CollectionRepository(
+            tracks = trackDao.getAll(),
+            albums = albumDao.getAll(),
+            artists = artistDao.getAll(),
+            kv = get(),
+            libraryRepository = get(),
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        android.util.Log.e("CollectionRepository", "Collection rebuild failed: ${e.message}", e)
+                    },
+            ),
         )
     }
 
     // The car browse tree (Android Auto, and CarPlay through the same logic).
-    single { com.parachord.shared.car.CarBrowse(com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get())) }
+    single { com.parachord.shared.car.CarBrowse(com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get())) }
     // ChartsRepository takes `lastFmApiKey` as a constructor parameter
     // (sourced here from BuildConfig). Apple Music marketing-tools RSS
     // feeds + Last.fm chart endpoints all flow through shared Ktor clients
@@ -1533,7 +1574,7 @@ val androidModule = module {
     singleOf(::SyncScheduler)
     singleOf(::HostedPlaylistPoller)
     single { HostedPlaylistScheduler(androidContext(), get(), get()) }
-    singleOf(::MediaScanner)
+    single { MediaScanner(get(), get(), get()) }
     singleOf(::PlaylistImportManager)
 
     // ── Widget ───────────────────────────────────────────────────────
@@ -1579,6 +1620,7 @@ val androidModule = module {
             stateHolder = get(),
             carBrowse = get(),
             libraryRepository = get(),
+            collectionRepository = get(),
             metadataService = get(),
             weeklyPlaylistsRepository = get(),
             providerPlaylistResolver = get(),

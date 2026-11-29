@@ -83,12 +83,54 @@ class LocalLibraryNotLovesTest {
     }
 
     @Test
+    fun `a rescan writes the file tags and keeps them when a scan cannot read them`() = runBlocking {
+        repo.addScannedLocalTracks(listOf(file))
+        repo.addScannedLocalTracks(listOf(file.copy(
+            fileAlbumArtist = "Various Artists", discNumber = 2, trackNumber = 5, year = 1999)))
+        val tagged = trackDao.getById(file.id)!!
+        assertEquals("Various Artists", tagged.fileAlbumArtist)
+        assertEquals(2, tagged.discNumber)
+        assertEquals(5, tagged.trackNumber)
+        assertEquals(1999, tagged.year)
+
+        repo.addScannedLocalTracks(listOf(file)) // tags unreadable this time
+        val kept = trackDao.getById(file.id)!!
+        assertEquals("Various Artists", kept.fileAlbumArtist)
+        assertEquals(1999, kept.year)
+    }
+
+    @Test
     fun `a rescan keeps a hearted file loved`() = runBlocking {
         repo.addScannedLocalTracks(listOf(file))
         repo.addToCollection(file)
-        repo.addScannedLocalTracks(listOf(file))
+        val hearted = trackDao.getById(file.id)!!
+        trackDao.update(hearted.copy(
+            recordingMbid = "rec-mbid", artistMbid = "art-mbid", releaseMbid = "rel-mbid",
+            spotifyId = "sp1", appleMusicId = "am1", soundcloudId = "sc1",
+        ))
+        trackDao.markCrossResolverEnriched(file.id, 99L)
+        // The scanner never knows the love date or the enrichment ids: it sends addedAt 0.
+        repo.addScannedLocalTracks(listOf(file.copy(addedAt = 0L, title = "Clover (retagged)")))
 
-        assertTrue(trackDao.getById(file.id)!!.inCollection)
+        val after = trackDao.getById(file.id)!!
+        assertTrue(after.inCollection)
+        assertEquals(hearted.addedAt, after.addedAt)
+        assertEquals("rec-mbid", after.recordingMbid)
+        assertEquals("art-mbid", after.artistMbid)
+        assertEquals("rel-mbid", after.releaseMbid)
+        assertEquals("sp1", after.spotifyId)
+        assertEquals("am1", after.appleMusicId)
+        assertEquals("sc1", after.soundcloudId)
+        assertEquals(99L, after.crossResolverEnrichedAt)
+        assertEquals("Clover (retagged)", after.title) // file-derived fields still come from the scan
+    }
+
+    @Test
+    fun `a rescan keeps an unhearted file's scan date`() = runBlocking {
+        repo.addScannedLocalTracks(listOf(file.copy(addedAt = 7L)))
+        repo.addScannedLocalTracks(listOf(file.copy(addedAt = 0L)))
+
+        assertEquals(7L, trackDao.getById(file.id)!!.addedAt)
     }
 
     @Test

@@ -135,6 +135,7 @@ fun CollectionScreen(
     val rawArtists by viewModel.artists.collectAsStateWithLifecycle()
     val rawTracks by viewModel.tracks.collectAsStateWithLifecycle()
     val rawAlbums by viewModel.albums.collectAsStateWithLifecycle()
+    val lookedUpArt by viewModel.lookedUpArt.collectAsStateWithLifecycle()
     val friends by friendsViewModel.friends.collectAsState()
     val friendsContext = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
@@ -256,19 +257,19 @@ fun CollectionScreen(
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                items(sortedArtists, key = { it.id }) { artist ->
-                                    // Trigger lazy image enrichment for artists with no image
-                                    if (artist.imageUrl == null) {
-                                        LaunchedEffect(artist.id) {
-                                            viewModel.enrichArtistImageIfNeeded(artist.name)
-                                        }
+                                items(sortedArtists, key = { it.artist.id }) { card ->
+                                    val artist = card.artist
+                                    val imageUrl = com.parachord.shared.library.CollectionArtLookup.artistPhoto(card, lookedUpArt)
+                                    // Look the photo up for a card that came without one
+                                    if (imageUrl == null) {
+                                        LaunchedEffect(artist.id) { viewModel.artistShown(card) }
                                     }
 
                                     var showMenu by remember { mutableStateOf(false) }
 
                                     com.parachord.android.ui.components.ParachordArtistCard(
                                         name = artist.name,
-                                        imageUrl = artist.imageUrl,
+                                        imageUrl = imageUrl,
                                         width = null,
                                         onOpen = { onNavigateToArtist(artist.name) },
                                         onLongPress = { showMenu = true },
@@ -277,8 +278,9 @@ fun CollectionScreen(
                                     if (showMenu) {
                                         com.parachord.android.ui.components.ArtistContextMenu(
                                             artistName = artist.name,
-                                            imageUrl = artist.imageUrl,
-                                            isInCollection = true,
+                                            imageUrl = imageUrl,
+                                            // An artist known only from files shows unfollowed (#713).
+                                            isInCollection = !card.isLocal,
                                             onDismiss = { showMenu = false },
                                             onPlayTopSongs = {
                                                 viewModel.playArtistTopSongs(artist.name)
@@ -290,9 +292,9 @@ fun CollectionScreen(
                                                 onNavigateToArtist(artist.name)
                                             },
                                             onToggleCollection = {
-                                                viewModel.removeArtistFromCollection(artist)
+                                                viewModel.toggleArtistCollection(card)
                                             },
-                                            onShare = { shareArtist(artist.name, artist.imageUrl) },
+                                            onShare = { shareArtist(artist.name, imageUrl) },
                                         )
                                     }
                                 }
@@ -333,12 +335,12 @@ fun CollectionScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                items(sortedAlbums, key = { it.id }) { album ->
-                                    // Trigger lazy artwork enrichment for albums with no artwork
-                                    if (album.artworkUrl == null) {
-                                        LaunchedEffect(album.id) {
-                                            viewModel.enrichAlbumArtIfNeeded(album.title, album.artist)
-                                        }
+                                items(sortedAlbums, key = { "${it.key}|${it.album.id}" }) { card ->
+                                    val album = card.album
+                                    val artworkUrl = com.parachord.shared.library.CollectionArtLookup.albumCover(card, lookedUpArt)
+                                    // Look the cover up for a card that came without one
+                                    if (artworkUrl == null) {
+                                        LaunchedEffect(album.id) { viewModel.albumShown(card) }
                                     }
 
                                     var showMenu by remember { mutableStateOf(false) }
@@ -346,7 +348,7 @@ fun CollectionScreen(
                                     com.parachord.android.ui.components.ParachordAlbumCard(
                                         title = album.title,
                                         artist = album.artist,
-                                        artworkUrl = album.artworkUrl,
+                                        artworkUrl = artworkUrl,
                                         width = null,
                                         onOpen = { onNavigateToAlbum(album.title, album.artist) },
                                         onLongPress = { showMenu = true },
@@ -356,16 +358,19 @@ fun CollectionScreen(
                                         com.parachord.android.ui.components.AlbumContextMenu(
                                             albumTitle = album.title,
                                             artistName = album.artist,
-                                            artworkUrl = album.artworkUrl,
+                                            artworkUrl = artworkUrl,
+                                            // The Collection's album menu always offers Remove
+                                            // (desktop's collection-album menu): on a local-only
+                                            // card it hides the album; nothing is saved (#713).
                                             isInCollection = true,
                                             onDismiss = { showMenu = false },
                                             onPlayAlbum = {
                                                 showMenu = false
-                                                viewModel.playAlbum(album.id, album.title, album.artist)
+                                                viewModel.playAlbum(card)
                                             },
                                             onQueueAlbum = {
                                                 showMenu = false
-                                                viewModel.queueAlbum(album.id)
+                                                viewModel.queueAlbum(card)
                                             },
                                             onGoToAlbum = {
                                                 showMenu = false
@@ -377,9 +382,9 @@ fun CollectionScreen(
                                             },
                                             onToggleCollection = {
                                                 showMenu = false
-                                                viewModel.removeAlbumFromCollection(album)
+                                                viewModel.removeAlbumFromCollection(card)
                                             },
-                                            onShare = { shareAlbumLite(album.title, album.artist, album.artworkUrl) },
+                                            onShare = { shareAlbumLite(album.title, album.artist, artworkUrl) },
                                         )
                                     }
                                 }

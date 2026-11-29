@@ -10,7 +10,6 @@ import androidx.car.app.model.Template
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.parachord.android.data.metadata.MetadataService
-import com.parachord.android.data.repository.LibraryRepository
 import com.parachord.shared.metadata.SearchArtwork
 import com.parachord.shared.search.MergedSearchItem
 import com.parachord.shared.search.SearchSession
@@ -37,7 +36,7 @@ class CalSearchScreen(carContext: CarContext) : Screen(carContext) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val playback: CalPlaybackBridge by lazy { GlobalContext.get().get() }
-    private val repository: LibraryRepository by lazy { GlobalContext.get().get() }
+    private val collection: com.parachord.shared.library.CollectionRepository by lazy { GlobalContext.get().get() }
     private val metadataService: MetadataService by lazy { GlobalContext.get().get() }
     private val searchArtwork: SearchArtwork by lazy { GlobalContext.get().get() }
     private val art: CalArt by lazy { GlobalContext.get().get() }
@@ -47,8 +46,8 @@ class CalSearchScreen(carContext: CarContext) : Screen(carContext) {
             scope = scope,
             catalog = metadataService.asSearchCatalog(),
             artwork = searchArtwork,
-            localTracks = { q -> repository.searchTracks(q) },
-            localAlbums = { q -> repository.searchAlbums(q) },
+            localTracks = { q -> collection.searchSongs(q) },
+            localAlbums = { q -> collection.searchAlbums(q) },
             resolvedTrackArt = { _, _ -> null },
             onRemoteTracksSettled = { _ -> },
         )

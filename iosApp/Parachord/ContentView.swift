@@ -5074,7 +5074,7 @@ struct DevSmokeTestView: View {
             recordingMbid: nil,
             artistMbid: nil,
             releaseMbid: nil,
-            crossResolverEnrichedAt: nil, inCollection: true, albumArtist: nil
+            crossResolverEnrichedAt: nil, inCollection: true, albumArtist: nil, fileAlbumArtist: nil, discNumber: nil, trackNumber: nil, year: nil
         )
     }
 

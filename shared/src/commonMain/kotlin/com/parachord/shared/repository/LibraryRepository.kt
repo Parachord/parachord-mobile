@@ -17,6 +17,9 @@ import com.parachord.shared.platform.currentTimeMillis
 import com.parachord.shared.platform.randomUUID
 import com.parachord.shared.sync.SyncEngine
 import com.parachord.shared.sync.TrackTombstoneService
+import com.parachord.shared.library.CollectionLibrary
+import com.parachord.shared.library.HiddenLocalAlbums
+import com.parachord.shared.store.KvStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 
@@ -64,6 +67,12 @@ class LibraryRepository(
      * here, and the tombstone filter already blocks re-import there.
      */
     private val tombstones: TrackTombstoneService,
+    /**
+     * Where the Collection keeps the local albums the user removed (#713,
+     * [HiddenLocalAlbums]); saving an album takes its key off. Null in tests
+     * that don't touch albums.
+     */
+    private val kv: KvStore? = null,
 ) {
 
     /**
@@ -157,9 +166,32 @@ class LibraryRepository(
     suspend fun addScannedLocalTracks(tracks: List<Track>) {
         val rows = tracks.map { track ->
             val existing = trackDao.getById(track.id)
-            track.copy(inCollection = existing?.inCollection == true)
+            // A rescan owns only what the file says: title, artist, album, length,
+            // cover, ISRC and the four tags (#713; a tag the scan couldn't read keeps
+            // what the row had). Everything else on an existing row is kept: the love
+            // and its date, the scan date, MBIDs, streaming ids and enrichment stamps.
+            if (existing == null) track.copy(inCollection = false)
+            else track.copy(
+                inCollection = existing.inCollection,
+                addedAt = existing.addedAt,
+                spotifyUri = existing.spotifyUri,
+                soundcloudId = existing.soundcloudId,
+                spotifyId = existing.spotifyId,
+                appleMusicId = existing.appleMusicId,
+                recordingMbid = existing.recordingMbid,
+                artistMbid = existing.artistMbid,
+                releaseMbid = existing.releaseMbid,
+                crossResolverEnrichedAt = existing.crossResolverEnrichedAt,
+                fileAlbumArtist = track.fileAlbumArtist ?: existing.fileAlbumArtist,
+                discNumber = track.discNumber ?: existing.discNumber,
+                trackNumber = track.trackNumber ?: existing.trackNumber,
+                year = track.year ?: existing.year,
+            )
         }
         trackDao.insertAll(rows)
+        // The insert query has no crossResolverEnrichedAt column, so a replace drops
+        // it; put each kept stamp back.
+        for (row in rows) row.crossResolverEnrichedAt?.let { trackDao.markCrossResolverEnriched(row.id, it) }
         mbidEnrichBatch(rows)
     }
 
@@ -200,16 +232,25 @@ class LibraryRepository(
 
     /**
      * User-intent album add (an album card's menu, the album page). Like
-     * desktop's `addAlbumToCollection`: an album already in the collection
-     * (same id, or same title+artist, e.g. a synced copy) is left as it is,
-     * and a new one is dated now. [Album.addedAt] defaults to 0, which dated
-     * these adds 1970 (#508). Sync and local-file scans use [addAlbum]/[addAlbums].
+     * desktop's `addAlbumToCollection`: a local album the user hid comes back
+     * with it (#713), and an album already in the collection is left as it is:
+     * the same id, the same title+artist, or another saved copy of the same
+     * album ("X" while "X - EP" is saved, and the reverse:
+     * [CollectionLibrary.findSavedAlbumCopy]). Another edition still saves. A
+     * new one is dated now ([Album.addedAt] defaults to 0, which dated these
+     * adds 1970, #508). Returns false when a copy was already saved, so the
+     * caller can say so. Sync uses [addAlbum]/[addAlbums].
      */
-    suspend fun addAlbumToCollection(album: Album) {
+    suspend fun addAlbumToCollection(album: Album): Boolean {
+        CollectionLibrary.albumIdentity(album.artist, album.title)?.let { key ->
+            kv?.let { HiddenLocalAlbums.unhide(it, key) }
+        }
         if (albumDao.getById(album.id) != null ||
-            albumDao.getByTitleAndArtist(album.title, album.artist) != null
-        ) return
+            albumDao.getByTitleAndArtist(album.title, album.artist) != null ||
+            CollectionLibrary.findSavedAlbumCopy(album, albumDao.getAll().first()) != null
+        ) return false
         albumDao.insert(album.copy(addedAt = currentTimeMillis()))
+        return true
     }
 
     /** User-intent artist add, as [addAlbumToCollection] (desktop's `addArtistToCollection`). */
@@ -315,6 +356,14 @@ class LibraryRepository(
             trackDao.setInCollection(existing.id, false)
         } else {
             deleteTrackWithSync(existing)
+            // The Collection shows a saved song and its hearted file as one row
+            // (#713). With only the saved copy gone, the file would keep the row
+            // hearted, so its love goes too; the file stays in the library.
+            val heartedFiles = trackDao.getLocalFiles().filter { it.inCollection && isScannedLocalFile(it) }
+            CollectionLibrary.sameSongFile(existing, heartedFiles)?.let { file ->
+                syncEngine.onTrackRemoved(file)
+                trackDao.setInCollection(file.id, false)
+            }
         }
         return true
     }

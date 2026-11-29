@@ -74,19 +74,43 @@ interface CarLibrarySource {
 
     /** The collection, most recently added first. */
     suspend fun collectionTracks(): List<Track>
+
+    /**
+     * What Collection Radio plays: the merged Collection (#713,
+     * [com.parachord.shared.library.CollectionRepository.songs]), one track per
+     * song, local files included.
+     */
+    suspend fun collectionRadioTracks(): List<Track>
     fun toTrack(row: PlaylistTrack): Track
 }
+
+/**
+ * How long Collection Radio waits for the first merged Collection (#713) before
+ * it plays every track row instead. A car tap on a cold start comes before the
+ * first rebuild; a rebuild that keeps failing would otherwise hang the tap.
+ */
+const val COLLECTION_RADIO_WAIT_MS = 3_000L
+
+/** [merged] if it answers within [waitMs], else [everyRow]. */
+internal suspend fun mergedOrEveryRow(
+    merged: suspend () -> List<Track>,
+    everyRow: suspend () -> List<Track>,
+    waitMs: Long = COLLECTION_RADIO_WAIT_MS,
+): List<Track> = kotlinx.coroutines.withTimeoutOrNull(waitMs) { merged() } ?: everyRow()
 
 fun daoCarLibrarySource(
     trackDao: TrackDao,
     playlistDao: PlaylistDao,
     playlistTrackDao: PlaylistTrackDao,
     libraryRepository: LibraryRepository,
+    collectionRepository: com.parachord.shared.library.CollectionRepository,
 ): CarLibrarySource = object : CarLibrarySource {
     override suspend fun playlists() = playlistDao.getAllSync()
     override suspend fun playlist(id: String) = playlistDao.getById(id)
     override suspend fun playlistTracks(playlistId: String) = playlistTrackDao.getByPlaylistIdSync(playlistId)
     override suspend fun collectionTracks() = trackDao.getAll().first()
+    override suspend fun collectionRadioTracks() =
+        mergedOrEveryRow(merged = { collectionRepository.awaitSongs() }, everyRow = { trackDao.getAll().first() })
     override fun toTrack(row: PlaylistTrack) = libraryRepository.playlistTrackToTrackEntity(row)
 }
 
@@ -123,7 +147,7 @@ class CarBrowse(private val source: CarLibrarySource) {
 
     suspend fun playRequest(id: String): CarPlayRequest? {
         if (id == CarIds.COLLECTION_RADIO) {
-            val all = source.collectionTracks()
+            val all = source.collectionRadioTracks()
             return if (all.isEmpty()) null else CarPlayRequest(all, 0, true)
         }
         CarIds.lovedTrackIdOrNull(id)?.let { trackId ->

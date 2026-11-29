@@ -46,6 +46,30 @@ final class MediaLibraryScanner {
         Task { @MainActor in libraryCount = Int((try? await container.localTrackCount()) ?? 0) }
     }
 
+    /// A scan or import is running (or access is being asked for), so another
+    /// must not start: two would write the same rows.
+    private var isBusy: Bool {
+        switch phase {
+        case .scanning, .requesting, .importing: return true
+        default: return false
+        }
+    }
+
+    /// The one-time rescan that fills the file tags on files scanned before they
+    /// were stored (#713). The shared rule decides; this never asks for access
+    /// and never runs for a library with no scanned files.
+    func rescanTagsOnce() {
+        if isBusy { return }
+        Task { @MainActor in
+            let canRead = MPMediaLibrary.authorizationStatus() == .authorized
+            guard (try? await container.shouldRescanLocalTags(canRead: canRead))?.boolValue == true else { return }
+            // A scan the user started while the rule was being read fills the tags too.
+            if isBusy { return }
+            await runScan()
+            if case .done = phase { try? await container.markLocalTagsRescanned() }
+        }
+    }
+
     func scan() {
         if case .scanning = phase { return }   // already running
         if case .requesting = phase { return }
@@ -148,7 +172,11 @@ final class MediaLibraryScanner {
             resolver: "localfiles",
             spotifyUri: nil, soundcloudId: nil, spotifyId: nil, appleMusicId: nil,
             isrc: nil, recordingMbid: nil, artistMbid: nil, releaseMbid: nil,
-            crossResolverEnrichedAt: nil, inCollection: false, albumArtist: nil
+            crossResolverEnrichedAt: nil, inCollection: false, albumArtist: nil,
+            fileAlbumArtist: Self.nonEmpty(item.albumArtist),
+            discNumber: Self.tagNumber(item.discNumber),
+            trackNumber: Self.tagNumber(item.albumTrackNumber),
+            year: Self.tagYear(item.releaseDate)
         )
     }
 
@@ -183,8 +211,9 @@ final class MediaLibraryScanner {
         let durSec = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
         let durationMs = (durSec.isFinite && durSec > 0) ? Int64(durSec * 1000) : 0
         let artUrl = artData.flatMap { saveArtData($0, key: dest.lastPathComponent) }
+        let tags = await loadImportedTags(asset)
         return makeImportedTrack(localURL: dest, title: title, artist: artist, album: album,
-                                 durationMs: durationMs, artworkUrl: artUrl)
+                                 durationMs: durationMs, artworkUrl: artUrl, tags: tags)
     }
 
     /// Copy a security-scoped picked URL into Documents/localfiles/<uuid>.<ext> so
@@ -232,7 +261,7 @@ final class MediaLibraryScanner {
     /// alone. sourceUrl is a `file://` URL → AVPlayer plays it directly.
     private static func makeImportedTrack(localURL: URL, title: String, artist: String,
                                           album: String?, durationMs: Int64,
-                                          artworkUrl: String?) -> Track {
+                                          artworkUrl: String?, tags: ImportedTags) -> Track {
         Track(
             id: "fileimport-\(UUID().uuidString)",
             title: title,
@@ -250,7 +279,71 @@ final class MediaLibraryScanner {
             resolver: "localfiles",
             spotifyUri: nil, soundcloudId: nil, spotifyId: nil, appleMusicId: nil,
             isrc: nil, recordingMbid: nil, artistMbid: nil, releaseMbid: nil,
-            crossResolverEnrichedAt: nil, inCollection: false, albumArtist: nil
+            crossResolverEnrichedAt: nil, inCollection: false, albumArtist: nil,
+            fileAlbumArtist: tags.albumArtist,
+            discNumber: Self.tagNumber(tags.disc),
+            trackNumber: Self.tagNumber(tags.track),
+            year: Self.tagYear(tags.date)
         )
+    }
+
+    // MARK: - File tags (#713)
+
+    /// Album artist, disc, track and release date from a Files-app import.
+    private struct ImportedTags {
+        var albumArtist: String?
+        var disc: Int = 0
+        var track: Int = 0
+        var date: Date?
+    }
+
+    private static func nonEmpty(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
+    }
+
+    /// A tag number; zero (iOS's value for none) is nil. Rule is shared (`tagNumberOrNull`).
+    private static func tagNumber(_ n: Int) -> KotlinInt? {
+        FileTagsKt.tagNumberOrNull(raw: KotlinInt(value: Int32(n)))
+    }
+
+    private static func tagYear(_ date: Date?) -> KotlinInt? {
+        guard let date else { return nil }
+        let y = Calendar(identifier: .gregorian).component(.year, from: date)
+        return FileTagsKt.tagNumberOrNull(raw: KotlinInt(value: Int32(y)))
+    }
+
+    /// Reads the tags `commonMetadata` doesn't cover. AVAsset gives what the
+    /// container carries; anything it doesn't give stays unset.
+    private static func loadImportedTags(_ asset: AVURLAsset) async -> ImportedTags {
+        var tags = ImportedTags()
+        guard let all = try? await asset.load(.metadata) else { return tags }
+        for item in all {
+            let id = item.identifier?.rawValue ?? ""
+            if id == AVMetadataIdentifier.iTunesMetadataAlbumArtist.rawValue
+                || id == AVMetadataIdentifier.id3MetadataBand.rawValue {
+                if tags.albumArtist == nil { tags.albumArtist = nonEmpty(await loadString(item)) }
+            } else if id == AVMetadataIdentifier.iTunesMetadataDiscNumber.rawValue
+                        || id == AVMetadataIdentifier.id3MetadataPartOfASet.rawValue {
+                if tags.disc == 0, let s = await loadString(item) {
+                    tags.disc = Int(s.split(separator: "/").first.map(String.init) ?? "") ?? 0
+                }
+            } else if id == AVMetadataIdentifier.iTunesMetadataTrackNumber.rawValue
+                        || id == AVMetadataIdentifier.id3MetadataTrackNumber.rawValue {
+                if tags.track == 0, let s = await loadString(item) {
+                    tags.track = Int(s.split(separator: "/").first.map(String.init) ?? "") ?? 0
+                }
+            } else if id == AVMetadataIdentifier.commonIdentifierCreationDate.rawValue
+                        || id == AVMetadataIdentifier.id3MetadataYear.rawValue
+                        || id == AVMetadataIdentifier.iTunesMetadataReleaseDate.rawValue {
+                if tags.date == nil {
+                    if let d = (try? await item.load(.dateValue)) ?? nil { tags.date = d }
+                    else if let s = await loadString(item), let y = Int(s.prefix(4)) {
+                        tags.date = Calendar(identifier: .gregorian).date(from: DateComponents(year: y))
+                    }
+                }
+            }
+        }
+        return tags
     }
 }

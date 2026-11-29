@@ -64,4 +64,36 @@ class CollectionSortTest {
         val friends = listOf(f("old", 15 * 86_400L), f("week", 7 * 86_400L), f("never", null), f("day", 86_400L))
         assertEquals(listOf("day", "week"), CollectionSort.friends(friends, FriendSort.ACTIVE, "", nowMs).map { it.displayName })
     }
+
+    // ── The merged Collection's cards (#713) ──
+
+    private fun card(title: String, artist: String, added: Long, local: Boolean = false) = CollectionAlbum(
+        album = Album(id = CollectionLibrary.collectionAlbumId(title, artist), title = title, artist = artist, addedAt = added),
+        key = CollectionLibrary.albumIdentity(artist, title),
+        savedIds = if (local) emptyList() else listOf("album-$title"),
+        tracks = null,
+        isLocal = local,
+    )
+
+    private fun artistCard(name: String, added: Long, local: Boolean = false) = CollectionArtist(
+        artist = Artist(id = "id-$name", name = name, addedAt = added),
+        key = name.lowercase(),
+        trackCount = null,
+        isLocal = local,
+    )
+
+    @Test fun `album cards sort and filter as saved albums do`() {
+        val list = listOf(card("Dummy", "Portishead", 3), card("Third", "Portishead", 1, local = true), card("Anything", "Phoebe Bridgers", 2))
+        assertEquals(listOf("Dummy", "Anything", "Third"), CollectionSort.albumCards(list, AlbumSort.RECENT, "").map { it.album.title })
+        assertEquals(listOf("Anything", "Dummy", "Third"), CollectionSort.albumCards(list, AlbumSort.ALPHA_ASC, "").map { it.album.title })
+        assertEquals(listOf("Phoebe Bridgers", "Portishead", "Portishead"), CollectionSort.albumCards(list, AlbumSort.ARTIST, "").map { it.album.artist })
+        assertEquals(listOf("Third", "Dummy"), CollectionSort.albumCards(list, AlbumSort.ALPHA_DESC, "portis").map { it.album.title })
+    }
+
+    @Test fun `artist cards sort and filter as saved artists do — local ones included`() {
+        val list = listOf(artistCard("Portishead", 3), artistCard("Burial", 1, local = true), artistCard("Air", 2))
+        assertEquals(listOf("Air", "Burial", "Portishead"), CollectionSort.artistCards(list, ArtistSort.ALPHA_ASC, "").map { it.artist.name })
+        assertEquals(listOf("Portishead", "Air", "Burial"), CollectionSort.artistCards(list, ArtistSort.RECENT, "").map { it.artist.name })
+        assertEquals(listOf("Burial"), CollectionSort.artistCards(list, ArtistSort.ALPHA_ASC, "bur").map { it.artist.name })
+    }
 }

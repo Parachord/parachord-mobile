@@ -61,6 +61,9 @@ final class AppBootstrap {
         container.resolverSourcesClearer = { id, sourcesToo in
             Task { @MainActor in IosTrackResolverCache.shared.clearResolver(id, sourcesToo: sourcesToo.boolValue) }
         }
+        // Build the merged Collection now (#713) so its first rebuild is done
+        // before a tab or album page reads it.
+        container.startCollection()
         _ = try? await container.loadPluginsAndList()
         // A plug-in set up in its sheet's fields (Subsonic, #670) must be in
         // `active_resolvers`, or the coordinator never asks it.
@@ -79,6 +82,10 @@ final class AppBootstrap {
         await coordinator.restoreQueue()
 
         watchCurrentTrackArtwork(coordinator)
+
+        // One-time rescan that fills the file tags on files scanned before they
+        // were stored (#713). The shared rule decides; it never asks for access.
+        MediaLibraryScanner.shared.rescanTagsOnce()
     }
 
     /// Wire the DJ-chat tool surface to the playback coordinator (#223). The

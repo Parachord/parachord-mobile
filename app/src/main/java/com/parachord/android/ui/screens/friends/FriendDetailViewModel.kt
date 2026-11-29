@@ -1,5 +1,6 @@
 package com.parachord.android.ui.screens.friends
 
+import com.parachord.android.data.repository.saveAlbumOrSayAlreadySaved
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import android.util.Log
@@ -379,12 +380,12 @@ class FriendDetailViewModel constructor(
 
     fun addAlbumToCollection(title: String, artist: String, artworkUrl: String?) {
         viewModelScope.launch {
-            libraryRepository.addAlbumToCollection(AlbumEntity(
+            libraryRepository.saveAlbumOrSayAlreadySaved(AlbumEntity(
                 id = "album-${title.hashCode()}-${artist.hashCode()}",
                 title = title,
                 artist = artist,
                 artworkUrl = artworkUrl,
-            ))
+            ), playbackController)
         }
     }
 

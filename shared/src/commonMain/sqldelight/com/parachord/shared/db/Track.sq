@@ -21,7 +21,12 @@ CREATE TABLE IF NOT EXISTS tracks (
     crossResolverEnrichedAt INTEGER,
     -- 1 = in the collection (a love: the heart is on), 0 = a local file that is
     -- only in the library (#705). Local file scans write 0; the heart sets 1.
-    inCollection INTEGER NOT NULL DEFAULT 1
+    inCollection INTEGER NOT NULL DEFAULT 1,
+    -- File tags (#713), read at scan time. Null when the file has none.
+    fileAlbumArtist TEXT,
+    discNumber INTEGER,
+    trackNumber INTEGER,
+    year INTEGER
 );
 
 getAll:
@@ -68,8 +73,8 @@ findLocalFile:
 SELECT * FROM tracks WHERE resolver = 'localfiles' AND LOWER(title) = LOWER(?) AND LOWER(artist) = LOWER(?) LIMIT 1;
 
 insert:
-INSERT OR REPLACE INTO tracks (id, title, artist, album, albumId, duration, artworkUrl, sourceType, sourceUrl, addedAt, resolver, spotifyUri, soundcloudId, spotifyId, appleMusicId, isrc, recordingMbid, artistMbid, releaseMbid, inCollection)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO tracks (id, title, artist, album, albumId, duration, artworkUrl, sourceType, sourceUrl, addedAt, resolver, spotifyUri, soundcloudId, spotifyId, appleMusicId, isrc, recordingMbid, artistMbid, releaseMbid, inCollection, fileAlbumArtist, discNumber, trackNumber, year)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 updateArtworkById:
 UPDATE tracks SET artworkUrl = ? WHERE id = ? AND (artworkUrl IS NULL OR artworkUrl = '');

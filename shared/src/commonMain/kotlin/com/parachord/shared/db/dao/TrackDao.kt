@@ -33,6 +33,8 @@ class TrackDao(private val db: ParachordDb, private val driver: SqlDriver) {
         recordingMbid = recordingMbid, artistMbid = artistMbid, releaseMbid = releaseMbid,
         crossResolverEnrichedAt = crossResolverEnrichedAt,
         inCollection = inCollection != 0L,
+        fileAlbumArtist = fileAlbumArtist, discNumber = discNumber?.toInt(),
+        trackNumber = trackNumber?.toInt(), year = year?.toInt(),
     )
 
     /* ---- Queries returning Flow ---- */
@@ -140,6 +142,10 @@ class TrackDao(private val db: ParachordDb, private val driver: SqlDriver) {
             artistMbid = track.artistMbid,
             releaseMbid = track.releaseMbid,
             inCollection = if (track.inCollection) 1L else 0L,
+            fileAlbumArtist = track.fileAlbumArtist,
+            discNumber = track.discNumber?.toLong(),
+            trackNumber = track.trackNumber?.toLong(),
+            year = track.year?.toLong(),
         )
     }
 
@@ -167,6 +173,10 @@ class TrackDao(private val db: ParachordDb, private val driver: SqlDriver) {
                     artistMbid = track.artistMbid,
                     releaseMbid = track.releaseMbid,
                     inCollection = if (track.inCollection) 1L else 0L,
+                    fileAlbumArtist = track.fileAlbumArtist,
+                    discNumber = track.discNumber?.toLong(),
+                    trackNumber = track.trackNumber?.toLong(),
+                    year = track.year?.toLong(),
                 )
             }
         }

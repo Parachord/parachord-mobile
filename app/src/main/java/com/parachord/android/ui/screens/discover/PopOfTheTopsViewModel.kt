@@ -1,5 +1,6 @@
 package com.parachord.android.ui.screens.discover
 
+import com.parachord.android.data.repository.saveAlbumOrSayAlreadySaved
 import kotlinx.coroutines.CancellationException
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -187,12 +188,12 @@ class PopOfTheTopsViewModel constructor(
 
     fun addAlbumToCollection(title: String, artist: String, artworkUrl: String?) {
         viewModelScope.launch {
-            libraryRepository.addAlbumToCollection(AlbumEntity(
+            libraryRepository.saveAlbumOrSayAlreadySaved(AlbumEntity(
                 id = "album-${title.hashCode()}-${artist.hashCode()}",
                 title = title,
                 artist = artist,
                 artworkUrl = artworkUrl,
-            ))
+            ), playbackController)
         }
     }
 

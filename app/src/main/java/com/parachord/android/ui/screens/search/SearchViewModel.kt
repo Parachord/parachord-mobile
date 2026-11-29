@@ -44,6 +44,8 @@ class SearchViewModel constructor(
     private val trackResolverCache: TrackResolverCache,
     private val musicBrainzClient: com.parachord.shared.api.MusicBrainzClient,
     private val searchArtwork: SearchArtwork,
+    /** The merged Collection (#713): Search's Library rows and albums come from it. */
+    private val collection: com.parachord.shared.library.CollectionRepository,
 ) : ViewModel() {
 
     /** User-configured resolver priority order, used to sort resolver icons on track rows. */
@@ -63,8 +65,8 @@ class SearchViewModel constructor(
         scope = viewModelScope,
         catalog = metadataService.asSearchCatalog(),
         artwork = searchArtwork,
-        localTracks = { q -> repository.searchTracks(q) },
-        localAlbums = { q -> repository.searchAlbums(q) },
+        localTracks = { q -> collection.searchSongs(q) },
+        localAlbums = { q -> collection.searchAlbums(q) },
         resolvedTrackArt = { title, artist ->
             trackResolverCache.trackArtwork.map { it[trackKey(title, artist)] }.filterNotNull().first()
         },

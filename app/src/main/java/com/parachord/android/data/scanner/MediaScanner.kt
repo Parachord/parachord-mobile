@@ -9,10 +9,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.MetadataRetriever
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
-import com.parachord.android.data.db.entity.AlbumEntity
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.data.repository.LibraryRepository
+import com.parachord.shared.library.LocalTagsRescan
+import com.parachord.shared.library.MediaStoreTrackNumber
+import com.parachord.shared.library.tagNumberOrNull
 import com.parachord.shared.resolver.validateIsrc
+import com.parachord.shared.store.KvStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -34,6 +37,7 @@ data class ScanProgress(
 class MediaScanner constructor(
     private val context: Context,
     private val repository: LibraryRepository,
+    private val kvStore: KvStore,
 ) {
     private companion object {
         // ISRC tag reads (#238): MetadataRetriever opens an extractor per file, so
@@ -53,7 +57,10 @@ class MediaScanner constructor(
         _progress.value = ScanProgress(isScanning = true)
 
         val tracks = mutableListOf<TrackEntity>()
-        val albumMap = mutableMapOf<String, AlbumEntity>()
+        // Album ids seen, for the progress count only. No album rows are written
+        // (#713): the Collection derives local albums from the tracks, and a
+        // written row made every local album look saved.
+        val albumIds = mutableSetOf<String>()
 
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -69,7 +76,13 @@ class MediaScanner constructor(
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DATA,
-        )
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.YEAR,
+        ) + if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            arrayOf(MediaStore.Audio.Media.ALBUM_ARTIST)
+        } else {
+            emptyArray()
+        }
 
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
@@ -88,6 +101,12 @@ class MediaScanner constructor(
             val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            // File tags (#713). Missing columns read as absent, never an error.
+            val trackCol = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
+            val yearCol = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val albumArtistCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST)
+            } else -1
 
             while (cursor.moveToNext()) {
                 val mediaId = cursor.getLong(idCol)
@@ -97,6 +116,13 @@ class MediaScanner constructor(
                 val albumId = cursor.getLong(albumIdCol)
                 val duration = cursor.getLong(durationCol)
                 val filePath = cursor.getString(dataCol)
+                val discTrack = MediaStoreTrackNumber.split(
+                    if (trackCol >= 0) cursor.getInt(trackCol) else null,
+                )
+                val fileYear = tagNumberOrNull(if (yearCol >= 0) cursor.getInt(yearCol) else null)
+                val fileAlbumArtist = if (albumArtistCol >= 0) {
+                    cursor.getString(albumArtistCol)?.trim()?.ifBlank { null }
+                } else null
 
                 val contentUri = ContentUris.withAppendedId(collection, mediaId)
 
@@ -121,22 +147,19 @@ class MediaScanner constructor(
                         sourceType = "local",
                         sourceUrl = contentUri.toString(),
                         resolver = "localfiles",
+                        fileAlbumArtist = fileAlbumArtist,
+                        discNumber = discTrack.disc,
+                        trackNumber = discTrack.track,
+                        year = fileYear,
                     )
                 )
 
-                if (album != null && albumIdStr !in albumMap) {
-                    albumMap[albumIdStr] = AlbumEntity(
-                        id = albumIdStr,
-                        title = album,
-                        artist = artist,
-                        artworkUrl = validatedArtworkUrl,
-                    )
-                }
+                if (album != null) albumIds += albumIdStr
 
                 _progress.value = ScanProgress(
                     isScanning = true,
                     tracksFound = tracks.size,
-                    albumsFound = albumMap.size,
+                    albumsFound = albumIds.size,
                 )
             }
         }
@@ -163,17 +186,45 @@ class MediaScanner constructor(
             // Local library, not the collection (#705): a scanned file isn't a love.
             repository.addScannedLocalTracks(tracksToInsert)
         }
-        if (albumMap.isNotEmpty()) {
-            repository.addAlbums(albumMap.values.toList())
-        }
 
         _progress.value = ScanProgress(
             isScanning = false,
             tracksFound = tracks.size,
-            albumsFound = albumMap.size,
+            albumsFound = albumIds.size,
         )
 
         tracks.size
+    }
+
+    /**
+     * The one-time rescan that fills the file tags on files scanned before they
+     * were stored (#713). Runs the shared [LocalTagsRescan] rule: never for a user
+     * with no scanned files, and only with the audio permission already granted
+     * (this never asks); otherwise it waits for a later launch. Never throws.
+     */
+    suspend fun rescanOnceForTags() {
+        try {
+            val action = LocalTagsRescan.decide(
+                kv = kvStore,
+                scannedFileCount = { repository.getLocalFiles().count { it.id.startsWith("local-") } },
+                canRead = canReadAudio(),
+            )
+            if (action != LocalTagsRescan.Action.SCAN) return
+            scan()
+            LocalTagsRescan.markDone(kvStore)
+        } catch (_: Exception) {
+            // Not marked done: tried again next launch.
+        }
+    }
+
+    private fun canReadAudio(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            android.Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
     /**
