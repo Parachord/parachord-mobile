@@ -1802,10 +1802,14 @@ The Collection tabs draw the shared merge (#713): `CollectionModel` watches
 arrive as the flat DTOs `IosCollectionAlbum` and `IosCollectionArtist`
 (`shared/iosMain/.../IosCollection.kt`; `artworkUrl` / `imageUrl` is the stored
 cover else the one looked up, `year` and `trackCount` are 0 for none, `rowId`
-keys the card); each keeps the shared card internally, so sorting
-(`collectionAlbumCards` / `collectionArtistCards`), Remove
+keys the card); each keeps the shared card internally, so Remove
 (`removeCollectionAlbum`) and Play / Queue (`collectionAlbumQueue`) hand the DTO
-back to Kotlin and copy no rule into Swift. iOS never wrote album rows, so
+back to Kotlin and copy no rule into Swift. The two tabs arrive already sorted
+and filtered (shared `shownAlbumCards` / `shownArtistCards`): `CollectionModel`
+hands the sorts and filter over with `setCollectionView` when they change, Kotlin
+sorts off the main thread, and a cover found later re-attaches art without a
+re-sort; `sortedAlbums` / `sortedArtists` are stored, never computed in a view,
+and the tab counts come from `watchCollectionCounts`. iOS never wrote album rows, so
 local albums now show on its Albums tab for the first time, and a card without
 art asks for a cover or photo as it appears (`collectionAlbumShown` /
 `collectionArtistShown`, memory only). The album menu on that tab offers
@@ -1813,11 +1817,15 @@ art asks for a cover or photo as it appears (`collectionAlbumShown` /
 local-only album. `MediaLibraryScanner` reads each file's album artist, disc
 and track number and year (an imported file's from its AVAsset metadata) and
 rescans scanned files once after the update (`rescanTagsOnce`, KvStore
-`local_tags_rescan_713`, never prompting). The album page and an artist's
+`local_tags_rescan_713`, never prompting, and not while a scan or import is
+running). The album page and an artist's
 discography fall back to your files through the shared flows
-(`albumDetailFlow`, `watchArtistAlbums`), and `toggleAlbumCollection` returns the
-"already in your collection" message when nothing was saved, which the views
-show as a notice.
+(`albumDetailFlow`, `watchArtistAlbums`; the files are looked up beside the
+providers, which are asked at once), `AppBootstrap` builds the Collection at
+launch (`startCollection`), and `toggleAlbumCollection` returns the shared
+`saveAlbumMessage` ("already in your collection" when nothing was saved, shown
+as a notice) and removes through `CollectionRepository.removeAlbumNamed` (every
+saved copy, and the files' album hidden).
 
 ## Home: drawn from the shared session
 
