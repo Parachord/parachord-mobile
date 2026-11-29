@@ -1,6 +1,5 @@
 package com.parachord.shared.api
 
-import com.parachord.shared.platform.currentTimeMillis
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,7 +9,7 @@ import kotlinx.coroutines.flow.update
  * Whether Last.fm is usable right now (#718): its API key refused, or the user's session
  * invalid (3 `error 9` answers in a row on signed calls). Both apps draw it; replies feed it.
  */
-class LastFmStatus(@Suppress("unused") private val nowMs: () -> Long = ::currentTimeMillis) {
+class LastFmStatus {
     private val _keyRefused = MutableStateFlow(false)
     val keyRefused: StateFlow<Boolean> = _keyRefused.asStateFlow()
 

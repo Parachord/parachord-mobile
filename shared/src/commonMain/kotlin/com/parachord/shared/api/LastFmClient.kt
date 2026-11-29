@@ -8,7 +8,6 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Parameters
-import io.ktor.http.isSuccess
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -187,6 +186,18 @@ class LastFmClient(
         throwForReply(reply, response.status.value, body, signed = true, recordStatus = apiUrl == BASE_URL)
     }
 
+    /**
+     * Classifies a sign-in reply (#718): arms the gate on a rate limit (which throws, as a
+     * 429 always did), records the key's state for Last.fm's own URL, and returns the class.
+     * The sign-in methods answer null for anything but [LastFmReplyClass.OK].
+     */
+    private fun signInReply(response: HttpResponse, body: String, recordStatus: Boolean): LastFmReplyClass {
+        val reply = classifyLastFmReply(response.status.value, body)
+        gate.handleResponse(response, isRateLimited = { reply == LastFmReplyClass.RATE_LIMITED }) { LastFmRateLimitedException(it) }
+        if (recordStatus) status.record(reply, signed = false)
+        return reply
+    }
+
     suspend fun updateNowPlaying(
         artist: String, title: String,
         apiKey: String, sessionKey: String, sharedSecret: String,
@@ -249,9 +260,8 @@ class LastFmClient(
             url = apiUrl,
             formParameters = Parameters.build { all.forEach { (k, v) -> append(k, v) } },
         )
-        gate.handleResponse(response) { LastFmRateLimitedException(it) }
         val body = response.bodyAsText()
-        if (!response.status.isSuccess() || body.contains("\"error\"")) {
+        if (signInReply(response, body, recordStatus = apiUrl == BASE_URL) != LastFmReplyClass.OK) {
             null
         } else {
             try {
@@ -280,9 +290,8 @@ class LastFmClient(
                 parameter("api_sig", LastFmSigning.apiSig(params, sharedSecret))
                 parameter("format", "json")
             }
-            gate.handleResponse(response) { LastFmRateLimitedException(it) }
             val body = response.bodyAsText()
-            if (!response.status.isSuccess() || body.contains("\"error\"")) {
+            if (signInReply(response, body, recordStatus = true) != LastFmReplyClass.OK) {
                 null
             } else {
                 try {

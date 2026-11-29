@@ -81,11 +81,18 @@ val sharedModule = module {
     }
     single { LastFmStatus() }
     single { com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices() }
-    // Status notices waiting to be shown (#718): watches from app start, so none is lost.
+    // Status notices waiting to be shown (#718). A lazy single: it's created with the first
+    // screen that shows them (MainViewModel), and reads the statuses' current state then,
+    // so a refusal still in force when it starts is shown; one that cleared before isn't.
     single {
         com.parachord.shared.playback.scrobbler.ScrobblerStatusNotices(
             get(), get(),
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+            kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        com.parachord.shared.platform.Log.e("ScrobblerStatusNotices", "Status notices failed", e)
+                    },
+            ),
         )
     }
     single { LastFmClient(get(), get()) }

@@ -290,7 +290,11 @@ class ScrobbleManager(
                 try {
                     if (scrobbler.isEnabled()) scrobbler.sendNowPlaying(enrichedTrack, durationMs)
                 } catch (e: Exception) {
-                    Log.e(TAG, "${scrobbler.displayName}: now playing failed", e)
+                    if (isExpectedScrobblerFailure(e)) {
+                        Log.w(TAG, "${scrobbler.displayName}: now playing failed: ${e.message}")
+                    } else {
+                        Log.e(TAG, "${scrobbler.displayName}: now playing failed", e)
+                    }
                 }
             }
         }

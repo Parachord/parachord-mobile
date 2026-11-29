@@ -70,4 +70,29 @@ class LastFmClientRefusalTest {
         }
         assertTrue(status.sessionInvalid.value)
     }
+
+    @Test
+    fun aRefusedKeyOnSignInIsNullAndRecorded() = runTest {
+        val status = LastFmStatus()
+        val c = client(status, mutableListOf("""{"error":10,"message":"Invalid API key"}"""))
+        assertEquals(null, c.getSession("tok", "K", "S"))
+        assertTrue(status.keyRefused.value)
+    }
+
+    @Test
+    fun aLibreFmSignInRefusalIsNullAndLeavesStatus() = runTest {
+        val status = LastFmStatus()
+        val c = client(status, mutableListOf("""{"error":10}"""))
+        assertEquals(null, c.getMobileSession("u", "p", "K", "S", apiUrl = "https://libre.fm/2.0/"))
+        assertFalse(status.keyRefused.value)
+    }
+
+    @Test
+    fun errorTwentyNineOnSignInArmsTheGate() = runTest {
+        val requests = mutableListOf<String>()
+        val c = client(LastFmStatus(), mutableListOf("""{"error":29,"message":"Rate limit exceeded"}"""), requests)
+        assertFailsWith<LastFmRateLimitedException> { c.getSession("tok", "K", "S") }
+        assertFailsWith<LastFmRateLimitedException> { c.getSession("tok", "K", "S") }
+        assertEquals(1, requests.size)
+    }
 }

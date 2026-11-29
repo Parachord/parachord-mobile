@@ -22,6 +22,16 @@ import com.parachord.shared.model.Track
 class ScrobbleSubmitException(val holds: Boolean, message: String, cause: Throwable? = null) :
     Exception(message, cause)
 
+/**
+ * A failure that repeats on every call until something changes (a refused Last.fm key,
+ * a rejected sign-in, #718): the status notice already tells the user, so it's logged as
+ * a warning without a stack trace.
+ */
+fun isExpectedScrobblerFailure(e: Throwable): Boolean =
+    e is com.parachord.shared.api.LastFmUnavailableException ||
+        e is com.parachord.shared.api.LastFmSessionInvalidException ||
+        (e is ScrobbleSubmitException && e.holds)
+
 interface Scrobbler {
     val id: String
     val displayName: String

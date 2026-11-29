@@ -1,6 +1,7 @@
 package com.parachord.shared.metadata
 
 import com.parachord.shared.api.LastFmClient
+import com.parachord.shared.api.LastFmReplyClass
 import com.parachord.shared.api.LastFmUnavailableException
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -59,6 +60,9 @@ class LastFmProviderUnavailableTest {
         val s = service()
         assertNull(s.getArtistImage("Portishead"))
         val asked = calls
+        // While refused, Last.fm is left out; once the key works it is asked again,
+        // so the refused answer wasn't remembered as a miss.
+        client.status.record(LastFmReplyClass.OK, signed = false)
         assertNull(s.getArtistImage("Portishead"))
         assertTrue(calls > asked, "Last.fm is asked again")
     }

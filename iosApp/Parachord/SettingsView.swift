@@ -1402,7 +1402,7 @@ private struct PluginConfigSheet: View {
                             Text(LastFmCopy.shared.SIGN_IN_AGAIN).bold().frame(maxWidth: .infinity)
                         }
                     }
-                    .buttonStyle(.borderedProminent).tint(Color(uiColor: UIColor(hex: 0xD51007)))
+                    .buttonStyle(.borderedProminent).tint(ResolverColor.solid("lastfm"))
                     .disabled(model.lastFmBusy)
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                     if let e = model.lastFmError { Text(e).font(.caption).foregroundStyle(.red) }
@@ -1415,7 +1415,7 @@ private struct PluginConfigSheet: View {
                         Text("Connect Last.fm").bold().frame(maxWidth: .infinity)
                     }
                 }
-                .buttonStyle(.borderedProminent).tint(Color(uiColor: UIColor(hex: 0xD51007)))
+                .buttonStyle(.borderedProminent).tint(ResolverColor.solid("lastfm"))
                 .disabled(model.lastFmBusy)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 if let e = model.lastFmError { Text(e).font(.caption).foregroundStyle(.red) }
