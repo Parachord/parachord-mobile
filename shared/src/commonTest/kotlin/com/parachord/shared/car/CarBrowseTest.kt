@@ -14,11 +14,13 @@ private class FakeSource(
     var playlists: List<Playlist> = emptyList(),
     var rows: Map<String, List<PlaylistTrack>> = emptyMap(),
     var collection: List<Track> = emptyList(),
+    var radio: (suspend () -> List<Track>)? = null,
 ) : CarLibrarySource {
     override suspend fun playlists() = playlists
     override suspend fun playlist(id: String) = playlists.firstOrNull { it.id == id }
     override suspend fun playlistTracks(playlistId: String) = rows[playlistId].orEmpty()
     override suspend fun collectionTracks() = collection
+    override suspend fun collectionRadioTracks() = radio?.invoke() ?: collection
     override fun toTrack(row: PlaylistTrack) =
         Track(id = "t-${row.playlistId}-${row.position}", title = row.trackTitle, artist = row.trackArtist)
 }
@@ -112,6 +114,34 @@ class CarBrowseTest {
         assertEquals(listOf("loved-track:a", "loved-track:b"), CarBrowse(src).children(CarIds.LOVED).map { it.id })
         // Collection Radio still plays the whole library, files included.
         assertEquals(3, CarBrowse(src).playRequest(CarIds.COLLECTION_RADIO)!!.tracks.size)
+    }
+
+    @Test
+    fun `collection radio plays the merged collection — one track per song`() = runTest {
+        val savedRoads = Track(id = "spotify-r", title = "Roads", artist = "Portishead", album = "Dummy", resolver = "spotify")
+        val fileRoads = Track(
+            id = "local-1", title = "Roads", artist = "Portishead", album = "Dummy",
+            resolver = "localfiles", inCollection = false,
+        )
+        val fileOther = Track(
+            id = "local-2", title = "Mysterons", artist = "Portishead", album = "Dummy",
+            resolver = "localfiles", inCollection = false,
+        )
+        val repo = com.parachord.shared.library.CollectionRepository(
+            tracks = kotlinx.coroutines.flow.MutableStateFlow(listOf(savedRoads, fileRoads, fileOther)),
+            albums = kotlinx.coroutines.flow.MutableStateFlow(emptyList()),
+            artists = kotlinx.coroutines.flow.MutableStateFlow(emptyList()),
+            kv = com.parachord.shared.store.KvStore(com.russhwolf.settings.MapSettings()),
+            deleteSavedAlbum = {},
+            scope = backgroundScope,
+            dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+        )
+        val src = FakeSource(collection = listOf(savedRoads, fileRoads, fileOther), radio = { repo.awaitSongs() })
+        val req = CarBrowse(src).playRequest(CarIds.COLLECTION_RADIO)!!
+        assertEquals(setOf("spotify-r", "local-2"), req.tracks.map { it.id }.toSet())
+        assertEquals(true, req.shuffle)
+        // Loved Songs stays loves only.
+        assertEquals(listOf("loved-track:spotify-r"), CarBrowse(src).children(CarIds.LOVED).map { it.id })
     }
 
     @Test

@@ -552,6 +552,19 @@ class IosContainer private constructor() {
             // sends a love to each service whose toggle is on.
             pushLovedTrack = { track -> lovesPushService.pushLoved(track) },
             tombstones = tombstoneService,
+            kv = kvStore,
+        )
+    }
+
+    /** The Collection with the local library merged in (#713), the one both apps draw. */
+    val collectionRepository: com.parachord.shared.library.CollectionRepository by lazy {
+        com.parachord.shared.library.CollectionRepository(
+            tracks = trackDao.getAll(),
+            albums = albumDao.getAll(),
+            artists = artistDao.getAll(),
+            kv = kvStore,
+            libraryRepository = libraryRepository,
+            scope = appScope,
         )
     }
 
@@ -1852,7 +1865,7 @@ class IosContainer private constructor() {
     // as Android's Koin binding builds it (AndroidModule: CarBrowse(daoCarLibrarySource(...))).
     val carBrowse: com.parachord.shared.car.CarBrowse by lazy {
         com.parachord.shared.car.CarBrowse(
-            com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository),
+            com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
         )
     }
 

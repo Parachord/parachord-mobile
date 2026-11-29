@@ -337,6 +337,24 @@ object CollectionLibrary {
     }
 
     /**
+     * The file among [files] that is the same song as [track] ([mergeSongs]'
+     * rule: the same artist and title, compatible albums, the same album
+     * preferred), or null. Un-hearting a merged song uses it to find the hearted
+     * file folded into it, which would otherwise keep the row hearted.
+     */
+    fun sameSongFile(track: Track, files: List<Track>): Track? {
+        val k = songKey(track) ?: return null
+        val candidates = files.indices.filter { files[it].id != track.id && songKey(files[it]) == k }
+        val keys = candidates.associateWith { albumKey(files[it].album) }
+        val at = pickCompatible(
+            track, candidates,
+            albumKeyAt = { keys.getValue(it) },
+            placeholderAt = { hasPlaceholderAlbum(files[it], keys.getValue(it)) },
+        )
+        return if (at < 0) null else files[at]
+    }
+
+    /**
      * The library's albums (desktop's `deriveLocalAlbums`), one per album
      * identity, in the order each first appears. A card's artist is its first
      * file's album artist, else track artist; its tracks are the library rows

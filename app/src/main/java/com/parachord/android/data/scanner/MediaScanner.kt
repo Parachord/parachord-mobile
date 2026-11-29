@@ -9,7 +9,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.MetadataRetriever
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
-import com.parachord.android.data.db.entity.AlbumEntity
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.data.repository.LibraryRepository
 import com.parachord.shared.library.LocalTagsRescan
@@ -58,7 +57,10 @@ class MediaScanner constructor(
         _progress.value = ScanProgress(isScanning = true)
 
         val tracks = mutableListOf<TrackEntity>()
-        val albumMap = mutableMapOf<String, AlbumEntity>()
+        // Album ids seen, for the progress count only. No album rows are written
+        // (#713): the Collection derives local albums from the tracks, and a
+        // written row made every local album look saved.
+        val albumIds = mutableSetOf<String>()
 
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -152,19 +154,12 @@ class MediaScanner constructor(
                     )
                 )
 
-                if (album != null && albumIdStr !in albumMap) {
-                    albumMap[albumIdStr] = AlbumEntity(
-                        id = albumIdStr,
-                        title = album,
-                        artist = artist,
-                        artworkUrl = validatedArtworkUrl,
-                    )
-                }
+                if (album != null) albumIds += albumIdStr
 
                 _progress.value = ScanProgress(
                     isScanning = true,
                     tracksFound = tracks.size,
-                    albumsFound = albumMap.size,
+                    albumsFound = albumIds.size,
                 )
             }
         }
@@ -191,14 +186,11 @@ class MediaScanner constructor(
             // Local library, not the collection (#705): a scanned file isn't a love.
             repository.addScannedLocalTracks(tracksToInsert)
         }
-        if (albumMap.isNotEmpty()) {
-            repository.addAlbums(albumMap.values.toList())
-        }
 
         _progress.value = ScanProgress(
             isScanning = false,
             tracksFound = tracks.size,
-            albumsFound = albumMap.size,
+            albumsFound = albumIds.size,
         )
 
         tracks.size

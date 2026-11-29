@@ -1,0 +1,167 @@
+package com.parachord.shared.library
+
+import com.parachord.shared.model.Album
+import com.parachord.shared.model.Artist
+import com.parachord.shared.model.Track
+import com.parachord.shared.repository.LibraryRepository
+import com.parachord.shared.repository.isScannedLocalFile
+import com.parachord.shared.store.KvStore
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+
+/**
+ * The Collection both apps draw (#713): the saved songs, albums and artists
+ * with the local library merged in by [CollectionLibrary], rebuilt off the main
+ * thread on every change (debounced [DEBOUNCE_MS]). **Showing is not saving:**
+ * nothing here writes a merged row, and every list item is either a stored
+ * record or one built in memory. Heart, save and remove act on the stored
+ * records (a merged song is the saved record; a merged album card names every
+ * saved copy in [CollectionAlbum.savedIds]).
+ *
+ * Inputs: [tracks] is every `tracks` row. The library feed is the scanned-file
+ * rows themselves ([isScannedLocalFile], whatever their `inCollection`, so a
+ * hearted file is one row, not two); the saved songs are the `inCollection`
+ * rows. [albums] is the `albums` table without scanner rows (`local-album-`,
+ * which [LocalAlbumRowsMigration] deletes), [artists] the `artists` table, and
+ * the hidden local albums are [HiddenLocalAlbums] in [kv].
+ */
+@OptIn(FlowPreview::class)
+class CollectionRepository(
+    tracks: Flow<List<Track>>,
+    albums: Flow<List<Album>>,
+    artists: Flow<List<Artist>>,
+    private val kv: KvStore,
+    private val deleteSavedAlbum: suspend (Album) -> Unit,
+    scope: CoroutineScope,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+    /** The production wiring: a removed album's saved copies go through [LibraryRepository.deleteAlbumWithSync]. */
+    constructor(
+        tracks: Flow<List<Track>>,
+        albums: Flow<List<Album>>,
+        artists: Flow<List<Artist>>,
+        kv: KvStore,
+        libraryRepository: LibraryRepository,
+        scope: CoroutineScope,
+    ) : this(tracks, albums, artists, kv, { libraryRepository.deleteAlbumWithSync(it) }, scope)
+
+    /** One rebuild's output. [localAlbums] are every local album, hidden ones too. */
+    internal class Snapshot(
+        val songs: List<Track>,
+        val albums: List<CollectionAlbum>,
+        val artists: List<CollectionArtist>,
+        val savedAlbums: List<Album>,
+        val localAlbums: List<CollectionAlbum>,
+    ) {
+        val localKeys: Set<String> = localAlbums.mapNotNullTo(HashSet()) { it.key }
+        val localByKey: Map<String, CollectionAlbum> = localAlbums.filter { it.key != null }.associateBy { it.key!! }
+    }
+
+    private val snapshot = MutableStateFlow<Snapshot?>(null)
+    private val _songs = MutableStateFlow<List<Track>>(emptyList())
+    private val _albums = MutableStateFlow<List<CollectionAlbum>>(emptyList())
+    private val _artists = MutableStateFlow<List<CollectionArtist>>(emptyList())
+
+    /** The Songs tab's rows before filter and sort: one per song. */
+    val songs: StateFlow<List<Track>> = _songs.asStateFlow()
+
+    /** The Albums tab's cards: one per album, hidden local albums left out. */
+    val albums: StateFlow<List<CollectionAlbum>> = _albums.asStateFlow()
+
+    /** The Artists tab: the saved artists, then the local-only ones (unfollowed). */
+    val artists: StateFlow<List<CollectionArtist>> = _artists.asStateFlow()
+
+    init {
+        scope.launch(dispatcher) {
+            combine(tracks, albums, artists, HiddenLocalAlbums.observe(kv)) { t, al, ar, hidden ->
+                Inputs(t, al, ar, hidden)
+            }
+                .debounce(DEBOUNCE_MS)
+                .collect { inputs ->
+                    val snap = build(inputs.tracks, inputs.albums, inputs.artists, inputs.hidden)
+                    _songs.value = snap.songs
+                    _albums.value = snap.albums
+                    _artists.value = snap.artists
+                    snapshot.value = snap
+                }
+        }
+    }
+
+    private class Inputs(val tracks: List<Track>, val albums: List<Album>, val artists: List<Artist>, val hidden: Set<String>)
+
+    private suspend fun current(): Snapshot = snapshot.filterNotNull().first()
+
+    /** The merged songs once the first rebuild is done (Collection Radio on a cold start). */
+    suspend fun awaitSongs(): List<Track> = current().songs
+
+    /**
+     * "Remove from Collection" on an album card ([CollectionLibrary.planAlbumRemoval]):
+     * the local album is hidden first, then each saved copy is removed the
+     * ordinary way. A local-only album is only hidden: nothing is written,
+     * tombstoned or sent to a service.
+     */
+    suspend fun removeAlbum(album: CollectionAlbum) {
+        val snap = current()
+        val plan = CollectionLibrary.planAlbumRemoval(album, snap.localKeys, snap.savedAlbums)
+        plan.hideKey?.let { hideLocalAlbum(it) }
+        val byId = snap.savedAlbums.associateBy { it.id }
+        for (id in plan.unsaveIds) byId[id]?.let { deleteSavedAlbum(it) }
+    }
+
+    suspend fun hideLocalAlbum(key: String) = HiddenLocalAlbums.hide(kv, key)
+
+    suspend fun unhideLocalAlbum(key: String) = HiddenLocalAlbums.unhide(kv, key)
+
+    /**
+     * The local album with [title] by [artist]'s identity, hidden or not (the
+     * album page opens a hidden album's files too), or null. Reads the last
+     * rebuild; null before the first.
+     */
+    fun localAlbumFor(title: String, artist: String): CollectionAlbum? {
+        val key = CollectionLibrary.albumIdentity(artist, title) ?: return null
+        return snapshot.value?.localByKey?.get(key)
+    }
+
+    companion object {
+        const val DEBOUNCE_MS = 100L
+
+        // A scanner row from before the migration ran (Android's MediaScanner).
+        private const val SCANNER_ALBUM_PREFIX = "local-album-"
+
+        /** One rebuild, pure. Each row's keys are computed once inside [CollectionLibrary]. */
+        internal fun build(
+            tracks: List<Track>,
+            albums: List<Album>,
+            artists: List<Artist>,
+            hidden: Set<String>,
+        ): Snapshot {
+            val libraryRows = ArrayList<Track>()
+            val saved = ArrayList<Track>()
+            for (t in tracks) {
+                if (isScannedLocalFile(t)) libraryRows += t
+                if (t.inCollection) saved += t
+            }
+            val library = CollectionLibrary.mergeLibraryFeeds(listOf(LibraryFeed(LOCAL_FILES_FEED, libraryRows)))
+            val songs = CollectionLibrary.mergeSongs(library, saved)
+            val savedAlbums = albums.filterNot { it.id.startsWith(SCANNER_ALBUM_PREFIX) }
+            val localAlbums = CollectionLibrary.deriveLocalAlbums(library)
+            val mergedAlbums = CollectionLibrary.mergeAlbums(savedAlbums, localAlbums, hidden, songs)
+            val mergedArtists = CollectionLibrary.mergeArtists(artists, CollectionLibrary.deriveLocalArtists(library))
+            return Snapshot(songs, mergedAlbums, mergedArtists, savedAlbums, localAlbums)
+        }
+
+        /** The one library feed today; a plug-in's library (#872) adds another. */
+        const val LOCAL_FILES_FEED = "localfiles"
+    }
+}

@@ -74,6 +74,13 @@ interface CarLibrarySource {
 
     /** The collection, most recently added first. */
     suspend fun collectionTracks(): List<Track>
+
+    /**
+     * What Collection Radio plays: the merged Collection (#713,
+     * [com.parachord.shared.library.CollectionRepository.songs]), one track per
+     * song, local files included.
+     */
+    suspend fun collectionRadioTracks(): List<Track>
     fun toTrack(row: PlaylistTrack): Track
 }
 
@@ -82,11 +89,13 @@ fun daoCarLibrarySource(
     playlistDao: PlaylistDao,
     playlistTrackDao: PlaylistTrackDao,
     libraryRepository: LibraryRepository,
+    collectionRepository: com.parachord.shared.library.CollectionRepository,
 ): CarLibrarySource = object : CarLibrarySource {
     override suspend fun playlists() = playlistDao.getAllSync()
     override suspend fun playlist(id: String) = playlistDao.getById(id)
     override suspend fun playlistTracks(playlistId: String) = playlistTrackDao.getByPlaylistIdSync(playlistId)
     override suspend fun collectionTracks() = trackDao.getAll().first()
+    override suspend fun collectionRadioTracks() = collectionRepository.awaitSongs()
     override fun toTrack(row: PlaylistTrack) = libraryRepository.playlistTrackToTrackEntity(row)
 }
 
@@ -123,7 +132,7 @@ class CarBrowse(private val source: CarLibrarySource) {
 
     suspend fun playRequest(id: String): CarPlayRequest? {
         if (id == CarIds.COLLECTION_RADIO) {
-            val all = source.collectionTracks()
+            val all = source.collectionRadioTracks()
             return if (all.isEmpty()) null else CarPlayRequest(all, 0, true)
         }
         CarIds.lovedTrackIdOrNull(id)?.let { trackId ->
