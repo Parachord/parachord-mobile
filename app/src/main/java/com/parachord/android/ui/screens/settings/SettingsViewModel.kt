@@ -52,7 +52,6 @@ class SettingsViewModel constructor(
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
-    val lastFmKeyRefused: StateFlow<Boolean> = lastFmStatus.keyRefused
     val lastFmSessionInvalid: StateFlow<Boolean> = lastFmStatus.sessionInvalid
 
     /** Last.fm's status line (null while it works): the key's refusal wins over the session's. */

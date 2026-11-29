@@ -358,10 +358,8 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
             val result = snackbarHostState.showSnackbar(
                 message = notice.message,
                 actionLabel = notice.actionLabel,
-                withDismissAction = notice.actionLabel == null || notice.persistent,
-                duration = if (notice.persistent) {
-                    androidx.compose.material3.SnackbarDuration.Indefinite
-                } else if (notice.actionLabel != null) {
+                withDismissAction = notice.actionLabel == null,
+                duration = if (notice.actionLabel != null) {
                     androidx.compose.material3.SnackbarDuration.Long
                 } else {
                     androidx.compose.material3.SnackbarDuration.Short
@@ -369,10 +367,7 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
             )
             val url = notice.actionUrl
             val signInResolver = notice.signInResolver
-            val settingsPlugin = notice.settingsPluginId
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && settingsPlugin != null) {
-                navController.navigate(Routes.settings(settingsPlugin)) { launchSingleTop = true }
-            } else if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && signInResolver != null) {
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && signInResolver != null) {
                 mainViewModel.signInFromNotice(signInResolver)
             } else if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && url != null) {
                 try {
@@ -384,6 +379,24 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
                     Toast.makeText(context, "Couldn't open $url", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    // Last.fm / ListenBrainz status (#718): state in MainViewModel, its own host, so it
+    // can stay until dismissed without holding the playback notices.
+    val statusSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val statusNotice by mainViewModel.statusNotice.collectAsStateWithLifecycle()
+    LaunchedEffect(statusNotice) {
+        val notice = statusNotice ?: return@LaunchedEffect
+        val result = statusSnackbarHostState.showSnackbar(
+            message = notice.message,
+            actionLabel = notice.actionLabel,
+            withDismissAction = true,
+            duration = androidx.compose.material3.SnackbarDuration.Indefinite,
+        )
+        mainViewModel.dismissStatusNotice(notice)
+        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+            navController.navigate(Routes.settings(notice.pluginId)) { launchSingleTop = true }
         }
     }
 
@@ -598,7 +611,12 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
             },
         ) {
             Scaffold(
-                snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) },
+                snackbarHost = {
+                    Column {
+                        androidx.compose.material3.SnackbarHost(statusSnackbarHostState)
+                        androidx.compose.material3.SnackbarHost(snackbarHostState)
+                    }
+                },
                 bottomBar = {
                     if (showBottomBar) {
                         Column {

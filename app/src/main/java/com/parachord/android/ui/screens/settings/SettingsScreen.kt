@@ -286,6 +286,7 @@ fun SettingsScreen(
     val libreFmAuthError by viewModel.libreFmAuthError.collectAsStateWithLifecycle()
     val listenBrainzAuthError by viewModel.listenBrainzAuthError.collectAsStateWithLifecycle()
     val lastFmStatusLine by viewModel.lastFmStatusLine.collectAsStateWithLifecycle()
+    val lastFmSessionInvalid by viewModel.lastFmSessionInvalid.collectAsStateWithLifecycle()
     val listenBrainzStatusLine by viewModel.listenBrainzStatusLine.collectAsStateWithLifecycle()
     val disabledMetaProviders by viewModel.disabledMetaProviders.collectAsStateWithLifecycle()
     val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
@@ -387,6 +388,8 @@ fun SettingsScreen(
                     onListenBrainzDisconnect = { viewModel.disconnectListenBrainz() },
                     listenBrainzAuthError = listenBrainzAuthError,
                     lastFmStatusLine = lastFmStatusLine,
+                    lastFmSessionInvalid = lastFmSessionInvalid,
+                    onLastFmSignInAgain = { viewModel.connectLastFm(BuildConfig.LASTFM_API_KEY) },
                     listenBrainzStatusLine = listenBrainzStatusLine,
                     onLibreFmConnect = { user, pass -> viewModel.connectLibreFm(user, pass) },
                     onLibreFmDisconnect = { viewModel.disconnectLibreFm() },
@@ -488,6 +491,8 @@ private fun PlugInsTab(
     onListenBrainzDisconnect: () -> Unit,
     listenBrainzAuthError: String?,
     lastFmStatusLine: String?,
+    lastFmSessionInvalid: Boolean,
+    onLastFmSignInAgain: () -> Unit,
     listenBrainzStatusLine: String?,
     onLibreFmConnect: (String, String) -> Unit,
     onLibreFmDisconnect: () -> Unit,
@@ -1046,6 +1051,8 @@ private fun PlugInsTab(
             onListenBrainzDisconnect = onListenBrainzDisconnect,
             listenBrainzAuthError = listenBrainzAuthError,
             lastFmStatusLine = lastFmStatusLine,
+            lastFmSessionInvalid = lastFmSessionInvalid,
+            onLastFmSignInAgain = onLastFmSignInAgain,
             listenBrainzStatusLine = listenBrainzStatusLine,
             onLibreFmConnect = onLibreFmConnect,
             onLibreFmDisconnect = onLibreFmDisconnect,
@@ -1365,6 +1372,8 @@ private fun PluginConfigSheet(
     onListenBrainzDisconnect: () -> Unit = {},
     listenBrainzAuthError: String? = null,
     lastFmStatusLine: String? = null,
+    lastFmSessionInvalid: Boolean = false,
+    onLastFmSignInAgain: () -> Unit = {},
     listenBrainzStatusLine: String? = null,
     onLibreFmConnect: (String, String) -> Unit = { _, _ -> },
     onLibreFmDisconnect: () -> Unit = {},
@@ -1607,6 +1616,8 @@ private fun PluginConfigSheet(
                     )
                     "lastfm" -> LastFmConfig(
                         statusLine = lastFmStatusLine,
+                        sessionInvalid = lastFmSessionInvalid,
+                        onSignInAgain = onLastFmSignInAgain,
                         isConnected = isConnected,
                         onToggle = onToggleConnection,
                         scrobbling = scrobbling,
@@ -2618,6 +2629,8 @@ private fun PluginFieldsConfig(
 @Composable
 private fun LastFmConfig(
     statusLine: String?,
+    sessionInvalid: Boolean,
+    onSignInAgain: () -> Unit,
     isConnected: Boolean,
     onToggle: () -> Unit,
     scrobbling: Boolean,
@@ -2656,6 +2669,11 @@ private fun LastFmConfig(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
+        if (sessionInvalid) {
+            TextButton(onClick = onSignInAgain) {
+                Text("Sign in again", color = MaterialTheme.colorScheme.primary)
+            }
+        }
         TextButton(onClick = onToggle) {
             Text("Disconnect", color = MaterialTheme.colorScheme.error)
         }

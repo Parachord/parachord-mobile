@@ -104,6 +104,17 @@ class MainViewModel constructor(
     val isOnTour: StateFlow<Boolean> = _isOnTour.asStateFlow()
     private var lastCheckedArtist: String? = null
 
+    /** A scrobbler status notice waiting to be shown (#718). */
+    data class StatusNotice(val message: String, val actionLabel: String, val pluginId: String)
+
+    private val _statusNotice = MutableStateFlow<StatusNotice?>(null)
+    val statusNotice: StateFlow<StatusNotice?> = _statusNotice.asStateFlow()
+
+    /** Dismissed or acted on: clear it if it is still the one shown. */
+    fun dismissStatusNotice(notice: StatusNotice) {
+        _statusNotice.compareAndSet(notice, null)
+    }
+
     /** Pinned friends for the sidebar drawer (on-air auto-pins + manual pins). */
     val friends: StateFlow<List<FriendEntity>> = friendsRepository.getPinnedFriends()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -112,32 +123,16 @@ class MainViewModel constructor(
         playbackController.connect()
 
         // Last.fm unavailable or a sign-in turned down (#718): one notice per state per
-        // session, kept until dismissed, with an action that opens the plug-in's settings.
+        // session, held as state until the person dismisses it.
         viewModelScope.launch {
             kotlinx.coroutines.flow.merge(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid).collect {
-                lastFmStatus.takeNotice()?.let { message ->
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            message = message,
-                            actionLabel = "Open Last.fm",
-                            settingsPluginId = "lastfm",
-                            persistent = true,
-                        ),
-                    )
-                }
+                lastFmStatus.takeNotice()?.let { _statusNotice.value = StatusNotice(it, "Open Last.fm", "lastfm") }
             }
         }
         viewModelScope.launch {
             scrobblerSignInNotices.rejected.collect {
-                scrobblerSignInNotices.takeNotice("listenbrainz")?.let { message ->
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            message = message,
-                            actionLabel = "Open ListenBrainz",
-                            settingsPluginId = "listenbrainz",
-                            persistent = true,
-                        ),
-                    )
+                scrobblerSignInNotices.takeNotice("listenbrainz")?.let {
+                    _statusNotice.value = StatusNotice(it, "Open ListenBrainz", "listenbrainz")
                 }
             }
         }
