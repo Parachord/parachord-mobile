@@ -140,4 +140,8 @@ data class PlaybackNotice(
      * of X. Playing via Y."), not a link: the shared `PluginSignInPrompt.signInChosen`.
      */
     val signInResolver: String? = null,
+    /** The action opens this plug-in's settings sheet (#718: "Open Last.fm"). */
+    val settingsPluginId: String? = null,
+    /** Stays until dismissed or acted on, not for a few seconds (#718). */
+    val persistent: Boolean = false,
 )

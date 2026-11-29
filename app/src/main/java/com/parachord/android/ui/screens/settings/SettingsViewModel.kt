@@ -47,7 +47,29 @@ class SettingsViewModel constructor(
     private val pluginStatusStore: com.parachord.shared.plugin.PluginStatusStore,
     private val playbackController: com.parachord.android.playback.PlaybackController,
     private val scrobbleManager: com.parachord.shared.playback.scrobbler.ScrobbleManager,
+    private val lastFmStatus: com.parachord.shared.api.LastFmStatus,
+    private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
 ) : ViewModel() {
+
+    // ── Scrobbler status (#718) ──────────────────────────────────────
+    val lastFmKeyRefused: StateFlow<Boolean> = lastFmStatus.keyRefused
+    val lastFmSessionInvalid: StateFlow<Boolean> = lastFmStatus.sessionInvalid
+
+    /** Last.fm's status line (null while it works): the key's refusal wins over the session's. */
+    val lastFmStatusLine: StateFlow<String?> =
+        kotlinx.coroutines.flow.combine(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid) { key, session ->
+            when {
+                key -> com.parachord.shared.api.LastFmCopy.KEY_REFUSED
+                session -> com.parachord.shared.api.LastFmCopy.SESSION_INVALID
+                else -> null
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val listenBrainzStatusLine: StateFlow<String?> = scrobblerSignInNotices.rejected
+        .map {
+            if ("listenbrainz" in it) com.parachord.shared.playback.scrobbler.ScrobblerSignInCopy.signedOut("ListenBrainz") else null
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // ── N-way multimaster (dev) ──────────────────────────────────────
     /** Dev opt-in for the N-way playlist sync engine. Default OFF. While ON,

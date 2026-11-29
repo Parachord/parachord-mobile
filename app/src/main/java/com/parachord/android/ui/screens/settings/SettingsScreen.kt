@@ -285,6 +285,8 @@ fun SettingsScreen(
     val playbackQualityCopy by viewModel.playbackQualityCopy.collectAsStateWithLifecycle()
     val libreFmAuthError by viewModel.libreFmAuthError.collectAsStateWithLifecycle()
     val listenBrainzAuthError by viewModel.listenBrainzAuthError.collectAsStateWithLifecycle()
+    val lastFmStatusLine by viewModel.lastFmStatusLine.collectAsStateWithLifecycle()
+    val listenBrainzStatusLine by viewModel.listenBrainzStatusLine.collectAsStateWithLifecycle()
     val disabledMetaProviders by viewModel.disabledMetaProviders.collectAsStateWithLifecycle()
     val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
     val resolverVolumeOffsets by viewModel.resolverVolumeOffsets.collectAsStateWithLifecycle()
@@ -384,6 +386,8 @@ fun SettingsScreen(
                     onListenBrainzTokenSubmit = { viewModel.setListenBrainzToken(it) },
                     onListenBrainzDisconnect = { viewModel.disconnectListenBrainz() },
                     listenBrainzAuthError = listenBrainzAuthError,
+                    lastFmStatusLine = lastFmStatusLine,
+                    listenBrainzStatusLine = listenBrainzStatusLine,
                     onLibreFmConnect = { user, pass -> viewModel.connectLibreFm(user, pass) },
                     onLibreFmDisconnect = { viewModel.disconnectLibreFm() },
                     libreFmAuthError = libreFmAuthError,
@@ -483,6 +487,8 @@ private fun PlugInsTab(
     onListenBrainzTokenSubmit: (String) -> Unit,
     onListenBrainzDisconnect: () -> Unit,
     listenBrainzAuthError: String?,
+    lastFmStatusLine: String?,
+    listenBrainzStatusLine: String?,
     onLibreFmConnect: (String, String) -> Unit,
     onLibreFmDisconnect: () -> Unit,
     libreFmAuthError: String?,
@@ -1039,6 +1045,8 @@ private fun PlugInsTab(
             onListenBrainzTokenSubmit = onListenBrainzTokenSubmit,
             onListenBrainzDisconnect = onListenBrainzDisconnect,
             listenBrainzAuthError = listenBrainzAuthError,
+            lastFmStatusLine = lastFmStatusLine,
+            listenBrainzStatusLine = listenBrainzStatusLine,
             onLibreFmConnect = onLibreFmConnect,
             onLibreFmDisconnect = onLibreFmDisconnect,
             libreFmAuthError = libreFmAuthError,
@@ -1356,6 +1364,8 @@ private fun PluginConfigSheet(
     onListenBrainzTokenSubmit: (String) -> Unit = {},
     onListenBrainzDisconnect: () -> Unit = {},
     listenBrainzAuthError: String? = null,
+    lastFmStatusLine: String? = null,
+    listenBrainzStatusLine: String? = null,
     onLibreFmConnect: (String, String) -> Unit = { _, _ -> },
     onLibreFmDisconnect: () -> Unit = {},
     libreFmAuthError: String? = null,
@@ -1596,6 +1606,7 @@ private fun PluginConfigSheet(
                         onScanLocalFiles = onScanLocalFiles,
                     )
                     "lastfm" -> LastFmConfig(
+                        statusLine = lastFmStatusLine,
                         isConnected = isConnected,
                         onToggle = onToggleConnection,
                         scrobbling = scrobbling,
@@ -1607,6 +1618,7 @@ private fun PluginConfigSheet(
                         onLoveBackfillDismiss = onLoveBackfillDismiss,
                     )
                     "listenbrainz" -> ListenBrainzConfig(
+                        statusLine = listenBrainzStatusLine,
                         isConnected = isConnected,
                         onTokenSubmit = onListenBrainzTokenSubmit,
                         onDisconnect = onListenBrainzDisconnect,
@@ -2605,6 +2617,7 @@ private fun PluginFieldsConfig(
 
 @Composable
 private fun LastFmConfig(
+    statusLine: String?,
     isConnected: Boolean,
     onToggle: () -> Unit,
     scrobbling: Boolean,
@@ -2625,6 +2638,7 @@ private fun LastFmConfig(
         fontWeight = FontWeight.Medium,
     )
     Spacer(modifier = Modifier.height(8.dp))
+    ScrobblerStatusLine(statusLine)
 
     if (isConnected) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2697,10 +2711,23 @@ private fun LastFmConfig(
     )
 }
 
+/** A service's "unavailable" or "signed you out" line, in the warning text colour (#718); nothing while it works. */
+@Composable
+private fun ScrobblerStatusLine(text: String?) {
+    if (text == null) return
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = com.parachord.android.ui.theme.TextWarning,
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+}
+
 // ── ListenBrainz Config ────────────────────────────────────────────
 
 @Composable
 private fun ListenBrainzConfig(
+    statusLine: String?,
     isConnected: Boolean,
     onTokenSubmit: (String) -> Unit,
     onDisconnect: () -> Unit,
@@ -2723,6 +2750,7 @@ private fun ListenBrainzConfig(
         fontWeight = FontWeight.Medium,
     )
     Spacer(modifier = Modifier.height(8.dp))
+    ScrobblerStatusLine(statusLine)
 
     if (isConnected) {
         Row(verticalAlignment = Alignment.CenterVertically) {

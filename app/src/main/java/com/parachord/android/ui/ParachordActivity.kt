@@ -358,8 +358,10 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
             val result = snackbarHostState.showSnackbar(
                 message = notice.message,
                 actionLabel = notice.actionLabel,
-                withDismissAction = notice.actionLabel == null,
-                duration = if (notice.actionLabel != null) {
+                withDismissAction = notice.actionLabel == null || notice.persistent,
+                duration = if (notice.persistent) {
+                    androidx.compose.material3.SnackbarDuration.Indefinite
+                } else if (notice.actionLabel != null) {
                     androidx.compose.material3.SnackbarDuration.Long
                 } else {
                     androidx.compose.material3.SnackbarDuration.Short
@@ -367,7 +369,10 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
             )
             val url = notice.actionUrl
             val signInResolver = notice.signInResolver
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && signInResolver != null) {
+            val settingsPlugin = notice.settingsPluginId
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && settingsPlugin != null) {
+                navController.navigate(Routes.settings(settingsPlugin)) { launchSingleTop = true }
+            } else if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && signInResolver != null) {
                 mainViewModel.signInFromNotice(signInResolver)
             } else if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && url != null) {
                 try {

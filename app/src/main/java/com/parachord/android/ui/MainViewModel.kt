@@ -51,6 +51,8 @@ class MainViewModel constructor(
     private val pluginSyncService: com.parachord.android.plugin.PluginSyncService,
     private val listenAlongManager: com.parachord.android.playback.ListenAlongManager,
     trackResolverCache: com.parachord.android.resolver.TrackResolverCache,
+    private val lastFmStatus: com.parachord.shared.api.LastFmStatus,
+    private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
 ) : ViewModel() {
 
     companion object {
@@ -108,6 +110,37 @@ class MainViewModel constructor(
 
     init {
         playbackController.connect()
+
+        // Last.fm unavailable or a sign-in turned down (#718): one notice per state per
+        // session, kept until dismissed, with an action that opens the plug-in's settings.
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.merge(lastFmStatus.keyRefused, lastFmStatus.sessionInvalid).collect {
+                lastFmStatus.takeNotice()?.let { message ->
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            message = message,
+                            actionLabel = "Open Last.fm",
+                            settingsPluginId = "lastfm",
+                            persistent = true,
+                        ),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            scrobblerSignInNotices.rejected.collect {
+                scrobblerSignInNotices.takeNotice("listenbrainz")?.let { message ->
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            message = message,
+                            actionLabel = "Open ListenBrainz",
+                            settingsPluginId = "listenbrainz",
+                            persistent = true,
+                        ),
+                    )
+                }
+            }
+        }
 
         // Initialize .axe plugin system and sync updates from marketplace
         viewModelScope.launch {
