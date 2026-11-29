@@ -460,9 +460,9 @@ val androidModule = module {
         OAuthManager(
             get(), get(), get(), get(),
             soundCloudAuthLazy = lazy { get<com.parachord.shared.api.auth.SoundCloudAuth>() },
-            lastFmStatus = get(),
-            // Lazy: the scrobblers need the HttpClient, whose refresher needs
+            // Lazy: the Last.fm client and the scrobblers need the HttpClient, whose refresher needs
             // OAuthManager (#718; the #500 cycle).
+            lastFmClientLazy = lazy { get<com.parachord.shared.api.LastFmClient>() },
             scrobbleManagerLazy = lazy { get<ScrobbleManager>() },
         )
     }
