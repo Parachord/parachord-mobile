@@ -27,7 +27,8 @@ class HomePlaylistsTest {
     @Test
     fun freshnessFallsBackThroughTheFields() {
         assertEquals(5L, playlistFreshness(pl(changed = 5, modified = 9, created = 1)))
-        assertEquals(9L, playlistFreshness(pl(modified = 9, created = 1)))
+        // lastModified is never used: a sync pull stamps it with no track change.
+        assertEquals(1L, playlistFreshness(pl(modified = 9, created = 1)))
         assertEquals(1L, playlistFreshness(pl(created = 1)))
         assertEquals(0L, playlistFreshness(pl()))
     }
@@ -40,15 +41,22 @@ class HomePlaylistsTest {
     }
 
     @Test
+    fun aSyncPulledPlaylistKeepsItsCreatedDate() {
+        val pulled = pl("pulled", modified = now, created = now - 30 * day)
+        val edited = pl("edited", modified = now - 5 * day, changed = now - 5 * day, created = now - 60 * day)
+        assertEquals(listOf("edited", "pulled"), freshestPlaylists(listOf(pulled, edited)).map { it.id })
+    }
+
+    @Test
     fun freshestLimitDefaultsToSix() {
-        val ps = (0 until 9).map { pl("$it", modified = it.toLong() + 1) }
+        val ps = (0 until 9).map { pl("$it", created = it.toLong() + 1) }
         assertEquals(6, freshestPlaylists(ps).size)
         assertEquals("8", freshestPlaylists(ps)[0].id)
     }
 
     @Test
     fun freshestIsStableOnTies() {
-        val ps = listOf(pl("a", modified = 5), pl("b", modified = 5), pl("c", modified = 5))
+        val ps = listOf(pl("a", created = 5), pl("b", created = 5), pl("c", created = 5))
         assertEquals(listOf("a", "b", "c"), freshestPlaylists(ps).map { it.id })
     }
 
