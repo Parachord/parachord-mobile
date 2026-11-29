@@ -41,7 +41,6 @@ class ScrobblerSignInNotices {
 
     private fun displayName(id: String): String = when (id) {
         "listenbrainz" -> "ListenBrainz"
-        "librefm" -> "Libre.fm"
         else -> id.replaceFirstChar { it.uppercase() }
     }
 }

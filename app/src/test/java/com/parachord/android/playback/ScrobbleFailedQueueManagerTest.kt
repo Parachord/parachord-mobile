@@ -158,6 +158,18 @@ class ScrobbleFailedQueueManagerTest {
     }
 
     @Test
+    fun aHeldFailureFromLibreFmIsNotMarked() = runBlocking {
+        val fm = FakeScrobbler("librefm")
+        fm.fail = { ScrobbleSubmitException(true, "error 9") }
+        val m = managerFor(fm)
+        m.startObserving()
+        delay(200)
+        playPastThreshold()
+        until { queue.count("librefm") == 1 }
+        assertEquals(emptySet<String>(), notices.rejected.value)
+    }
+
+    @Test
     fun retryQueuedAfterANewSignInClearsTheRejection() {
         notices.markRejected("listenbrainz")
         manager.retryQueued("listenbrainz")

@@ -313,9 +313,11 @@ class ScrobbleManager(
                     // Every failure is queued (desktop's submitScrobble), a
                     // rejected sign-in too: the queue holds it until it works.
                     Log.e(TAG, "${scrobbler.displayName}: scrobble failed, queued for retry: ${e.message}")
-                    // A held failure from any service but Last.fm is a turned
-                    // down sign-in (Last.fm's is shown by LastFmStatus).
-                    if (e is ScrobbleSubmitException && e.holds && scrobbler.id != "lastfm") {
+                    // ListenBrainz's held failure is a turned down sign-in.
+                    // Last.fm's is LastFmStatus's; Libre.fm shares Last.fm's
+                    // reply codes (a refused key is not a sign-out), so neither
+                    // is marked here.
+                    if (e is ScrobbleSubmitException && e.holds && scrobbler.id == "listenbrainz") {
                         signInNotices?.markRejected(scrobbler.id)
                     }
                     failedQueue?.add(scrobbler.id, enrichedTrack, timestamp, durationMs, e.message)
