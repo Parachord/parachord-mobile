@@ -1,5 +1,7 @@
 package com.parachord.shared.playback.scrobbler
 
+import com.parachord.shared.api.LastFmSessionInvalidException
+import com.parachord.shared.api.LastFmUnavailableException
 import com.parachord.shared.model.Track
 
 /**
@@ -12,6 +14,14 @@ import com.parachord.shared.model.Track
  * Mirrors the desktop app's scrobbler-plugin contract. [ScrobbleManager] owns
  * the threshold logic and dispatches to every enabled scrobbler.
  */
+/**
+ * A scrobble the service didn't take (#718). [holds] is true when retrying can't
+ * work until something changes (a rejected sign-in, a refused key): the queue
+ * keeps the listen without counting an attempt. False is an ordinary failure.
+ */
+class ScrobbleSubmitException(val holds: Boolean, message: String, cause: Throwable? = null) :
+    Exception(message, cause)
+
 interface Scrobbler {
     val id: String
     val displayName: String
@@ -33,6 +43,9 @@ interface Scrobbler {
      * Submit a scrobble once the listen-threshold is reached. [durationMs] is the
      * engine duration in ms (see [sendNowPlaying]); reliably non-null here since
      * the threshold gates on a known duration.
+     *
+     * Throws [ScrobbleSubmitException] when the service didn't take the listen.
+     * Returns silently when the service has no credentials.
      */
     suspend fun submitScrobble(track: Track, timestamp: Long, durationMs: Long? = null)
 
@@ -44,3 +57,10 @@ interface Scrobbler {
      */
     suspend fun loveTrack(track: Track) {}
 }
+
+/** Maps a failed Last.fm-protocol scrobble to a [ScrobbleSubmitException] (#718). */
+internal fun scrobbleFailure(t: Throwable): ScrobbleSubmitException = ScrobbleSubmitException(
+    holds = t is LastFmUnavailableException || t is LastFmSessionInvalidException,
+    message = t.message ?: "Scrobble failed",
+    cause = t,
+)

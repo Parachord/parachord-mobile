@@ -5,6 +5,7 @@ import com.parachord.shared.config.AppConfig
 import com.parachord.shared.model.Track
 import com.parachord.shared.platform.Log
 import com.parachord.shared.settings.SettingsStore
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Last.fm scrobbler — signed POSTs through the shared [LastFmClient] (#193, KMP).
@@ -50,18 +51,24 @@ class LastFmScrobbler(
 
     override suspend fun submitScrobble(track: Track, timestamp: Long, durationMs: Long?) {
         val sessionKey = settingsStore.getLastFmSessionKey() ?: return
-        lastFmClient.scrobble(
-            artist = track.artist,
-            title = track.title,
-            timestamp = timestamp,
-            apiKey = apiKey,
-            sessionKey = sessionKey,
-            sharedSecret = sharedSecret,
-            album = track.album,
-            recordingMbid = track.recordingMbid,
-            // Engine duration in ms → seconds for Last.fm (#347).
-            durationSec = durationMs?.let { it / 1000 },
-        )
+        try {
+            lastFmClient.scrobble(
+                artist = track.artist,
+                title = track.title,
+                timestamp = timestamp,
+                apiKey = apiKey,
+                sessionKey = sessionKey,
+                sharedSecret = sharedSecret,
+                album = track.album,
+                recordingMbid = track.recordingMbid,
+                // Engine duration in ms → seconds for Last.fm (#347).
+                durationSec = durationMs?.let { it / 1000 },
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw scrobbleFailure(t)
+        }
         Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
     }
 

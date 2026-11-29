@@ -5,6 +5,7 @@ import com.parachord.shared.metadata.MbidEnrichmentService
 import com.parachord.shared.model.Track
 import com.parachord.shared.platform.Log
 import com.parachord.shared.settings.SettingsStore
+import kotlin.coroutines.cancellation.CancellationException
 
 /** 36-char MusicBrainz Identifier shape — required by LB feedback API. */
 private val LB_MBID_PATTERN =
@@ -63,24 +64,34 @@ class ListenBrainzScrobbler(
     override suspend fun submitScrobble(track: Track, timestamp: Long, durationMs: Long?) {
         val token = settingsStore.getListenBrainzToken() ?: return
         val e = deriveLbSourceEnrichment(track)
-        val ok = listenBrainzClient.submitListens(
-            token = token,
-            artist = track.artist,
-            title = track.title,
-            release = track.album,
-            recordingMbid = e.recordingMbid,
-            artistMbids = e.artistMbids,
-            releaseMbid = e.releaseMbid,
-            // Engine duration in ms (#347); see sendNowPlaying above.
-            durationMs = durationMs,
-            listenedAt = timestamp,
-            originUrl = e.originUrl,
-            musicService = e.musicService,
-            musicServiceName = e.musicServiceName,
-            spotifyId = e.spotifyId,
-            isrc = track.isrc,
-        )
-        if (ok) Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
+        val status = try {
+            listenBrainzClient.submitListensStatus(
+                token = token,
+                artist = track.artist,
+                title = track.title,
+                release = track.album,
+                recordingMbid = e.recordingMbid,
+                artistMbids = e.artistMbids,
+                releaseMbid = e.releaseMbid,
+                // Engine duration in ms (#347); see sendNowPlaying above.
+                durationMs = durationMs,
+                listenedAt = timestamp,
+                originUrl = e.originUrl,
+                musicService = e.musicService,
+                musicServiceName = e.musicServiceName,
+                spotifyId = e.spotifyId,
+                isrc = track.isrc,
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw ScrobbleSubmitException(false, "ListenBrainz scrobble failed: ${t.message}", t)
+        }
+        if (status in 200..299) {
+            Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
+        } else {
+            throw ScrobbleSubmitException(status == 401, "ListenBrainz scrobble failed (HTTP $status)")
+        }
     }
 
     /**
