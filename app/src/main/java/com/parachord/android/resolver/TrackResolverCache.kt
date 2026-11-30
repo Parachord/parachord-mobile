@@ -160,7 +160,18 @@ class TrackResolverCache constructor(
     }
 
     init {
-        scope.launch { libraryOverlay.collect { rebuildMerged(it) } }
+        scope.launch {
+            libraryOverlay.collect { overlay ->
+                // One failed rebuild must not stop the overlay for the session.
+                try {
+                    rebuildMerged(overlay)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Library overlay rebuild failed (${e::class.simpleName})")
+                }
+            }
+        }
     }
 
     /** One track's merged entry: its resolved sources with its library ones laid over them. */
@@ -497,6 +508,23 @@ class TrackResolverCache constructor(
         return report.sources
     }
 
+    private data class BadgeSettings(
+        val order: List<String>,
+        val active: List<String>,
+        val disabled: List<String>,
+        val off: List<String>,
+    )
+
+    private val badgeMap = IncrementalDerivedMap<List<ResolvedSource>, List<com.parachord.shared.resolver.ResolverBadge>> { _, v, settings ->
+        val s = settings as BadgeSettings
+        ResolverBadges.badges(v, s.order, s.active, s.disabled, s.off)
+    }
+
+    private val durationMap = IncrementalDerivedMap<List<ResolvedSource>, Long> { _, v, order ->
+        @Suppress("UNCHECKED_CAST")
+        com.parachord.shared.ui.TrackRowRules.durationMs(null, v, order as List<String>)
+    }
+
     /**
      * The badges each track row shows (shared [ResolverBadges], #592, as
      * desktop draws them): playable sources only, from resolvers the user has
@@ -511,7 +539,8 @@ class TrackResolverCache constructor(
             settingsStore.getDisabledPluginsFlow(),
             notPlaying,
         ) { sources, resolverOrder, active, disabled, off ->
-            sources.mapValues { (_, v) -> ResolverBadges.badges(v, resolverOrder, active, disabled.toList(), off) }
+            // Only the entries a store changed are recomputed; a settings change recomputes all.
+            badgeMap.derive(sources, BadgeSettings(resolverOrder, active, disabled.toList(), off))
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** Resolver badge names per track key ("title|artist"), leftmost first ([trackBadges]). */
@@ -537,9 +566,7 @@ class TrackResolverCache constructor(
      */
     val trackSourceDurations: StateFlow<Map<String, Long>> =
         combine(trackSources, settingsStore.getResolverOrderFlow()) { sources, order ->
-            sources.mapNotNull { (key, v) ->
-                com.parachord.shared.ui.TrackRowRules.durationMs(null, v, order)?.let { key to it }
-            }.toMap()
+            durationMap.derive(sources, order)
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /**

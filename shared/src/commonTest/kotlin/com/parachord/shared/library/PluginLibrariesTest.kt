@@ -48,6 +48,8 @@ class PluginLibrariesTest {
         val writes = mutableListOf<String>()
         val fetches = mutableListOf<Triple<String, Long?, String?>>()
         var fetch: suspend (String, Long?, String?) -> String = { _, _, _ -> """{"items":[],"next":null}""" }
+        val on = mutableMapOf<String, Boolean>()
+        val shownInputs = MutableStateFlow(0)
     }
 
     private fun config(server: String) = JsonObject(mapOf("serverUrl" to JsonPrimitive(server)))
@@ -57,7 +59,7 @@ class PluginLibrariesTest {
         pluginsChanged = f.plugins.map { ids -> ids.map { plugin(it) } },
         libraryOff = f.off,
         resolverOrder = f.order,
-        isOn = { true },
+        isOn = { p -> f.on[p.id] ?: true },
         isConfigured = { id -> if (f.configured.containsKey(id)) f.configured[id] else true },
         signedIn = { id -> f.signedIn[id] },
         config = { id -> f.configs[id] ?: config("https://one") },
@@ -66,6 +68,7 @@ class PluginLibrariesTest {
         cacheWrite = { id, s -> f.writes.add(id); f.cache[id] = s },
         scope = scope,
         now = { base + testScheduler.currentTime },
+        shownInputs = f.shownInputs,
     )
 
     private fun entry(rows: List<LibraryRow>, configKey: String = PluginLibrary.configKey(JsonObject(mapOf("serverUrl" to JsonPrimitive("https://one")))), fullAt: Long = base, readAt: Long = base) =
@@ -370,5 +373,93 @@ class PluginLibrariesTest {
     @Test
     fun `libraryTrackKey folds case and spaces`() {
         assertEquals("song|band", libraryTrackKey(" Song ", "BAND "))
+    }
+
+    @Test
+    fun `turning a plug-in off or signing out drops its library at once with no read`() = runTest {
+        val f = Fake(this, listOf("plex"))
+        f.cache["plex"] = entry(listOf(row("plex", "1", title = "Song", artist = "Band")))
+        val libs = libraries(f)
+        libs.start()
+        runCurrent()
+        assertEquals(1, libs.feeds.value.size)
+        assertTrue(libs.sourcesFor("Song", "Band").isNotEmpty())
+        f.on["plex"] = false
+        f.shownInputs.value = 1
+        runCurrent()
+        assertTrue(libs.feeds.value.isEmpty())
+        assertTrue(libs.sourceIndex.value.isEmpty())
+        f.on["plex"] = true
+        f.signedIn["plex"] = false
+        f.shownInputs.value = 2
+        runCurrent()
+        assertTrue(libs.feeds.value.isEmpty())
+        f.signedIn["plex"] = null
+        f.shownInputs.value = 3
+        runCurrent()
+        assertEquals("Song", libs.feeds.value.single().tracks.single().title)
+        assertTrue(f.fetches.isEmpty())
+        assertTrue(f.writes.isEmpty())
+    }
+
+    /** A Subsonic row as Navidrome answers it: 22-character ids, an album id and cover id beside the song's. */
+    private fun realisticRow(n: Int): LibraryRow {
+        val id = n.toString().padStart(22, 'a')
+        return PluginLibrary.libraryRow(
+            "subsonic",
+            Json.parseToJsonElement(
+                """{"title":"A Fairly Ordinary Song Title $n","artist":"Some Band Name","album":"The Album They Made In $n",""" +
+                    """"albumArtist":"Some Band Name","duration":245,"trackNumber":7,"discNumber":1,"year":2019,"addedAt":1700000000,""" +
+                    """"source":{"id":"$id","subsonicId":"$id","albumId":"al-$id","coverArt":"al-$id","suffix":"flac"}}""",
+            ) as JsonObject,
+        )!!
+    }
+
+    @Test
+    fun `a 50000-row cache file stays within its size budget`() {
+        val entry = LibraryCacheEntry((0 until 50_000).map { realisticRow(it) }, "k", base, base)
+        val text = PluginLibraries.cacheJson.encodeToString(LibraryCacheEntry.serializer(), entry)
+        println("plugin library cache: 50000 rows = ${text.length} chars (${text.length / 50_000} per row)")
+        assertTrue(text.length < 40_000_000, "cache file is ${text.length} chars")
+        // It reads back as it was.
+        assertEquals(entry, PluginLibraries.cacheJson.decodeFromString(LibraryCacheEntry.serializer(), text))
+    }
+
+    @Test
+    fun `a cache file written with every field still reads`() {
+        val entry = LibraryCacheEntry(listOf(realisticRow(1), row("subsonic", "2")), "k", base, base)
+        val old = json.encodeToString(LibraryCacheEntry.serializer(), entry)
+        assertTrue(old.contains("null"))
+        val compact = PluginLibraries.cacheJson.encodeToString(LibraryCacheEntry.serializer(), entry)
+        assertTrue(!compact.contains("null") && compact.length < old.length)
+        assertEquals(entry, PluginLibraries.cacheJson.decodeFromString(LibraryCacheEntry.serializer(), old))
+    }
+
+    @Test
+    fun `the streaming cache pair is used in place of the text one`() = runTest {
+        val f = Fake(this, listOf("plex"))
+        val stored = mutableMapOf("plex" to LibraryCacheEntry(listOf(row("plex", "1")), PluginLibrary.configKey(config("https://one")), 0, 0))
+        f.fetch = { _, _, _ -> page("2") }
+        val libs = PluginLibraries(
+            libraryPlugins = { listOf(plugin("plex")) },
+            pluginsChanged = f.plugins.map { ids -> ids.map { plugin(it) } },
+            libraryOff = f.off,
+            resolverOrder = f.order,
+            isOn = { true },
+            isConfigured = { true },
+            signedIn = { null },
+            config = { config("https://one") },
+            fetchPage = { id, since, cursor -> f.fetch(id, since, cursor) },
+            cacheRead = { error("text read used") },
+            cacheWrite = { _, _ -> error("text write used") },
+            scope = backgroundScope,
+            now = { base + testScheduler.currentTime },
+            cacheReadEntry = { id -> stored[id] },
+            cacheWriteEntry = { id, e -> stored[id] = e },
+        )
+        libs.start()
+        runCurrent()
+        assertEquals(listOf("T2"), libs.titles("plex"))
+        assertEquals(listOf("T2"), stored.getValue("plex").rows.map { it.track.title })
     }
 }

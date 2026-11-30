@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -62,7 +63,9 @@ fun withLibrarySources(cached: List<ResolvedSource>?, library: List<ResolvedSour
  *
  * A plug-in is shown while it's loaded with `capabilities.library`, on, its
  * "Show my library" switch not off, configured and not known signed out
- * ([PluginLibrary.showsLibrary]). When [isConfigured] can't answer (null) its
+ * ([PluginLibrary.showsLibrary]). Which plug-ins show is worked out again when
+ * the switch, the loaded plug-ins or [shownInputs] change, on a config save
+ * and every [TICK_MS]. When [isConfigured] can't answer (null) its
  * cached rows still show but it isn't read. A plug-in that stops showing leaves
  * [feeds] and [sourceIndex] but keeps its cache, so it comes back at once.
  */
@@ -80,6 +83,21 @@ class PluginLibraries(
     private val cacheWrite: suspend (pluginId: String, json: String) -> Unit,
     private val scope: CoroutineScope,
     private val now: () -> Long = ::currentTimeMillis,
+    /**
+     * Emits whenever something [isOn] or [signedIn] reads changes (the active
+     * and disabled plug-in lists, the plug-ins' sign-in statuses), so turning
+     * a plug-in off or signing out drops its library at once, not at the next tick.
+     */
+    private val shownInputs: Flow<Any?> = flowOf(Unit),
+    /**
+     * A streaming read of the cache file, used in place of [cacheRead] when set
+     * (Android: decoded from the file's stream with [cacheJson], so a 50,000-row
+     * library isn't held as one string). Null when there's no file or it can't
+     * be decoded; throws when the file couldn't be read (tried again later).
+     */
+    private val cacheReadEntry: (suspend (pluginId: String) -> LibraryCacheEntry?)? = null,
+    /** A streaming write of the cache file, used in place of [cacheWrite] when set (encode with [cacheJson]). */
+    private val cacheWriteEntry: (suspend (pluginId: String, entry: LibraryCacheEntry) -> Unit)? = null,
 ) {
     private val _feeds = MutableStateFlow<List<LibraryFeed>>(emptyList())
     val feeds: StateFlow<List<LibraryFeed>> = _feeds.asStateFlow()
@@ -107,7 +125,7 @@ class PluginLibraries(
         if (started) return
         started = true
         scope.launch {
-            combine(libraryOff, pluginsChanged) { o, _ -> o }.collect { o ->
+            combine(libraryOff, pluginsChanged, shownInputs) { o, _, _ -> o }.collect { o ->
                 state.withLock { off = o }
                 // What shows changes at once; reads run on their own so a switch-off never waits behind one.
                 runCatchingLogged("refresh") {
@@ -175,22 +193,26 @@ class PluginLibraries(
 
     private suspend fun loadCache(id: String) {
         if (state.withLock { id in loaded }) return
-        val text = try {
-            cacheRead(id)
+        val entry = try {
+            val streamed = cacheReadEntry
+            if (streamed != null) {
+                streamed(id)
+            } else {
+                cacheRead(id)?.let {
+                    try {
+                        cacheJson.decodeFromString(LibraryCacheEntry.serializer(), it)
+                    } catch (_: Exception) {
+                        Log.w(TAG, "$id library cache unreadable")
+                        null
+                    }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // Not marked loaded: the next refresh tries the file again.
             Log.w(TAG, "$id library cache not read (${e::class.simpleName})")
             return
-        }
-        val entry = text?.let {
-            try {
-                json.decodeFromString(LibraryCacheEntry.serializer(), it)
-            } catch (_: Exception) {
-                Log.w(TAG, "$id library cache unreadable")
-                null
-            }
         }
         state.withLock {
             if (id !in loaded) {
@@ -235,7 +257,8 @@ class PluginLibraries(
                 publishLocked()
             }
             try {
-                cacheWrite(id, json.encodeToString(LibraryCacheEntry.serializer(), next))
+                val streamed = cacheWriteEntry
+                if (streamed != null) streamed(id, next) else cacheWrite(id, cacheJson.encodeToString(LibraryCacheEntry.serializer(), next))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -271,6 +294,11 @@ class PluginLibraries(
     companion object {
         private const val TAG = "PluginLibraries"
         const val TICK_MS = 30 * 60_000L
-        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        /**
+         * The cache file's format: fields at their default and nulls are left
+         * out (a row was ~1.2 KB with them, ~61 MB at 50,000 rows), and unknown
+         * keys are ignored, so files written before, with every field, still read.
+         */
+        val cacheJson = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
     }
 }

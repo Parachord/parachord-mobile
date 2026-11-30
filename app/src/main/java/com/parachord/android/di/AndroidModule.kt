@@ -75,6 +75,8 @@ import com.parachord.android.ui.screens.sync.PlaylistSyncChannelsViewModel
 import com.parachord.android.ui.screens.sync.SyncViewModel
 import com.parachord.android.widget.MiniPlayerWidgetUpdater
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidContext
@@ -977,6 +979,29 @@ val androidModule = module {
             fetchPage = { id, since, cursor -> pluginManager.getLibraryPage(id, since, cursor) },
             cacheRead = { id -> com.parachord.android.data.cache.CacheFiles.read(file(id)) },
             cacheWrite = { id, json -> com.parachord.android.data.cache.CacheFiles.write(file(id), json) },
+            // Streamed: a big library's file is never held as one string (#872).
+            cacheReadEntry = { id ->
+                com.parachord.android.data.cache.CacheFiles.readStream(file(id)) { input ->
+                    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+                    com.parachord.shared.library.PluginLibraries.cacheJson.decodeFromStream(
+                        com.parachord.shared.library.LibraryCacheEntry.serializer(), input,
+                    )
+                }
+            },
+            cacheWriteEntry = { id, entry ->
+                com.parachord.android.data.cache.CacheFiles.writeStream(file(id)) { output ->
+                    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+                    com.parachord.shared.library.PluginLibraries.cacheJson.encodeToStream(
+                        com.parachord.shared.library.LibraryCacheEntry.serializer(), entry, output,
+                    )
+                }
+            },
+            shownInputs = kotlinx.coroutines.flow.combine(
+                settings.getActiveResolversFlow(),
+                settings.getDisabledPluginsFlow(),
+                settings.getDisabledMetaProvidersFlow(),
+                statusStore.statuses,
+            ) { a, d, m, st -> listOf(a, d, m, st) },
             scope = kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
                     kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
@@ -1529,13 +1554,13 @@ val androidModule = module {
             checkHostedXspf = { p -> get<com.parachord.shared.playlist.HostedXspfService>().check(p) },
             lastCheckedAt = { id -> settings.getPlaylistLinkCheckedAt(id) },
             setLastCheckedAt = { id, at -> settings.setPlaylistLinkCheckedAt(id, at) },
-            // A source that's gone (#872): "“X” is no longer on Y, so it’s now a snapshot…"
-            notify = { message ->
-                get<com.parachord.android.playback.PlaybackController>()
-                    .showNotice(com.parachord.android.playback.PlaybackNotice(message))
-            },
+            // A source that's gone (#872): "“X” is no longer on Y, so it’s now a snapshot…".
+            // Often found by the background worker, so it waits until a screen shows it.
+            notify = { message -> get<com.parachord.shared.ui.PendingNotices>().post(message) },
         )
     }
+    // Messages kept until a screen shows them (#872).
+    single { com.parachord.shared.ui.PendingNotices() }
     // Saves a recommended playlist kept updated, from its card or its opened view (#865).
     single {
         val importer = get<com.parachord.shared.playlist.PlaylistUrlImporter>()
