@@ -509,10 +509,8 @@ class SyncViewModel constructor(
     //
     // Two playlist-picker shapes depending on the provider's sync
     // direction:
-    //   - PULL providers (Spotify / Apple Music): a checklist of the
-    //     user's IMPORTED playlists (id-prefix `<provider>-`). Unchecking
-    //     one + confirming raises a Keep/Remove prompt (see
-    //     [pendingPullRemoval]).
+    //   - PULL providers (Spotify / Apple Music): the unified channel picker
+    //     below (each row writes the playlist's channel override).
     //   - PUSH provider (ListenBrainz): a plain checklist of the local
     //     push-eligible playlists, seeded from the ACTUAL live mirrors
     //     (sync_playlist_link) rather than a selection pref. Unchecking one +
@@ -532,10 +530,6 @@ class SyncViewModel constructor(
         val updatedAt: Long = 0L,
         val lastModified: Long = 0L,
     )
-
-    /** Keep/remove prompt raised when imported playlists are deselected in a
-     *  pull provider's picker. [names] drives the dialog copy. */
-    data class PullRemovalPrompt(val names: List<String>)
 
     /** Single-action "Stop syncing" prompt raised when push-mirrored playlists
      *  are deselected in a PUSH provider's picker. [names] drives the copy. */
@@ -568,19 +562,6 @@ class SyncViewModel constructor(
 
     private val _pendingPushRemoval = MutableStateFlow<PushRemovalPrompt?>(null)
     val pendingPushRemoval: StateFlow<PushRemovalPrompt?> = _pendingPushRemoval
-
-    // Pull picker (Spotify / Apple Music).
-    private val _configImported = MutableStateFlow<List<ConfigPlaylist>>(emptyList())
-    val configImported: StateFlow<List<ConfigPlaylist>> = _configImported
-    /** Local ids of imported playlists the user is keeping synced. */
-    private val _configPullChecked = MutableStateFlow<Set<String>>(emptySet())
-    val configPullChecked: StateFlow<Set<String>> = _configPullChecked
-    /** Snapshot of the pull-checked set at load — diffed against on Done so ONLY
-     *  rows the user ACTIVELY unchecked this session prompt for removal (not rows
-     *  that started unchecked because the allowlist already excluded them).
-     *  Mirrors [configOriginalPushChecked]; its absence caused phantom-removal
-     *  prompts when the user merely added playlists. */
-    private var configOriginalPullChecked: Set<String> = emptySet()
 
     // ── Unified per-provider channel picker ──────────────────────────
     // The "Configure what syncs" playlist picker, converged onto the authoritative
@@ -633,9 +614,6 @@ class SyncViewModel constructor(
     private val _configPendingRemoval = MutableStateFlow<RemovalConfirmation?>(null)
     val configPendingRemoval: StateFlow<RemovalConfirmation?> = _configPendingRemoval
 
-    private val _pendingPullRemoval = MutableStateFlow<PullRemovalPrompt?>(null)
-    val pendingPullRemoval: StateFlow<PullRemovalPrompt?> = _pendingPullRemoval
-
     /** Spotify + Apple Music PULL the catalog (choose which service playlists to
      *  import); ListenBrainz PUSHES local playlists up. */
     fun isPullProvider(providerId: String): Boolean =
@@ -651,17 +629,11 @@ class SyncViewModel constructor(
             listOf("playlists")
         else listOf("tracks", "albums", "artists", "playlists")
 
-    private fun remoteIdFor(providerId: String, localId: String): String {
-        val prefix = "$providerId-"
-        return if (localId.startsWith(prefix)) localId.removePrefix(prefix) else localId
-    }
-
     /** Open the per-provider config sheet, loading its current state. */
     fun openConfig(providerId: String) {
         _configProviderId.value = providerId
         _configLoading.value = true
         _configPendingRemoval.value = null
-        _pendingPullRemoval.value = null
         _pendingPushRemoval.value = null
         viewModelScope.launch {
             val ax = settingsStore.getSyncCollectionsForProvider(providerId)
@@ -690,22 +662,6 @@ class SyncViewModel constructor(
                 _configPushChecked.value = linkedIds
                 configOriginalPushChecked = linkedIds
             }
-            if (isPullProvider(providerId)) {
-                val imported = playlistDao.getAllSync()
-                    .filter { impliedPlaylistProvider(it.id) == providerId && it.name.isNotBlank() }
-                    .map { ConfigPlaylist(it.id, it.name, it.trackCount, it.ownerName, it.createdAt, it.updatedAt, it.lastModified) }
-                val allow = settingsStore.getPullPlaylists(providerId)
-                _configImported.value = imported
-                // Empty allowlist = sync all → everything checked. Otherwise check
-                // only the imported rows whose remote id is in the allowlist.
-                _configPullChecked.value = if (allow.isEmpty()) {
-                    imported.map { it.id }.toSet()
-                } else {
-                    imported.filter { remoteIdFor(providerId, it.id) in allow }
-                        .map { it.id }.toSet()
-                }
-                configOriginalPullChecked = _configPullChecked.value
-            }
             _configLoading.value = false
         }
     }
@@ -713,7 +669,6 @@ class SyncViewModel constructor(
     fun closeConfig() {
         _configProviderId.value = null
         _configPendingRemoval.value = null
-        _pendingPullRemoval.value = null
         _pendingPushRemoval.value = null
         loadSyncedSummaries() // #303: refresh the card summaries after a config change
     }
@@ -732,12 +687,6 @@ class SyncViewModel constructor(
      *  deselect can raise a confirmation first). */
     fun toggleConfigPushChecked(localId: String) {
         _configPushChecked.value = _configPushChecked.value.let {
-            if (localId in it) it - localId else it + localId
-        }
-    }
-
-    fun toggleConfigPullChecked(localId: String) {
-        _configPullChecked.value = _configPullChecked.value.let {
             if (localId in it) it - localId else it + localId
         }
     }
@@ -799,81 +748,6 @@ class SyncViewModel constructor(
     }
 
     fun configCancelAxisRemoval() { _configPendingRemoval.value = null }
-
-    /** Pull keep — detach each deselected playlist from THIS provider only (its
-     *  other mirrors keep it, so nothing re-imports), then persist the allowlist. */
-    fun configConfirmPullKeep(onDone: () -> Unit) {
-        val providerId = _configProviderId.value
-        viewModelScope.launch {
-            try {
-                if (providerId != null) {
-                    val deselected = _configImported.value
-                        .filter { it.id in configOriginalPullChecked && it.id !in _configPullChecked.value }
-                        .map { it.id }
-                    applyPullSelection(providerId, removeLocalIds = emptyList(), keepLocalIds = deselected)
-                }
-            } catch (e: Exception) {
-                Log.e("SyncViewModel", "configConfirmPullKeep failed", e)
-            } finally {
-                _pendingPullRemoval.value = null
-                onDone()
-            }
-        }
-    }
-
-    /** Pull remove — delete each deselected playlist's local copy (stays on the
-     *  service: [LibraryRepository.deletePlaylistWithSync] with an empty
-     *  provider set is a local-only delete), then persist the allowlist. */
-    fun configConfirmPullRemove(onDone: () -> Unit) {
-        val providerId = _configProviderId.value
-        viewModelScope.launch {
-            try {
-                if (providerId != null) {
-                    val deselected = _configImported.value
-                        .filter { it.id in configOriginalPullChecked && it.id !in _configPullChecked.value }
-                        .map { it.id }
-                    applyPullSelection(providerId, removeLocalIds = deselected, keepLocalIds = emptyList())
-                }
-            } catch (e: Exception) {
-                Log.e("SyncViewModel", "configConfirmPullRemove failed", e)
-            } finally {
-                _pendingPullRemoval.value = null
-                onDone()
-            }
-        }
-    }
-
-    fun configCancelPullRemoval() { _pendingPullRemoval.value = null }
-
-    /**
-     * Persist the pull picker's result. The allowlist is the still-checked
-     * REMOTE ids (empty when everything is checked, so newly-added service
-     * playlists keep auto-syncing). Each deselected playlist is resolved:
-     * REMOVE deletes the local copy (keeps it on the service);
-     * KEEP detaches it from THIS provider so the row survives but stops syncing.
-     * The allowlist MUST exclude kept ids or detached rows re-import.
-     */
-    private suspend fun applyPullSelection(
-        providerId: String,
-        removeLocalIds: List<String>,
-        keepLocalIds: List<String>,
-    ) {
-        for (id in removeLocalIds) {
-            playlistDao.getById(id)?.let { libraryRepository.deletePlaylistWithSync(it, emptySet()) }
-            playlistTrackDao.deleteByPlaylistId(id)
-        }
-        for (id in keepLocalIds) {
-            // Detach from THIS provider only — stripping all links would let
-            // another mirror's pull (e.g. ListenBrainz) re-import a duplicate.
-            syncEngine.detachPlaylistFromProvider(id, providerId)
-        }
-        val checked = _configPullChecked.value
-        val imported = _configImported.value
-        val allChecked = checked.size == imported.size
-        val allowlist = if (allChecked) emptySet()
-        else imported.filter { it.id in checked }.map { remoteIdFor(providerId, it.id) }.toSet()
-        settingsStore.setPullPlaylists(providerId, allowlist)
-    }
 
     // ── Push-deselect "Stop syncing" (ListenBrainz) ──────────────────
 
