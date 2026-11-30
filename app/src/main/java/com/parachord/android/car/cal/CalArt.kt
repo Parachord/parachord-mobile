@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 /**
  * Cover art for the CAL rows: loads artwork URLs through the app's Coil
  * `ImageLoader` (the same cache the phone UI rides on) and hands them back as
- * bounded [CarIcon]s (`128px` bitmaps so a template stays well under the 1 MB
+ * bounded [CarIcon]s (`192px` bitmaps so a template stays well under the 1 MB
  * Binder transaction limit).
  *
  * Rows render from whatever is already cached and screens observe [loadedUrls]
@@ -124,7 +124,10 @@ class CalArt {
 
     internal companion object {
         const val RETRY_MS = 60_000L
-        const val SIZE_PX = 128
+        const val SIZE_PX = 192
+        // Must stay >= both carListLimit maxCap (50) and carGridLimit maxCap (60)
+        // so a single open screen cannot evict its own visible icons and loop
+        // load -> invalidate indefinitely.
         const val MAX_CACHED_ICONS = 64
         const val MAX_FAILED_ENTRIES = 256
     }
@@ -146,6 +149,19 @@ fun androidx.car.app.model.Row.Builder.setImageWhenReady(
 internal fun carListLimit(carContext: CarContext, maxCap: Int = 50, fallback: Int = 25): Int = try {
     carContext.getCarService(ConstraintManager::class.java)
         .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        .coerceIn(1, maxCap)
+} catch (_: Exception) {
+    fallback.coerceAtMost(maxCap)
+}
+
+/**
+ * Maximum number of grid items the host allows in a single template, capped at
+ * [maxCap] so every visible card fits in [CalArt]'s LRU cache (`64`) while wide
+ * car displays still get full multi-column card rows.
+ */
+internal fun carGridLimit(carContext: CarContext, maxCap: Int = 60, fallback: Int = 36): Int = try {
+    carContext.getCarService(ConstraintManager::class.java)
+        .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID)
         .coerceIn(1, maxCap)
 } catch (_: Exception) {
     fallback.coerceAtMost(maxCap)

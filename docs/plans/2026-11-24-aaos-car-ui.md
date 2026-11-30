@@ -94,7 +94,9 @@ Decompiling the EX90's `VolvoOsScalableUiLauncherRelease.apk` and `VccCarMediaAp
 
 Fix:
 - Added `<meta-data android:name="androidx.car.app.media.CalMediaActivityComponent" android:value="${applicationId}/androidx.car.app.activity.CarAppActivity" />` to `PlaybackService`.
-- Added an `android.intent.action.APPLICATION_PREFERENCES` intent filter to `ParachordActivity` and routed it to `parachord://settings` in `handleDeepLink` (parked-only automatically enforced by AAOS since `ParachordActivity` has no `distractionOptimized`).
+- Added `<action android:name="androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK" />` to `CarAppActivity` and `<meta-data android:name="androidx.car.app.TintableAttributionIcon" android:resource="@drawable/ic_notification" />` at `<application>` level per `/training/cars/apps/media`.
+- Added an `android.intent.action.APPLICATION_PREFERENCES` intent filter to `ParachordActivity` and routed it to `parachord://settings` in `handleDeepLink` (parked-only automatically enforced by AAOS since `ParachordActivity` has no `distractionOptimized`), with `DeepLinkViewModel._navEvents` backed by a buffered `Channel` so cold-start launches never drop the event.
+- Switched For You (`carForYouSections`, omitting single-track rows) and Library → Playlists to `GridSection` card grids (square cards for albums/playlists, circular cards for artists, 192px `CalArt` bitmaps) and gated the AAOS-only "Open Parachord" row on `FEATURE_AUTOMOTIVE`.
 
 ## Known limitations (v1)
 

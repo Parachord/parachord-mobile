@@ -4,9 +4,12 @@ import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridSection
 import androidx.car.app.model.Header
 import androidx.car.app.model.Row
 import androidx.car.app.model.RowSection
+import androidx.car.app.model.Section
 import androidx.car.app.model.SectionedItemTemplate
 import androidx.car.app.model.Template
 import androidx.core.graphics.drawable.IconCompat
@@ -27,9 +30,10 @@ import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
 /**
- * Draws any non-root node of the shared [CarBrowse] tree (Playlists, Loved
- * Songs, or an opened playlist with its Shuffle row + tracks). Identical titles,
- * caps, ordering, and tap semantics to Android Auto and CarPlay.
+ * Draws any non-root node of the shared [CarBrowse] tree:
+ * - `Playlists` renders as a `GridSection` of cover mosaic cards.
+ * - `Loved Songs` and opened playlists (Shuffle + tracks) render as a `RowSection`.
+ * Identical titles, caps, ordering, and tap semantics to Android Auto and CarPlay.
  */
 class CalBrowseScreen(
     carContext: CarContext,
@@ -80,39 +84,92 @@ class CalBrowseScreen(
     }
 
     override fun onGetTemplate(): Template {
-        val limit = carListLimit(carContext)
         val shownUrls = HashSet<String>()
-        val section = RowSection.Builder()
-            .setTitle(title.ifBlank { "Library" })
-            .apply {
-                items.take(limit).forEach { item ->
-                    addItem(
-                        carBrowseItemRow(
-                            carContext = carContext,
-                            item = item,
-                            art = art,
-                            shownUrls = shownUrls,
-                            onBrowse = { child ->
-                                screenManager.push(
-                                    CalBrowseScreen(
-                                        carContext = carContext,
-                                        parentId = child.id,
-                                        title = child.title.ifBlank { "Library" },
-                                    ),
-                                )
-                            },
-                            onPlay = { child -> playback.playCarItem(child.id) },
-                        ),
-                    )
+        val sectionTitle = title.ifBlank { "Library" }
+        val section: Section<*> = if (parentId == CarIds.PLAYLISTS && items.isNotEmpty()) {
+            val limit = carGridLimit(carContext)
+            val fallbackIcon = CarIcon.Builder(
+                IconCompat.createWithResource(carContext, R.drawable.ic_car_playlist),
+            ).build()
+            GridSection.Builder()
+                .setTitle(sectionTitle)
+                .setItemSize(GridSection.ITEM_SIZE_LARGE)
+                .setItemImageShape(GridSection.ITEM_IMAGE_SHAPE_UNSET)
+                .apply {
+                    items.take(limit).forEach { item ->
+                        val artUrl = item.artworkUrl?.takeIf { it.isNotBlank() }
+                        val loadedIcon = if (artUrl != null) {
+                            shownUrls.add(artUrl)
+                            art.load(carContext, artUrl)
+                            art.icon(artUrl)
+                        } else {
+                            null
+                        }
+                        val (cardIcon, imageType) = if (loadedIcon != null) {
+                            loadedIcon to GridItem.IMAGE_TYPE_LARGE
+                        } else {
+                            fallbackIcon to GridItem.IMAGE_TYPE_ICON
+                        }
+                        addItem(
+                            GridItem.Builder()
+                                .setTitle(item.title.ifBlank { "Untitled" })
+                                .apply {
+                                    item.subtitle?.takeIf { it.isNotBlank() }?.let { setText(it) }
+                                }
+                                .setImage(cardIcon, imageType)
+                                .setOnClickListener {
+                                    if (item.isBrowsable) {
+                                        screenManager.push(
+                                            CalBrowseScreen(
+                                                carContext = carContext,
+                                                parentId = item.id,
+                                                title = item.title.ifBlank { "Library" },
+                                            ),
+                                        )
+                                    } else if (item.isPlayable) {
+                                        playback.playCarItem(item.id)
+                                    }
+                                }
+                                .build(),
+                        )
+                    }
                 }
-            }
-            .setNoItemsMessage(if (!loaded) "Loading…" else "Nothing here yet")
-            .build()
+                .setNoItemsMessage("Nothing here yet")
+                .build()
+        } else {
+            val limit = carListLimit(carContext)
+            RowSection.Builder()
+                .setTitle(sectionTitle)
+                .apply {
+                    items.take(limit).forEach { item ->
+                        addItem(
+                            carBrowseItemRow(
+                                carContext = carContext,
+                                item = item,
+                                art = art,
+                                shownUrls = shownUrls,
+                                onBrowse = { child ->
+                                    screenManager.push(
+                                        CalBrowseScreen(
+                                            carContext = carContext,
+                                            parentId = child.id,
+                                            title = child.title.ifBlank { "Library" },
+                                        ),
+                                    )
+                                },
+                                onPlay = { child -> playback.playCarItem(child.id) },
+                            ),
+                        )
+                    }
+                }
+                .setNoItemsMessage(if (!loaded) "Loading…" else "Nothing here yet")
+                .build()
+        }
         shownArtworkUrls = shownUrls
         return SectionedItemTemplate.Builder()
             .setHeader(
                 Header.Builder()
-                    .setTitle(title.ifBlank { "Library" })
+                    .setTitle(sectionTitle)
                     .setStartHeaderAction(Action.BACK)
                     .build(),
             )
