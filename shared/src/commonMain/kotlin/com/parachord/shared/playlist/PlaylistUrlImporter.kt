@@ -245,7 +245,10 @@ class PlaylistLookupFailedException(val serviceName: String) :
  * ([isSourceGone], [PlaylistLinkUpdater]); any other lookup failure retries.
  */
 class PlaylistSourceGoneException(val serviceName: String?) :
-    Exception("The playlist is no longer ${if (serviceName != null) "on $serviceName" else "at its link"}")
+    Exception(
+        // Shown as it is where a play link fails (#872), so a finished sentence.
+        if (serviceName != null) "That playlist is no longer on $serviceName." else "That playlist is no longer at its link.",
+    )
 
 /** `spotify:playlist:<id>` becomes its web link; anything else is trimmed. */
 fun normalizePlaylistUrl(rawUrl: String): String {

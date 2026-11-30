@@ -176,4 +176,23 @@ class GoneSourceSnapshotTest {
         assertEquals(PlaylistUpdateCopy.checkFailed("Mix"), f.updater.perform(service.id, PlaylistLinkAction.CHECK_NOW))
         assertEquals(true, f.playlists.getValue(service.id).autoUpdate)
     }
+
+    @Test fun `a gone playlist names its plug-in for a play link's message`() = runTest {
+        val gone = assertFailsWith<PlaylistSourceGoneException> {
+            com.parachord.shared.plugin.lookupPlaylistNamingGone("subsonic:playlist:7", { "Subsonic" }) {
+                pluginPlaylistLookupAnswer("error:reason:not-found:gone")
+            }
+        }
+        assertEquals("Subsonic", gone.serviceName)
+        assertEquals("That playlist is no longer on Subsonic.", gone.message)
+        // No plug-in claims it (or the name can't be read): the link sentence.
+        val unnamed = assertFailsWith<PlaylistSourceGoneException> {
+            com.parachord.shared.plugin.lookupPlaylistNamingGone("x", { error("not ready") }) {
+                throw PlaylistSourceGoneException(null)
+            }
+        }
+        assertEquals("That playlist is no longer at its link.", unnamed.message)
+        // An answer passes through untouched.
+        assertEquals("{}", com.parachord.shared.plugin.lookupPlaylistNamingGone("x", { "Subsonic" }) { "{}" })
+    }
 }

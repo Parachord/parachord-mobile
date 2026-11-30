@@ -1116,7 +1116,7 @@ private fun PlugInsTab(
                 mainViewModel?.let { vm ->
                     importingPlaylistUrl = url
                     vm.importPlaylistLink(url, confirmsExternalLink = false) {
-                        settingsViewModel.loadPluginPlaylists(plugin.id, quiet = true)
+                        settingsViewModel.refreshPluginPlaylistMarks(plugin.id)
                     }
                 }
             },

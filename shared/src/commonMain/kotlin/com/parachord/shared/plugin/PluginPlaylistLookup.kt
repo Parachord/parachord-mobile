@@ -54,3 +54,27 @@ fun pluginPlaylistLookupAnswer(raw: String?): String? {
     }
     return raw
 }
+
+/**
+ * Runs a plug-in playlist [lookup] of [url], and when it says the playlist is
+ * gone without naming the service, names it ([nameFor]: the plug-in whose
+ * `urlPatterns` claim the link), so every caller, a play link's message
+ * included, can say "That playlist is no longer on Subsonic." (#872).
+ */
+suspend fun lookupPlaylistNamingGone(
+    url: String,
+    nameFor: suspend (String) -> String?,
+    lookup: suspend (String) -> String?,
+): String? = try {
+    lookup(url)
+} catch (e: PlaylistSourceGoneException) {
+    if (e.serviceName != null) throw e
+    val name = try {
+        nameFor(url)
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c
+    } catch (_: Exception) {
+        null
+    }
+    throw PlaylistSourceGoneException(name)
+}

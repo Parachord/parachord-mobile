@@ -3570,11 +3570,9 @@ class PlaybackController constructor(
             trackResolverCache.resolveInBackground(listOf(track))
             return routeByStoredIds(track)
         }
-        // Only library sources so far (#872): route by them, and still resolve
-        // the track so its other sources are found.
-        if (trackResolverCache.getResolvedSources(track.title, track.artist) == null) {
-            trackResolverCache.resolveInBackground(listOf(track))
-        }
+        // Only library sources so far (#872): route by them. The play fill
+        // ([fillLocalTrackSources], after the play started) is the one resolve
+        // that finds the track's other sources: a music server's song counts as local.
 
         val best = resolverScoring.selectBest(cachedSources) ?: return track
 
@@ -4651,10 +4649,13 @@ class PlaybackController constructor(
     /** Playback messages for the UI that carry an action (a snackbar). */
     val notices: kotlinx.coroutines.flow.SharedFlow<PlaybackNotice> = _notices
 
-    /** Show a message with an action in the app's snackbar (a saved playlist's Open, #865). */
-    fun showNotice(notice: PlaybackNotice) {
-        _notices.tryEmit(notice)
-    }
+    /**
+     * Show a message with an action in the app's snackbar (a saved playlist's
+     * Open, #865). Only a screen that's showing collects these, so a message
+     * raised in the background goes through `PendingNotices` instead (#872).
+     * False when it couldn't be queued.
+     */
+    fun showNotice(notice: PlaybackNotice): Boolean = _notices.tryEmit(notice)
 
     /**
      * Resolve an unresolved track on-the-fly at play time.

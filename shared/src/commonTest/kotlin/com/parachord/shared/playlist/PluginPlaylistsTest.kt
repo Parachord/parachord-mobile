@@ -121,4 +121,17 @@ class PluginPlaylistsTest {
         assertTrue(p.id.startsWith("subsonic-import-link-"))
         assertTrue(importer.isImported("subsonic:playlist:7"))
     }
+
+    @Test fun `withImportedMarks re-reads the marks without asking the server and never fails a shown list`() = runTest {
+        val a = PluginPlaylist("1", "A", 2, "subsonic:playlist:1")
+        val b = PluginPlaylist("2", "B", null, "subsonic:playlist:2")
+        val shown = PluginPlaylistsState.Ready(listOf(PluginPlaylistRow(a, "2 tracks", false), PluginPlaylistRow(b, null, false)))
+        val marked = withImportedMarks(shown) { it == a.url }
+        assertEquals(listOf(true, false), (marked as PluginPlaylistsState.Ready).items.map { it.imported })
+        // A mark that can't be read keeps the shown one.
+        val kept = withImportedMarks(marked) { error("db busy") }
+        assertEquals(marked, kept)
+        assertEquals(PluginPlaylistsState.Failed, withImportedMarks(PluginPlaylistsState.Failed) { true })
+        assertEquals(PluginPlaylistsState.Loading, withImportedMarks(PluginPlaylistsState.Loading) { true })
+    }
 }

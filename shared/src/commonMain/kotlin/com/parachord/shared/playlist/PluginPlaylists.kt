@@ -83,8 +83,8 @@ suspend fun loadPluginPlaylists(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        // The message only: a plug-in error never carries a credential, but the raw answer might.
-        Log.w("PluginPlaylists", "$pluginId: couldn’t list playlists: ${e.message}")
+        // The kind of failure only: a plug-in's error text can quote its server's URL or answer.
+        Log.w("PluginPlaylists", "$pluginId: couldn’t list playlists (${e::class.simpleName})")
         return PluginPlaylistsState.Failed
     }
     return PluginPlaylistsState.Ready(
@@ -94,6 +94,24 @@ suspend fun loadPluginPlaylists(
                 hint = p.trackCount?.let { countOf(it, "track") },
                 imported = try { isImported(p.url) } catch (e: CancellationException) { throw e } catch (e: Exception) { false },
             )
+        },
+    )
+}
+
+/**
+ * After an import: [state]'s rows with each one's Imported mark read again
+ * ([isImported]), without asking the server. Anything but [PluginPlaylistsState.Ready]
+ * is returned as it is, so a shown list is never replaced by a failure.
+ */
+suspend fun withImportedMarks(
+    state: PluginPlaylistsState,
+    isImported: suspend (String) -> Boolean,
+): PluginPlaylistsState {
+    if (state !is PluginPlaylistsState.Ready) return state
+    return PluginPlaylistsState.Ready(
+        state.items.map { row ->
+            val imported = try { isImported(row.playlist.url) } catch (e: CancellationException) { throw e } catch (e: Exception) { row.imported }
+            if (imported == row.imported) row else row.copy(imported = imported)
         },
     )
 }

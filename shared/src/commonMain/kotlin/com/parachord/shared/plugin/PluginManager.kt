@@ -553,7 +553,11 @@ class PluginManager constructor(
      * Uses the unique-key POLL (not a bare `(async()=>)()`, which yields the
      * unresolved Promise serialized as `{}` once a real async `fetch` is awaited).
      */
-    suspend fun lookupPlaylist(url: String): String? {
+    suspend fun lookupPlaylist(url: String): String? =
+        // A gone playlist names its plug-in (#872), for the message a play link shows.
+        lookupPlaylistNamingGone(url, { playlistLookupPluginName(it) }) { lookupPlaylistRaw(it) }
+
+    private suspend fun lookupPlaylistRaw(url: String): String? {
         ensureInitialized()
         val key = "lpl_${lookupCounter++}"
         val escaped = escapeForJs(url)

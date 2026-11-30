@@ -1,6 +1,13 @@
 package com.parachord.shared.resolver
 
 /**
+ * What [LocalPlayFill.shouldFill] is asked with for a track that's starting
+ * ([LocalPlayFill.fillInput]): its sources and whether it plays from a
+ * plug-in's library (#872).
+ */
+data class PlayFillInput(val cached: List<ResolvedSource>?, val playingFromLibrary: Boolean)
+
+/**
  * Finding a local track's other sources when it plays (#769, desktop
  * parachord#1604, a port of desktop's `enrichment-gate.js` `needsPlayFill` /
  * `mergeFoundSources`).
@@ -13,13 +20,6 @@ package com.parachord.shared.resolver
  * track per session, after the play has started, and adds what they found to
  * its resolver cache.
  */
-/**
- * What [LocalPlayFill.shouldFill] is asked with for a track that's starting
- * ([LocalPlayFill.fillInput]): its sources and whether it plays from a
- * plug-in's library (#872).
- */
-data class PlayFillInput(val cached: List<ResolvedSource>?, val playingFromLibrary: Boolean)
-
 object LocalPlayFill {
     const val LOCAL_RESOLVER = "localfiles"
 

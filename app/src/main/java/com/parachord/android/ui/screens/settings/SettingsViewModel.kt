@@ -300,15 +300,10 @@ class SettingsViewModel constructor(
     val pluginPlaylists: StateFlow<Map<String, com.parachord.shared.playlist.PluginPlaylistsState>> =
         _pluginPlaylists.asStateFlow()
 
-    /**
-     * Read [pluginId]'s playlists. [quiet] keeps the rows on screen while it
-     * reads (after an import, so the row turns to Imported without a skeleton).
-     */
-    fun loadPluginPlaylists(pluginId: String, quiet: Boolean = false) {
-        if (!quiet) {
-            _pluginPlaylists.value = _pluginPlaylists.value +
-                (pluginId to com.parachord.shared.playlist.PluginPlaylistsState.Loading)
-        }
+    /** Read [pluginId]'s playlists, showing the skeleton while it reads. */
+    fun loadPluginPlaylists(pluginId: String) {
+        _pluginPlaylists.value = _pluginPlaylists.value +
+            (pluginId to com.parachord.shared.playlist.PluginPlaylistsState.Loading)
         viewModelScope.launch {
             val state = com.parachord.shared.playlist.loadPluginPlaylists(
                 pluginId,
@@ -316,6 +311,22 @@ class SettingsViewModel constructor(
                 isImported = { playlistUrlImporter.isImported(it) },
             )
             _pluginPlaylists.value = _pluginPlaylists.value + (pluginId to state)
+        }
+    }
+
+    /**
+     * After an import: mark the rows shown as Imported again (shared
+     * `withImportedMarks`) without asking the server, so a list on screen is
+     * never replaced by a failed read.
+     */
+    fun refreshPluginPlaylistMarks(pluginId: String) {
+        viewModelScope.launch {
+            val shown = _pluginPlaylists.value[pluginId] ?: return@launch
+            val marked = com.parachord.shared.playlist.withImportedMarks(shown) { playlistUrlImporter.isImported(it) }
+            // Only over the list it marked: a reload started meanwhile wins.
+            if (_pluginPlaylists.value[pluginId] === shown) {
+                _pluginPlaylists.value = _pluginPlaylists.value + (pluginId to marked)
+            }
         }
     }
 

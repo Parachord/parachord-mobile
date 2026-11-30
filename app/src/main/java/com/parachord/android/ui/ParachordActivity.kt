@@ -350,6 +350,19 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
         }
     }
 
+    // Messages raised while no screen showed (a playlist whose source is gone,
+    // found by the background worker, #872): shown once a screen is started.
+    val pendingNotices = org.koin.compose.koinInject<com.parachord.shared.ui.PendingNotices>()
+    val noticeController = org.koin.compose.koinInject<com.parachord.android.playback.PlaybackController>()
+    val pendingMessages by pendingNotices.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingMessages) {
+        while (true) {
+            val message = pendingNotices.peek() ?: break
+            if (!noticeController.showNotice(com.parachord.android.playback.PlaybackNotice(message))) break
+            pendingNotices.shown(message)
+        }
+    }
+
     // Playback messages with an action ("Open in SoundCloud" for a track its
     // widget won't play).
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
