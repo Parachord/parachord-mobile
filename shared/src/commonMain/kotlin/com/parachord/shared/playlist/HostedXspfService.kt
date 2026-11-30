@@ -113,7 +113,7 @@ class HostedXspfService(
 
     /**
      * Check one hosted playlist now, kept updated or not (the playlist page's
-     * Check now and Keep updated). Returns whether the tracks changed; throws
+     * Refresh now and the Keep updated switch). Returns whether the tracks changed; throws
      * when the link couldn't be fetched or isn't an XSPF, so the page can say so.
      */
     suspend fun check(playlist: Playlist): Boolean {

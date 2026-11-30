@@ -979,13 +979,13 @@ final class SavedPlaylistModel {
         Task { linkPage = try? await container.playlistLinkPage(playlistId: playlistId) }
     }
 
-    /// Check now, Stop updating or Keep updated; says how it went as a notice.
-    func performLinkAction(_ action: IosLinkAction) {
+    /// An Auto-update menu item (its switch, or Refresh now); says how it went as a notice.
+    func performLinkAction(_ item: IosAutoUpdateItem) {
         guard !linkBusy else { return }
         linkBusy = true
         Task {
             defer { linkBusy = false }
-            if let message = try? await container.performPlaylistLinkAction(playlistId: playlistId, actionId: action.id) {
+            if let message = try? await container.performPlaylistLinkAction(playlistId: playlistId, actionId: item.actionId) {
                 AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: message, showInCar: false, seconds: 4)
             }
             loadLinkPage()
@@ -1122,25 +1122,36 @@ struct SavedPlaylistDetailView: View {
             if let line = model.sourceLine {
                 Text(line).font(.system(size: 13)).foregroundStyle(PC.fg2)
             }
-            // A link import: how it updates, and Check now / Stop updating or
-            // Keep updated (#689, Android's playlist page too).
+            // A link import: how it updates, and desktop's Auto-update menu
+            // (#898, Android's playlist page too): its switch, and Refresh now while on.
             if let link = model.linkPage {
                 Text(link.line).font(.system(size: 13)).foregroundStyle(PC.fg2)
                     .multilineTextAlignment(.center)
-                // Secondary buttons (design system: outlined pill, primary text),
-                // as the recommended playlist's Save.
-                HStack(spacing: 8) {
-                    ForEach(link.actions, id: \.id) { action in
-                        Button { model.performLinkAction(action) } label: {
-                            Text(action.label)
-                                .font(.system(size: 14, weight: .medium)).foregroundStyle(PC.fg1)
-                                .padding(.horizontal, 18).frame(height: 40)
-                                .overlay(Capsule().strokeBorder(PC.border))
+                Menu {
+                    ForEach(link.menu(busy: model.linkBusy), id: \.actionId) { item in
+                        if item.isSwitch {
+                            Toggle(item.label, isOn: Binding(
+                                get: { item.switchOn },
+                                set: { _ in model.performLinkAction(item) }
+                            ))
+                            .disabled(!item.enabled)
+                        } else {
+                            Button(item.label) { model.performLinkAction(item) }
+                                .disabled(!item.enabled)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(model.linkBusy)
                     }
+                } label: {
+                    // Secondary button (design system: outlined pill, primary text).
+                    HStack(spacing: 4) {
+                        Text(link.buttonLabel(busy: model.linkBusy))
+                            .font(.system(size: 14, weight: .medium)).foregroundStyle(PC.fg1)
+                        PCIcon(icon: .chevrondown, size: 14, tint: PC.fg2)
+                    }
+                    .padding(.horizontal, 18).frame(height: 40)
+                    .overlay(Capsule().strokeBorder(PC.border))
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint(link.hint)
             }
             // A badge per service it pushes to; each opens the playlist there.
             if !model.mirrors.isEmpty {

@@ -14,13 +14,13 @@ import kotlinx.coroutines.sync.Mutex
  *   was last checked ([serviceLinkRefreshDue]). A failed lookup (signed out,
  *   offline) counts as checked, so it waits an hour too. Hosted XSPFs aren't
  *   here: their own 5-minute poller checks them.
- * - [checkNow]: the playlist page's Check now, either kind.
- * - [setMode]: Stop updating / Keep updated. Keeping it updated checks it at once.
+ * - [checkNow]: the Auto-update menu's Refresh now, either kind.
+ * - [setMode]: the menu's "Keep updated from its link" switch. Turning it on checks at once.
  * - A source that's gone (#872, desktop's `snapshotGoneSource`): when a
  *   kept-updated playlist's check says its source is gone for good
  *   ([isSourceGone]: a plug-in's `not-found`, a hosted document's 404 or 410),
  *   it becomes a snapshot, keeps its tracks, and the person is told once
- *   ([notify], [goneSnapshotMessage]); Check now says it as its answer instead.
+ *   ([notify], [goneSnapshotMessage]); Refresh now says it as its answer instead.
  *   Told once needs no flag: a snapshot is never checked again. Any other
  *   failure keeps it kept updated. The hosted pollers use [markGone] for the
  *   same rule.
@@ -78,8 +78,8 @@ class PlaylistLinkUpdater(
     }
 
     /**
-     * Do what a playlist page button asks and say how it went, in words both
-     * apps show as they are. Never throws.
+     * Do what the playlist page's Auto-update menu asks (its switch or Refresh
+     * now) and say how it went, in words both apps show as they are. Never throws.
      */
     suspend fun perform(playlistId: String, action: PlaylistLinkAction): String {
         val name = findPlaylist(playlistId)?.name ?: ""

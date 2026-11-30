@@ -86,37 +86,81 @@ fun goneSnapshotMessage(title: String, serviceName: String?): String {
     return "“$title” is no longer $where, so it’s now a snapshot. Its tracks are kept."
 }
 
-/** What the playlist page offers for a link import (desktop's playlist header buttons). */
-enum class PlaylistLinkAction(val label: String) {
-    CHECK_NOW(PlaylistUpdateCopy.CHECK_NOW),
-    STOP_UPDATING(PlaylistUpdateCopy.STOP_UPDATING),
-    KEEP_UPDATED(PlaylistUpdateCopy.KEEP_UPDATED),
+/** What the playlist page's Auto-update menu does for a link import ([PlaylistLinkUpdater.perform]). */
+enum class PlaylistLinkAction {
+    /** Look the link up now ("Refresh now"). */
+    CHECK_NOW,
+    /** Make it a snapshot (the switch, off). */
+    STOP_UPDATING,
+    /** Keep it updated and bring it up to date at once (the switch, on). */
+    KEEP_UPDATED,
 }
 
-/** The playlist page's line and buttons for a playlist imported from a link. */
+/** One item in the Auto-update menu: the on/off switch, or Refresh now. */
+data class PlaylistAutoUpdateItem(
+    val label: String,
+    val action: PlaylistLinkAction,
+    /** The switch's state; null for Refresh now. */
+    val switchOn: Boolean? = null,
+    val enabled: Boolean = true,
+)
+
+/**
+ * The playlist page's Auto-update control for a playlist imported from a link
+ * (#898, desktop parachord#1496). One button says which state it's in, and its
+ * menu has the "Keep updated from its link" switch and, only while it's on,
+ * Refresh now: a snapshot never changes, so it has no refresh, and switching it
+ * on brings it up to date at once. It replaced two buttons (Check now and Stop
+ * updating, or Keep updated) that read as two unrelated actions.
+ */
 data class PlaylistLinkPage(
     val mode: PlaylistUpdateMode,
+    /** The line under the header: where it updates from and how often. */
     val line: String,
-    val actions: List<PlaylistLinkAction>,
-)
+) {
+    val on: Boolean get() = mode == PlaylistUpdateMode.AUTO
+
+    /** "Auto-update · On" / "· Off", or "Updating…" while its work runs. */
+    fun buttonLabel(busy: Boolean): String = when {
+        busy -> PlaylistUpdateCopy.UPDATING
+        on -> PlaylistUpdateCopy.AUTO_UPDATE_ON
+        else -> PlaylistUpdateCopy.AUTO_UPDATE_OFF
+    }
+
+    /** Desktop's tooltip; the button's description on the phones. */
+    val description: String get() = if (on) PlaylistUpdateCopy.ON_HINT else PlaylistUpdateCopy.OFF_HINT
+
+    /** The menu: the switch, then Refresh now while it's on ("Refreshing…" and disabled while busy). */
+    fun menu(busy: Boolean): List<PlaylistAutoUpdateItem> = buildList {
+        add(
+            PlaylistAutoUpdateItem(
+                label = PlaylistUpdateCopy.KEEP_UPDATED_SWITCH,
+                action = if (on) PlaylistLinkAction.STOP_UPDATING else PlaylistLinkAction.KEEP_UPDATED,
+                switchOn = on,
+                enabled = !busy,
+            ),
+        )
+        if (on) {
+            add(
+                PlaylistAutoUpdateItem(
+                    label = if (busy) PlaylistUpdateCopy.REFRESHING else PlaylistUpdateCopy.REFRESH_NOW,
+                    action = PlaylistLinkAction.CHECK_NOW,
+                    enabled = !busy,
+                ),
+            )
+        }
+    }
+}
 
 /** The service a link import came from, in words ("Spotify"), or null for a tracklist document. */
 fun linkPlaylistServiceName(playlist: Playlist): String? =
     if (isServiceLinkPlaylist(playlist)) linkImportOrigin(playlist.id)?.takeIf { it != "link" }?.let(::resolverDisplayName) else null
 
-/**
- * What the playlist page shows for [playlist], or null when it wasn't imported
- * from a link: kept updated offers Check now and Stop updating, a snapshot
- * Keep updated (desktop: a snapshot has no refresh, since it never changes).
- */
+/** What the playlist page shows for [playlist], or null when it wasn't imported from a link. */
 fun playlistLinkPage(playlist: Playlist): PlaylistLinkPage? {
     val mode = playlistUpdateMode(playlist) ?: return null
     val service = linkPlaylistServiceName(playlist)
-    val actions = when (mode) {
-        PlaylistUpdateMode.AUTO -> listOf(PlaylistLinkAction.CHECK_NOW, PlaylistLinkAction.STOP_UPDATING)
-        PlaylistUpdateMode.SNAPSHOT -> listOf(PlaylistLinkAction.KEEP_UPDATED)
-    }
-    return PlaylistLinkPage(mode, PlaylistUpdateCopy.pageLine(mode, service ?: if (isServiceLinkPlaylist(playlist)) "its service" else null), actions)
+    return PlaylistLinkPage(mode, PlaylistUpdateCopy.pageLine(mode, service ?: if (isServiceLinkPlaylist(playlist)) "its service" else null))
 }
 
 /** One choice in the import question. */
@@ -172,9 +216,14 @@ object PlaylistUpdateCopy {
     const val SNAPSHOT = "Snapshot"
     const val SNAPSHOT_HINT = "Imports the playlist as it is today. It never changes."
 
-    const val CHECK_NOW = "Check now"
-    const val STOP_UPDATING = "Stop updating"
-    const val KEEP_UPDATED = "Keep updated"
+    const val AUTO_UPDATE_ON = "Auto-update · On"
+    const val AUTO_UPDATE_OFF = "Auto-update · Off"
+    const val UPDATING = "Updating…"
+    const val ON_HINT = "Updates on its own from its link"
+    const val OFF_HINT = "A snapshot: it stays as it is"
+    const val KEEP_UPDATED_SWITCH = "Keep updated from its link"
+    const val REFRESH_NOW = "Refresh now"
+    const val REFRESHING = "Refreshing…"
     const val MODE_CHANGE_FAILED = "Couldn’t change how this playlist updates. Try again."
     const val IMPORT_FAILED = "Couldn’t import the playlist. Check the link and try again."
 

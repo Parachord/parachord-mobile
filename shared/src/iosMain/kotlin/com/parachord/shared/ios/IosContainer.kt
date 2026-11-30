@@ -1234,18 +1234,12 @@ class IosContainer private constructor() {
         IosImportOutcome(null, "", 0, failure = com.parachord.shared.playlist.PlaylistUpdateCopy.importFailed(e))
     }
 
-    /** The playlist page's line and buttons for a link import (#689, shared `playlistLinkPage`), else null. */
+    /** The playlist page's Auto-update control for a link import (#898, shared `playlistLinkPage`), else null. */
     @Throws(Throwable::class)
     suspend fun playlistLinkPage(playlistId: String): IosPlaylistLinkPage? =
-        playlistDao.getById(playlistId)?.let { com.parachord.shared.playlist.playlistLinkPage(it) }?.let { page ->
-            IosPlaylistLinkPage(
-                line = page.line,
-                keptUpdated = page.mode == com.parachord.shared.playlist.PlaylistUpdateMode.AUTO,
-                actions = page.actions.map { IosLinkAction(id = it.name, label = it.label) },
-            )
-        }
+        playlistDao.getById(playlistId)?.let { com.parachord.shared.playlist.playlistLinkPage(it) }?.let(::IosPlaylistLinkPage)
 
-    /** Do a playlist page's link button ([IosLinkAction.id]); returns what to tell the person. */
+    /** Do an Auto-update menu item ([IosAutoUpdateItem.actionId]); returns what to tell the person. */
     @Throws(Throwable::class)
     suspend fun performPlaylistLinkAction(playlistId: String, actionId: String): String =
         playlistLinkUpdater.perform(playlistId, com.parachord.shared.playlist.PlaylistLinkAction.valueOf(actionId))
@@ -5882,10 +5876,34 @@ data class IosImportOption(val keepsUpdated: Boolean, val label: String, val hin
 /** A link import's outcome: the playlist, or [failure] in words. */
 data class IosImportOutcome(val playlistId: String?, val playlistName: String, val trackCount: Int, val failure: String?)
 
-/** The playlist page's link line and buttons (shared `PlaylistLinkPage`). */
-data class IosPlaylistLinkPage(val line: String, val keptUpdated: Boolean, val actions: List<IosLinkAction>)
+/**
+ * The playlist page's Auto-update control (#898), the shared [com.parachord.shared.playlist.PlaylistLinkPage]
+ * for Swift: the line under the header, the button's label and description, and its menu.
+ */
+class IosPlaylistLinkPage(private val page: com.parachord.shared.playlist.PlaylistLinkPage) {
+    val line: String get() = page.line
+    val keptUpdated: Boolean get() = page.on
+    val hint: String get() = page.description
+    fun buttonLabel(busy: Boolean): String = page.buttonLabel(busy)
+    fun menu(busy: Boolean): List<IosAutoUpdateItem> = page.menu(busy).map {
+        IosAutoUpdateItem(
+            label = it.label,
+            actionId = it.action.name,
+            isSwitch = it.switchOn != null,
+            switchOn = it.switchOn == true,
+            enabled = it.enabled,
+        )
+    }
+}
 
-data class IosLinkAction(val id: String, val label: String)
+/** One Auto-update menu item: the "Keep updated from its link" switch, or Refresh now. */
+data class IosAutoUpdateItem(
+    val label: String,
+    val actionId: String,
+    val isSwitch: Boolean,
+    val switchOn: Boolean,
+    val enabled: Boolean,
+)
 
 /** A recommended playlist's save (#865, shared `ServicePlaylistSave`): `outcome` is SAVED, ALREADY, BUSY, FAILED or NO_LINK. */
 data class IosServicePlaylistSave(
