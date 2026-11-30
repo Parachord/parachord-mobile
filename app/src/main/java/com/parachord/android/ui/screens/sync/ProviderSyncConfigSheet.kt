@@ -63,7 +63,6 @@ fun ProviderSyncConfigSheet(
     val loading by viewModel.configLoading.collectAsStateWithLifecycle()
     val axes by viewModel.configAxes.collectAsStateWithLifecycle()
     val pendingAxisRemoval by viewModel.configPendingRemoval.collectAsStateWithLifecycle()
-    val pendingPullRemoval by viewModel.pendingPullRemoval.collectAsStateWithLifecycle()
     val pendingPushRemoval by viewModel.pendingPushRemoval.collectAsStateWithLifecycle()
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -174,33 +173,6 @@ fun ProviderSyncConfigSheet(
         )
     }
 
-    // ── Pull-deselect keep/remove dialog ─────────────────────────────
-    pendingPullRemoval?.let { p ->
-        val n = p.names.size
-        AlertDialog(
-            onDismissRequest = { viewModel.configCancelPullRemoval() },
-            title = { Text("Stop syncing $n playlist${if (n == 1) "" else "s"}?") },
-            text = {
-                Text(
-                    "These playlists will stop syncing from $displayName. Remove " +
-                        "them from Parachord (they stay on $displayName), or keep them " +
-                        "in your library? (A playlist also synced from another service " +
-                        "keeps syncing there.)",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.configConfirmPullRemove { dismiss() } }) {
-                    Text("Remove from Parachord", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.configConfirmPullKeep { dismiss() } }) {
-                    Text("Keep local copy")
-                }
-            },
-        )
-    }
-
     // ── Push-deselect "Stop syncing" dialog (single-action) ──────────
     pendingPushRemoval?.let { p ->
         val n = p.names.size
@@ -226,37 +198,6 @@ fun ProviderSyncConfigSheet(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun PullPlaylistPicker(
-    viewModel: SyncViewModel,
-    providerId: String,
-    displayName: String,
-    accent: Color,
-) {
-    val imported by viewModel.configImported.collectAsStateWithLifecycle()
-    val checked by viewModel.configPullChecked.collectAsStateWithLifecycle()
-
-    ConfigSectionLabel("$displayName playlists to sync")
-    if (imported.isEmpty()) {
-        Text(
-            "No $displayName playlists imported yet. Run a sync first.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 8.dp),
-        )
-    } else {
-        for (pl in imported) {
-            PlaylistCheckRow(
-                name = pl.name,
-                trackCount = pl.trackCount,
-                checked = pl.id in checked,
-                accent = accent,
-                onToggle = { viewModel.toggleConfigPullChecked(pl.id) },
-            )
-        }
     }
 }
 
