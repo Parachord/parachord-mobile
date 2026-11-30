@@ -452,7 +452,7 @@ private fun ConfigSectionLabel(text: String) {
     )
 }
 
-private fun providerDisplayNameFor(providerId: String): String = when (providerId) {
+internal fun providerDisplayNameFor(providerId: String): String = when (providerId) {
     "applemusic" -> "Apple Music"
     "spotify" -> "Spotify"
     "listenbrainz" -> "ListenBrainz"

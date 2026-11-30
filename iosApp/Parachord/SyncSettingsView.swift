@@ -214,9 +214,10 @@ struct SyncSettingsView: View {
     }
 }
 
-/// The one sheet the Sync tab can present — either a normal config or an enable
-/// gate. Distinct `id`s so SwiftUI treats configure vs gate as different sheets.
-private enum SyncConfigSheet: Identifiable {
+/// The "Configure what syncs" sheet as Settings › Sync and the Collection's
+/// Sync picker open it: to change what syncs, or as the enable gate. Distinct
+/// `id`s so SwiftUI treats configure vs gate as different sheets.
+enum SyncConfigSheet: Identifiable {
     case configure(id: String, name: String)
     case gate(id: String, name: String)
     var id: String {

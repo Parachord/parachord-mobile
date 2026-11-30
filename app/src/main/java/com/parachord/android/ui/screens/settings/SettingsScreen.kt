@@ -136,7 +136,6 @@ import com.parachord.shared.playback.ResolverVolume
 import com.parachord.shared.playback.drm.settingsLabel
 import com.parachord.android.ui.components.SwipeableTabLayout
 import com.parachord.android.ui.screens.sync.ProviderSyncConfigSheet
-import com.parachord.android.ui.screens.sync.SyncSetupSheet
 import com.parachord.android.ui.screens.sync.SyncViewModel
 import com.parachord.android.ui.theme.ParachordTheme
 import com.parachord.android.ui.theme.Success
@@ -3907,11 +3906,6 @@ private fun SyncTab(
     val propagating by settingsViewModel.propagating.collectAsStateWithLifecycle()
     val migrationPreview by settingsViewModel.migrationPreview.collectAsStateWithLifecycle()
     val migrationReport by settingsViewModel.migrationReport.collectAsStateWithLifecycle()
-    var showSyncSetupSheet by remember { mutableStateOf(false) }
-    /** Which provider the wizard is currently configuring. The same sheet
-     *  is reused — Spotify rows write `"spotify"`, the AM "Configure Sync…"
-     *  row below writes `"applemusic"`. */
-    var syncSetupProviderId by remember { mutableStateOf("spotify") }
     /** The provider whose "Stop syncing" keep-or-remove prompt is up, or null. */
     var stopSyncProviderId by remember { mutableStateOf<String?>(null) }
     /** When non-null, the per-provider "Configure what syncs" sheet (#266) is
@@ -4418,15 +4412,6 @@ private fun SyncTab(
                 }
             }
         }
-    }
-
-    // Sync setup sheet
-    if (showSyncSetupSheet) {
-        SyncSetupSheet(
-            onDismiss = { showSyncSetupSheet = false },
-            viewModel = syncViewModel,
-            providerId = syncSetupProviderId,
-        )
     }
 
     // Per-provider "Configure what syncs" sheet (#266) — pull picker for

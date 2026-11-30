@@ -266,6 +266,9 @@ fun ParachordNavHost(
                 onNavigateToAlbum = { albumTitle, artistName ->
                     navController.navigate(Routes.album(albumTitle, artistName))
                 },
+                onOpenSyncSettings = {
+                    navController.navigate(Routes.settings(null, com.parachord.shared.settings.SettingsTab.SYNC))
+                },
             )
         }
         composable(Routes.PLAYLISTS) {
