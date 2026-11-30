@@ -206,8 +206,11 @@ object PlaylistCopies {
      * - [remote] is one of the playlist's mirrors ([linked]): the rule is asked
      *   over the source (owned unless read-only there) and the remote (its
      *   marker and owner as the service shows them). The remote wins when the
-     *   rule makes it the source: it's yours to someone else's, or it ranks
-     *   higher, or the source isn't what its marker names.
+     *   rule makes it the source: it's someone else's against your copy, or the
+     *   source isn't what its marker names, or it ranks higher and the source is
+     *   on a service that can't carry a marker (Apple Music). Rank alone never
+     *   moves a source off a service that can: a playlist you made there and
+     *   mobile copied would flip, and the client that made the copy marks it.
      * - [remote] is the playlist's source and carries a marker naming one of its
      *   mirrors: that mirror is the source (rule 1).
      *
@@ -228,9 +231,15 @@ object PlaylistCopies {
                 PlaylistSourceRule.Candidate(source.providerId, source.externalId, source.owned, rankOf(services, source.providerId)),
                 PlaylistSourceRule.Candidate(remote.providerId, remote.externalId, remote.isOwned, rankOf(services, remote.providerId), markedFrom),
             )) ?: return null
-            return if (pick.source.providerId == remote.providerId) {
-                Source(remote.providerId, remote.externalId, remote.isOwned)
-            } else null
+            if (pick.source.providerId != remote.providerId) return null
+            // The service order alone moves a source only off a service that
+            // can't carry a marker (Apple Music). A source anywhere else can, so a
+            // client whose history it is (desktop) marks the copy, and rank alone
+            // would flip a playlist you made there and mobile copied (#884).
+            if (pick.reason == PlaylistSourceRule.Reason.ORDER &&
+                services.first { it.id == source.providerId }.descriptionFixedAtCreate.not()
+            ) return null
+            return Source(remote.providerId, remote.externalId, remote.isOwned)
         }
         if (remote.externalId != source.externalId) return null
         if (markedFrom == null || markedFrom.providerId == source.providerId) return null

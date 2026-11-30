@@ -41,14 +41,26 @@ class PlaylistCopiesRepairTest {
         ))
     }
 
-    @Test fun `you own both — the higher-ranked mirror takes over`() {
+    @Test fun `you own both — a higher-ranked mirror takes over from an Apple Music source`() {
         assertEquals(
-            Source("applemusic", "p.1", owned = true),
-            PlaylistCopies.takeover(Source("listenbrainz", mbid, owned = true), listOf(Source("applemusic", "p.1")),
-                Remote("applemusic", "p.1", true, null), services),
+            Source("spotify", "sp1", owned = true),
+            PlaylistCopies.takeover(Source("applemusic", "p.1", owned = true), listOf(Source("spotify", "sp1")),
+                Remote("spotify", "sp1", true, null), services),
         )
         assertNull(PlaylistCopies.takeover(Source("applemusic", "p.1", owned = true), listOf(Source("listenbrainz", mbid)),
             Remote("listenbrainz", mbid, true, null), services))
+    }
+
+    @Test fun `rank alone never moves a source off a service that can carry a marker`() {
+        // A ListenBrainz playlist you made and mobile copied to Spotify and Apple Music (seen on a Pixel).
+        assertNull(PlaylistCopies.takeover(Source("listenbrainz", mbid, owned = true), listOf(Source("spotify", "sp1")),
+            Remote("spotify", "sp1", true, null), services))
+        assertNull(PlaylistCopies.takeover(Source("listenbrainz", mbid, owned = true), listOf(Source("applemusic", "p.1")),
+            Remote("applemusic", "p.1", true, null), services))
+        // Someone else's playlist still moves it.
+        assertEquals(Source("spotify", "sp1", owned = false),
+            PlaylistCopies.takeover(Source("listenbrainz", mbid, owned = true), listOf(Source("spotify", "sp1")),
+                Remote("spotify", "sp1", false, null), services))
     }
 
     @Test fun `a followed source is never taken over`() {
