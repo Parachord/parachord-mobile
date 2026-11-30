@@ -166,7 +166,45 @@ class SpotifyPullMirrorGuardTest {
         assertEquals(null, playlistDao.getById(row.id)?.artworkUrl)
     }
 
-    private class Settings : SyncSettingsProvider {
+    /** A playlist whose channels leave Spotify out isn't linked to a Spotify playlist matched by name. */
+    @Test
+    fun `a matched playlist whose channels leave Spotify out isn't linked`() = runBlocking {
+        val mock = MockEngine { req ->
+            val path = req.url.encodedPath
+            val body = when {
+                req.method != HttpMethod.Get -> """{"snapshot_id":"s"}"""
+                path == "/v1/me" -> """{"id":"me","display_name":"Me"}"""
+                path == "/v1/me/playlists" ->
+                    """{"items":[{"id":"sp2012","name":"2012","owner":{"id":"me"},"collaborative":false,""" +
+                        """"snapshot_id":"snap-1","tracks":{"total":1}}],"total":1,"offset":0,"limit":50}"""
+                else -> """{"items":[],"total":0,"offset":0,"limit":100}"""
+            }
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val spotify = SpotifySyncProvider(SpotifyClient(HttpClient(mock) { install(ContentNegotiation) { json(json) } }, auth))
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ParachordDb.Schema.create(it) }
+        val db = ParachordDb(driver)
+        val playlistDao = PlaylistDao(db)
+        val linkDao = SyncPlaylistLinkDao(db)
+        val sourceDao = SyncPlaylistSourceDao(db)
+        val id = "listenbrainz-abc"
+        playlistDao.insert(Playlist(id = id, name = "2012", trackCount = 0, createdAt = 1, updatedAt = 1))
+        sourceDao.upsert(localPlaylistId = id, providerId = "listenbrainz", externalId = "abc", snapshotId = null, ownerId = null)
+        val engine = SyncEngine(
+            db = db, driver = driver, trackDao = TrackDao(db, driver), albumDao = AlbumDao(db), artistDao = ArtistDao(db),
+            playlistDao = playlistDao, playlistTrackDao = PlaylistTrackDao(db), syncSourceDao = SyncSourceDao(db),
+            syncPlaylistLinkDao = linkDao, syncPlaylistSourceDao = sourceDao,
+            syncPlaylistBaselineDao = SyncPlaylistBaselineDao(db), syncPlaylistNwayDao = SyncPlaylistNwayDao(db),
+            trackProviderIdCacheDao = TrackProviderIdCacheDao(db), settingsStore = Settings(mapOf(id to setOf("listenbrainz"))),
+            providers = listOf(spotify), tombstones = TrackTombstoneService(InMemoryTombstoneStore()),
+        )
+        engine.syncAll()
+
+        assertEquals(null, linkDao.selectForLink(id, SpotifySyncProvider.PROVIDER_ID))
+        assertEquals("listenbrainz", sourceDao.selectForLocal(id)?.providerId)
+    }
+
+    private class Settings(private val channels: Map<String, Set<String>> = emptyMap()) : SyncSettingsProvider {
         override suspend fun getSyncSettings() = SyncSettings(
             enabled = true,
             syncTracks = false,
@@ -187,7 +225,7 @@ class SpotifyPullMirrorGuardTest {
         override suspend fun setPlaylistSelection(providerId: String, selection: ProviderPlaylistSelection) {}
         override suspend fun getPullPlaylists(providerId: String): Set<String> = emptySet()
         override suspend fun setPullPlaylists(providerId: String, externalIds: Set<String>) {}
-        override suspend fun getPlaylistChannels(localPlaylistId: String): Set<String>? = null
+        override suspend fun getPlaylistChannels(localPlaylistId: String): Set<String>? = channels[localPlaylistId]
         override suspend fun setPlaylistChannels(localPlaylistId: String, channels: Set<String>?) {}
         override suspend fun getTrackDedupV1Done(): Boolean = true
         override suspend fun setTrackDedupV1Done() {}
