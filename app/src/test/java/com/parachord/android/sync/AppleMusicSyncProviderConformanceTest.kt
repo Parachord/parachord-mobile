@@ -45,6 +45,8 @@ class AppleMusicSyncProviderConformanceTest {
             supportsTrackReplace = false,
             // AM library playlists are add-only — no playlist-track remove endpoint.
             trackRemoveMode = TrackRemoveMode.Unsupported,
+            // Its place in the playlist source rule's order (#884).
+            sourceRank = 2,
         )
         assertEquals(expected, provider.features)
     }
