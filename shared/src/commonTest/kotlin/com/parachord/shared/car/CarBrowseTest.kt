@@ -127,7 +127,7 @@ class CarBrowseTest {
             scope = backgroundScope,
             dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
         )
-        repo.rebuild = { _, _, _, _ -> throw IllegalStateException("never builds") }
+        repo.rebuild = { _, _, _, _, _ -> throw IllegalStateException("never builds") }
         val tracks = mergedOrEveryRow(merged = { repo.awaitSongs() }, everyRow = { listOf(tr("a"), tr("b")) })
         assertEquals(listOf("a", "b"), tracks.map { it.id })
     }

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -52,6 +53,7 @@ class CollectionRepository(
     private val kv: KvStore,
     private val deleteSavedAlbum: suspend (Album) -> Unit,
     scope: CoroutineScope,
+    libraryFeeds: Flow<List<LibraryFeed>> = flowOf(emptyList()),
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     /** The production wiring: a removed album's saved copies go through [LibraryRepository.deleteAlbumWithSync]. */
@@ -62,7 +64,8 @@ class CollectionRepository(
         kv: KvStore,
         libraryRepository: LibraryRepository,
         scope: CoroutineScope,
-    ) : this(tracks, albums, artists, kv, { libraryRepository.deleteAlbumWithSync(it) }, scope)
+        libraryFeeds: Flow<List<LibraryFeed>> = flowOf(emptyList()),
+    ) : this(tracks, albums, artists, kv, { libraryRepository.deleteAlbumWithSync(it) }, scope, libraryFeeds = libraryFeeds)
 
     /** One rebuild's output. [localAlbums] are every local album, hidden ones too. */
     internal class Snapshot(
@@ -97,8 +100,8 @@ class CollectionRepository(
 
     init {
         scope.launch(dispatcher) {
-            combine(tracks, albums, artists, HiddenLocalAlbums.observe(kv)) { t, al, ar, hidden ->
-                Inputs(t, al, ar, hidden)
+            combine(tracks, albums, artists, HiddenLocalAlbums.observe(kv), libraryFeeds) { t, al, ar, hidden, feeds ->
+                Inputs(t, al, ar, hidden, feeds)
             }
                 .debounce(DEBOUNCE_MS)
                 .collect { inputs ->
@@ -106,7 +109,7 @@ class CollectionRepository(
                     // lists; the next change rebuilds again. Without the catch the
                     // collector ended for the process and awaitSongs never returned.
                     val snap = try {
-                        rebuild(inputs.tracks, inputs.albums, inputs.artists, inputs.hidden)
+                        rebuild(inputs.tracks, inputs.albums, inputs.artists, inputs.hidden, inputs.feeds)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -122,9 +125,9 @@ class CollectionRepository(
     }
 
     /** The rebuild; tests swap it to make one throw. */
-    internal var rebuild: (List<Track>, List<Album>, List<Artist>, Set<String>) -> Snapshot = ::build
+    internal var rebuild: (List<Track>, List<Album>, List<Artist>, Set<String>, List<LibraryFeed>) -> Snapshot = ::build
 
-    private class Inputs(val tracks: List<Track>, val albums: List<Album>, val artists: List<Artist>, val hidden: Set<String>)
+    private class Inputs(val tracks: List<Track>, val albums: List<Album>, val artists: List<Artist>, val hidden: Set<String>, val feeds: List<LibraryFeed>)
 
     private suspend fun current(): Snapshot = snapshot.filterNotNull().first()
 
@@ -249,6 +252,7 @@ class CollectionRepository(
             albums: List<Album>,
             artists: List<Artist>,
             hidden: Set<String>,
+            feeds: List<LibraryFeed> = emptyList(),
         ): Snapshot {
             val libraryRows = ArrayList<Track>()
             val saved = ArrayList<Track>()
@@ -256,7 +260,7 @@ class CollectionRepository(
                 if (isScannedLocalFile(t)) libraryRows += t
                 if (t.inCollection) saved += t
             }
-            val library = CollectionLibrary.mergeLibraryFeeds(listOf(LibraryFeed(LOCAL_FILES_FEED, libraryRows)))
+            val library = CollectionLibrary.mergeLibraryFeeds(listOf(LibraryFeed(LOCAL_FILES_FEED, libraryRows)) + feeds)
             val songs = CollectionLibrary.mergeSongs(library, saved)
             val savedAlbums = albums.filterNot { it.id.startsWith(SCANNER_ALBUM_PREFIX) }
             val localAlbums = CollectionLibrary.deriveLocalAlbums(library)
@@ -265,7 +269,7 @@ class CollectionRepository(
             return Snapshot(songs, mergedAlbums, mergedArtists, savedAlbums, localAlbums)
         }
 
-        /** The one library feed today; a plug-in's library (#872) adds another. */
+        /** The scanned files' feed; a plug-in's library (#872) is another, passed to [build]. */
         const val LOCAL_FILES_FEED = "localfiles"
     }
 }
