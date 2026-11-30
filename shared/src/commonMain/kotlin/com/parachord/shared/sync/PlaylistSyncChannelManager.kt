@@ -110,7 +110,9 @@ class PlaylistSyncChannelManager(
      *  (authoritative). Disabling also detaches the existing linkage so the
      *  state updates immediately and the next sync's override gate keeps it off.
      *  Enabling sets the override; the next sync mirrors it (push) if it's a
-     *  valid target. */
+     *  valid target, and enabling a provider's own playlist lifts its
+     *  suppression ([PlaylistSuppression]), so a remote kept away by a delete
+     *  imports again. */
     suspend fun setChannel(localId: String, providerId: String, enabled: Boolean) {
         val override = settingsStore.getPlaylistChannels(localId)
         val current = override ?: libraryRepository.getPlaylistMirrors(localId).keys
@@ -118,6 +120,16 @@ class PlaylistSyncChannelManager(
         settingsStore.setPlaylistChannels(localId, updated)
         if (!enabled) {
             syncEngine.detachPlaylistFromProvider(localId, providerId)
+        } else if (impliedPlaylistProvider(localId) == providerId) {
+            // Ticking a provider's own playlist brings it back if it was kept
+            // away when the playlist it belonged to was deleted (#894; desktop
+            // lifts on its settings save, #911). The picker shows such a
+            // remote as a not-imported row named `<provider>-<id>`.
+            impliedPlaylistExternalId(localId)?.let { externalId ->
+                val suppressed = settingsStore.getSuppressedPlaylists()
+                val lifted = PlaylistSuppression.lift(suppressed, providerId, listOf(externalId))
+                if (lifted != suppressed) settingsStore.setSuppressedPlaylists(lifted)
+            }
         }
     }
 

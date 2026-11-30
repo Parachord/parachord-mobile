@@ -209,7 +209,7 @@ class SyncViewModel constructor(
                     // from the sync_sources table which tracks what was synced.
                     val saved = settingsStore.getSyncSettings().selectedPlaylistIds
                     val allIds = playlists.map { it.spotifyId }.toSet()
-                    _selectedPlaylistIds.value = if (saved.isNotEmpty()) {
+                    val preselected = if (saved.isNotEmpty()) {
                         saved.intersect(allIds) // keep only IDs that still exist
                     } else {
                         // Recover from Room: if playlists were previously synced,
@@ -220,6 +220,13 @@ class SyncViewModel constructor(
                         val recovered = synced.intersect(allIds)
                         if (recovered.isNotEmpty()) recovered else allIds
                     }
+                    // A playlist kept away because the one it belonged to was
+                    // deleted here (#894) starts unticked; ticking it brings it back.
+                    _selectedPlaylistIds.value = com.parachord.shared.sync.PlaylistSuppression.untickSuppressed(
+                        preselected,
+                        settingsStore.getSuppressedPlaylists(),
+                        SpotifySyncProvider.PROVIDER_ID,
+                    )
                 } catch (e: Exception) {
                     _playlistsError.value = e.message ?: "Failed to load playlists"
                 } finally {
@@ -435,6 +442,14 @@ class SyncViewModel constructor(
                 selectedPlaylistIds = _selectedPlaylistIds.value,
                 pushLocalPlaylists = true,
             ))
+            // Saving lifts the suppression of every ticked playlist (#894,
+            // desktop's settings save): suppressed ones start unticked, so a
+            // tick here is the person bringing one back.
+            val suppressed = settingsStore.getSuppressedPlaylists()
+            val lifted = com.parachord.shared.sync.PlaylistSuppression.lift(
+                suppressed, SpotifySyncProvider.PROVIDER_ID, _selectedPlaylistIds.value,
+            )
+            if (lifted != suppressed) settingsStore.setSuppressedPlaylists(lifted)
         }
 
         syncScheduler.startInAppTimer()
