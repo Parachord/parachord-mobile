@@ -61,13 +61,6 @@ final class AppBootstrap {
         container.resolverSourcesClearer = { id, sourcesToo in
             Task { @MainActor in IosTrackResolverCache.shared.clearResolver(id, sourcesToo: sourcesToo.boolValue) }
         }
-        // A kept-updated playlist whose source is gone becomes a snapshot and
-        // says so (#872, shared PlaylistLinkUpdater) in the coordinator's notice.
-        container.playlistNoticeSink = { message in
-            Task { @MainActor in
-                AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: message, showInCar: false)
-            }
-        }
         // Build the merged Collection now (#713) so its first rebuild is done
         // before a tab or album page reads it.
         container.startCollection()

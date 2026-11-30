@@ -53,6 +53,8 @@ struct ContentView: View {
     @State private var signInPrompt = SignInPromptModel()
     /// Last.fm / ListenBrainz status notices (#718): kept until dismissed, in their own banner.
     @State private var statusNotices = ScrobblerStatusNoticeModel()
+    /// Messages raised while nothing was on screen (#872: a playlist whose source is gone).
+    @State private var pendingNotices = PendingNoticeModel()
     @Environment(\.scenePhase) private var rootScenePhase
     @Environment(\.verticalSizeClass) private var rootVSize
     /// The window's size, handed to every screen as `pcLayoutWidth` /
@@ -293,7 +295,11 @@ struct ContentView: View {
         .onAppear { IosContainer.companion.shared.phoneAppInFront = rootScenePhase == .active }
         .onChange(of: rootScenePhase) { _, phase in
             IosContainer.companion.shared.phoneAppInFront = phase == .active
+            showPendingNotice()
         }
+        .task { pendingNotices.start() }
+        .onChange(of: pendingNotices.revision) { _, _ in showPendingNotice() }
+        .onChange(of: coordinator.notice == nil) { _, _ in showPendingNotice() }
         .task { signInPrompt.start() }
         .task { statusNotices.start() }
         .alert(signInPrompt.request?.title ?? "",
@@ -483,6 +489,14 @@ struct ContentView: View {
         // A queued Ask prompt that never went out is dropped (shared ChatPrompt.shouldDrop).
         IosContainer.companion.shared.chatVisibilityChanged(wasOpen: showChat, chatOpen: false)
         withAnimation(.easeInOut(duration: 0.28)) { showChat = false; chatDragX = 0 }
+    }
+
+    /// Shows the oldest waiting message (#872) while the app is in front and no
+    /// other notice is up; the next one follows when that notice clears.
+    private func showPendingNotice() {
+        guard rootScenePhase == .active, coordinator.notice == nil,
+              let message = IosContainer.companion.shared.takePendingNotice() else { return }
+        coordinator.notice = QueuePlaybackCoordinator.Notice(message: message, showInCar: false)
     }
 
     private func closeSidebar() { withAnimation(.easeOut(duration: 0.25)) { showSidebar = false } }
@@ -979,6 +993,23 @@ struct SettingsDestination: Identifiable {
     var tab: String? = nil
 }
 
+
+/// Watches the shared `PendingNotices` (#872): bumps [revision] when messages are
+/// waiting, so `RootView` shows them in the coordinator's notice once the app is
+/// in front. A background task's message is thus told once, never cleared unseen.
+@MainActor @Observable
+final class PendingNoticeModel {
+    private(set) var revision = 0
+    @ObservationIgnored private var watch: Cancellable?
+
+    func start() {
+        guard watch == nil else { return }
+        watch = IosContainer.companion.shared.watchPendingNotices { [weak self] waiting in
+            guard waiting.boolValue else { return }
+            Task { @MainActor in self?.revision += 1 }
+        }
+    }
+}
 
 /// Last.fm's and ListenBrainz's status notices (#718): draws the shared
 /// `ScrobblerStatusNotices` list (each state's notice once per session, held until the

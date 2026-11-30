@@ -601,6 +601,12 @@ class IosContainer private constructor() {
             fetchPage = { id, since, cursor -> pluginManager.getLibraryPage(id, since, cursor) },
             cacheRead = { id -> IosFileCache.read("plugin_library_$id.json") },
             cacheWrite = { id, json -> IosFileCache.write("plugin_library_$id.json", json) },
+            shownInputs = kotlinx.coroutines.flow.combine(
+                settingsStore.getActiveResolversFlow(),
+                settingsStore.getDisabledPluginsFlow(),
+                settingsStore.getDisabledMetaProvidersFlow(),
+                pluginStatusStore.statuses,
+            ) { a, d, m, st -> listOf(a, d, m, st) },
             scope = CoroutineScope(
                 SupervisorJob() + Dispatchers.Default +
                     CoroutineExceptionHandler { _, e ->
@@ -1304,7 +1310,10 @@ class IosContainer private constructor() {
             pluginLookupPlaylistJson = { url ->
                 // Brings soundcloud.axe's token up to date before the lookup.
                 pluginManager.ensureInitialized()
-                resolverRuntime.lookupPlaylist(url)
+                // A gone playlist names its plug-in (#872), for a play link's message.
+                com.parachord.shared.plugin.lookupPlaylistNamingGone(url, { pluginManager.playlistLookupPluginName(it) }) {
+                    resolverRuntime.lookupPlaylist(it)
+                }
             },
         )
     }
@@ -1332,17 +1341,26 @@ class IosContainer private constructor() {
             checkHostedXspf = { p -> hostedXspfService.check(p) },
             lastCheckedAt = { id -> settingsStore.getPlaylistLinkCheckedAt(id) },
             setLastCheckedAt = { id, at -> settingsStore.setPlaylistLinkCheckedAt(id, at) },
-            // A source that's gone (#872): shown in the coordinator's notice.
-            notify = { message -> playlistNoticeSink?.invoke(message) },
+            // A source that's gone (#872): kept until a screen in front shows it
+            // (a background task often finds it), then the coordinator's notice.
+            notify = { message -> pendingNotices.post(message) },
         )
     }
 
+    /** Messages raised while nothing may be on screen (#872, shared `PendingNotices`). */
+    private val pendingNotices = com.parachord.shared.ui.PendingNotices()
+
     /**
-     * Set from Swift at start-up (`AppBootstrap`): shows a message in the
-     * coordinator's notice. A kept-updated playlist whose source is gone tells
-     * the person through it (#872, shared `goneSnapshotMessage`).
+     * Calls [onChange] on the main thread whenever messages are waiting, so
+     * `RootView` can show them while the app is in front ([takePendingNotice]).
      */
-    var playlistNoticeSink: ((String) -> Unit)? = null
+    fun watchPendingNotices(onChange: (Boolean) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(pendingNotices.pending) { list ->
+            onChange((list as? List<*>)?.isNotEmpty() == true)
+        }
+
+    /** The oldest message waiting to be shown, removed; null when none. */
+    fun takePendingNotice(): String? = pendingNotices.take()
 
     /** Add/follow a friend by username or "service:username" / profile URL (#198,
      *  FAB "Add Friend"). Returns null on success, else a user-facing error. */
@@ -1667,7 +1685,10 @@ class IosContainer private constructor() {
             pluginLookupPlaylistJson = { url ->
                 // Brings soundcloud.axe's token up to date before the lookup.
                 pluginManager.ensureInitialized()
-                resolverRuntime.lookupPlaylist(url)
+                // A gone playlist names its plug-in (#872), for a play link's message.
+                com.parachord.shared.plugin.lookupPlaylistNamingGone(url, { pluginManager.playlistLookupPluginName(it) }) {
+                    resolverRuntime.lookupPlaylist(it)
+                }
             },
         )
     }
@@ -3541,7 +3562,10 @@ class IosContainer private constructor() {
             dispatchToPlugins = { event, track ->
                 appScope.launch {
                     try {
-                        pluginManager.evaluateJs(ScrobblePluginDispatch.dispatchScript(event, track))
+                        // The played track's sources (#872: a server's library source
+                        // at confidence 1.0), so the plug-in reads the played one as itself.
+                        val sources = scrobbleSourcesSnapshot?.takeIf { it.first == track.id }?.second.orEmpty()
+                        pluginManager.evaluateJs(ScrobblePluginDispatch.dispatchScript(event, track, sources))
                     } catch (e: Exception) {
                         Log.w("IosScrobbleDispatch", "dispatch($event) failed: ${e.message}")
                     }
@@ -3987,6 +4011,31 @@ class IosContainer private constructor() {
             )
             else -> IosPluginPlaylists(failed = true, rows = emptyList())
         }
+
+    /**
+     * After an import (#872): the rows shown with each Imported mark read again
+     * (shared `withImportedMarks`), without asking the server, so a list on
+     * screen is never replaced by a failed read. A failed state comes back as it is.
+     */
+    @Throws(Throwable::class)
+    suspend fun pluginPlaylistsWithMarks(shown: IosPluginPlaylists): IosPluginPlaylists {
+        if (shown.failed) return shown
+        val state = com.parachord.shared.playlist.PluginPlaylistsState.Ready(
+            shown.rows.map {
+                com.parachord.shared.playlist.PluginPlaylistRow(
+                    playlist = com.parachord.shared.playlist.PluginPlaylist(id = it.url, title = it.title, url = it.url),
+                    hint = it.hint,
+                    imported = it.imported,
+                )
+            },
+        )
+        val marked = com.parachord.shared.playlist.withImportedMarks(state) { playlistUrlImporter.isImported(it) }
+            as? com.parachord.shared.playlist.PluginPlaylistsState.Ready ?: return shown
+        return IosPluginPlaylists(
+            failed = false,
+            rows = marked.items.map { IosPluginPlaylistRow(it.playlist.title, it.hint, it.playlist.url, it.imported) },
+        )
+    }
 
     /**
      * At launch: a plug-in with the field editor that is configured and was

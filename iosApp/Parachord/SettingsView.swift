@@ -1097,6 +1097,8 @@ private struct PluginConfigSheet: View {
     @State private var spotifyIdDraft = ""
     @State private var scanner = MediaLibraryScanner.shared
     @State private var showImporter = false
+    /// The Playlists section's state (#872): here, so a recycled row can't lose it.
+    @State private var playlistsModel = PluginPlaylistsModel()
 
     private var isAi: Bool { ["chatgpt", "claude", "gemini"].contains(service.id) }
 
@@ -1302,9 +1304,10 @@ private struct PluginConfigSheet: View {
                 // A server's playlists (#872, desktop's PluginPlaylists): shown
                 // while the plug-in is on and set up (shared `showsPluginPlaylists`).
                 if sheet.playlistsWhenConfigured && model.pluginConfigured[service.id] == true {
-                    PluginPlaylistsSection(service: service)
+                    PluginPlaylistsSection(service: service, model: playlistsModel)
                 }
             }
+            .modifier(PluginPlaylistsAlerts(model: playlistsModel))
             .navigationTitle("Configure").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear {
@@ -2027,25 +2030,90 @@ private struct PluginFieldsSection: View {
     }
 }
 
+/// The Playlists section's state (#872), held by `PluginConfigSheet` rather than
+/// the section: a `Form` tears down a row's views when it scrolls off screen
+/// (dismissing the import question hands focus back to a field at the top, which
+/// scrolls the section away), and `@State` there would lose the open question
+/// and its link, so the answer imported nothing. The question carries its link,
+/// so the answer never reads state that may be gone.
+@MainActor @Observable
+final class PluginPlaylistsModel {
+    struct Pending: Identifiable {
+        let id = UUID()
+        let url: String
+        let question: IosImportQuestion
+    }
+    var state: IosPluginPlaylists?
+    var importing: String?
+    var pending: Pending?
+    var message: String?
+    private var readFor: String?
+    private var container: IosContainer { IosContainer.companion.shared }
+
+    /// Reads once per plug-in; a later appearance of the section (scrolling back) keeps what's shown.
+    func readIfNeeded(_ id: String) async {
+        guard readFor != id else { return }
+        readFor = id
+        await read(id)
+    }
+
+    func read(_ id: String) async {
+        state = nil
+        state = (try? await container.pluginPlaylists(id: id)) ?? IosPluginPlaylists(failed: true, rows: [])
+    }
+
+    func start(_ url: String) {
+        guard importing == nil else { return }
+        // The answer mustn't depend on a text field's focus: drop the keyboard first.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        importing = url
+        Task {
+            let q = try? await container.playlistImportQuestion(url: url, confirmsExternalLink: false)
+            if let q {
+                importing = nil
+                pending = Pending(url: url, question: q)
+            } else {
+                await run(url, keepUpdated: -1)
+            }
+        }
+    }
+
+    func answer(_ p: Pending, keepUpdated: Int32) {
+        pending = nil
+        importing = p.url
+        Task { await run(p.url, keepUpdated: keepUpdated) }
+    }
+
+    private func run(_ url: String, keepUpdated: Int32) async {
+        let outcome = try? await container.importPlaylistLink(url: url, keepUpdated: keepUpdated)
+        importing = nil
+        if let failure = outcome?.failure {
+            message = failure
+        } else if outcome == nil {
+            message = PlaylistUpdateCopy.shared.IMPORT_FAILED
+        } else if let shown = state, let marked = try? await container.pluginPlaylistsWithMarks(shown: shown) {
+            // Mark the rows again without asking the server (shared `withImportedMarks`),
+            // so a list on screen is never replaced by a failed read.
+            state = marked
+        }
+    }
+}
+
 /// A server's playlists in its sheet (#872, desktop's `PluginPlaylists`): read
-/// when the section shows, a failure says so with Try again, and each row's
+/// when the section first shows, a failure says so with Try again, and each row's
 /// Import runs the app's link import (the shared question, kept updated or a
 /// snapshot, then the import). The question is asked here: the app's own
-/// import alert sits under Settings and can't show over it.
+/// import alert sits under Settings and can't show over it. Its state lives in
+/// [PluginPlaylistsModel], owned by the sheet.
 private struct PluginPlaylistsSection: View {
     let service: PCService
-    @State private var state: IosPluginPlaylists?
-    @State private var importing: String?
-    @State private var question: IosImportQuestion?
-    @State private var questionUrl = ""
-    @State private var message: String?
+    @Bindable var model: PluginPlaylistsModel
     private let copy = PluginPlaylistsCopy.shared
-    private var container: IosContainer { IosContainer.companion.shared }
 
     var body: some View {
         Section {
             Text(copy.hint(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
-            if let state {
+            if let state = model.state {
                 if state.failed {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -2053,7 +2121,7 @@ private struct PluginPlaylistsSection: View {
                             Text(copy.failedHint(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
-                        Button(copy.TRY_AGAIN) { Task { await read() } }.buttonStyle(.bordered)
+                        Button(copy.TRY_AGAIN) { Task { await model.read(service.id) } }.buttonStyle(.bordered)
                     }
                 } else if state.rows.isEmpty {
                     Text(copy.empty(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -2076,26 +2144,7 @@ private struct PluginPlaylistsSection: View {
         } header: {
             Text(copy.SECTION)
         }
-        .task { await read() }
-        .alert(question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } })) {
-            if let q = question {
-                if q.options.isEmpty {
-                    Button(q.confirmLabel) { answer(-1) }
-                } else {
-                    ForEach(q.options, id: \.label) { option in
-                        Button(option.label) { answer(option.keepsUpdated ? 1 : 0) }
-                    }
-                }
-                Button(q.cancelLabel, role: .cancel) { question = nil }
-            }
-        } message: {
-            if let q = question {
-                Text(([q.blurb] + q.options.map { "\($0.label): \($0.hint)" }).joined(separator: "\n\n"))
-            }
-        }
-        .alert(copy.SECTION, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            Button("OK") { message = nil }
-        } message: { Text(message ?? "") }
+        .task { await model.readIfNeeded(service.id) }
     }
 
     private func playlistRow(_ row: IosPluginPlaylistRow) -> some View {
@@ -2105,54 +2154,45 @@ private struct PluginPlaylistsSection: View {
                 if let hint = row.hint { Text(hint).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
-            if importing == row.url {
+            if model.importing == row.url {
                 ProgressView().controlSize(.small)
             } else {
-                Button(row.imported ? copy.IMPORTED : copy.IMPORT) { start(row.url) }
+                Button(row.imported ? copy.IMPORTED : copy.IMPORT) { model.start(row.url) }
                     .buttonStyle(.bordered)
-                    .disabled(row.imported || importing != nil)
+                    .disabled(row.imported || model.importing != nil)
                     .accessibilityLabel(row.imported ? copy.importedLabel(title: row.title) : copy.importLabel(title: row.title))
             }
         }
     }
+}
 
-    private func read() async {
-        state = nil
-        state = (try? await container.pluginPlaylists(id: service.id)) ?? IosPluginPlaylists(failed: true, rows: [])
-    }
+/// The import question and the import's message for [PluginPlaylistsModel],
+/// attached to the sheet's `Form` (never recycled), not to the section.
+private struct PluginPlaylistsAlerts: ViewModifier {
+    @Bindable var model: PluginPlaylistsModel
+    private let copy = PluginPlaylistsCopy.shared
 
-    private func start(_ url: String) {
-        guard importing == nil else { return }
-        importing = url
-        Task {
-            let q = try? await container.playlistImportQuestion(url: url, confirmsExternalLink: false)
-            if let q {
-                importing = nil
-                questionUrl = url
-                question = q
-            } else {
-                await run(url, keepUpdated: -1)
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                model.pending?.question.title ?? "",
+                isPresented: Binding(get: { model.pending != nil }, set: { if !$0 { model.pending = nil } }),
+                presenting: model.pending
+            ) { p in
+                let q = p.question
+                if q.options.isEmpty {
+                    Button(q.confirmLabel) { model.answer(p, keepUpdated: -1) }
+                } else {
+                    ForEach(q.options, id: \.label) { option in
+                        Button(option.label) { model.answer(p, keepUpdated: option.keepsUpdated ? 1 : 0) }
+                    }
+                }
+                Button(q.cancelLabel, role: .cancel) { model.pending = nil }
+            } message: { p in
+                Text(([p.question.blurb] + p.question.options.map { "\($0.label): \($0.hint)" }).joined(separator: "\n\n"))
             }
-        }
-    }
-
-    private func answer(_ keepUpdated: Int32) {
-        let url = questionUrl
-        question = nil
-        importing = url
-        Task { await run(url, keepUpdated: keepUpdated) }
-    }
-
-    private func run(_ url: String, keepUpdated: Int32) async {
-        let outcome = try? await container.importPlaylistLink(url: url, keepUpdated: keepUpdated)
-        importing = nil
-        if let failure = outcome?.failure {
-            message = failure
-        } else if outcome == nil {
-            message = PlaylistUpdateCopy.shared.IMPORT_FAILED
-        } else if let fresh = try? await container.pluginPlaylists(id: service.id) {
-            // Re-read quietly, so the row now reads Imported without a skeleton.
-            state = fresh
-        }
+            .alert(copy.SECTION, isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+                Button("OK") { model.message = nil }
+            } message: { Text(model.message ?? "") }
     }
 }
