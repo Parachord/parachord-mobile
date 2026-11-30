@@ -2595,6 +2595,20 @@ class SyncEngine constructor(
                 }
                 val targetId = existingBySpotifyId?.id ?: remote.entity.id
 
+                // Per-playlist channel override on the MATCHED local row, as the
+                // other providers' pull checks it: the upfront `selectedRemote`
+                // filter keys the override on the would-be id (`spotify-<id>`),
+                // which misses a playlist matched under another id (a
+                // `listenbrainz-*` row, a pushed `local-*` row). Spotify turned
+                // off for it in the playlist's Sync menu means no link here.
+                if (existingBySpotifyId != null && existingBySpotifyId.id != remote.entity.id) {
+                    val ov = settingsStore.getPlaylistChannels(existingBySpotifyId.id)
+                    if (ov != null && providerId !in ov) {
+                        Log.d(TAG, "Pull skip: '${existingBySpotifyId.name}' channel override excludes $providerId")
+                        continue
+                    }
+                }
+
                 // Phase 3 — cross-provider syncedFrom preservation.
                 // If the local row we're matching already has a `syncedFrom`
                 // pointing at a DIFFERENT provider, this match fired because
@@ -5031,14 +5045,16 @@ class SyncEngine constructor(
         if (ownerId != null) {
             val owner = all.firstOrNull { it.id == ownerId }
             if (owner != null) {
-                Log.d(TAG, "Pull: $providerId '${remote.entity.name}' is a copy of ${owner.id}; linked as its mirror")
+                // The caller links it, unless the playlist's channels leave this
+                // provider out (it then skips the remote and logs why).
+                Log.d(TAG, "Pull: $providerId '${remote.entity.name}' is a copy of ${owner.id}")
                 return owner
             }
         }
         if (PlaylistSourceRule.parseMarker(remote.entity.description) != null) return null
         val nameMatch = findCrossProviderNameMatch(remote.entity.name, providerId)
         if (nameMatch != null) {
-            Log.d(TAG, "Pull name-match: $providerId remote '${remote.entity.name}' absorbed by existing local ${nameMatch.id}")
+            Log.d(TAG, "Pull name-match: $providerId remote '${remote.entity.name}' matches existing local ${nameMatch.id}")
         }
         return nameMatch
     }
