@@ -157,7 +157,7 @@ class ResolverCoordinator(
         val tasks = buildList {
             if (isActive("spotify")) {
                 add(async {
-                    listOf(attempt("spotify") { resolveSpotify(query, MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid)) })
+                    listOf(attempt("spotify") { resolveSpotify(query, MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid, album)) })
                 })
             }
             for (id in runtime.nativeResolverIds) {
@@ -180,7 +180,17 @@ class ResolverCoordinator(
                     nativeResolverIds = runtime.nativeResolverIds + "spotify",
                 )
                 axeIds.filter { wanted(it) }
-                    .map { id -> async { attempt(id) { runtime.resolveAxe(id, query, targetTitle, targetArtist, album) } } }
+                    .map { id ->
+                        async {
+                            attempt(id) {
+                                // The target's identity rides along: a plug-in answering
+                                // its service's results as a list (#1258 step 2) is ranked
+                                // by the app, and an exact ISRC / recording MBID wins
+                                // before any name comparison, as on the single-track path.
+                                runtime.resolveAxe(id, query, targetTitle, targetArtist, album, targetIsrc, targetMbid)
+                            }
+                        }
+                    }
                     .map { it.await() }
             })
         }
@@ -346,11 +356,14 @@ class ResolverCoordinator(
         targetMbid: String? = null,
     ): ResolvedSource? {
         val raw = when {
-            resolverId == "spotify" -> resolveSpotify(query, MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid))
+            resolverId == "spotify" -> resolveSpotify(
+                query,
+                MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid, album),
+            )
             resolverId in runtime.nativeResolverIds ->
                 runtime.resolveNative(resolverId, query, targetTitle, targetArtist, album, targetIsrc, targetMbid)
             getPlugins().any { it.id == resolverId } ->
-                runtime.resolveAxe(resolverId, query, targetTitle, targetArtist, album)
+                runtime.resolveAxe(resolverId, query, targetTitle, targetArtist, album, targetIsrc, targetMbid)
             else -> null
         } ?: return null
 

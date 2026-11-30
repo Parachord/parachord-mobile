@@ -172,7 +172,9 @@ class AlbumViewModel constructor(
         try {
             // The shared cache: its sources, a retry of resolvers that
             // couldn't answer, or a fresh resolve (#566).
-            val sources = trackResolverCache.resolveTrackForRow(track.title, track.artist, spotifyId = track.spotifyId)
+            val sources = trackResolverCache.resolveTrackForRow(
+                track.title, track.artist, spotifyId = track.spotifyId, album = track.album,
+            )
             if (sources.isNotEmpty()) {
                 _trackSources.value = _trackSources.value + (key to sources)
             }

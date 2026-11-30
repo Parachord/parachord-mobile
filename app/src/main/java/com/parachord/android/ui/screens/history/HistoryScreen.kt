@@ -207,7 +207,7 @@ private fun TopSongsTab(
     selectedPeriod: String,
     onPeriodChanged: (String) -> Unit,
     onPlayTrack: (Int) -> Unit,
-    onTrackVisible: (title: String, artist: String) -> Job? = { _, _ -> null },
+    onTrackVisible: (title: String, artist: String, album: String?) -> Job? = { _, _, _ -> null },
     trackResolvers: Map<String, List<String>> = emptyMap(),
     trackResolverConfidences: Map<String, Map<String, Float>> = emptyMap(),
     trackArtwork: Map<String, String> = emptyMap(),
@@ -229,7 +229,7 @@ private fun TopSongsTab(
                         items(tracks.data.size) { index ->
                             val track = tracks.data[index]
                             ResolveWhileVisible(trackKey(track.title, track.artist)) {
-                                onTrackVisible(track.title, track.artist)
+                                onTrackVisible(track.title, track.artist, track.album)
                             }
                             TrackRow(
                                 title = track.title,
@@ -445,7 +445,7 @@ private fun RecentlyPlayedTab(
     onSortChanged: (String) -> Unit,
     onSearchChanged: (String) -> Unit,
     onPlayTrack: (Int) -> Unit,
-    onTrackVisible: (title: String, artist: String) -> Job? = { _, _ -> null },
+    onTrackVisible: (title: String, artist: String, album: String?) -> Job? = { _, _, _ -> null },
     onRetry: () -> Unit,
     trackResolvers: Map<String, List<String>> = emptyMap(),
     trackResolverConfidences: Map<String, Map<String, Float>> = emptyMap(),
@@ -481,7 +481,7 @@ private fun RecentlyPlayedTab(
                         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
                             items(recentTracks.data.size) { index ->
                                 recentTracks.data[index].let { t ->
-                                    ResolveWhileVisible(trackKey(t.title, t.artist)) { onTrackVisible(t.title, t.artist) }
+                                    ResolveWhileVisible(trackKey(t.title, t.artist)) { onTrackVisible(t.title, t.artist, t.album) }
                                 }
                                 RecentTrackRow(
                                     track = recentTracks.data[index],

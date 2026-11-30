@@ -1,0 +1,106 @@
+package com.parachord.shared.resolver
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * The album breaks a tie in [selectBestMatch], never a gate — desktop's
+ * `tests/chat/track-match.test.js` vectors (parachord#1258 step 1), which
+ * `docs/architecture/android-parity.md` holds this matcher to (mobile #719).
+ *
+ * Two recordings of one song can share artist AND title exactly — a studio cut
+ * and a live album's copy of it, neither tagged "(Live)" — so both score 0.95,
+ * the 0.60 floor can't catch it, and the plug-in's order decided: Katatonia's
+ * "Leaders" played live from *Live Consternation* while *The Great Cold
+ * Distance* sat on the same server.
+ */
+class AlbumTieBreakTest {
+
+    private data class R(val artist: String, val title: String, val album: String? = null)
+
+    private fun pick(
+        results: List<R>,
+        artist: String,
+        title: String,
+        album: String? = null,
+    ): R? = selectBestMatch(
+        results, title, artist,
+        titleOf = { it.title },
+        artistOf = { it.artist },
+        targetAlbum = album,
+        albumOf = { it.album },
+    )
+
+    private val studio = R("Katatonia", "Leaders", "The Great Cold Distance")
+    private val live = R("Katatonia", "Leaders", "Live Consternation")
+
+    @Test fun theRequestedAlbumWinsEvenWhenTheOtherRecordingIsListedFirst() {
+        assertEquals(studio, pick(listOf(live, studio), "Katatonia", "Leaders", "The Great Cold Distance"))
+        assertEquals(live, pick(listOf(studio, live), "Katatonia", "Leaders", "Live Consternation"))
+    }
+
+    @Test fun noAlbumAskedForIsNoOpinion() =
+        assertEquals(live, pick(listOf(live, studio), "Katatonia", "Leaders"))
+
+    @Test fun aLibraryThatTagsTheAlbumItsOwnWayStillResolves() {
+        // A hit naming another album is never refused for that alone.
+        val tagged = R("Katatonia", "Leaders", "Great Cold Distance")
+        assertEquals(tagged, pick(listOf(tagged), "Katatonia", "Leaders", "The Great Cold Distance"))
+        assertEquals(live, pick(listOf(live), "Katatonia", "Leaders", "Viva Emptiness"))
+    }
+
+    @Test fun editionSuffixesAreNotADifferentAlbum() {
+        val deluxe = R("Katatonia", "Leaders", "The Great Cold Distance (Deluxe Edition)")
+        assertEquals(deluxe, pick(listOf(live, deluxe), "Katatonia", "Leaders", "The Great Cold Distance"))
+    }
+
+    @Test fun aHitWithNoAlbumSitsBetweenTheTwo() {
+        val noAlbum = R("Katatonia", "Leaders")
+        // After: a plug-in that omits the album must not beat a hit naming the
+        // album asked for.
+        assertEquals(studio, pick(listOf(noAlbum, studio), "Katatonia", "Leaders", "The Great Cold Distance"))
+        // Before: still a candidate once nothing agrees.
+        assertEquals(noAlbum, pick(listOf(live, noAlbum), "Katatonia", "Leaders", "The Great Cold Distance"))
+    }
+
+    @Test fun aSymbolOnlyAlbumIsComparedAsWritten() {
+        // Same rule the album page folds a title with: "÷" folds to nothing, so
+        // it is compared as written and its own deluxe edition still wins.
+        val deluxe = R("Ed Sheeran", "Eraser", "÷ (Deluxe)")
+        val other = R("Ed Sheeran", "Eraser", "Live at Wembley")
+        assertEquals(deluxe, pick(listOf(other, deluxe), "Ed Sheeran", "Eraser", "÷"))
+    }
+
+    @Test fun theSamePreferenceInsideTheContainmentTiers() {
+        val liveCut = R("Katatonia", "Leaders (Live)", "Live Consternation")
+        val studioCut = R("Katatonia", "Leaders (Album Version)", "The Great Cold Distance")
+        assertEquals(
+            studioCut,
+            pick(listOf(liveCut, studioCut), "Katatonia", "Leaders", "The Great Cold Distance"),
+        )
+    }
+
+    @Test fun identityBeatsTheAlbum() {
+        // A matching ISRC or recording MBID is the same recording whatever the
+        // names (and the album) say — the ids are checked before any name tier.
+        val byIsrc = R("Katatonia", "Leaders", "Live Consternation")
+        val other = R("Katatonia", "Leaders", "Other Album")
+        val picked = selectBestMatch(
+            listOf(other, byIsrc), "Leaders", "Katatonia",
+            titleOf = { it.title },
+            artistOf = { it.artist },
+            targetMbid = null,
+            targetIsrc = "USRC17607839",
+            isrcOf = { if (it === byIsrc) "usrc17607839" else null },
+            targetAlbum = "Other Album",
+            albumOf = { it.album },
+        )
+        assertEquals(byIsrc, picked)
+    }
+
+    @Test fun nothingMatchesStillReturnsNull() {
+        assertNull(pick(listOf(live), "Someone Else", "Leaders", "The Great Cold Distance"))
+        assertNull(pick(emptyList(), "Katatonia", "Leaders", "The Great Cold Distance"))
+    }
+}

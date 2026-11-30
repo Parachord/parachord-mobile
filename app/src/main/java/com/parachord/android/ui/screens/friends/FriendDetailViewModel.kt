@@ -244,7 +244,9 @@ class FriendDetailViewModel constructor(
     ): TrackEntity? {
         val key = trackKey(title, artist)
         val sources = _trackSources.value[key]
-            ?: resolverManager.resolveWithHints(query = "$artist - $title", targetTitle = title, targetArtist = artist)
+            ?: resolverManager.resolveWithHints(
+                query = "$artist - $title", targetTitle = title, targetArtist = artist, album = album,
+            )
         val best = resolverScoring.selectBest(sources) ?: return null
 
         return TrackEntity(
@@ -267,11 +269,11 @@ class FriendDetailViewModel constructor(
      * ResolveWhileVisible. The shared cache answers from memory when it can,
      * retries resolvers that couldn't answer, or resolves afresh (#566).
      */
-    fun resolveVisible(title: String, artist: String): Job = viewModelScope.launch {
+    fun resolveVisible(title: String, artist: String, album: String? = null): Job = viewModelScope.launch {
         val key = trackKey(title, artist)
         if (_trackSources.value.containsKey(key)) return@launch
         try {
-            val sources = trackResolverCache.resolveTrackForRow(title, artist)
+            val sources = trackResolverCache.resolveTrackForRow(title, artist, album = album)
             if (sources.isNotEmpty()) {
                 _trackSources.value = _trackSources.value + (key to sources)
             }

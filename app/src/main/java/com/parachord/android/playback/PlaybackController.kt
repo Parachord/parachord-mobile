@@ -3202,6 +3202,7 @@ class PlaybackController constructor(
             appleMusicId = track.appleMusicId,
             soundcloudId = track.soundcloudId,
             recordingMbid = track.recordingMbid,
+            album = track.album,
         )
         resolverScoring.selectBest(sources) != null
     }

@@ -155,7 +155,9 @@ class PopOfTheTopsViewModel constructor(
         // The shared cache: its sources, a retry of resolvers that
         // couldn't answer, or a fresh resolve (#566).
         try {
-            val sources = trackResolverCache.resolveTrackForRow(song.title, song.artist, spotifyId = song.spotifyId)
+            val sources = trackResolverCache.resolveTrackForRow(
+                song.title, song.artist, spotifyId = song.spotifyId, album = song.album,
+            )
             if (sources.isNotEmpty()) {
                 _trackSources.value = _trackSources.value + (key to sources)
             }

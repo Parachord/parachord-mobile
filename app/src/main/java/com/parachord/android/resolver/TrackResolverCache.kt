@@ -244,8 +244,18 @@ class TrackResolverCache constructor(
         kotlinx.coroutines.withTimeoutOrNull(3_000) { loaded.await() }
     }
 
-    /** What to ask again for a track whose resolvers failed. */
-    private class RetryRequest(val title: String, val artist: String, val isrc: String?, val mbid: String?)
+    /**
+     * What to ask again for a track whose resolvers failed. The album and the
+     * recording identity ride along so a retry picks among a resolver's results
+     * exactly as the first ask did (#402, and the album's tie-break, #719).
+     */
+    private class RetryRequest(
+        val title: String,
+        val artist: String,
+        val isrc: String?,
+        val mbid: String?,
+        val album: String? = null,
+    )
 
     /**
      * Resolvers that couldn't answer for a track, and when to ask them again
@@ -405,18 +415,20 @@ class TrackResolverCache constructor(
         mbid: String?,
         existing: List<ResolvedSource>,
         resolvers: Set<String>,
+        album: String? = null,
     ): List<ResolvedSource> {
         Log.d(TAG, "Asking again for '$title' by $artist: $resolvers")
         val report = resolverManager.resolveReport(
             query = "$title $artist",
             targetTitle = title,
             targetArtist = artist,
+            album = album,
             onlyResolvers = resolvers,
             targetIsrc = isrc,
             targetMbid = mbid,
         )
         val merged = ResolverRetry.merge(existing, report)
-        store(key, merged, report.failed, RetryRequest(title, artist, isrc, mbid))
+        store(key, merged, report.failed, RetryRequest(title, artist, isrc, mbid, album))
         return merged
     }
 
@@ -436,13 +448,14 @@ class TrackResolverCache constructor(
         soundcloudId: String? = null,
         isrc: String? = null,
         recordingMbid: String? = null,
+        album: String? = null,
     ): List<ResolvedSource> {
         awaitLoaded()
         _trackSources.value[trackKey(title, artist)]?.let { cached ->
             if (dueRetry(trackKey(title, artist)) == null) return withLibrary(trackKey(title, artist), cached)
         }
         return prioritySemaphore.withPermit {
-            resolveTrack(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid)
+            resolveTrack(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid, album)
         }
     }
 
@@ -462,9 +475,10 @@ class TrackResolverCache constructor(
         soundcloudId: String? = null,
         isrc: String? = null,
         recordingMbid: String? = null,
+        album: String? = null,
     ): List<ResolvedSource> = withLibrary(
         trackKey(title, artist),
-        resolveTrackOnly(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid),
+        resolveTrackOnly(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid, album),
     )
 
     /** [sources] with the library sources for [key] laid over them. */
@@ -479,6 +493,7 @@ class TrackResolverCache constructor(
         soundcloudId: String?,
         isrc: String?,
         recordingMbid: String?,
+        album: String? = null,
     ): List<ResolvedSource> {
         awaitLoaded()
         val key = trackKey(title, artist)
@@ -487,7 +502,7 @@ class TrackResolverCache constructor(
             val due = dueRetry(key) ?: return existing
             if (!synchronized(inFlight) { inFlight.add(key) }) return existing
             return try {
-                retryFailed(key, title, artist, isrc, recordingMbid, existing, due)
+                retryFailed(key, title, artist, isrc, recordingMbid, existing, due, album)
             } finally {
                 synchronized(inFlight) { inFlight.remove(key) }
             }
@@ -499,11 +514,12 @@ class TrackResolverCache constructor(
             soundcloudId = soundcloudId,
             targetTitle = title,
             targetArtist = artist,
+            album = album,
             targetIsrc = isrc,
             targetMbid = recordingMbid,
         )
         if (report.sources.isNotEmpty() || report.failed.isNotEmpty()) {
-            store(key, report.sources, report.failed, RetryRequest(title, artist, isrc, recordingMbid))
+            store(key, report.sources, report.failed, RetryRequest(title, artist, isrc, recordingMbid, album))
         }
         return report.sources
     }
@@ -956,6 +972,8 @@ data class PlaylistTrackInfo(
     /** Recording identity for the identity tier of scoreConfidence (#402). */
     val isrc: String? = null,
     val recordingMbid: String? = null,
+    /** The album asked for: it breaks a tie between recordings that share artist and title (#719). */
+    val album: String? = null,
 )
 
 /** A playlist row as the resolver cache takes it. */
@@ -967,6 +985,7 @@ fun com.parachord.shared.model.PlaylistTrack.toTrackInfo() = PlaylistTrackInfo(
     soundcloudId = trackSoundcloudId,
     isrc = trackIsrc,
     recordingMbid = trackRecordingMbid,
+    album = trackAlbum,
     playlistId = playlistId,
     position = position,
 )
