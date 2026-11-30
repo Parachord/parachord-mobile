@@ -267,10 +267,10 @@ class AndroidResolverRuntime constructor(
      *
      * The answer may be one track or the service's results as a list
      * (desktop parachord#1258 step 2), so [pickResolveAnswer] decides which
-     * candidate it is — a single object is the plugin's own pick, a list is
-     * ranked with the shared matcher, the target's album and identity breaking
-     * ties (mobile #719). Everything below runs on the chosen candidate, so the
-     * id and URL extraction is the same either way.
+     * candidate it is: a single object is a one-item list and gets the same
+     * check, a list is ranked with the shared matcher, the target's album and
+     * identity breaking ties (mobile #719). Everything below runs on the chosen
+     * candidate, so the id and URL extraction is the same either way.
      */
     private suspend fun resolveViaPlugin(
         resolverId: String,
@@ -294,6 +294,11 @@ class AndroidResolverRuntime constructor(
         // One track or a list; null when the answer holds nothing that is the
         // track asked for.
         val resultJson = pickResolveAnswer(answerJson, targetTitle, targetArtist, album, targetIsrc, targetMbid)
+        if (resultJson == null && answerJson != null) {
+            // A plug-in's own pick is only a candidate: say why it was refused,
+            // as desktop does, so a plug-in's rule can be told from the gate's.
+            Log.w(TAG, "$resolverId answered but nothing in it is '${targetTitle ?: query}' by '${targetArtist ?: ""}'")
+        }
         if (resultJson == null) null
         else {
             val result = json.decodeFromString<AxeResolveResult>(resultJson)

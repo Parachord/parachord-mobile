@@ -10,9 +10,12 @@ import com.parachord.shared.platform.nfkd
  * by its album, and the album page's own rules
  * ([com.parachord.shared.metadata.AlbumCatalog]) re-export it, exactly as
  * desktop's `src/renderer/lib/album-catalog.js` re-exports it. The rule:
- * NFKD-fold and lower-case; drop an edition or format suffix a service appends
- * and the user's request usually lacks ("(Deluxe)", "- Remastered",
- * "[Expanded]", "- Single"); spell "&" as "and"; drop punctuation and spaces.
+ * NFKD-fold and lower-case; drop a **bracketed** edition suffix a service
+ * appends and the user's request usually lacks ("(Deluxe)", "[Expanded]",
+ * "(Remastered)"), and a trailing "- Single" / "- EP" / "- LP"; spell "&" as
+ * "and"; drop punctuation and spaces. A dash-form edition label is **not**
+ * dropped ("Help! - Remastered" folds to "helpremastered"): only the bracketed
+ * ones and those three format words are.
  *
  * A title with no letters or digits at all ("÷", "+", "×") folds to nothing and
  * is then compared as written, so it can match itself (the album page could not

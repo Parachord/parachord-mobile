@@ -9,7 +9,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 
 /**
  * [pickResolveAnswer]: which track, if any, a plug-in's `resolve` answer is
@@ -83,21 +82,46 @@ class ResolveAnswerTest {
         assertNull(pickResolveAnswer(list, "Leaders", null))
     }
 
-    // ── One object: the plug-in picked ──────────────────────────────────
+    // ── One object: the plug-in picked, and that is only a candidate ─────
 
-    @Test fun aSingleTrackIsUsedAsItIs() {
-        // `capabilities.resolvePicks` plug-ins (SoundCloud's own upload rule)
-        // pick themselves, and their answer is not second-guessed: the
-        // coordinator still re-scores it and applies the floor.
-        val single = json("Katatonia", "Leaders", "Live Consternation")
-        assertEquals(single, pickResolveAnswer(single, "Leaders", "Katatonia", "The Great Cold Distance"))
-        val odd = json("Someone", "Leaders")
-        assertEquals(odd, pickResolveAnswer(odd, "Leaders", "Katatonia"))
+    @Test fun aSingleTrackGetsTheSameCheck() {
+        // A plug-in that picked does not thereby get its answer trusted:
+        // `resolvePicks` means "choose among your own results", never "whatever
+        // you return plays" (parachord#1730, settled with desktop).
+        val right = json("Katatonia", "Leaders", "Live Consternation")
+        assertEquals(right, pickResolveAnswer(right, "Leaders", "Katatonia", "The Great Cold Distance"))
+        // A wrong artist is refused, single answer or not.
+        assertNull(pickResolveAnswer(json("Someone", "Leaders"), "Leaders", "Katatonia"))
+        // A fan upload credited to the uploader is not the artist's track — the
+        // case desktop's reviewer wanted refused.
+        assertNull(
+            pickResolveAnswer(
+                json("some_uploader", "Breezy"), "Breezy", "Erykah Badu, The Alchemist",
+            ),
+        )
     }
 
     @Test fun aSingleTrackAndAOneItemListAnswerTheSame() {
         val single = json("Katatonia", "Leaders", "The Great Cold Distance")
-        assertEquals(single, pickResolveAnswer("[${single}]", "Leaders", "Katatonia", "The Great Cold Distance"))
+        assertEquals(pickResolveAnswer(single, "Leaders", "Katatonia", "The Great Cold Distance"),
+            pickResolveAnswer("[${single}]", "Leaders", "Katatonia", "The Great Cold Distance"))
+        // Including when the answer is a miss.
+        val wrong = json("Someone", "Leaders")
+        assertEquals(pickResolveAnswer(wrong, "Leaders", "Katatonia"), pickResolveAnswer("[${wrong}]", "Leaders", "Katatonia"))
+    }
+
+    @Test fun aJointCreditIsTheSameArtistHoweverItIsJoined() {
+        // Desktop's vectors: the joint row wins over the solo one that
+        // containment accepts and that used to rank above it.
+        val solo = json("Erykah Badu", "Breezy")
+        val joint = json("Erykah Badu, The Alchemist", "Breezy")
+        for (asked in listOf("Erykah Badu and The Alchemist", "Erykah Badu & The Alchemist")) {
+            assertEquals(joint, pickResolveAnswer("[$solo,$joint]", "Breezy", asked))
+            assertEquals(joint, pickResolveAnswer("[$joint,$solo]", "Breezy", asked))
+        }
+        // A different collaboration is not the one asked for.
+        val otherJoint = json("Erykah Badu & Madlib", "Breezy")
+        assertEquals(solo, pickResolveAnswer("[$solo,$otherJoint]", "Breezy", "Erykah Badu and The Alchemist"))
     }
 
     // ── Nothing at all ──────────────────────────────────────────────────
@@ -122,10 +146,13 @@ class ResolveAnswerTest {
         assertEquals(4, obj?.size)
     }
 
-    @Test fun anUnreadableSingleAnswerIsAParseMiss() {
-        // `assertSame` documents that no re-serialization happens on the
-        // single-object path: the plug-in's own JSON is what the caller parses.
-        val single = json("Katatonia", "Leaders")
-        assertSame(single, pickResolveAnswer(single, "Leaders", "Katatonia"))
+    @Test fun aSingleAnswersFieldsSurviveTheTrip() {
+        // The chosen candidate is re-serialized, so the caller parses the same
+        // fields whatever the answer's shape was.
+        val single = """{"artist":"Katatonia","title":"Leaders","subsonicId":"42"}"""
+        val obj = pickResolveAnswer(single, "Leaders", "Katatonia")
+            ?.let { Json.parseToJsonElement(it) as JsonObject }
+        assertEquals("42", (obj?.get("subsonicId") as? JsonPrimitive)?.contentOrNull)
+        assertEquals(3, obj?.size)
     }
 }

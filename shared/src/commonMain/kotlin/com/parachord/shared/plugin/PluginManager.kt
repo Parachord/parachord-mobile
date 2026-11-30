@@ -517,9 +517,9 @@ class PluginManager constructor(
      *
      * The answer is one track or, as plug-ins switch (desktop parachord#1258
      * step 2), the service's results as an **unfiltered list**. The runtimes
-     * hand it to [com.parachord.shared.resolver.pickResolveAnswer], which keeps a
-     * single track as the plug-in's own pick and ranks a list with the shared
-     * matcher (mobile #719). So no caller may read this as one object.
+     * hand it to [com.parachord.shared.resolver.pickResolveAnswer], which checks
+     * a single track as a one-item list and ranks a list with the shared matcher
+     * (mobile #719). So no caller may read this as one object.
      *
      * Throws when the plugin threw or didn't answer in time (#566), or when it
      * couldn't be asked: the JS runtime isn't ready or the plugin isn't loaded

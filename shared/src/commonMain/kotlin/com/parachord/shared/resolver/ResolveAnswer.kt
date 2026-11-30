@@ -18,18 +18,19 @@ import kotlinx.serialization.json.contentOrNull
  * function and the pick lives in one place instead of being re-decided per
  * resolver runtime.
  *
- * - **One object** is a plug-in that picked itself, so it is used as it is. That
- *   keeps `capabilities.resolvePicks` working (SoundCloud's own upload rule,
- *   which beats the shared one: a podcast by "Ramones of the Day" matched a
- *   Ramones song through the shared matcher) and keeps a single-object answer
- *   backwards compatible. It is still checked downstream: the coordinator
- *   re-scores every source against the target ([scoreConfidence]) and the 0.60
- *   floor drops a wrong song, and the identity tier keeps a rip whose ISRC or
- *   recording MBID agrees with the target.
+ * - **One object** is a one-item list: it goes through the same tiers, so a
+ *   plug-in that picked does not thereby get its answer trusted — `resolvePicks`
+ *   means "choose among your own results" (SoundCloud skipping a podcast,
+ *   Bandcamp skipping a buy-only row), never "whatever you return plays". A fan
+ *   upload credited to "some_uploader" does not play as the artist's track. Its
+ *   order decides nothing, since there is nothing to order. (Desktop's rule,
+ *   settled on parachord#1730; gating it here rather than downstream keeps a
+ *   single answer and a one-item list picking identically.)
  * - **A list** is ranked with [selectBestMatch] — the one matcher every other
- *   app-side pick uses, so its tiers are the platform's gate, the album breaks a
- *   tie ([normalizeAlbumTitle]), and the plug-in's own order is the tie-break
- *   among hits the scorer cannot separate, so a service's relevance still counts.
+ *   app-side pick uses, so its tiers are the platform's gate (a joint credit
+ *   counts as the same artist, [sameArtistCredit]), the album breaks a tie
+ *   ([normalizeAlbumTitle]), and the plug-in's own order is the tie-break among
+ *   hits the scorer cannot separate, so a service's relevance still counts.
  * - **An empty list** is a definite no match. An entry that isn't an object is
  *   skipped, never fatal. Anything that isn't JSON, or isn't a track shape, is a
  *   miss: a plug-in that failed must have thrown instead (see
@@ -37,15 +38,11 @@ import kotlinx.serialization.json.contentOrNull
  *
  * Returns the chosen candidate's own JSON, so the caller's id and URL extraction
  * (`pluginTrackId`, `pluginServiceUrl`, `pluginBandcampTrackId`, `validateIsrc`,
- * …) runs on it exactly as it runs on a single-object answer today. A chosen
- * candidate the caller can't turn into a source is a miss, as it is for a single
- * answer.
+ * …) runs on it. A chosen candidate the caller can't turn into a source is a
+ * miss, as it always was.
  *
- * A port of desktop's `sync-providers/resolve-answer.js`, with one deliberate
- * difference: desktop ranks a single object as a one-item list (so the matcher
- * gates it), while here it is left alone — see above. Mobile re-scores every
- * source centrally instead ([ResolverGating.rescore]), which drops a wrong song
- * below the 0.60 floor, and a plug-in's `resolvePicks` choice survives.
+ * Desktop's `sync-providers/resolve-answer.js`, byte for byte in behaviour: it is
+ * the reference both hosts are written against.
  */
 fun pickResolveAnswer(
     answerJson: String?,
@@ -59,14 +56,21 @@ fun pickResolveAnswer(
     if (answerJson.isNullOrBlank()) return null
     val element = runCatching { Json.parseToJsonElement(answerJson) }.getOrNull() ?: return null
     return when (element) {
-        is JsonArray -> pickFromList(element, targetTitle, targetArtist, targetAlbum, targetIsrc, targetMbid)
-        // A plug-in that picked: its answer is the track, unchanged.
-        is JsonObject -> answerJson
+        is JsonArray -> pickFromAnswer(element, targetTitle, targetArtist, targetAlbum, targetIsrc, targetMbid)
+        is JsonObject -> pickFromAnswer(
+            JsonArray(listOf(element)), targetTitle, targetArtist, targetAlbum, targetIsrc, targetMbid,
+        )
         else -> null
     }
 }
 
-private fun pickFromList(
+/**
+ * The tiers over the answer's candidates, which is [selectBestMatch]'s order —
+ * identity, the exact names (a joint credit is the same artist), containment,
+ * the album breaking ties, then the answer's own order. A one-object answer is a
+ * one-item list here, so it gets exactly the same check.
+ */
+private fun pickFromAnswer(
     answer: JsonArray,
     targetTitle: String?,
     targetArtist: String?,
@@ -74,6 +78,8 @@ private fun pickFromList(
     targetIsrc: String?,
     targetMbid: String?,
 ): String? {
+    // Without both names there is nothing to rank by, and an answer the app
+    // can't check is not a track.
     if (targetTitle.isNullOrBlank() || targetArtist.isNullOrBlank()) return null
     // An entry that isn't an object is skipped, not fatal: one malformed row
     // must not lose the answer's right track.

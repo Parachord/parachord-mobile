@@ -230,13 +230,18 @@ class IosResolverRuntime(
                 if (raw.startsWith("error:")) throw IllegalStateException("$resolverId resolve failed: ${raw.removePrefix("error:")}")
                 if (raw == "null") return null
                 // One track or the service's results as a list (desktop
-                // parachord#1258 step 2): a single object is the plug-in's own
-                // pick, a list is ranked with the shared matcher, the target's
-                // album and identity breaking ties (mobile #719). What follows
-                // runs on the chosen candidate, so the id and URL extraction is
-                // the same either way.
+                // parachord#1258 step 2): a single object is a one-item list and
+                // gets the same check, a list is ranked with the shared matcher,
+                // the target's album and identity breaking ties (mobile #719).
+                // What follows runs on the chosen candidate, so the id and URL
+                // extraction is the same either way.
                 val chosen = pickResolveAnswer(raw, title, artist, album, targetIsrc, targetMbid)
-                    ?: return null
+                if (chosen == null) {
+                    // A plug-in's own pick is only a candidate: say why it was
+                    // refused, as desktop does.
+                    Log.w("IosResolverRuntime", "$resolverId answered but nothing in it is '$title' by '$artist'")
+                    return null
+                }
                 val parsed = json.decodeFromString<AxeResolveResult>(chosen)
 
                 // ID-based resolvers (Apple Music, Spotify) return NO top-level

@@ -194,6 +194,23 @@ private fun artistsMatch(a: String?, b: String?): Boolean {
 }
 
 /**
+ * Is this the *same* credit, however the joiner spells it? Both sides list the
+ * same names: "Erykah Badu and The Alchemist" is "Erykah Badu, The Alchemist",
+ * while "Erykah Badu" alone is not (it shares a name, which is containment's
+ * business, not identity's). [selectBestMatch]'s exact tier uses this where it
+ * would otherwise compare normalized strings, so a credit joined differently is
+ * still the same artist's track and beats a solo or partial credit ranked above
+ * it. Port of desktop's `sameArtistCredit` (`sync-providers/confidence-scoring.js`,
+ * exported there for the same reason — parachord#1258 step 1 review).
+ */
+fun sameArtistCredit(a: String?, b: String?): Boolean {
+    val namesA = creditedNames(a)
+    val namesB = creditedNames(b)
+    return namesA.isNotEmpty() && namesB.isNotEmpty() &&
+        namesA.containsAll(namesB) && namesB.containsAll(namesA)
+}
+
+/**
  * Containment, or the same title once a trailing credit comes off both sides. The
  * second check is equality on purpose: containment would let "Hello (feat. A)"
  * reach "Hello Goodbye". Port of desktop's `_titlesMatch`.
@@ -295,9 +312,16 @@ fun <T> selectBestMatch(
     // studio tracks, while a live album or an outtakes set often carries the
     // bare title, so a raw comparison picked those editions.
     val targetLabelled = hasRemasterLabel(targetTitle)
+    // The artist half is the same *credit*, however the joiner spells it: a
+    // request for "Erykah Badu and The Alchemist" is the joint row, not the solo
+    // "Erykah Badu" row that containment accepts and that ranked above it.
+    fun sameCredit(result: T): Boolean {
+        val artist = artistOf(result)
+        return normalizeStr(artist) == na || sameArtistCredit(artist, targetArtist)
+    }
     fun exactName(result: T): Boolean {
         val title = if (targetLabelled) titleOf(result) else withoutRemasterLabel(titleOf(result))
-        return normalizeStr(title) == nt && normalizeStr(artistOf(result)) == na
+        return normalizeStr(title) == nt && sameCredit(result)
     }
     for (rank in ALBUM_RANK_ORDER) {
         ranked.firstOrNull { (r, k) -> k == rank && exactName(r) }?.let { return it.first }
@@ -327,10 +351,17 @@ private fun <T> albumRank(result: T, normalizedTargetAlbum: String, albumOf: (T)
     return when {
         // A hit that names no album has no opinion, like a request that names none.
         found.isEmpty() -> NO_ALBUM_OPINION
-        found == normalizedTargetAlbum -> ALBUM_AGREES
+        // A near-equal album ranks WITH the equal one: a library tags "Great Cold
+        // Distance" where the request says "The Great Cold Distance", and without
+        // this the correctly tagged copy would rank below an UNTAGGED copy of the
+        // same recording — the one case a bare "no album" must not win.
+        withoutArticle(found) == withoutArticle(normalizedTargetAlbum) -> ALBUM_AGREES
         else -> ALBUM_DISAGREES
     }
 }
+
+/** An already-folded album title without a leading "the", desktop's `withoutArticle`. */
+private fun withoutArticle(foldedTitle: String): String = foldedTitle.removePrefix("the")
 
 /** A hit naming the album asked for (folded): preferred over every other tier of album agreement. */
 private const val ALBUM_AGREES = 0

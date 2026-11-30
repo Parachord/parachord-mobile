@@ -46,9 +46,36 @@ class AlbumTieBreakTest {
 
     @Test fun aLibraryThatTagsTheAlbumItsOwnWayStillResolves() {
         // A hit naming another album is never refused for that alone.
-        val tagged = R("Katatonia", "Leaders", "Great Cold Distance")
+        val tagged = R("Katatonia", "Leaders", "Viva Emptiness")
         assertEquals(tagged, pick(listOf(tagged), "Katatonia", "Leaders", "The Great Cold Distance"))
         assertEquals(live, pick(listOf(live), "Katatonia", "Leaders", "Viva Emptiness"))
+    }
+
+    @Test fun aNearEqualAlbumRanksWithTheEqualOne() {
+        // A library tags "Great Cold Distance" where the request says "The Great
+        // Cold Distance". Ranked below an untagged copy, the correctly tagged one
+        // would lose to an untagged rip — the one case "no album" must not win.
+        val untagged = R("Katatonia", "Leaders")
+        val tagged = R("Katatonia", "Leaders", "Great Cold Distance")
+        assertEquals(tagged, pick(listOf(untagged, tagged), "Katatonia", "Leaders", "The Great Cold Distance"))
+        assertEquals(tagged, pick(listOf(tagged, untagged), "Katatonia", "Leaders", "The Great Cold Distance"))
+    }
+
+    @Test fun aJointCreditIsTheSameArtistHoweverItIsJoined() {
+        // The exact tier takes the credit as a set: a request for the joint
+        // credit is the joint row, not the solo row containment accepts and that
+        // used to rank above it (parachord#1258 step 1 review, desktop's vectors).
+        val solo = R("Erykah Badu", "Breezy")
+        val joint = R("Erykah Badu, The Alchemist", "Breezy")
+        for (asked in listOf("Erykah Badu and The Alchemist", "Erykah Badu & The Alchemist", "Erykah Badu, The Alchemist")) {
+            assertEquals(joint, pick(listOf(solo, joint), asked, "Breezy"))
+            assertEquals(joint, pick(listOf(joint, solo), asked, "Breezy"))
+        }
+        // A different collaboration is not the one asked for.
+        val otherJoint = R("Erykah Badu & Madlib", "Breezy")
+        assertEquals(solo, pick(listOf(solo, otherJoint), "Erykah Badu and The Alchemist", "Breezy"))
+        // And a solo request still gets the solo row.
+        assertEquals(solo, pick(listOf(joint, solo), "Erykah Badu", "Breezy"))
     }
 
     @Test fun editionSuffixesAreNotADifferentAlbum() {
@@ -74,11 +101,14 @@ class AlbumTieBreakTest {
     }
 
     @Test fun theSamePreferenceInsideTheContainmentTiers() {
-        val liveCut = R("Katatonia", "Leaders (Live)", "Live Consternation")
-        val studioCut = R("Katatonia", "Leaders (Album Version)", "The Great Cold Distance")
+        // No version word on either side, or isOtherVersion would drop one and
+        // the case would pass without the album mattering (desktop's fix to the
+        // same test).
+        val otherPart = R("Katatonia", "Leaders - Part 2", "Live Consternation")
+        val wantedPart = R("Katatonia", "Leaders - Part 1", "The Great Cold Distance")
         assertEquals(
-            studioCut,
-            pick(listOf(liveCut, studioCut), "Katatonia", "Leaders", "The Great Cold Distance"),
+            wantedPart,
+            pick(listOf(otherPart, wantedPart), "Katatonia", "Leaders", "The Great Cold Distance"),
         )
     }
 
