@@ -9,6 +9,10 @@ import com.parachord.android.ui.theme.FillAccent
 import com.parachord.android.ui.components.rememberPlayFromSource
 import com.parachord.android.ui.components.ResolveWhileVisible
 import com.parachord.shared.format.RelativeTime
+import com.parachord.android.ui.components.ParachordIcon
+import com.parachord.shared.ui.icons.AppIcon
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
@@ -366,8 +370,8 @@ fun PlaylistDetailScreen(
                         )
                     }
 
-                    // A link import: how it updates, and Check now / Stop updating
-                    // or Keep updated (#689, shared playlistLinkPage).
+                    // A link import: how it updates, and desktop's Auto-update menu
+                    // (#898, shared playlistLinkPage): its switch, and Refresh now while on.
                     val linkPage by viewModel.linkPage.collectAsStateWithLifecycle()
                     val linkBusy by viewModel.linkBusy.collectAsStateWithLifecycle()
                     linkPage?.let { page ->
@@ -377,17 +381,46 @@ fun PlaylistDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
-                        // Secondary buttons (design system: outlined pill, primary text),
-                        // as the recommended playlist's Save.
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            page.actions.forEach { action ->
-                                androidx.compose.material3.OutlinedButton(
-                                    onClick = { viewModel.performLinkAction(action) },
-                                    enabled = !linkBusy,
-                                    shape = RoundedCornerShape(24.dp),
-                                ) {
-                                    Text(action.label, color = MaterialTheme.colorScheme.onSurface)
+                        var autoUpdateMenu by remember { mutableStateOf(false) }
+                        Box {
+                            // Secondary button (design system: outlined pill, primary text).
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { autoUpdateMenu = true },
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.semantics { stateDescription = page.description },
+                            ) {
+                                Text(page.buttonLabel(linkBusy), color = MaterialTheme.colorScheme.onSurface)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                ParachordIcon(
+                                    AppIcon.ChevronDown,
+                                    contentDescription = null,
+                                    size = 16.dp,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = autoUpdateMenu,
+                                onDismissRequest = { autoUpdateMenu = false },
+                            ) {
+                                page.menu(linkBusy).forEach { item ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(item.label) },
+                                        enabled = item.enabled,
+                                        onClick = {
+                                            autoUpdateMenu = false
+                                            viewModel.performLinkAction(item.action)
+                                        },
+                                        trailingIcon = item.switchOn?.let { on ->
+                                            {
+                                                androidx.compose.material3.Switch(
+                                                    checked = on,
+                                                    onCheckedChange = null,
+                                                    enabled = item.enabled,
+                                                )
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }

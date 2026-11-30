@@ -407,8 +407,11 @@ Common Mistakes #6 — don't reimplement plugin logic natively — applied to *d
   check time is `SettingsStore.getPlaylistLinkCheckedAt`, stamped before the lookup so a
   failure waits an hour too) through `PlaylistUrlImporter.refreshServiceLink`, which replaces
   its tracks only when the link's tracklist changed. The playlist page shows the mode
-  (`playlistLinkPage`) with Check now and Stop updating, or Keep updated for a snapshot
-  (`PlaylistLinkUpdater.perform`, which says how it went). Re-importing an XSPF link checks the
+  (`playlistLinkPage`) and desktop's Auto-update control (#898): one pill, "Auto-update · On"
+  or "· Off" ("Updating…" while busy), opening a menu with the "Keep updated from its link"
+  switch and, while it's on, Refresh now (`PlaylistLinkPage.buttonLabel` / `menu`; Android a
+  dropdown, iOS a `Menu`, through `IosPlaylistLinkPage`). Each item runs
+  `PlaylistLinkUpdater.perform`, which says how it went; turning the switch on checks at once. Re-importing an XSPF link checks the
   existing playlist instead of saving a second one. Import failures show
   `PlaylistUpdateCopy.importFailed`, never a raw error.
   **A source that's gone makes it a snapshot (#872, desktop's `snapshotGoneSource`).** When a
@@ -428,7 +431,7 @@ Common Mistakes #6 — don't reimplement plugin logic natively — applied to *d
   active and no other notice is up (`IosContainer.watchPendingNotices` / `takePendingNotice`). A play link to a gone playlist says "That playlist is no longer on
   Subsonic." (`PlaylistSourceGoneException`'s message; the plug-in's name is filled in by
   `lookupPlaylistNamingGone`, in `PluginManager.lookupPlaylist` and iOS's lookup lambdas). One rule,
-  `PlaylistLinkUpdater.markGone`, which the hourly service-link check, Check now (which returns the
+  `PlaylistLinkUpdater.markGone`, which the hourly service-link check, Refresh now (which returns the
   message instead of notifying) and both hosted pollers (`HostedXspfService` and Android's
   `HostedPlaylistPoller`, through their `markGone`) use. Any other failure keeps it kept updated.
   Told once needs no flag: a snapshot is never checked again.
