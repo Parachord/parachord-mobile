@@ -17,7 +17,8 @@ import kotlinx.coroutines.sync.withLock
  * check one to start syncing it. One of those is left out when it's already
  * a local row, a linked mirror copy, or has the name of a local playlist:
  * otherwise it shows twice. A not-imported row is checked when the user
- * already checked it (its override is set before the import runs).
+ * already checked it (its override is set before the import runs), and never
+ * when it's suppressed ([PlaylistSuppression]): ticking it lifts that.
  *
  * The provider's list is fetched at most once a minute ([FETCH_CACHE_MS]), so
  * reopening the picker doesn't call Spotify or Apple Music again. A failed
@@ -84,7 +85,13 @@ class SyncPickerRows(
         val local = channelManager.getProviderChannelPlaylists(providerId)
         if (!isPullProvider(providerId)) return local
         val remote = remotePlaylists(providerId)
-        val checked = remote.map { "$providerId-${it.spotifyId}" }
+        // A remote kept away because its playlist was deleted here (#894)
+        // shows unticked even when an override from before still names the
+        // provider: ticking it is what brings it back.
+        val suppressed = settings.getSuppressedPlaylists()[providerId].orEmpty()
+        val checked = remote
+            .filter { it.spotifyId !in suppressed }
+            .map { "$providerId-${it.spotifyId}" }
             .filter { settings.getPlaylistChannels(it)?.contains(providerId) == true }
             .toSet()
         return merge(

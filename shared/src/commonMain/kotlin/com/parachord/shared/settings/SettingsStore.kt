@@ -1208,6 +1208,18 @@ class SettingsStore(
         if (providerId == "spotify") kv.setString(SYNC_SELECTED_PLAYLIST_IDS, csv)
     }
 
+    override suspend fun getSuppressedPlaylists(): Map<String, Set<String>> =
+        com.parachord.shared.sync.PlaylistSuppression.decode(
+            kv.getStringOrNull(com.parachord.shared.sync.PlaylistSuppression.STORE_KEY),
+        )
+
+    override suspend fun setSuppressedPlaylists(suppressed: Map<String, Set<String>>) {
+        kv.setString(
+            com.parachord.shared.sync.PlaylistSuppression.STORE_KEY,
+            com.parachord.shared.sync.PlaylistSuppression.encode(suppressed),
+        )
+    }
+
     override suspend fun getPlaylistChannels(localPlaylistId: String): Set<String>? {
         ensureMigrated()
         val raw = kv.getStringOrNull(playlistChannelsKey(localPlaylistId)) ?: return null
