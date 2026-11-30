@@ -3397,6 +3397,26 @@ class IosContainer private constructor() {
             })
         }
 
+    /**
+     * Loves in sync (#861 step 3): every love provider's push switch, as the Sync
+     * picker and a sync sheet show it (shared `loveSyncRow`). Read when they open.
+     */
+    @Throws(Throwable::class)
+    suspend fun loveSyncRows(): List<com.parachord.shared.loves.LoveSyncRow> {
+        val enabled = settingsStore.getLovePushEnabled()
+        return lovesService.providers.map { p -> com.parachord.shared.loves.loveSyncRow(p, p.rowState(), enabled[p.id] == true) }
+    }
+
+    /** The Sync picker's loves-only rows (shared `loveSyncMenuRows`). */
+    @Throws(Throwable::class)
+    suspend fun loveSyncMenuRows(): List<com.parachord.shared.loves.LoveSyncRow> =
+        com.parachord.shared.loves.loveSyncMenuRows(loveSyncRows())
+
+    /** The "Loved tracks" switch of [providerId]'s sync sheet, null when it has none. */
+    @Throws(Throwable::class)
+    suspend fun loveSyncSheetRow(providerId: String): com.parachord.shared.loves.LoveSyncRow? =
+        com.parachord.shared.loves.loveSyncSheetRow(loveSyncRows(), providerId)
+
     @Throws(Throwable::class)
     suspend fun setLovePushEnabled(service: String, enabled: Boolean) =
         settingsStore.setLovePushEnabled(service, enabled)

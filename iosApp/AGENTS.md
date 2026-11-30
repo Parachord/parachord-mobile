@@ -1806,6 +1806,11 @@ them, and their results arrive through the pending notices. Root `CLAUDE.md` →
 "Loved tracks: push, Send and import through love providers". A plug-in's
 `needs: serviceId` looks for the track's source in the server's library
 (`librarySources`; the resolver cache lives in Swift), else the plug-in's search.
+The Collection's Sync picker (a confirmation dialog, which holds no switches)
+lists each love provider without library sync as a button, "Last.fm loves · On",
+that flips its push or opens its settings while it can't push
+(`IosContainer.loveSyncMenuRows`); ListenBrainz's "Configure what syncs" sheet
+has the "Loved tracks" switch (`loveSyncSheetRow`, `ProviderSyncConfigSheet`).
 
 ## Local files are the library, not loves (#705)
 

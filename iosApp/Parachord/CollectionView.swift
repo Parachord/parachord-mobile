@@ -181,6 +181,9 @@ struct CollectionView: View {
     /// "Configure what syncs" sheet, the one Settings › Sync uses.
     @State private var sync = SyncViewModel()
     @State private var syncChoices: [CollectionSyncChoice] = []
+    /// Loves-only rows (#861 step 3): each love provider with no library sync.
+    @State private var loveSyncRows: [LoveSyncRow] = []
+    @Environment(\.pcOpenPluginSettings) private var openPluginSettings
     @State private var showSyncPicker = false
     @State private var syncSheet: SyncConfigSheet?
     // Non-private so the synthesized memberwise init (which carries `onMenu`)
@@ -222,6 +225,18 @@ struct CollectionView: View {
             } else {
                 ForEach(syncChoices, id: \.providerId) { choice in
                     Button("\(choice.name) · \(choice.hint)") { pickSync(choice) }
+                }
+            }
+            // A dialog holds no switches, so each loves row says its state and a tap
+            // flips it ("Push loves to X"); signed out or not set up, it opens the
+            // plug-in's settings instead, the saved choice kept.
+            ForEach(loveSyncRows, id: \.id) { row in
+                Button("\(row.menuLabel) · \(row.trailing ?? (row.checked ? "On" : "Off"))") {
+                    if row.signedIn {
+                        Task { try? await IosContainer.companion.shared.setLovePushEnabled(service: row.id, enabled: !row.pushOn) }
+                    } else {
+                        openPluginSettings(row.id)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -338,6 +353,7 @@ struct CollectionView: View {
             if !lbToken.isEmpty { connected.insert("listenbrainz") }
             let syncing = Set(["spotify", "applemusic", "listenbrainz"].filter { sync.enabled($0) })
             syncChoices = CollectionSyncChoicesKt.collectionSyncChoices(connected: connected, syncing: syncing)
+            loveSyncRows = (try? await IosContainer.companion.shared.loveSyncMenuRows()) ?? []
             showSyncPicker = true
         }
     }

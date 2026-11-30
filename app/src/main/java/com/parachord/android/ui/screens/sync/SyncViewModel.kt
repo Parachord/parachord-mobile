@@ -16,6 +16,7 @@ import com.parachord.shared.sync.SyncSettings
 import com.parachord.shared.sync.isPlaylistPushCandidate
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import com.parachord.shared.loves.syncRowsFlow
 class SyncViewModel constructor(
     private val syncEngine: SyncEngine,
     private val syncScheduler: SyncScheduler,
@@ -23,7 +24,25 @@ class SyncViewModel constructor(
     private val playlistDao: PlaylistDao,
     private val channelManager: com.parachord.shared.sync.PlaylistSyncChannelManager,
     private val providers: List<SyncProvider>,
+    private val lovesService: com.parachord.shared.loves.LovesService,
+    private val pluginManager: com.parachord.shared.plugin.PluginManager,
 ) : ViewModel() {
+
+    /**
+     * Loves in sync (#861 step 3, shared [com.parachord.shared.loves.syncRowsFlow]):
+     * every love provider's push switch. The Sync picker shows the ones without
+     * library sync (Last.fm, a server's stars); a sync sheet shows its own.
+     */
+    val loveSyncRows: StateFlow<List<com.parachord.shared.loves.LoveSyncRow>> =
+        lovesService.syncRowsFlow(
+            settingsStore,
+            combine(com.parachord.shared.loves.loveAccountChanges(settingsStore), pluginManager.plugins) { a, p -> a to p },
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** A love row's switch: the plug-in's "Push loves to X", the one setting. */
+    fun setLovePush(providerId: String, enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setLovePushEnabled(providerId, enabled) }
+    }
 
     /**
      * The config sheet's Keep-or-Remove prompt: the axes the user just
