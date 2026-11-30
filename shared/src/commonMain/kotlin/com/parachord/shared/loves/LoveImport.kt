@@ -43,6 +43,8 @@ data class Love(
     val service: String,
     /** A recording MBID with no names: the import looks the names up first. */
     val needsLookup: Boolean = false,
+    /** The love's own record on its service (a server's starred song). Never a credential. */
+    val source: JsonObject? = null,
 )
 
 /** One page of loves, as the walk reads it. [next] is null after the last page. */
@@ -168,6 +170,53 @@ fun parseListenbrainzFeedbackPage(json: JsonElement?): LovedPage {
         skipped = skipped,
         total = if (total != null && total >= 0) total else loves.size,
         returned = list.size,
+    )
+}
+
+/**
+ * A love provider's page in the shape the walk reads (desktop's
+ * `lovedPageForImport`): items `{ artist, title, album?, mbid?, lovedAt (seconds),
+ * source? }`, each named for [serviceId]; one with an MBID and no names waits for
+ * a lookup, one with neither is skipped. A provider that doesn't know its total
+ * says 0, and the walk goes on until `next` is null. [LovedPage.next] holds the
+ * cursor as JSON text.
+ */
+fun lovedPageForImport(page: JsonElement?, serviceId: String): LovedPage {
+    val o = page.obj()
+    val items = (o?.get("items") as? JsonArray).orEmpty()
+    val loves = mutableListOf<Love>()
+    var skipped = intOf(o?.get("skipped"))?.coerceAtLeast(0) ?: 0
+    for (item in items) {
+        val it = item as? JsonObject
+        val artist = it?.get("artist").str()?.trim().orEmpty()
+        val title = it?.get("title").str()?.trim().orEmpty()
+        val mbid = it?.get("mbid").str()?.takeIf { m -> isLoveMbid(m) }
+        if (it == null || (mbid == null && (artist.isEmpty() || title.isEmpty()))) { skipped++; continue }
+        val lovedAt = (it["lovedAt"] as? JsonPrimitive)?.takeIf { p -> !p.isString }?.doubleOrNull
+            ?.takeIf { n -> n.isFinite() && n > 0 }?.let { n -> kotlin.math.round(n).toLong() }
+        loves += Love(
+            artist = artist,
+            title = title,
+            album = it["album"].str()?.trim().orEmpty(),
+            mbid = mbid,
+            lovedAt = lovedAt,
+            service = serviceId,
+            needsLookup = mbid != null && (artist.isEmpty() || title.isEmpty()),
+            source = it["source"] as? JsonObject,
+        )
+    }
+    val total = intOf(o?.get("total"))
+    // The cursor as JSON text, so a number or an object goes back to the plugin as it came.
+    val next = when (val n = o?.get("next")) {
+        null, is kotlinx.serialization.json.JsonNull -> null
+        else -> n.toString()
+    }
+    return LovedPage(
+        loves = loves,
+        skipped = skipped,
+        total = if (total != null && total >= 0) total else 0,
+        returned = intOf(o?.get("returned")) ?: items.size,
+        next = next,
     )
 }
 

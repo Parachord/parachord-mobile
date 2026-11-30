@@ -612,11 +612,18 @@ val androidModule = module {
         val musicBrainz: com.parachord.shared.api.MusicBrainzClient = get()
         val notices: com.parachord.shared.ui.PendingNotices = get()
         val koin = getKoin()
+        val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        // A plug-in's own loves (#861 step 2): `needs: serviceId` first looks for the
+        // track's source on that service in the resolver cache (and a server's library).
+        val pluginCalls = com.parachord.shared.loves.pluginLoveCalls(pluginManager, get()) { track ->
+            koin.get<com.parachord.android.resolver.TrackResolverCache>().getSources(track.title, track.artist).orEmpty()
+        }
         com.parachord.shared.loves.LovesService(
-            providers = listOf(
+            builtIn = listOf(
                 com.parachord.shared.loves.LastFmLoveProvider(settings, get(), get()),
                 com.parachord.shared.loves.ListenBrainzLoveProvider(settings, get(), get(), musicBrainz),
             ),
+            pluginProviders = com.parachord.shared.loves.pluginLoveProviders(pluginManager, pluginCalls),
             settingsStore = settings,
             tombstones = get(),
             lovedTracks = { com.parachord.shared.repository.lovedTracks(trackDao.getAll().first()) },

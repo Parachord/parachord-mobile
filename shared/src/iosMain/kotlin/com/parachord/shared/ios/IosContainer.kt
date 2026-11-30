@@ -3354,11 +3354,19 @@ class IosContainer private constructor() {
     /** One instance: its runs' progress is what the Settings sheets show. */
     val lovesService: com.parachord.shared.loves.LovesService by lazy {
         com.parachord.shared.loves.LovesService(
-            providers = listOf(
+            builtIn = listOf(
                 com.parachord.shared.loves.LastFmLoveProvider(settingsStore, lastFmClient, appConfig),
                 com.parachord.shared.loves.ListenBrainzLoveProvider(
                     settingsStore, listenBrainzClient, mbidEnrichmentService, musicBrainzClient,
                 ),
+            ),
+            // A plug-in's own loves (#861 step 2). The resolver cache lives in Swift, so
+            // a server's library is the source iOS knows here; else the plug-in's search.
+            pluginProviders = com.parachord.shared.loves.pluginLoveProviders(
+                pluginManager,
+                com.parachord.shared.loves.pluginLoveCalls(pluginManager, pluginUserConfig) { track ->
+                    librarySources(track.artist, track.title)
+                },
             ),
             settingsStore = settingsStore,
             tombstones = tombstoneService,
@@ -3375,7 +3383,7 @@ class IosContainer private constructor() {
             lovesService.rowsFlow(
                 settingsStore,
                 trackDao.getAll().map { com.parachord.shared.repository.lovedTracks(it) },
-                com.parachord.shared.loves.loveAccountChanges(settingsStore),
+                combine(com.parachord.shared.loves.loveAccountChanges(settingsStore), pluginManager.plugins) { a, p -> a to p },
             ),
         ) { value ->
             @Suppress("UNCHECKED_CAST")
@@ -4000,6 +4008,8 @@ class IosContainer private constructor() {
         if (configured != null) applyPluginConfiguredToActive(id, configured)
         // Another server (#872): its library is read again in full.
         pluginLibraries.configChanged(id)
+        // Its love rows follow whether it's set up (#861).
+        lovesService.refreshRows()
         return configured
     }
 

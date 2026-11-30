@@ -19,16 +19,43 @@ import kotlinx.coroutines.CancellationException
  */
 
 /** What identifies a track on a service. */
+@kotlinx.serialization.Serializable
 enum class LoveNeeds { MBID, NAME, SERVICE_ID }
 
 /** What a love provider declares (desktop's manifest `loves` field). */
+@kotlinx.serialization.Serializable
 data class LoveDescriptor(
     /** The word for the UI: "Love", "Like", "Star". */
     val verb: String,
     val needs: LoveNeeds,
     /** Whether the service can list your loves (Import shows only then). */
     val canImport: Boolean,
+    /** Rows the service's page holds, when the manifest says (Amazon's 50). */
+    val pageSize: Int? = null,
 )
+
+/** The contract level this app knows. */
+const val LOVES_CONTRACT = 1
+
+/**
+ * A manifest's `loves` field, validated (desktop's `loveDescriptor`), or null:
+ * absent, malformed, or a contract this app doesn't know.
+ */
+fun loveDescriptor(loves: kotlinx.serialization.json.JsonElement?): LoveDescriptor? {
+    val o = loves as? kotlinx.serialization.json.JsonObject ?: return null
+    fun prim(key: String) = o[key] as? kotlinx.serialization.json.JsonPrimitive
+    if (prim("contract")?.takeIf { !it.isString }?.content != LOVES_CONTRACT.toString()) return null
+    val verb = prim("verb")?.takeIf { it.isString }?.content?.trim()?.ifEmpty { null } ?: return null
+    val needs = when (prim("needs")?.takeIf { it.isString }?.content) {
+        "mbid" -> LoveNeeds.MBID
+        "name" -> LoveNeeds.NAME
+        "serviceId" -> LoveNeeds.SERVICE_ID
+        else -> return null
+    }
+    val canImport = prim("canImport")?.takeIf { !it.isString }?.content == "true"
+    val pageSize = prim("pageSize")?.takeIf { !it.isString }?.content?.toIntOrNull()?.takeIf { it in 1..1000 }
+    return LoveDescriptor(verb, needs, canImport, pageSize)
+}
 
 /** What a push did: loved ([ref] is what the service stored, ListenBrainz's MBID), or couldn't place the track. */
 sealed class LoveResult {

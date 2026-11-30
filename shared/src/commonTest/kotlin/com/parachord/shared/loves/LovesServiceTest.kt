@@ -70,7 +70,7 @@ class LovesServiceTest {
         val collection = loved.toMutableList()
         val notices = mutableListOf<String>()
         val service = LovesService(
-            providers = providers.toList(),
+            builtIn = providers.toList(),
             settingsStore = settings,
             tombstones = TrackTombstoneService(stones),
             lovedTracks = { collection.toList() },

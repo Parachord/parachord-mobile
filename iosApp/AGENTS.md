@@ -1794,7 +1794,8 @@ adds only the web view:
 
 ## Loved tracks: Import, Push and Send (#861)
 
-The Last.fm and ListenBrainz sheets draw `lovedTracksSection`: the shared
+Every love provider's sheet (Last.fm, ListenBrainz, and a plug-in with its own
+loves such as Subsonic's stars) draws `lovedTracksSection`: the shared
 `loveRowsView` rows from `IosContainer.watchLoveRows` (Import loved tracks,
 Push loves to X, Send N loved tracks to X), shown signed out too, since Import
 needs only a username. Import calls `IosContainer.importLoves`, which starts the
@@ -1802,7 +1803,9 @@ run, or returns the shared question to ask first (an alert; the answer goes to
 `answerLoveImport`), or posts why it can't start. Runs live on the shared
 `LovesService` (`IosContainer.lovesService`), so closing Settings doesn't stop
 them, and their results arrive through the pending notices. Root `CLAUDE.md` →
-"Loved tracks: push, Send and import through love providers".
+"Loved tracks: push, Send and import through love providers". A plug-in's
+`needs: serviceId` looks for the track's source in the server's library
+(`librarySources`; the resolver cache lives in Swift), else the plug-in's search.
 
 ## Local files are the library, not loves (#705)
 
