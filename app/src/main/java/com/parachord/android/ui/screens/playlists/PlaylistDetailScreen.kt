@@ -362,9 +362,9 @@ fun PlaylistDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    PlaylistOrigin.label(playlistId = playlist?.id.orEmpty(), sourceUrl = playlist?.sourceUrl, pullProvider = pullProvider)?.let { label ->
+                    PlaylistOrigin.pageLine(playlistId = playlist?.id.orEmpty(), sourceUrl = playlist?.sourceUrl, pullProvider = pullProvider)?.let { line ->
                         Text(
-                            text = PlaylistOrigin.sourceLine(label),
+                            text = line,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -399,19 +399,22 @@ fun PlaylistDetailScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            androidx.compose.material3.DropdownMenu(
-                                expanded = autoUpdateMenu,
-                                onDismissRequest = { autoUpdateMenu = false },
+                        }
+                        // A bottom sheet, as the sync line's menus are (#898).
+                        if (autoUpdateMenu) {
+                            com.parachord.android.ui.components.MenuSheet(
+                                heading = page.menuHeading,
+                                onDismiss = { autoUpdateMenu = false },
                             ) {
                                 page.menu(linkBusy).forEach { item ->
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = { Text(item.label) },
+                                    com.parachord.android.ui.components.MenuSheetRow(
+                                        label = item.label,
                                         enabled = item.enabled,
                                         onClick = {
                                             autoUpdateMenu = false
                                             viewModel.performLinkAction(item.action)
                                         },
-                                        trailingIcon = item.switchOn?.let { on ->
+                                        trailing = item.switchOn?.let { on ->
                                             {
                                                 androidx.compose.material3.Switch(
                                                     checked = on,

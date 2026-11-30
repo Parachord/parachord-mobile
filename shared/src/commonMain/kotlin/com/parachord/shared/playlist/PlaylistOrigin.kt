@@ -6,7 +6,7 @@ import com.parachord.shared.sync.linkImportOrigin
 
 /**
  * Where a playlist came from and where it syncs, for its page (desktop's
- * playlist page: "Source: X", then a badge per service it syncs to).
+ * playlist page: "Source: X", then the sync line, #898).
  *
  * The source is the service it's pulled from (its sync source, else the
  * provider its id names), a service it was imported from by link, "A playlist
@@ -35,6 +35,16 @@ object PlaylistOrigin {
 
     /** The line under the playlist's title. */
     fun sourceLine(label: String): String = "Source: $label"
+
+    /**
+     * The "Source: X" line the playlist page shows, or null. A playlist pulled
+     * from a service has none: the sync line (#898) starts with that service's
+     * icon and says "From X", so the line only repeated it. A playlist link, an
+     * imported file or a link import from a service still gets it, since the
+     * sync line can't show where those came from.
+     */
+    fun pageLine(playlistId: String, sourceUrl: String?, pullProvider: String?): String? =
+        if (pullProvider != null) null else label(playlistId, sourceUrl, null)?.let(::sourceLine)
 
     /** The services it pushes to: [mirrors] (provider -> remote id) without [pullProvider]. */
     fun pushMirrors(mirrors: Map<String, String>, pullProvider: String?): Map<String, String> =

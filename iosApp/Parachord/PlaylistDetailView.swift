@@ -1172,16 +1172,18 @@ struct SavedPlaylistDetailView: View {
                 Text(link.line).font(.system(size: 13)).foregroundStyle(PC.fg2)
                     .multilineTextAlignment(.center)
                 Menu {
-                    ForEach(link.menu(busy: model.linkBusy), id: \.actionId) { item in
-                        if item.isSwitch {
-                            Toggle(item.label, isOn: Binding(
-                                get: { item.switchOn },
-                                set: { _ in model.performLinkAction(item) }
-                            ))
-                            .disabled(!item.enabled)
-                        } else {
-                            Button(item.label) { model.performLinkAction(item) }
+                    Section(link.menuHeading) {
+                        ForEach(link.menu(busy: model.linkBusy), id: \.actionId) { item in
+                            if item.isSwitch {
+                                Toggle(item.label, isOn: Binding(
+                                    get: { item.switchOn },
+                                    set: { _ in model.performLinkAction(item) }
+                                ))
                                 .disabled(!item.enabled)
+                            } else {
+                                Button(item.label) { model.performLinkAction(item) }
+                                    .disabled(!item.enabled)
+                            }
                         }
                     }
                 } label: {
@@ -1405,7 +1407,9 @@ struct PlaylistSyncLineView: View {
     private let tile: CGFloat = 20
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // Centred under the page's title and source line: the bordered row hugs
+        // its icons and chevron, and the summary is centred under it.
+        VStack(alignment: .center, spacing: 4) {
             HStack(alignment: .top, spacing: 4) {
                 PCSyncLineFlow(spacing: 4) {
                     if let source = line.source { party(source) } else { here }
@@ -1420,7 +1424,7 @@ struct PlaylistSyncLineView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .frame(minHeight: 24)
                 menu(line.rowMenu()) {
                     PCIcon(icon: .chevrondown, size: 16, tint: PC.fg2)
                         .frame(width: 24, height: 24)
@@ -1432,7 +1436,7 @@ struct PlaylistSyncLineView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(PC.border))
             if !line.summary.isEmpty {
                 Text(line.summary).font(.system(size: 12)).foregroundStyle(PC.fg2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.center)
             }
         }
     }
@@ -1494,7 +1498,7 @@ struct PCSyncLineFlow: Layout {
         let rows = arrange(subviews, width: proposal.width ?? .infinity)
         let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(rows.count - 1, 0))
         let width = rows.map(\.width).max() ?? 0
-        return CGSize(width: proposal.width ?? width, height: height)
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

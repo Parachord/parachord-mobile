@@ -129,6 +129,8 @@ data class PlaylistLinkPage(
 
     /** Desktop's tooltip; the button's description on the phones. */
     val description: String get() = if (on) PlaylistUpdateCopy.ON_HINT else PlaylistUpdateCopy.OFF_HINT
+    /** The menu's heading (desktop's "Auto-update"). */
+    val menuHeading: String get() = PlaylistUpdateCopy.AUTO_UPDATE_HEADING
 
     /** The menu: the switch, then Refresh now while it's on ("Refreshing…" and disabled while busy). */
     fun menu(busy: Boolean): List<PlaylistAutoUpdateItem> = buildList {
@@ -216,6 +218,7 @@ object PlaylistUpdateCopy {
     const val SNAPSHOT = "Snapshot"
     const val SNAPSHOT_HINT = "Imports the playlist as it is today. It never changes."
 
+    const val AUTO_UPDATE_HEADING = "Auto-update"
     const val AUTO_UPDATE_ON = "Auto-update · On"
     const val AUTO_UPDATE_OFF = "Auto-update · Off"
     const val UPDATING = "Updating…"
