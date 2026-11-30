@@ -4129,56 +4129,6 @@ class IosContainer private constructor() {
         return pluginManager.plugins.value.map { it.id }
     }
 
-    /**
-     * Resolve a track through a specific `.axe` resolver, awaiting the
-     * async result properly. Returns the raw JSON result string, or null
-     * for no-match.
-     *
-     * **No caller today** (playback resolves through `IosResolverRuntime`, which
-     * goes through `pickResolveAnswer`). Any future one must do the same: the
-     * answer is one track or a list (desktop parachord#1258 step 2), and a list
-     * has to be ranked with `selectBestMatch` before anything decodes it as one
-     * object (mobile #719).
-     *
-     * The shared `PluginManager.resolve` uses an `(async () => …)()` IIFE
-     * and reads its return synchronously — which yields `[object Promise]`
-     * on any runtime (the async hasn't settled yet; CLAUDE.md mistake
-     * #27). The resolver-loader exposes `window.__lastPluginResult` for
-     * exactly this: kick off the async work storing its outcome there,
-     * then poll. Polling with `delay()` yields the main run loop so the
-     * fetch callbacks (URLSession → MainActor → `__fetchCallbacks` → JS
-     * Promise) can fire and settle the resolve.
-     */
-    @Throws(Throwable::class)
-    suspend fun pluginResolveAsync(resolverId: String, artist: String, title: String): String? {
-        pluginManager.ensureInitialized()
-        val a = artist.replace("\\", "\\\\").replace("'", "\\'")
-        val t = title.replace("\\", "\\\\").replace("'", "\\'")
-        pluginJsRuntime.evaluate(
-            """
-            window.__lastPluginResult = 'pending';
-            (async () => {
-                try {
-                    var r = window.__resolverLoader.getResolver('$resolverId');
-                    if (!r || !r.resolve) { window.__lastPluginResult = 'null'; return; }
-                    var result = await r.resolve('$a', '$t', null, r.config || {});
-                    window.__lastPluginResult = result ? JSON.stringify(result) : 'null';
-                } catch (e) {
-                    window.__lastPluginResult = 'error: ' + ((e && e.message) ? e.message : String(e));
-                }
-            })();
-            """.trimIndent()
-        )
-        repeat(50) {
-            kotlinx.coroutines.delay(100)
-            val r = pluginJsRuntime.evaluate("window.__lastPluginResult")
-            if (r != null && r != "pending") {
-                return if (r == "null") null else r
-            }
-        }
-        return null
-    }
-
     /** Full plugin metadata for the Settings UI (id/name/version/type/icon/color/capabilities). */
     @Throws(Throwable::class)
     suspend fun loadPlugins(): List<PluginManager.PluginInfo> {

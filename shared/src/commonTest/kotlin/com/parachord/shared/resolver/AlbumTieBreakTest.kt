@@ -99,6 +99,41 @@ class AlbumTieBreakTest {
         assertEquals(byIsrc, picked)
     }
 
+    @Test fun aRecordingMbidDecidesWhateverCaseEitherSideTaggedItIn() {
+        // Desktop's tier 1, and [scoreConfidence]'s identity tier: trimmed and
+        // lower-cased on both sides, so a service that upper-cases its tag is
+        // still the same recording (and never loses to the album).
+        val tagged = R("Katatonia", "Leaders", "Live Consternation")
+        val other = R("Katatonia", "Leaders", "Other Album")
+        val picked = selectBestMatch(
+            listOf(other, tagged), "Leaders", "Katatonia",
+            titleOf = { it.title },
+            artistOf = { it.artist },
+            targetMbid = "ABC-123",
+            mbidOf = { if (it === tagged) " abc-123 " else null },
+            targetAlbum = "Other Album",
+            albumOf = { it.album },
+        )
+        assertEquals(tagged, picked)
+    }
+
+    @Test fun anEmptyMbidIsNoId() {
+        // A blank id on either side must not match itself and short-circuit the
+        // name tiers.
+        val first = R("Katatonia", "Leaders", "Live Consternation")
+        val second = R("Katatonia", "Leaders", "The Great Cold Distance")
+        val picked = selectBestMatch(
+            listOf(first, second), "Leaders", "Katatonia",
+            titleOf = { it.title },
+            artistOf = { it.artist },
+            targetMbid = "  ",
+            mbidOf = { "  " },
+            targetAlbum = "The Great Cold Distance",
+            albumOf = { it.album },
+        )
+        assertEquals(second, picked)
+    }
+
     @Test fun nothingMatchesStillReturnsNull() {
         assertNull(pick(listOf(live), "Someone Else", "Leaders", "The Great Cold Distance"))
         assertNull(pick(emptyList(), "Katatonia", "Leaders", "The Great Cold Distance"))

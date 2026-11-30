@@ -113,9 +113,13 @@ class IdentityTierScoringTest {
         assertSame(mbidHit, pick(listOf(isrcHit, mbidHit), targetIsrc = "GBAYK0000001", targetMbid = "mbid-1"))
     }
 
-    @Test fun thePickerComparesMbidsExactly() {
-        // Desktop's findBestMatch uses `===` (unlike calculateConfidence).
-        assertSame(nameMatch, pick(listOf(mbidHit, nameMatch), targetMbid = "MBID-1"))
+    @Test fun thePickerComparesMbidsCaseInsensitively() {
+        // Trimmed and lower-cased on both sides, as desktop's `pickTrackMatch`
+        // does and as `calculateConfidence` does: a service that upper-cases its
+        // tag is still the same recording. (This pinned `===` for a while, from
+        // when desktop's `findBestMatch` compared exactly; that helper IS
+        // `pickTrackMatch` now.)
+        assertSame(mbidHit, pick(listOf(mbidHit, nameMatch), targetMbid = "MBID-1"))
     }
 
     @Test fun noIdentityHitFallsBackToNameMatching() {

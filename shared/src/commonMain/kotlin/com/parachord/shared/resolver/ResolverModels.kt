@@ -259,9 +259,16 @@ fun <T> selectBestMatch(
     targetAlbum: String? = null,
     albumOf: (T) -> String? = { null },
 ): T? {
-    // Tier 1: exact MBID. Desktop compares with `===`, i.e. case-sensitively.
+    // Tier 1: exact recording MBID, trimmed + lower-cased on both sides, as
+    // desktop's `pickTrackMatch` compares it and as [scoreConfidence]'s own
+    // identity tier does: a service that upper-cases its tag (or a caller that
+    // does) is still the same recording. An empty value on either side is no id.
     if (!targetMbid.isNullOrEmpty()) {
-        results.firstOrNull { mbidOf(it) == targetMbid }?.let { return it }
+        val wanted = targetMbid.trim().lowercase()
+        results.firstOrNull {
+            val found = mbidOf(it)?.trim()?.lowercase()
+            !found.isNullOrEmpty() && found == wanted
+        }?.let { return it }
     }
     // Tier 2: exact ISRC, trimmed + upper-cased on both sides (desktop has no
     // shape check here; a value only ever equals another real ISRC anyway).

@@ -343,7 +343,10 @@ class TrackResolverCache constructor(
                 scope.launch {
                     try {
                         backgroundSemaphore.withPermit {
-                            retryFailed(key, request.title, request.artist, request.isrc, request.mbid, existing, pending.failed)
+                            retryFailed(
+                                key, request.title, request.artist, request.isrc,
+                                request.mbid, existing, pending.failed, request.album,
+                            )
                         }
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
@@ -684,7 +687,10 @@ class TrackResolverCache constructor(
                 try {
                     sem.withPermit {
                         val sources = if (existing != null && retry != null) {
-                            retryFailed(key, track.title, track.artist, track.isrc, track.recordingMbid, existing, retry)
+                            retryFailed(
+                                key, track.title, track.artist, track.isrc,
+                                track.recordingMbid, existing, retry, track.album,
+                            )
                         } else {
                             val report = resolverManager.resolveWithHintsReport(
                                 query = "${track.title} ${track.artist}",
@@ -693,14 +699,16 @@ class TrackResolverCache constructor(
                                 soundcloudId = track.soundcloudId,
                                 targetTitle = track.title,
                                 targetArtist = track.artist,
-                                // Recording identity → exact-ID matches score 1.0 (#402).
+                                // The album breaks a tie between recordings that share
+                                // artist and title (#719); the identity decides first (#402).
+                                album = track.album,
                                 targetIsrc = track.isrc,
                                 targetMbid = track.recordingMbid,
                             )
                             if (report.sources.isNotEmpty() || report.failed.isNotEmpty()) {
                                 store(
                                     key, report.sources, report.failed,
-                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid),
+                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid, track.album),
                                 )
                             }
                             report.sources
@@ -750,7 +758,10 @@ class TrackResolverCache constructor(
                 try {
                     sem.withPermit {
                         val sources = if (existing != null && retry != null) {
-                            retryFailed(key, track.title, track.artist, track.isrc, track.recordingMbid, existing, retry)
+                            retryFailed(
+                                key, track.title, track.artist, track.isrc,
+                                track.recordingMbid, existing, retry, track.album,
+                            )
                         } else {
                             val report = resolverManager.resolveWithHintsReport(
                                 query = "${track.title} ${track.artist}",
@@ -759,14 +770,16 @@ class TrackResolverCache constructor(
                                 soundcloudId = track.soundcloudId,
                                 targetTitle = track.title,
                                 targetArtist = track.artist,
-                                // Recording identity → exact-ID matches score 1.0 (#402).
+                                // The album breaks a tie between recordings that share
+                                // artist and title (#719); the identity decides first (#402).
+                                album = track.album,
                                 targetIsrc = track.isrc,
                                 targetMbid = track.recordingMbid,
                             )
                             if (report.sources.isNotEmpty() || report.failed.isNotEmpty()) {
                                 store(
                                     key, report.sources, report.failed,
-                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid),
+                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid, track.album),
                                 )
                             }
                             report.sources
@@ -865,9 +878,11 @@ class TrackResolverCache constructor(
         artist: String,
         sources: List<ResolvedSource>,
         failed: Set<String>? = null,
+        /** The album the track is on, kept for a retry's pick (#719). */
+        album: String? = null,
     ) {
         if (sources.isEmpty()) return
-        store(trackKey(title, artist), sources, failed, RetryRequest(title, artist, null, null))
+        store(trackKey(title, artist), sources, failed, RetryRequest(title, artist, null, null, album))
     }
 
     /** Get cached resolvers for a track, or null if not yet resolved. */

@@ -347,6 +347,7 @@ class ArtistViewModel constructor(
                 spotifyId = track.spotifyId,
                 targetTitle = track.title,
                 targetArtist = track.artist,
+                album = track.album,
             )
         val best = resolverScoring.selectBest(sources) ?: return null
         return TrackEntity(

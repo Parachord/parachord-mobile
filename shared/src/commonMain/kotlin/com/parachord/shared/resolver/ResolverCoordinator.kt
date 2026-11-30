@@ -218,8 +218,15 @@ class ResolverCoordinator(
      * sources, order by resolver priority (a [preferredResolver] jumps to the
      * front). Mirrors iOS's `IosResolverCoordinator.resolveSources()`.
      *
-     * [album] is forwarded to the runtime's `.axe` / native resolve (iOS's
-     * `.axe` resolvers use it for disambiguation; Android drops it for `.axe`).
+     * ### The album, and which edition plays
+     *
+     * [album] is forwarded to the runtime's `.axe` / native resolve on both
+     * platforms and to a plug-in's own `resolve(artist, title, album)`: it
+     * breaks a tie between recordings that share artist and title exactly
+     * (mobile #719, desktop parachord#1258 step 1), and `applemusic.axe` uses it
+     * for its album-search fallback (#424). It is also why Android's
+     * `ResolverManager` no longer sends `null` here for `.axe`.
+     *
      * No `excludeResolvers` param by design: the ranked path (iOS
      * `resolveSources`) has no exclude concept; Android's exclude-aware path
      * calls [resolveScored] directly (via `resolveWithHints`).

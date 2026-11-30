@@ -169,7 +169,7 @@ class HistoryViewModel constructor(
                 val query = "${track.artist} - ${track.title}"
                 Log.d(TAG, "Playing top track: '$query'")
 
-                val entity = resolveTrack(track.title, track.artist, track.artworkUrl)
+                val entity = resolveTrack(track.title, track.artist, track.artworkUrl, track.album)
                 if (entity == null) {
                     Log.w(TAG, "No playable source for '$query'")
                     return@launch
@@ -182,7 +182,7 @@ class HistoryViewModel constructor(
                 val remaining = tracks.subList(index + 1, tracks.size)
                 if (remaining.isNotEmpty()) {
                     val entities = remaining.mapNotNull { t ->
-                        resolveTrack(t.title, t.artist, t.artworkUrl)
+                        resolveTrack(t.title, t.artist, t.artworkUrl, t.album)
                     }
                     if (entities.isNotEmpty()) {
                         val context = PlaybackContext(type = "history", name = "Top Songs")

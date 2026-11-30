@@ -271,6 +271,10 @@ class DeepLinkViewModel constructor(
                         "${action.artist} ${action.title}",
                         targetTitle = action.title,
                         targetArtist = action.artist,
+                        // The link's album breaks a tie between recordings that
+                        // share artist and title (#719). `play/track` links carry
+                        // no album (desktop parachord#1258 leaves them so).
+                        album = action.album,
                     )
                     val source = resolverScoring.selectBest(sources)
                     if (source != null) {

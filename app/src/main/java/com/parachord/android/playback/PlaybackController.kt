@@ -3891,6 +3891,9 @@ class PlaybackController constructor(
                     targetTitle = track.title,
                     targetArtist = track.artist,
                     excludeResolvers = setOf(excluded),
+                    // The album breaks a tie between recordings that share artist
+                    // and title (#719); the identity decides first (#402).
+                    album = track.album,
                     targetIsrc = track.isrc,
                     targetMbid = track.recordingMbid,
                 )
@@ -4693,6 +4696,9 @@ class PlaybackController constructor(
                     "${track.title} ${track.artist}",
                     targetTitle = track.title,
                     targetArtist = track.artist,
+                    // The album breaks a tie between recordings that share artist
+                    // and title (#719); the identity decides first (#402).
+                    album = track.album,
                     targetIsrc = track.isrc,
                     targetMbid = track.recordingMbid,
                 )
@@ -4729,7 +4735,9 @@ class PlaybackController constructor(
                 query,
                 targetTitle = track.title,
                 targetArtist = track.artist,
-                // Recording identity → exact-ID matches score 1.0 (#402).
+                // The album breaks a tie between recordings that share artist
+                // and title (#719); the identity decides first (#402).
+                album = track.album,
                 targetIsrc = track.isrc,
                 targetMbid = track.recordingMbid,
             )

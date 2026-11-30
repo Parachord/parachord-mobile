@@ -169,7 +169,7 @@ class FriendDetailViewModel constructor(
             _isResolving.value = true
             try {
                 val track = tracks[index]
-                val entity = resolveTrack(track.title, track.artist, track.artworkUrl)
+                val entity = resolveTrack(track.title, track.artist, track.artworkUrl, track.album)
                 if (entity == null) {
                     Log.w(TAG, "No playable source for '${track.artist} - ${track.title}'")
                     return@launch
@@ -183,7 +183,7 @@ class FriendDetailViewModel constructor(
                 if (remaining.isNotEmpty()) {
                     val friendName = _friend.value?.displayName ?: "Friend"
                     val entities = remaining.mapNotNull { t ->
-                        resolveTrack(t.title, t.artist, t.artworkUrl)
+                        resolveTrack(t.title, t.artist, t.artworkUrl, t.album)
                     }
                     if (entities.isNotEmpty()) {
                         playbackController.addToQueue(entities)

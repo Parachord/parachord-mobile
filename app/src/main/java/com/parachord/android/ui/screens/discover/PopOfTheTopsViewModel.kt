@@ -131,6 +131,7 @@ class PopOfTheTopsViewModel constructor(
                 spotifyId = song.spotifyId,
                 targetTitle = song.title,
                 targetArtist = song.artist,
+                album = song.album,
             )
         val best = resolverScoring.selectBest(sources) ?: return null
         return TrackEntity(
