@@ -1,8 +1,9 @@
 package com.parachord.shared.library
 
+import com.parachord.shared.api.SecretRedaction
 import com.parachord.shared.model.Track
-import com.parachord.shared.plugin.PluginManager.PluginInfo
 import com.parachord.shared.playback.PluginStreamUrl
+import com.parachord.shared.plugin.PluginManager.PluginInfo
 import com.parachord.shared.resolver.ResolvedSource
 import com.parachord.shared.resolver.pluginResultFields
 import com.parachord.shared.resolver.pluginTrackId
@@ -33,14 +34,19 @@ data class LibraryReadPlan(val full: Boolean, val since: Long?)
 /** One answer of the plug-in's `getLibrary`: its items and the cursor of the next page. */
 data class LibraryPage(val items: List<JsonObject>, val next: String?)
 
-/** Reads a `getLibrary` answer `{ items, next }`; an unreadable answer is an empty last page. */
+/**
+ * Reads a `getLibrary` answer `{ items, next }`. Throws when the answer isn't
+ * an object with an `items` array, so a garbled answer never reads as an empty
+ * library (the caller keeps its cache); `{"items":[]}` is a real empty one.
+ */
 fun parseLibraryPage(json: String): LibraryPage {
     val obj = try {
         Json.parseToJsonElement(json) as? JsonObject
     } catch (_: Exception) {
         null
-    } ?: return LibraryPage(emptyList(), null)
-    val items = (obj["items"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
+    } ?: throw IllegalStateException("library answer was not a JSON object")
+    val items = (obj["items"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+        ?: throw IllegalStateException("library answer had no items array")
     val next = (obj["next"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotEmpty() }
     return LibraryPage(items, next)
 }
@@ -61,6 +67,20 @@ object PluginLibrary {
     private fun JsonObject.number(key: String): Double? =
         (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull && !it.isString }?.content?.toDoubleOrNull()
 
+    private val SECRET_KEY_WORDS = listOf("token", "password", "secret", "apikey")
+    private val SECRET_QUERY_NAMES = setOf("u", "p", "x-plex-token", "password", "passwd")
+
+    /** Whether a source field (never kept when it might hold a credential) does: by its key, or its value's query, user-info or known secret shapes. */
+    private fun carriesCredential(key: String, value: String): Boolean {
+        val k = key.lowercase()
+        if (SECRET_KEY_WORDS.any { k.contains(it) }) return true
+        if (PluginStreamUrl.redact(value) != value || SecretRedaction.redactSecrets(value) != value) return true
+        val afterScheme = value.substringAfter("://", "")
+        if (afterScheme.isNotEmpty() && afterScheme.substringBefore('/').substringBefore('?').contains('@')) return true
+        val query = value.substringAfter('?', "").substringBefore('#')
+        return query.split('&').any { it.substringBefore('=').lowercase() in SECRET_QUERY_NAMES }
+    }
+
     /** An item as a Collection row, or null when it lacks a title, artist, source or source id. */
     fun libraryRow(pluginId: String, item: JsonObject): LibraryRow? {
         val title = item.text("title") ?: return null
@@ -71,7 +91,7 @@ object PluginLibrary {
         val trackId = pluginTrackId(sourceJson, pluginId) ?: sourceId
 
         val fields = pluginResultFields(sourceJson)
-            ?.filter { (k, v) -> k != "albumArt" && PluginStreamUrl.redact(v) == v }
+            ?.filter { (k, v) -> k != "albumArt" && !carriesCredential(k, v) }
             ?.takeIf { it.isNotEmpty() }
 
         val addedAtSec = item.number("addedAt")?.takeIf { it > 0 }
@@ -190,7 +210,7 @@ object PluginLibrary {
     ): List<LibraryRow> {
         var rows = if (plan.full) emptyList() else previous
         var cursor: String? = null
-        for (page in 0 until maxPages) {
+        repeat(maxPages) {
             val answer = fetchPage(if (plan.full) null else plan.since, cursor)
             rows = applyLibraryPage(rows, answer.items.mapNotNull { libraryRow(pluginId, it) })
             cursor = answer.next

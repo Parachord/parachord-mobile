@@ -8,7 +8,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -191,7 +190,21 @@ class PluginLibraryTest {
         assertEquals(1, p.items.size)
         assertEquals("c2", p.next)
         assertNull(parseLibraryPage("""{"items":[],"next":null}""").next)
-        assertEquals(0, parseLibraryPage("not json").items.size)
-        assertNotNull(parseLibraryPage("{}"))
+        assertEquals(0, parseLibraryPage("""{"items":[]}""").items.size)
+    }
+
+    @Test fun `parseLibraryPage throws on an unreadable answer`() {
+        assertFailsWith<IllegalStateException> { parseLibraryPage("not json") }
+        assertFailsWith<IllegalStateException> { parseLibraryPage("null") }
+        assertFailsWith<IllegalStateException> { parseLibraryPage("[]") }
+        assertFailsWith<IllegalStateException> { parseLibraryPage("{}") }
+        assertFailsWith<IllegalStateException> { parseLibraryPage("""{"items":"x"}""") }
+    }
+
+    @Test fun `libraryRow drops every kind of credential field`() {
+        val row = PluginLibrary.libraryRow("plex", item(source = """{"id":"1","note":"fine",
+            "a":"https://h/x?u=jo&p=pw","b":"https://h/x?X-Plex-Token=T","c":"https://h/x?Password=z","d":"https://h/x?passwd=z",
+            "e":"https://user:pass@h/x","f":"https://h/x?apiKey=K","myToken":"abc","dbPassword":"abc","clientSecret":"abc","apikeyHeader":"abc"}"""))!!
+        assertEquals(setOf("id", "note"), row.source.pluginFields!!.keys)
     }
 }
