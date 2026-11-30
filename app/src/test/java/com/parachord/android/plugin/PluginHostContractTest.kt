@@ -54,6 +54,19 @@ class PluginHostContractTest {
     }
 
     @Test
+    fun `the supplier saves a plugin's settings through NativeBridge`() {
+        val supplier = supplierBlock(bootstrapHtml)
+        assertTrue(supplier.contains("saveConfig: function (pluginId, patch) {"))
+        assertTrue(supplier.contains("NativeBridge.saveConfig(id, String(pluginId), JSON.stringify(patch));"))
+        assertTrue(supplier.contains("window.__pcSaveConfigCallbacks"))
+        // desktop parachord#1728: the loader checks the patch and calls the supplier.
+        val js = loader.readText()
+        assertTrue(js.contains("static checkConfigPatch(patch)"))
+        assertTrue(js.contains("static mergeConfigPatch(stored, patch)"))
+        assertTrue(js.contains("const saved = await supplier.saveConfig(id, copy);"))
+    }
+
+    @Test
     fun `each app names its own platform`() {
         assertTrue(bootstrapHtml.readText().contains("window.__parachordPlatform = 'android';"))
         assertTrue(iosRuntime.readText().contains("window.__parachordPlatform = 'ios';"))

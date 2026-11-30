@@ -628,7 +628,7 @@ class IosJsRuntime : JsRuntime {
                 // The plug-in host contract (desktop parachord#1561, docs/architecture/
                 // plugins.md "The plug-in host contract"): the resolver-loader builds each
                 // plugin a frozen `this.host` from this supplier. The core every plugin gets
-                // (platform, appVersion, getConfig, openExternal), plus `bridges`, the host
+                // (platform, appVersion, getConfig, saveConfig, openExternal), plus `bridges`, the host
                 // bridges this app has. A bridge is listed in __parachordHostBridges and
                 // added to `bridges` (name -> () => object) before plugins load; a plugin
                 // whose `requires.hostBridges` this app lacks is never loaded
@@ -643,6 +643,27 @@ class IosJsRuntime : JsRuntime {
                     getConfig: function (pluginId) {
                         var r = window.__resolverLoader && window.__resolverLoader.getResolver(pluginId);
                         return (r && r.config) || {};
+                    },
+                    // Saves the plugin's own settings (desktop parachord#1728): the loader has
+                    // checked the patch (ResolverLoader.checkConfigPatch); the host merges it
+                    // into what's stored for the plugin (the shared PluginConfigSaver), writes
+                    // the result into the running plugin and answers the saved settings.
+                    saveConfig: function (pluginId, patch) {
+                        var calls = window.__pcSaveConfigCallbacks = window.__pcSaveConfigCallbacks || {};
+                        window.__pcSaveConfigSeq = (window.__pcSaveConfigSeq || 0) + 1;
+                        var id = 'sc' + window.__pcSaveConfigSeq + '_' + Date.now();
+                        return new Promise(function (resolve, reject) {
+                            calls[id] = function (ok, value) {
+                                delete calls[id];
+                                if (ok) resolve(value); else reject(new Error(String(value)));
+                            };
+                            try {
+                                NativeBridge.saveConfig(id, String(pluginId), JSON.stringify(patch));
+                            } catch (e) {
+                                delete calls[id];
+                                reject(e);
+                            }
+                        });
                     },
                     // The loader admits https links only before this runs.
                     openExternal: function (url) {

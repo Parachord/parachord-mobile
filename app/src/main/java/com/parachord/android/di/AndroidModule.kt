@@ -1415,7 +1415,24 @@ val androidModule = module {
         )
         com.parachord.shared.websession.WebSessionBridge(mapOf(config.id to host))
     }
-    singleOf(::JsBridge)
+    single {
+        JsBridge(
+            get(), get(), get(), get(), get(), get(), get(),
+            // this.host.saveConfig (desktop parachord#1728); taken when a plugin
+            // saves, so the saver's PluginManager (which needs this bridge) isn't
+            // built here.
+            saveConfig = { pluginId, patchJson -> get<com.parachord.shared.plugin.PluginConfigSaver>().save(pluginId, patchJson) },
+        )
+    }
+    // A plugin saving its own settings: store the merge, write it into the
+    // running plugin, then read its library again in full (#872).
+    single {
+        com.parachord.shared.plugin.PluginConfigSaver(
+            userConfig = get(),
+            pluginManager = { get<com.parachord.shared.plugin.PluginManager>() },
+            afterSave = { pluginId -> get<com.parachord.shared.library.PluginLibraries>().configChanged(pluginId) },
+        )
+    }
     single { PluginFileAccess(androidContext()) }
     // The status-capable plugins' replies and the one "not playing" list (#707).
     single {

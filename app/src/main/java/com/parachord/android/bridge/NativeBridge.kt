@@ -59,6 +59,8 @@ class NativeBridge(
     private val settingsStore: com.parachord.shared.settings.SettingsStore,
     /** The `webSession` host bridge; null answers every call `not-ready`. */
     private val webSessionBridge: com.parachord.shared.websession.WebSessionBridge? = null,
+    /** `this.host.saveConfig`: the shared [com.parachord.shared.plugin.PluginConfigSaver]; null refuses every save. */
+    private val saveConfig: (suspend (pluginId: String, patchJson: String) -> String)? = null,
 ) {
     /** WebView reference for async fetch callbacks. Set by JsBridge after creation. */
     var webView: android.webkit.WebView? = null
@@ -337,6 +339,37 @@ class NativeBridge(
     @JavascriptInterface
     fun webSessionDecide(callbackId: String, verdict: Boolean) {
         webSessionJs.decide(callbackId, verdict)
+    }
+
+    // ── A plugin's own settings ──────────────────────────────────────
+
+    /** The shared plumbing behind [saveConfig]. */
+    private val configJs = com.parachord.shared.plugin.PluginConfigJsCalls(
+        scope = scope,
+        evaluate = { script ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                webView?.evaluateJavascript(script, null)
+            }
+        },
+        save = { pluginId, patchJson ->
+            val save = saveConfig ?: throw com.parachord.shared.plugin.PluginConfigSaveException(
+                "This app can\u2019t save a plug-in\u2019s settings",
+            )
+            save(pluginId, patchJson)
+        },
+    )
+
+    /**
+     * `this.host.saveConfig(patch)` (desktop parachord#1728; the supplier's
+     * `saveConfig` in bootstrap.html): merges the plugin's patch into its stored
+     * settings and answers through `window.__pcSaveConfigCallbacks[callbackId]`.
+     * Nothing in the patch is logged.
+     */
+    @JavascriptInterface
+    fun saveConfig(callbackId: String, pluginId: String, patchJson: String) {
+        if (!configJs.call(callbackId, pluginId, patchJson)) {
+            Log.w(TAG, "saveConfig: refused a malformed callback id")
+        }
     }
 
     // ── Links ────────────────────────────────────────────────────────

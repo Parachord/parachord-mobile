@@ -4246,6 +4246,16 @@ enum JsPolyfills {
         let webSessionDecide: @convention(block) (String, Bool) -> Void = { callbackId, verdict in
             IosContainer.companion.shared.webSessionDecide(callbackId: callbackId, verdict: verdict)
         }
+        // `this.host.saveConfig` (desktop parachord#1728): the supplier's
+        // `saveConfig` calls this; the shared PluginConfigJsCalls saves and
+        // answers `window.__pcSaveConfigCallbacks[callbackId]`. Android parity:
+        // NativeBridge.saveConfig. Nothing in the patch is logged.
+        let saveConfig: @convention(block) (String, String, String) -> Void = { callbackId, pluginId, patchJson in
+            if !IosContainer.companion.shared.pluginSaveConfig(callbackId: callbackId, pluginId: pluginId, patchJson: patchJson) {
+                NSLog("saveConfig: refused a malformed callback id")
+            }
+        }
+        bridge.setObject(saveConfig, forKeyedSubscript: "saveConfig" as NSString)
         bridge.setObject(webSessionCall, forKeyedSubscript: "webSessionCall" as NSString)
         bridge.setObject(webSessionDecide, forKeyedSubscript: "webSessionDecide" as NSString)
         context.setObject(bridge, forKeyedSubscript: "NativeBridge" as NSString)
