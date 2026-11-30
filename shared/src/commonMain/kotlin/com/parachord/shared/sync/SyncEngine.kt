@@ -93,14 +93,10 @@ class SyncEngine constructor(
     var pluginNameOf: suspend (String) -> String? = { null }
 
     /**
-     * #884 step 3 ([reconcileCopies]) is off: on a Pixel it moved playlists onto
-     * the wrong service playlists. The pull's old name match had linked
-     * same-named playlists the person only follows, and "someone else's is the
-     * source" then promoted them. Its marking wrote a wrong marker onto a
-     * ListenBrainz source too. It stays off until the takeover trusts only
-     * desktop's markers. Tests switch it on to exercise the rules.
+     * Whether #884 step 3 ([reconcileCopies]) runs: on. Tests switch it off to
+     * see a pull without it.
      */
-    var copyReconcileEnabled: Boolean = false
+    var copyReconcileEnabled: Boolean = true
 
     /** Remaining hydration-search budget for the in-flight sync; reset at the top
      *  of [syncPlaylists]. Guarded by [hydrationBudgetMutex] — the searches run in
@@ -182,8 +178,6 @@ class SyncEngine constructor(
          *  ~2,359 lookups in one heal sync flooded MusicBrainz; cap it so the fill
          *  spreads across syncs instead of bursting. */
         private const val HYDRATION_BUDGET_PER_SYNC = 250
-        /** The most existing copies one provider's pass marks with their source in a sync (desktop's MARK_COPIES_PER_SYNC, #884). */
-        private const val MARK_COPIES_PER_SYNC = 10
         /** The most playlists one provider's pass moves to a new source in a sync (#884). */
         private const val TAKEOVERS_PER_SYNC = 10
 
@@ -2807,8 +2801,7 @@ class SyncEngine constructor(
             }
         }
 
-        // #884 step 3: a copy the rule says is the source takes over, and the
-        // copies Spotify holds are marked with theirs.
+        // #884 step 3: a copy that should be the source takes over.
         if (spotifyPlaylistsEnabled) reconcileCopies(spotifyProvider, remotePlaylists)
 
         // ── Phase 4.5: per-provider push loop ────────────────────────
@@ -3302,8 +3295,7 @@ class SyncEngine constructor(
         // the goneIds already probed above (no extra fetch, no re-probe).
         reconcileStaleMirrorChips(provider, fullRemoteIds, goneIds)
 
-        // #884 step 3: a copy the rule says is the source takes over, and the
-        // copies this provider holds are marked with theirs.
+        // #884 step 3: a copy that should be the source takes over.
         reconcileCopies(provider, remotePlaylists)
 
         return TypeSyncResult(added = added, removed = removed, updated = updated, unchanged = unchanged)
@@ -4851,12 +4843,12 @@ class SyncEngine constructor(
 
     /**
      * #884 step 3, run at the end of each provider's pull with that provider's
-     * playlist list. First, a playlist whose source is really one of its copies
-     * (the source rule, asked over what this pull can see: [PlaylistCopies.takeover])
-     * moves to the source: [rekeyPlaylist]. Then the copies this provider holds
-     * are marked with their source ([PlaylistCopies.markFor]), at most
-     * [MARK_COPIES_PER_SYNC] a sync and the description only, as desktop's
-     * `copiesToMark` (parachord#1711). A failed write is logged; the sync goes on.
+     * playlist list: a playlist whose source is really one of its copies, by a
+     * marker or the Apple Music rule ([PlaylistCopies.takeover]), moves to that
+     * copy ([rekeyPlaylist]). At most [TAKEOVERS_PER_SYNC] a sync. Mobile doesn't
+     * mark the copies it already holds (desktop's `copiesToMark`): some of its
+     * links came from name matches, so they aren't a record of what it made. New
+     * copies get the marker when they're created.
      */
     private suspend fun reconcileCopies(provider: SyncProvider, remotes: List<SyncedPlaylist>) {
         if (!copyReconcileEnabled) return
@@ -4864,8 +4856,8 @@ class SyncEngine constructor(
         val services = copyServices()
         val byExternalId = remotes.associateBy { it.spotifyId }
         try {
-            // 1. Take over: a mirror here the rule calls the source, or a source
-            // here whose marker names one of its mirrors.
+            // A mirror here that should be the source (the Apple Music rule), or
+            // a source here whose marker names one of its mirrors.
             val sources = syncPlaylistSourceDao.selectAll()
             val linksByLocal = syncPlaylistLinkDao.selectAll().groupBy { it.localPlaylistId }
             var moved = 0
@@ -4880,6 +4872,16 @@ class SyncEngine constructor(
                 } else {
                     linked.firstOrNull { it.providerId == providerId }?.let { byExternalId[it.externalId] }
                 } ?: continue
+                // Another local playlist already holds this remote as its copy: this
+                // row is a duplicate of it, and moving it would pick its own copy
+                // rather than the playlist the marker or the other client means
+                // (seen on a Pixel: a duplicate "Graduation 2022" moved to its own
+                // Apple Music copy, not desktop's). Leave it.
+                val claimedElsewhere = linksByLocal.any { (localId, links) ->
+                    localId != src.localPlaylistId &&
+                        links.any { it.providerId == providerId && it.externalId == here.spotifyId }
+                }
+                if (claimedElsewhere) continue
                 val next = PlaylistCopies.takeover(
                     source = PlaylistCopies.Source(src.providerId, src.externalId, owned = playlist.writable),
                     linked = linked,
@@ -4891,36 +4893,6 @@ class SyncEngine constructor(
                 if (rekeyPlaylist(playlist, src, next, newId, writable)) moved++
             }
 
-            // 2. Mark the copies this provider holds.
-            if (provider.features.descriptionFixedAtCreate) return
-            var marked = 0
-            for (link in syncPlaylistLinkDao.selectForProvider(providerId)) {
-                if (marked >= MARK_COPIES_PER_SYNC) break
-                val remote = byExternalId[link.externalId] ?: continue
-                val playlist = playlistDao.getById(link.localPlaylistId) ?: continue
-                val channels = settingsStore.getPlaylistChannels(playlist.id)
-                val pluginName = linkImportOrigin(playlist.id)?.let { pluginId ->
-                    try { pluginNameOf(pluginId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
-                }
-                val description = PlaylistCopies.markFor(
-                    ownDescription = playlist.description,
-                    source = copySource(playlist, services),
-                    pluginSource = PlaylistCopies.pluginCopySource(playlist.id, playlist.sourceUrl) { pluginName },
-                    remote = PlaylistCopies.Remote(providerId, remote.spotifyId, remote.isOwned, remote.entity.description),
-                    pendingAction = link.pendingAction != null,
-                    channelOn = channels == null || providerId in channels,
-                    services = services,
-                ) ?: continue
-                try {
-                    provider.updatePlaylistDetails(remote.spotifyId, remote.entity.name, description)
-                    marked++
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Couldn't mark the $providerId copy of '${playlist.name}' with its source: ${e.message}")
-                }
-            }
-            if (marked > 0) Log.d(TAG, "$providerId: marked $marked copies with their source")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

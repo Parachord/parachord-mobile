@@ -204,6 +204,70 @@ class SpotifyPullMirrorGuardTest {
         assertEquals("listenbrainz", sourceDao.selectForLocal(id)?.providerId)
     }
 
+    /** #884 step 3: an Apple Music source gives way to the owned, unmarked Spotify copy it's linked to (#1705). */
+    @Test
+    fun `an Apple Music source moves to its owned Spotify copy — a followed one stays`() = runBlocking {
+        for (owner in listOf("me", "someone-else")) {
+            val mock = MockEngine { req ->
+                val path = req.url.encodedPath
+                val body = when {
+                    req.method != HttpMethod.Get -> """{"snapshot_id":"s"}"""
+                    path == "/v1/me" -> """{"id":"me","display_name":"Me"}"""
+                    path == "/v1/me/playlists" ->
+                        """{"items":[{"id":"sp1","name":"Rolling Stone","owner":{"id":"$owner"},"collaborative":false,""" +
+                            """"description":"","snapshot_id":"snap-1","tracks":{"total":1}}],"total":1,"offset":0,"limit":50}"""
+                    else -> """{"items":[],"total":0,"offset":0,"limit":100}"""
+                }
+                respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+            val spotify = SpotifySyncProvider(SpotifyClient(HttpClient(mock) { install(ContentNegotiation) { json(json) } }, auth))
+            val appleMusic = object : com.parachord.shared.sync.SyncProvider {
+                override val id = "applemusic"
+                override val displayName = "Apple Music"
+                override val features = com.parachord.shared.sync.ProviderFeatures(
+                    snapshots = com.parachord.shared.sync.SnapshotKind.DateString, sourceRank = 2, descriptionFixedAtCreate = true)
+                override suspend fun fetchPlaylists(onProgress: ((current: Int, total: Int) -> Unit)?) = emptyList<com.parachord.shared.sync.SyncedPlaylist>()
+                override suspend fun fetchPlaylistTracks(externalPlaylistId: String) = emptyList<PlaylistTrack>()
+                override suspend fun getPlaylistSnapshotId(externalPlaylistId: String): String? = null
+                override suspend fun createPlaylist(name: String, description: String?) = com.parachord.shared.sync.RemoteCreated("x", null)
+                override suspend fun replacePlaylistTracks(externalPlaylistId: String, externalTrackIds: List<String>): String? = null
+                override suspend fun updatePlaylistDetails(externalPlaylistId: String, name: String?, description: String?) {}
+                override suspend fun deletePlaylist(externalPlaylistId: String) = com.parachord.shared.sync.DeleteResult.Success
+            }
+            val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ParachordDb.Schema.create(it) }
+            val db = ParachordDb(driver)
+            val playlistDao = PlaylistDao(db)
+            val playlistTrackDao = PlaylistTrackDao(db)
+            val linkDao = SyncPlaylistLinkDao(db)
+            val sourceDao = SyncPlaylistSourceDao(db)
+            val syncSourceDao = SyncSourceDao(db)
+            val id = "applemusic-p.1"
+            playlistDao.insert(Playlist(id = id, name = "Rolling Stone", trackCount = 2, createdAt = 1, updatedAt = 1, spotifyId = "sp1"))
+            playlistTrackDao.insertAll((0 until 2).map { PlaylistTrack(playlistId = id, position = it, trackTitle = "Song $it", trackArtist = "Artist") })
+            sourceDao.upsert(localPlaylistId = id, providerId = "applemusic", externalId = "p.1", snapshotId = null, ownerId = null)
+            linkDao.upsertWithSnapshot(localPlaylistId = id, providerId = "spotify", externalId = "sp1", snapshotId = "snap-1")
+            syncSourceDao.insert(com.parachord.shared.model.SyncSource(itemId = id, itemType = "playlist", providerId = "spotify", externalId = "sp1", syncedAt = 1))
+            val engine = SyncEngine(
+                db = db, driver = driver, trackDao = TrackDao(db, driver), albumDao = AlbumDao(db), artistDao = ArtistDao(db),
+                playlistDao = playlistDao, playlistTrackDao = playlistTrackDao, syncSourceDao = syncSourceDao,
+                syncPlaylistLinkDao = linkDao, syncPlaylistSourceDao = sourceDao,
+                syncPlaylistBaselineDao = SyncPlaylistBaselineDao(db), syncPlaylistNwayDao = SyncPlaylistNwayDao(db),
+                trackProviderIdCacheDao = TrackProviderIdCacheDao(db), settingsStore = Settings(),
+                providers = listOf(spotify, appleMusic), tombstones = TrackTombstoneService(InMemoryTombstoneStore()),
+            )
+            engine.syncAll()
+
+            if (owner == "me") {
+                assertEquals(null, playlistDao.getById(id))
+                assertEquals("spotify", sourceDao.selectForLocal("spotify-sp1")?.providerId)
+                assertEquals("p.1", linkDao.selectForLink("spotify-sp1", "applemusic")?.externalId)
+                assertEquals(2, playlistTrackDao.getByPlaylistIdSync("spotify-sp1").size)
+            } else {
+                assertEquals("a followed Spotify playlist is never made the source", "applemusic", sourceDao.selectForLocal(id)?.providerId)
+            }
+        }
+    }
+
     private class Settings(private val channels: Map<String, Set<String>> = emptyMap()) : SyncSettingsProvider {
         override suspend fun getSyncSettings() = SyncSettings(
             enabled = true,
