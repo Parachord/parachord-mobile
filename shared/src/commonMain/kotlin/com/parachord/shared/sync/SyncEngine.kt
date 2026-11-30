@@ -92,6 +92,16 @@ class SyncEngine constructor(
      */
     var pluginNameOf: suspend (String) -> String? = { null }
 
+    /**
+     * #884 step 3 ([reconcileCopies]) is off: on a Pixel it moved playlists onto
+     * the wrong service playlists. The pull's old name match had linked
+     * same-named playlists the person only follows, and "someone else's is the
+     * source" then promoted them. Its marking wrote a wrong marker onto a
+     * ListenBrainz source too. It stays off until the takeover trusts only
+     * desktop's markers. Tests switch it on to exercise the rules.
+     */
+    var copyReconcileEnabled: Boolean = false
+
     /** Remaining hydration-search budget for the in-flight sync; reset at the top
      *  of [syncPlaylists]. Guarded by [hydrationBudgetMutex] — the searches run in
      *  parallel, so the take-and-decrement must be atomic. */
@@ -4835,6 +4845,7 @@ class SyncEngine constructor(
      * `copiesToMark` (parachord#1711). A failed write is logged; the sync goes on.
      */
     private suspend fun reconcileCopies(provider: SyncProvider, remotes: List<SyncedPlaylist>) {
+        if (!copyReconcileEnabled) return
         val providerId = provider.id
         val services = copyServices()
         val byExternalId = remotes.associateBy { it.spotifyId }

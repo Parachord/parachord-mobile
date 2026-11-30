@@ -93,7 +93,7 @@ class PlaylistSourceRepairTest {
             settingsStore = settings,
             providers = listOf(am, lb),
             tombstones = TrackTombstoneService(InMemoryTombstoneStore()),
-        )
+        ).also { it.copyReconcileEnabled = true }
 
         /** A playlist pulled from [providerId] with a mirror on [mirrorProvider]. */
         suspend fun seed(id: String, providerId: String, externalId: String, mirrorProvider: String, mirrorId: String) {
