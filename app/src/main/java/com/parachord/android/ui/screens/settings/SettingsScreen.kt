@@ -1554,7 +1554,7 @@ private fun PluginConfigSheet(
                         hint = libraryState.hint,
                         checked = libraryState.checked,
                         enabled = !libraryState.disabled,
-                        nested = true,
+                        nested = isResolver,
                         onCheckedChange = onLibraryOn,
                     )
                 }

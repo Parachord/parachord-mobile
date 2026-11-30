@@ -119,20 +119,54 @@ class TrackResolverCache constructor(
     private val mergeLock = Any()
 
     /**
-     * Recomputes [trackSources] at once, so a read right after a store sees
-     * it (playback resolves, stores and then routes from [trackSources]).
+     * Adds [changed] to the resolved sources and to [trackSources] at once, so a
+     * read right after a store sees it (playback resolves, stores and then
+     * routes from [trackSources]). Only the changed keys are merged with the
+     * overlay; every other entry keeps its instance. With [onlyNew], keys
+     * already resolved are left as they are (the startup load).
      */
-    private fun publishMerged() = synchronized(mergeLock) {
-        _merged.value = mergeLibrary(_trackSources.value, libraryOverlay.value)
+    private fun updateResolved(changed: Map<String, List<ResolvedSource>>, onlyNew: Boolean = false) {
+        synchronized(mergeLock) {
+            val current = _trackSources.value
+            val apply = if (onlyNew) changed.filterKeys { it !in current } else changed
+            if (apply.isEmpty()) return
+            _trackSources.value = current + apply
+            val overlay = libraryOverlay.value
+            val merged = HashMap(_merged.value)
+            for ((key, sources) in apply) merged[key] = mergeEntry(sources, overlay[key])
+            _merged.value = merged
+        }
     }
 
-    private fun updateResolved(f: (Map<String, List<ResolvedSource>>) -> Map<String, List<ResolvedSource>>) {
-        _trackSources.update(f)
-        publishMerged()
+    /**
+     * The overlay changed: rebuild [trackSources] in full, off the caller's
+     * thread (the collector runs on [scope]'s Default dispatcher). The merge is
+     * computed outside the lock; keys stored meanwhile are merged again before
+     * it's published.
+     */
+    private fun rebuildMerged(overlay: Map<String, List<ResolvedSource>>) {
+        val snapshot = _trackSources.value
+        val full = mergeLibrary(snapshot, overlay)
+        synchronized(mergeLock) {
+            val now = _trackSources.value
+            if (now === snapshot) {
+                _merged.value = full
+            } else {
+                val patched = HashMap(full)
+                for ((key, sources) in now) if (snapshot[key] !== sources) patched[key] = mergeEntry(sources, overlay[key])
+                _merged.value = patched
+            }
+        }
     }
 
     init {
-        scope.launch { libraryOverlay.collect { publishMerged() } }
+        scope.launch { libraryOverlay.collect { rebuildMerged(it) } }
+    }
+
+    /** One track's merged entry: its resolved sources with its library ones laid over them. */
+    private fun mergeEntry(resolved: List<ResolvedSource>?, library: List<ResolvedSource>?): List<ResolvedSource> {
+        if (library.isNullOrEmpty()) return resolved.orEmpty()
+        return com.parachord.shared.library.withLibrarySources(resolved, library) ?: resolved.orEmpty()
     }
 
     private fun mergeLibrary(
@@ -140,10 +174,8 @@ class TrackResolverCache constructor(
         library: Map<String, List<ResolvedSource>>,
     ): Map<String, List<ResolvedSource>> {
         if (library.isEmpty()) return resolved
-        val out = resolved.toMutableMap()
-        for ((key, lib) in library) {
-            com.parachord.shared.library.withLibrarySources(resolved[key], lib)?.let { out[key] = it }
-        }
+        val out = HashMap(resolved)
+        for ((key, lib) in library) out[key] = mergeEntry(resolved[key], lib)
         return out
     }
 
@@ -183,7 +215,7 @@ class TrackResolverCache constructor(
                     settingsStore.setWrongSongPurgeDone()
                 }
                 // Anything resolved while loading wins over the saved copy.
-                if (saved.isNotEmpty()) updateResolved { saved + it }
+                if (saved.isNotEmpty()) updateResolved(saved, onlyNew = true)
                 Log.d(TAG, "Loaded ${saved.size} saved track sources")
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't load saved track sources: ${e.message}")
@@ -241,7 +273,7 @@ class TrackResolverCache constructor(
         // A library source (#872) is only ever the overlay's: never kept or
         // saved with the resolved ones, whatever a caller hands back.
         val resolved = sources.filterNot { it.fromLibrary }
-        updateResolved { it + (key to resolved) }
+        updateResolved(mapOf(key to resolved))
         val waiting = synchronized(pendingRetries) {
             when {
                 failed == null -> pendingRetries.containsKey(key)
@@ -324,7 +356,7 @@ class TrackResolverCache constructor(
             if (cleared !== sources) changed[key] = cleared
             if (com.parachord.shared.plugin.asksResolverAgain(cleared, resolverId)) again += key
         }
-        if (changed.isNotEmpty()) updateResolved { it + changed }
+        if (changed.isNotEmpty()) updateResolved(changed)
         val now = nowMs()
         synchronized(pendingRetries) {
             for (key in again) {
@@ -800,6 +832,14 @@ class TrackResolverCache constructor(
         val key = trackKey(title, artist)
         return trackResolvers.value[key]
     }
+
+    /** The resolved sources only (no library ones, #872), or null if not yet resolved. */
+    fun getResolvedSources(title: String, artist: String): List<ResolvedSource>? =
+        _trackSources.value[trackKey(title, artist)]?.ifEmpty { null }
+
+    /** The plug-ins' library sources for a track (#872), empty when it has none. */
+    fun getLibrarySources(title: String, artist: String): List<ResolvedSource> =
+        libraryOverlay.value[trackKey(title, artist)].orEmpty()
 
     /** Get cached sources for a track, or null if not yet resolved. */
     fun getSources(title: String, artist: String): List<ResolvedSource>? {

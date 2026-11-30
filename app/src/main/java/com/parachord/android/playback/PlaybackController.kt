@@ -3570,6 +3570,11 @@ class PlaybackController constructor(
             trackResolverCache.resolveInBackground(listOf(track))
             return routeByStoredIds(track)
         }
+        // Only library sources so far (#872): route by them, and still resolve
+        // the track so its other sources are found.
+        if (trackResolverCache.getResolvedSources(track.title, track.artist) == null) {
+            trackResolverCache.resolveInBackground(listOf(track))
+        }
 
         val best = resolverScoring.selectBest(cachedSources) ?: return track
 
@@ -4670,10 +4675,15 @@ class PlaybackController constructor(
      */
     private fun fillLocalTrackSources(track: TrackEntity) {
         val key = trackKey(track.title, track.artist)
-        val cached = trackResolverCache.getSources(track.title, track.artist)
         // A music server's song (#872) counts as local: it plays from the
         // plug-in's library, so its other sources are found the same way.
-        val playingFromLibrary = cached.orEmpty().any { it.fromLibrary && it.resolver == track.resolver }
+        // Decided from the overlay itself: the merged list leaves a library
+        // source out when a resolved source of that plug-in is cached.
+        val library = trackResolverCache.getLibrarySources(track.title, track.artist)
+        val playingFromLibrary = library.any { it.resolver == track.resolver }
+        val resolved = trackResolverCache.getResolvedSources(track.title, track.artist)
+        // A resolved source of the playing server is the same song on it, not another source.
+        val cached = resolved.orEmpty().filterNot { playingFromLibrary && it.resolver == track.resolver } + library
         if (!com.parachord.shared.resolver.LocalPlayFill.shouldFill(track.resolver, cached, playingFromLibrary)) return
         if (!playFillTracker.claim(key)) return
         scope.launch(Dispatchers.IO) {
@@ -4685,7 +4695,8 @@ class PlaybackController constructor(
                     targetIsrc = track.isrc,
                     targetMbid = track.recordingMbid,
                 )
-                val current = trackResolverCache.getSources(track.title, track.artist)
+                // Resolved sources only: a library source is never stored with them (#872).
+                val current = trackResolverCache.getResolvedSources(track.title, track.artist)
                 val merged = com.parachord.shared.resolver.LocalPlayFill.mergeFoundSources(current, report.sources)
                 if (merged.size == current.orEmpty().size) {
                     Log.d(TAG, "Play fill: nothing new for '${track.title}'" +

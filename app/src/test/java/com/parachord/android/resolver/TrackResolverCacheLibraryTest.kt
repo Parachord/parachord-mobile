@@ -104,4 +104,22 @@ class TrackResolverCacheLibraryTest {
         assertFalse(disk.orEmpty().contains("subsonic:track:42"))
         assertEquals(listOf("spotify"), cache.getSources("Clover", "Tundra 212")?.map { it.resolver })
     }
+
+    @Test fun `a store after a large overlay updates only its own key`() = runBlocking {
+        val cache = cache()
+        cache.awaitLoaded()
+        overlay.value = (0 until 50_000).associate { i ->
+            "song $i|artist" to listOf(librarySource.copy(url = "subsonic:track:$i"))
+        }
+        repeat(100) { if (cache.trackSources.value.size < 50_000) delay(20) }
+        assertEquals(50_000, cache.trackSources.value.size)
+        val untouched = cache.trackSources.value["song 1|artist"]
+
+        cache.putSources("Song 2", "Artist", listOf(spotify))
+
+        // Visible at once, merged with its own library source.
+        assertEquals(listOf("spotify", "subsonic"), cache.trackSources.value["song 2|artist"]?.map { it.resolver })
+        // Every other entry is the same instance: nothing else was re-merged.
+        assertTrue(untouched === cache.trackSources.value["song 1|artist"])
+    }
 }
