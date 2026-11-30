@@ -1716,6 +1716,11 @@ shared; iOS supplies AVPlayer and the sheet.
   plug-in's own search). Passwords go to the Keychain; `PluginUserConfig`
   caches the configs in memory until a save. Unconfigured, its disabled row
   reads "Set up" (`SettingsViewModel.needsSetup`).
+  Once configured it shows "Credentials saved" under the fields
+  (`CREDENTIALS_SAVED`). A plug-in with `capabilities.playlists` also gets a
+  Playlists section (`PluginPlaylistsSection`, #872; root `CLAUDE.md` → "A
+  server's playlists in its sheet"): it asks the import question itself,
+  since `RootView`'s import alert can't present over Settings.
 - **`active_resolvers` must hold it.** iOS's coordinator asks only active
   resolvers, so `savePluginConfig` adds it when the save leaves it configured
   and removes it when the config is cleared (shared
@@ -1903,6 +1908,14 @@ Root `CLAUDE.md` → "Home — the shared model, drawn on both apps".
 The rules are shared (`ScrobblerStatus`, `ScrobblerStatusNotices`, `FailedScrobbleQueue`; CLAUDE.md → "A refused Last.fm key is 'unavailable'"). iOS draws two things:
 - **Settings lines.** `SettingsModel.scrobblerStatus` (`IosScrobblerStatus`, watched through `IosContainer.watchScrobblerStatus`) holds Last.fm's line (`lastFmLine`: "Last.fm is unavailable…" for a refused key, "signed you out" for an invalid session) and ListenBrainz's ("signed you out" on a 401). Last.fm's sheet shows "Sign in again" instead of "Last.fm connected" only while `lastFmOffersSignIn` is true (session invalid, key working); a refused key shows the line alone. Signing in again calls `IosContainer.connectLastFm`, which retries the queued listens.
 - **The banner.** `RootView` shows the first pending notice from `ScrobblerStatusNoticeModel` (`watchScrobblerStatusNotices`) above the playback notice. Each notice appears once per session, stays until dismissed (`dismissScrobblerStatusNotice`) and its button ("Open Last.fm" / "Open ListenBrainz") opens that plug-in's Settings sheet through the existing open-plug-in-settings path.
+
+## A plug-in's library in the Collection (#872)
+
+The shared `PluginLibraries` (root `CLAUDE.md` → "A music server's library is one more feed") is held by `IosContainer` (`pluginLibraries`) and started with the plug-ins; the Collection tabs read its feed through `CollectionRepository`, so `CollectionModel` needs nothing of its own. Badges and play paths add the server's sources in `IosTrackResolverCache.cached(...)`: `resolvedOnly` is the resolvers' own answer, `cached` lays the library sources over it (`container.withLibrarySources`), and the library sources are never stored in `cache`, so they aren't saved or counted as resolved. `container.watchLibrarySources` tells the cache whether any track has one (`libraryHasAny`) and bumps `libraryRevision` so a view that read `cached` redraws; with none, a row never crosses into Kotlin for the overlay. `isResolving` stays about the resolvers. A played local track fills its other sources through `fillLocalPlay`, whose input is the shared `LocalPlayFill.fillInput`. Settings → the plug-in's sheet has the **Show my library in the Collection** switch (`library_off_resolvers`) and the Playlists section (`PluginPlaylistsSection`, described with the plug-in field editor above; root `CLAUDE.md` → "A server's playlists in its sheet"). The section's state (the rows, the open import question with its link, the import in progress) is `PluginPlaylistsModel`, held by `PluginConfigSheet`, and its alerts hang off the sheet's `Form` (`PluginPlaylistsAlerts`): a `Form` tears down a section scrolled off screen, and dismissing the question handed focus back to a field at the top, so `@State` in the section lost the question's link and the first Snapshot imported nothing. Import drops the keyboard first. A library-only track's play resolves once, through `fillLocalPlay`, not also from `playTrack`.
+
+## A playlist whose source is gone (#872)
+
+A kept-updated link import whose source is gone becomes a snapshot and says so (root `CLAUDE.md` → "A source that's gone makes it a snapshot"). The rule is the shared `PlaylistLinkUpdater.markGone`; `IosResolverRuntime.lookupPlaylist` reads the plug-in's `not-found` through the shared `pluginPlaylistLookupAnswer` (the poll script is the shared `pluginPlaylistLookupScript`), and `HostedXspfService` passes a 404 or 410 to it. The message waits in the shared `PendingNotices` (a background task often finds it; saved in KvStore under `pending_notices`, so it outlives the process) until `RootView` is active with no other notice up, then shows as the coordinator's notice (`IosContainer.watchPendingNotices` / `takePendingNotice`, `PendingNoticeModel`).
 
 ## Playlist duplicates banner
 

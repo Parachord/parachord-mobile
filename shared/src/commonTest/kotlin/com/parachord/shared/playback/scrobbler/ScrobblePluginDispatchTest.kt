@@ -1,6 +1,7 @@
 package com.parachord.shared.playback.scrobbler
 
 import com.parachord.shared.model.Track
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,5 +52,21 @@ class ScrobblePluginDispatchTest {
         )
         assertEquals("11111111-1111-1111-1111-111111111111", json["mbid"]?.jsonPrimitive?.content)
         assertEquals("USRC12500400", json["isrc"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun buildTrackJson_carriesThePlayedLibrarySource_withItsConfidence() {
+        // #872: a music server's song is played from its library source (confidence 1.0);
+        // without it the plug-in read the played source's confidence as 0.
+        val library = com.parachord.shared.resolver.ResolvedSource(
+            url = "subsonic:track:42", sourceType = "subsonic", resolver = "subsonic",
+            pluginTrackId = "42", confidence = 1.0, fromLibrary = true,
+        )
+        val json = ScrobblePluginDispatch.buildTrackJson(track().copy(resolver = "subsonic"), listOf(library))
+        val sources = json["sources"]!!.jsonObject
+        assertEquals(1.0, sources["subsonic"]!!.jsonObject["confidence"]!!.jsonPrimitive.content.toDouble())
+        assertEquals("subsonic:track:42", sources["subsonic"]!!.jsonObject["url"]!!.jsonPrimitive.content)
+        // The track's own Apple Music id still fills in.
+        assertTrue("applemusic" in sources)
     }
 }

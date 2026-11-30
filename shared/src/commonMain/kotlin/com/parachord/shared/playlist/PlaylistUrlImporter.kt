@@ -90,7 +90,12 @@ class PlaylistUrlImporter(
         // An Achordion playlist is an XSPF document at its own endpoint: import
         // that, so it's a hosted playlist that follows Achordion's changes.
         (classifyPlaylistUrl(url) as? PlaylistUrlKind.Achordion)?.let { return importHostedXspf(it.xspfUrl, autoUpdate) }
-        val play = providerPlaylists.resolve(url)
+        val play = try {
+            providerPlaylists.resolve(url)
+        } catch (e: PlaylistSourceGoneException) {
+            // A new import of a playlist the service no longer has: a failed import.
+            throw PlaylistLookupFailedException(e.serviceName ?: playlistLookupPluginName(url) ?: "its service")
+        }
         if (play == null) {
             playlistLookupPluginName(url)?.let { name ->
                 Log.w(TAG, "$name claims $url but couldn't load it")
@@ -138,12 +143,17 @@ class PlaylistUrlImporter(
      * changed since the last import, replace the tracks (edits included, as
      * desktop's refresh). Throws when the link couldn't be loaded. Returns
      * whether the tracks changed. Works on the playlist's own id, so a saved
-     * recommendation (`<source>-rec-…`) is refreshed in place.
+     * recommendation (`<source>-rec-…`) is refreshed in place. Throws
+     * [PlaylistSourceGoneException], with the plug-in's name, when the service
+     * says the playlist is gone.
      */
     suspend fun refreshServiceLink(playlist: Playlist): Boolean {
         val url = playlist.sourceUrl ?: return false
-        val play = providerPlaylists.resolve(url)
-            ?: throw PlaylistLookupFailedException(playlistLookupPluginName(url) ?: "its service")
+        val play = try {
+            providerPlaylists.resolve(url)
+        } catch (e: PlaylistSourceGoneException) {
+            throw if (e.serviceName != null) e else PlaylistSourceGoneException(playlistLookupPluginName(url))
+        } ?: throw PlaylistLookupFailedException(playlistLookupPluginName(url) ?: "its service")
         val provider = play.providerId ?: "link"
         val tracks = play.tracks.mapIndexed { i, t -> protocolPlayTrack(t, provider, i) }
         if (tracks.isEmpty()) throw PlaylistLookupFailedException(playlistLookupPluginName(url) ?: "its service")
@@ -227,6 +237,18 @@ fun linkTracklistSignature(tracks: List<Track>): String =
 /** A plugin claimed the playlist link and couldn't load it (#778). */
 class PlaylistLookupFailedException(val serviceName: String) :
     Exception("Couldn’t load that playlist from $serviceName. Try again.")
+
+/**
+ * The service says the playlist is gone for good (#872): its plug-in's
+ * `lookupPlaylist` threw with `reason: 'not-found'`. [serviceName] is the
+ * plug-in's name when known. A kept-updated playlist becomes a snapshot on it
+ * ([isSourceGone], [PlaylistLinkUpdater]); any other lookup failure retries.
+ */
+class PlaylistSourceGoneException(val serviceName: String?) :
+    Exception(
+        // Shown as it is where a play link fails (#872), so a finished sentence.
+        if (serviceName != null) "That playlist is no longer on $serviceName." else "That playlist is no longer at its link.",
+    )
 
 /** `spotify:playlist:<id>` becomes its web link; anything else is trimmed. */
 fun normalizePlaylistUrl(rawUrl: String): String {

@@ -137,6 +137,7 @@ Apple Music's API can't delete or rename playlists or remove tracks from them, s
 - **On Tour**: a teal dot next to the artist name when they're playing near you. The radius is configurable.
 - **Friends**: see what your Last.fm and ListenBrainz contacts have been playing, and **Listen Along** with them.
 - **Spinoff**: start a radio of similar tracks from whatever is playing, without touching your queue. When Last.fm has few similar tracks for a song, the radio fills up with the top songs of similar artists.
+- **A server's library in the Collection**: a Subsonic or Navidrome plug-in shows your server's tracks, albums and artists in the Collection beside your local files (shown, never saved to your collection; a switch in the plug-in's sheet turns it off), and its sheet lists the server's playlists to import, kept updated or as a snapshot. A kept-updated playlist whose source is gone becomes a snapshot and keeps its tracks.
 - **Android Auto and CarPlay**: browse your playlists, loved songs and Collection Radio from the car, with Now Playing buttons for the heart and Spinoff and (CarPlay) Up Next. Both draw one shared browse tree. After three tracks in a row that can't play, playback stops and asks you to open Parachord on the phone, instead of running silently to the end of the queue.
 - **Concerts**: Ticketmaster and SeatGeek search, filtered by location.
 

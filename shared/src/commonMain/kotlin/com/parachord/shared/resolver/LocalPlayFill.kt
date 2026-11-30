@@ -1,6 +1,13 @@
 package com.parachord.shared.resolver
 
 /**
+ * What [LocalPlayFill.shouldFill] is asked with for a track that's starting
+ * ([LocalPlayFill.fillInput]): its sources and whether it plays from a
+ * plug-in's library (#872).
+ */
+data class PlayFillInput(val cached: List<ResolvedSource>?, val playingFromLibrary: Boolean)
+
+/**
  * Finding a local track's other sources when it plays (#769, desktop
  * parachord#1604, a port of desktop's `enrichment-gate.js` `needsPlayFill` /
  * `mergeFoundSources`).
@@ -16,6 +23,30 @@ package com.parachord.shared.resolver
 object LocalPlayFill {
     const val LOCAL_RESOLVER = "localfiles"
 
+    /**
+     * The fill's input for a track playing from [playingResolver], from its
+     * resolved sources ([resolved], null when it has no entry) and its plug-in
+     * library sources ([library], #872). It plays from the library when a
+     * library source has the playing resolver (a music server's song counts as
+     * local); then a resolved source of that same server is the same song on
+     * it, not another source, so it's left out. Null [PlayFillInput.cached]
+     * when the track has neither.
+     */
+    fun fillInput(
+        playingResolver: String?,
+        resolved: List<ResolvedSource>?,
+        library: List<ResolvedSource>,
+    ): PlayFillInput {
+        val playingFromLibrary = playingResolver != null && library.any { it.resolver == playingResolver }
+        if (resolved == null && library.isEmpty()) return PlayFillInput(null, playingFromLibrary)
+        val own = resolved.orEmpty().filterNot { playingFromLibrary && it.resolver == playingResolver }
+        return PlayFillInput(own + library, playingFromLibrary)
+    }
+
+    /** [shouldFill] over [fillInput]'s answer. */
+    fun shouldFill(playingResolver: String?, input: PlayFillInput): Boolean =
+        shouldFill(playingResolver, input.cached, input.playingFromLibrary)
+
     fun isLocal(resolver: String?): Boolean = resolver == LOCAL_RESOLVER
 
     /**
@@ -30,13 +61,19 @@ object LocalPlayFill {
 
     /**
      * Whether a track that's starting should be filled: it plays from a local
-     * file ([playingResolver]) and [cached] (its resolver-cache entry, null when
-     * it has none) holds no playable source from any other resolver. A track
-     * with no cache entry counts as local-only, since the file is what plays.
+     * file ([playingResolver]) or from a plug-in's library ([playingFromLibrary],
+     * #872: a music server's song, which counts as local), and [cached] (its
+     * resolver-cache entry, null when it has none) holds no playable source
+     * other than a local file or a library one. A track with no cache entry
+     * counts as local-only, since the file is what plays.
      */
-    fun shouldFill(playingResolver: String?, cached: List<ResolvedSource>?): Boolean =
-        isLocal(playingResolver) &&
-            cached.orEmpty().none { ResolverBadges.isPlayable(it) && !isLocal(it.resolver) }
+    fun shouldFill(
+        playingResolver: String?,
+        cached: List<ResolvedSource>?,
+        playingFromLibrary: Boolean = false,
+    ): Boolean =
+        (isLocal(playingResolver) || playingFromLibrary) &&
+            cached.orEmpty().none { ResolverBadges.isPlayable(it) && !isLocal(it.resolver) && !it.fromLibrary }
 
     /**
      * [current] plus the sources in [found] that can play from a resolver

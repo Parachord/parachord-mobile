@@ -37,6 +37,46 @@ class LocalPlayFillTest {
 
     @Test fun `a streaming play isn't`() = assertFalse(LocalPlayFill.shouldFill("spotify", null))
 
+    private fun lib(resolver: String) = src(resolver).copy(fromLibrary = true)
+
+    @Test fun `a library play with no other playable source is filled`() =
+        assertTrue(LocalPlayFill.shouldFill("subsonic", listOf(lib("subsonic")), playingFromLibrary = true))
+
+    @Test fun `a library play with no cache entry is filled`() =
+        assertTrue(LocalPlayFill.shouldFill("subsonic", null, playingFromLibrary = true))
+
+    @Test fun `a library play that already has a streaming source isn't`() =
+        assertFalse(LocalPlayFill.shouldFill("subsonic", listOf(lib("subsonic"), src("spotify")), playingFromLibrary = true))
+
+    @Test fun `a library source beside a local play still counts as local`() =
+        assertTrue(LocalPlayFill.shouldFill("localfiles", listOf(src("localfiles"), lib("subsonic"))))
+
+    @Test fun `fillInput reads a library play and leaves out the server's own resolved source`() {
+        val input = LocalPlayFill.fillInput("subsonic", listOf(src("subsonic"), src("spotify", noMatch = true)), listOf(lib("subsonic")))
+        assertTrue(input.playingFromLibrary)
+        assertEquals(listOf(src("spotify", noMatch = true), lib("subsonic")), input.cached)
+        assertTrue(LocalPlayFill.shouldFill("subsonic", input))
+    }
+
+    @Test fun `fillInput with a streaming source beside the library play isn't filled`() =
+        assertFalse(LocalPlayFill.shouldFill("subsonic", LocalPlayFill.fillInput("subsonic", listOf(src("spotify")), listOf(lib("subsonic")))))
+
+    @Test fun `fillInput with no entry and no library is no entry`() {
+        val input = LocalPlayFill.fillInput("localfiles", null, emptyList())
+        assertEquals(PlayFillInput(null, false), input)
+        assertTrue(LocalPlayFill.shouldFill("localfiles", input))
+    }
+
+    @Test fun `fillInput for a plug-in play not from the library keeps its resolved source`() {
+        val input = LocalPlayFill.fillInput("subsonic", listOf(src("subsonic")), emptyList())
+        assertFalse(input.playingFromLibrary)
+        assertEquals(listOf(src("subsonic")), input.cached)
+        assertFalse(LocalPlayFill.shouldFill("subsonic", input))
+    }
+
+    @Test fun `a plug-in play not from the library isn't`() =
+        assertFalse(LocalPlayFill.shouldFill("subsonic", listOf(src("subsonic"))))
+
     @Test fun `merge keeps what the track has and adds new resolvers`() {
         val local = src("localfiles")
         val merged = LocalPlayFill.mergeFoundSources(listOf(local), listOf(src("localfiles", 0.99), src("spotify")))

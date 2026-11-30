@@ -3570,6 +3570,9 @@ class PlaybackController constructor(
             trackResolverCache.resolveInBackground(listOf(track))
             return routeByStoredIds(track)
         }
+        // Only library sources so far (#872): route by them. The play fill
+        // ([fillLocalTrackSources], after the play started) is the one resolve
+        // that finds the track's other sources: a music server's song counts as local.
 
         val best = resolverScoring.selectBest(cachedSources) ?: return track
 
@@ -4646,10 +4649,13 @@ class PlaybackController constructor(
     /** Playback messages for the UI that carry an action (a snackbar). */
     val notices: kotlinx.coroutines.flow.SharedFlow<PlaybackNotice> = _notices
 
-    /** Show a message with an action in the app's snackbar (a saved playlist's Open, #865). */
-    fun showNotice(notice: PlaybackNotice) {
-        _notices.tryEmit(notice)
-    }
+    /**
+     * Show a message with an action in the app's snackbar (a saved playlist's
+     * Open, #865). Only a screen that's showing collects these, so a message
+     * raised in the background goes through `PendingNotices` instead (#872).
+     * False when it couldn't be queued.
+     */
+    fun showNotice(notice: PlaybackNotice): Boolean = _notices.tryEmit(notice)
 
     /**
      * Resolve an unresolved track on-the-fly at play time.
@@ -4670,8 +4676,15 @@ class PlaybackController constructor(
      */
     private fun fillLocalTrackSources(track: TrackEntity) {
         val key = trackKey(track.title, track.artist)
-        val cached = trackResolverCache.getSources(track.title, track.artist)
-        if (!com.parachord.shared.resolver.LocalPlayFill.shouldFill(track.resolver, cached)) return
+        // A music server's song (#872) counts as local: it plays from the
+        // plug-in's library, so its other sources are found the same way
+        // (shared `fillInput`, decided from the overlay itself).
+        val input = com.parachord.shared.resolver.LocalPlayFill.fillInput(
+            track.resolver,
+            trackResolverCache.getResolvedSources(track.title, track.artist),
+            trackResolverCache.getLibrarySources(track.title, track.artist),
+        )
+        if (!com.parachord.shared.resolver.LocalPlayFill.shouldFill(track.resolver, input)) return
         if (!playFillTracker.claim(key)) return
         scope.launch(Dispatchers.IO) {
             try {
@@ -4682,7 +4695,8 @@ class PlaybackController constructor(
                     targetIsrc = track.isrc,
                     targetMbid = track.recordingMbid,
                 )
-                val current = trackResolverCache.getSources(track.title, track.artist)
+                // Resolved sources only: a library source is never stored with them (#872).
+                val current = trackResolverCache.getResolvedSources(track.title, track.artist)
                 val merged = com.parachord.shared.resolver.LocalPlayFill.mergeFoundSources(current, report.sources)
                 if (merged.size == current.orEmpty().size) {
                     Log.d(TAG, "Play fill: nothing new for '${track.title}'" +

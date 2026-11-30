@@ -26,6 +26,7 @@ class CollectionRepositoryTest {
     private val tracks = MutableStateFlow<List<Track>>(emptyList())
     private val albums = MutableStateFlow<List<Album>>(emptyList())
     private val artists = MutableStateFlow<List<Artist>>(emptyList())
+    private val feeds = MutableStateFlow<List<LibraryFeed>>(emptyList())
     private val kv = KvStore(MapSettings())
     private val deleted = mutableListOf<Album>()
 
@@ -35,6 +36,7 @@ class CollectionRepositoryTest {
         artists = artists,
         kv = kv,
         deleteSavedAlbum = { deleted += it },
+        libraryFeeds = feeds,
         scope = backgroundScope,
         dispatcher = StandardTestDispatcher(testScheduler),
     )
@@ -55,6 +57,13 @@ class CollectionRepositoryTest {
 
     private fun saved(id: String, title: String, artist: String, album: String?) =
         Track(id = "spotify-$id", title = title, artist = artist, album = album, resolver = "spotify", spotifyId = id)
+
+    private fun server(n: Int, title: String, artist: String, album: String?, track: Int? = null) =
+        Track(
+            id = "library:subsonic:$n", title = title, artist = artist, album = album,
+            resolver = "subsonic", inCollection = false, fileAlbumArtist = artist,
+            trackNumber = track, discNumber = 1,
+        )
 
     private fun savedAlbum(title: String, artist: String) =
         Album(id = CollectionLibrary.collectionAlbumId(title, artist), title = title, artist = artist)
@@ -233,7 +242,7 @@ class CollectionRepositoryTest {
         tracks.value = listOf(file("1", "Anything", "Phoebe Bridgers", "Anything"))
         albums.value = listOf(savedAlbum("Anything", "Phoebe Bridgers"))
         val repo = repo()
-        repo.rebuild = { _, _, _, _ -> throw IllegalStateException("bad row") }
+        repo.rebuild = { _, _, _, _, _ -> throw IllegalStateException("bad row") }
         repo.removeAlbumNamed("Anything", "Phoebe Bridgers")
         assertEquals(listOf("Anything"), deleted.map { it.title })
         assertEquals(setOf("phoebebridgers:anything"), HiddenLocalAlbums.read(kv))
@@ -268,7 +277,7 @@ class CollectionRepositoryTest {
         tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"))
         val repo = repo()
         var calls = 0
-        repo.rebuild = { t, al, ar, h ->
+        repo.rebuild = { t, al, ar, h, f ->
             calls++
             if (calls == 1) throw IllegalStateException("bad row")
             CollectionRepository.build(t, al, ar, h)
@@ -285,7 +294,7 @@ class CollectionRepositoryTest {
         tracks.value = listOf(file("1", "Roads", "Portishead", "Dummy"))
         val repo = repo()
         settle()
-        repo.rebuild = { _, _, _, _ -> throw IllegalStateException("bad row") }
+        repo.rebuild = { _, _, _, _, _ -> throw IllegalStateException("bad row") }
         tracks.value = emptyList()
         settle()
         assertEquals(listOf("local-1"), repo.songs.value.map { it.id })
@@ -314,7 +323,71 @@ class CollectionRepositoryTest {
     }
 
     @Test
-    fun `a rebuild of 100000 tracks stays under a second`() {
+    fun `a server-only song album and artist show in the Collection`() = runTest {
+        feeds.value = listOf(LibraryFeed("subsonic", listOf(
+            server(1, "Roads", "Portishead", "Dummy", 2),
+            server(2, "Mysterons", "Portishead", "Dummy", 1),
+        )))
+        val repo = repo()
+        settle()
+        assertEquals(setOf("library:subsonic:1", "library:subsonic:2"), repo.songs.value.map { it.id }.toSet())
+        val card = repo.albums.value.single()
+        assertEquals("Dummy", card.album.title)
+        assertFalse(card.isSaved)
+        assertEquals(listOf("Mysterons", "Roads"), card.tracks!!.map { it.title })
+        assertEquals(listOf("Portishead"), repo.artists.value.map { it.artist.name })
+    }
+
+    @Test
+    fun `a song saved and on the phone and on the server is one row`() = runTest {
+        tracks.value = listOf(
+            saved("a", "Roads", "Portishead", "Dummy"),
+            file("1", "Roads", "Portishead", "Dummy", track = 2),
+        )
+        feeds.value = listOf(LibraryFeed("subsonic", listOf(server(1, "Roads", "Portishead", "Dummy", 2))))
+        val repo = repo()
+        settle()
+        assertEquals(listOf("spotify-a"), repo.songs.value.map { it.id })
+        assertEquals(1, repo.albums.value.size)
+    }
+
+    @Test
+    fun `a server-only album removed from the Collection is hidden`() = runTest {
+        feeds.value = listOf(LibraryFeed("subsonic", listOf(server(1, "Roads", "Portishead", "Dummy", 2))))
+        val repo = repo()
+        settle()
+        val card = repo.albums.value.single()
+        repo.removeAlbum(card)
+        settle()
+        assertTrue(repo.albums.value.isEmpty())
+        assertTrue(deleted.isEmpty())
+        assertTrue(CollectionLibrary.albumIdentity("Portishead", "Dummy")!! in HiddenLocalAlbums.read(kv))
+    }
+
+    @Test
+    fun `a library read changes nothing saved`() = runTest {
+        tracks.value = listOf(saved("a", "Roads", "Portishead", "Dummy"))
+        albums.value = listOf(savedAlbum("Dummy", "Portishead"))
+        val repo = repo()
+        settle()
+        val before = repo.songs.value.map { it.id }
+        val savedBefore = tracks.value to albums.value
+        feeds.value = listOf(LibraryFeed("subsonic", listOf(server(1, "Other", "Someone", "Else", 1))))
+        settle()
+        assertEquals(setOf("spotify-a", "library:subsonic:1"), repo.songs.value.map { it.id }.toSet())
+        assertTrue(before.all { it in repo.songs.value.map { s -> s.id } })
+        assertTrue(deleted.isEmpty())
+        assertEquals(savedBefore, tracks.value to albums.value)
+        assertTrue(artists.value.isEmpty())
+        // The server leaving takes its rows with it and writes nothing.
+        feeds.value = emptyList()
+        settle()
+        assertEquals(listOf("spotify-a"), repo.songs.value.map { it.id })
+        assertTrue(deleted.isEmpty())
+    }
+
+    @Test
+    fun `a rebuild of 100000 tracks and a 50000-track server stays under budget`() {
         val n = 100_000
         val library = ArrayList<Track>(n)
         val savedRows = ArrayList<Track>()
@@ -327,12 +400,14 @@ class CollectionRepositoryTest {
         val savedArtists = (0 until 1000).map { Artist(id = "manual-$it", name = "Artist $it") }
         val all = savedRows + library
         // Warm up once, as a running app has.
-        CollectionRepository.build(all, savedAlbums, savedArtists, emptySet())
+        val serverRows = (0 until 50_000).map { server(it, "Song $it", "Artist ${it % 5000}", "Album ${(it % 9000) + 100}", it % 12) }
+        val feeds = listOf(LibraryFeed("subsonic", serverRows))
+        CollectionRepository.build(all, savedAlbums, savedArtists, emptySet(), feeds)
         val mark = TimeSource.Monotonic.markNow()
-        val snap = CollectionRepository.build(all, savedAlbums, savedArtists, emptySet())
+        val snap = CollectionRepository.build(all, savedAlbums, savedArtists, emptySet(), feeds)
         val elapsed = mark.elapsedNow()
         println("CollectionRepository rebuild of $n tracks: $elapsed")
-        assertEquals(n, snap.songs.size)
+        assertTrue(snap.songs.size >= n)
         assertTrue(elapsed.inWholeMilliseconds < REBUILD_BUDGET_MS, "rebuild took $elapsed")
     }
 

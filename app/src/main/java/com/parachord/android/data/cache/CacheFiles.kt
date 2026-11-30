@@ -35,4 +35,36 @@ object CacheFiles {
             // Best-effort cache: a failed write just means a refetch later.
         }
     }
+
+    /**
+     * Reads [file] through [decode] as a stream, for caches too big to hold as
+     * one string. Null when there's no file or [decode] fails on its content;
+     * throws when the file couldn't be read, so the caller can try again.
+     */
+    suspend fun <T> readStream(file: File, decode: (java.io.InputStream) -> T): T? = withContext(Dispatchers.IO) {
+        if (!file.exists()) return@withContext null
+        file.inputStream().buffered().use { input ->
+            try {
+                decode(input)
+            } catch (e: java.io.IOException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    /** Writes [file] through [encode] as a stream, atomically (a temp file, then a rename). Best effort. */
+    suspend fun writeStream(file: File, encode: (java.io.OutputStream) -> Unit): Unit = withContext(Dispatchers.IO) {
+        try {
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.outputStream().buffered().use { encode(it) }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+        } catch (_: Exception) {
+            // Best-effort cache: a failed write just means a refetch later.
+        }
+    }
 }

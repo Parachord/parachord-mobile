@@ -62,10 +62,12 @@ class ParachordApplication : Application() {
         }
 
         // Build the merged Collection now (#713), so its first rebuild has
-        // usually finished before a tab or an album page reads it.
+        // usually finished before a tab or an album page reads it, and start
+        // the plug-ins' libraries (#872): their cached rows, then a refresh.
         appScope.launch {
             try {
                 org.koin.core.context.GlobalContext.get().get<com.parachord.shared.library.CollectionRepository>()
+                org.koin.core.context.GlobalContext.get().get<com.parachord.shared.library.PluginLibraries>().start()
             } catch (e: Exception) {
                 com.parachord.shared.platform.Log.w("ParachordApplication", "Collection not started: ${e.message}")
             }

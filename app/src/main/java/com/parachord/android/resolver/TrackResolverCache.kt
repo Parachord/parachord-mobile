@@ -55,6 +55,14 @@ class TrackResolverCache constructor(
     private val persisted: com.parachord.shared.cache.PersistentJsonCache<List<ResolvedSource>>? = null,
     /** Clock for the retry back-off; injectable for tests. */
     private val nowMs: () -> Long = System::currentTimeMillis,
+    /**
+     * The music-server plug-ins' library sources by track key
+     * (`PluginLibraries.sourceIndex`, #872). Laid over the resolved sources
+     * for display and playback ([trackSources], the badges, [getSources]),
+     * never counted as resolved and never saved with them.
+     */
+    private val librarySources: kotlinx.coroutines.flow.Flow<Map<String, List<ResolvedSource>>> =
+        kotlinx.coroutines.flow.flowOf(emptyMap()),
 ) {
     companion object {
         private const val TAG = "TrackResolverCache"
@@ -92,9 +100,95 @@ class TrackResolverCache constructor(
     private val prioritySemaphore = Semaphore(MAX_PRIORITY_CONCURRENCY)
     private val backgroundSemaphore = Semaphore(MAX_BACKGROUND_CONCURRENCY)
 
-    /** All cached resolved sources, keyed by "title|artist" */
+    /**
+     * The resolved sources, keyed by "title|artist": what resolution found and
+     * what's saved to disk. Resolution's "already resolved" checks read this.
+     */
     private val _trackSources = MutableStateFlow<Map<String, List<ResolvedSource>>>(emptyMap())
-    val trackSources: StateFlow<Map<String, List<ResolvedSource>>> = _trackSources.asStateFlow()
+
+    /** The latest library overlay, for the non-flow reads ([getSources]). */
+    private val libraryOverlay = librarySources.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /**
+     * Every source a track can play from, keyed by "title|artist": the resolved
+     * ones with the plug-ins' library sources laid over them
+     * ([withLibrarySources], #872). What the UI and playback read.
+     */
+    private val _merged = MutableStateFlow<Map<String, List<ResolvedSource>>>(emptyMap())
+    val trackSources: StateFlow<Map<String, List<ResolvedSource>>> = _merged.asStateFlow()
+    private val mergeLock = Any()
+
+    /**
+     * Adds [changed] to the resolved sources and to [trackSources] at once, so a
+     * read right after a store sees it (playback resolves, stores and then
+     * routes from [trackSources]). Only the changed keys are merged with the
+     * overlay; every other entry keeps its instance. With [onlyNew], keys
+     * already resolved are left as they are (the startup load).
+     */
+    private fun updateResolved(changed: Map<String, List<ResolvedSource>>, onlyNew: Boolean = false) {
+        synchronized(mergeLock) {
+            val current = _trackSources.value
+            val apply = if (onlyNew) changed.filterKeys { it !in current } else changed
+            if (apply.isEmpty()) return
+            _trackSources.value = current + apply
+            val overlay = libraryOverlay.value
+            val merged = HashMap(_merged.value)
+            for ((key, sources) in apply) merged[key] = mergeEntry(sources, overlay[key])
+            _merged.value = merged
+        }
+    }
+
+    /**
+     * The overlay changed: rebuild [trackSources] in full, off the caller's
+     * thread (the collector runs on [scope]'s Default dispatcher). The merge is
+     * computed outside the lock; keys stored meanwhile are merged again before
+     * it's published.
+     */
+    private fun rebuildMerged(overlay: Map<String, List<ResolvedSource>>) {
+        val snapshot = _trackSources.value
+        val full = mergeLibrary(snapshot, overlay)
+        synchronized(mergeLock) {
+            val now = _trackSources.value
+            if (now === snapshot) {
+                _merged.value = full
+            } else {
+                val patched = HashMap(full)
+                for ((key, sources) in now) if (snapshot[key] !== sources) patched[key] = mergeEntry(sources, overlay[key])
+                _merged.value = patched
+            }
+        }
+    }
+
+    init {
+        scope.launch {
+            libraryOverlay.collect { overlay ->
+                // One failed rebuild must not stop the overlay for the session.
+                try {
+                    rebuildMerged(overlay)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Library overlay rebuild failed (${e::class.simpleName})")
+                }
+            }
+        }
+    }
+
+    /** One track's merged entry: its resolved sources with its library ones laid over them. */
+    private fun mergeEntry(resolved: List<ResolvedSource>?, library: List<ResolvedSource>?): List<ResolvedSource> {
+        if (library.isNullOrEmpty()) return resolved.orEmpty()
+        return com.parachord.shared.library.withLibrarySources(resolved, library) ?: resolved.orEmpty()
+    }
+
+    private fun mergeLibrary(
+        resolved: Map<String, List<ResolvedSource>>,
+        library: Map<String, List<ResolvedSource>>,
+    ): Map<String, List<ResolvedSource>> {
+        if (library.isEmpty()) return resolved
+        val out = HashMap(resolved)
+        for ((key, lib) in library) out[key] = mergeEntry(resolved[key], lib)
+        return out
+    }
 
     /** Completes once the saved sources are in [_trackSources]. */
     private val loaded = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -132,7 +226,7 @@ class TrackResolverCache constructor(
                     settingsStore.setWrongSongPurgeDone()
                 }
                 // Anything resolved while loading wins over the saved copy.
-                if (saved.isNotEmpty()) _trackSources.update { saved + it }
+                if (saved.isNotEmpty()) updateResolved(saved, onlyNew = true)
                 Log.d(TAG, "Loaded ${saved.size} saved track sources")
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't load saved track sources: ${e.message}")
@@ -187,7 +281,10 @@ class TrackResolverCache constructor(
         failed: Set<String>? = null,
         request: RetryRequest? = null,
     ) {
-        _trackSources.update { it + (key to sources) }
+        // A library source (#872) is only ever the overlay's: never kept or
+        // saved with the resolved ones, whatever a caller hands back.
+        val resolved = sources.filterNot { it.fromLibrary }
+        updateResolved(mapOf(key to resolved))
         val waiting = synchronized(pendingRetries) {
             when {
                 failed == null -> pendingRetries.containsKey(key)
@@ -206,7 +303,7 @@ class TrackResolverCache constructor(
         }
         if (waiting) return
         val p = persisted ?: return
-        if (sources.isNotEmpty()) scope.launch { p.put(key, sources) }
+        if (resolved.isNotEmpty()) scope.launch { p.put(key, resolved) }
     }
 
     /**
@@ -270,7 +367,7 @@ class TrackResolverCache constructor(
             if (cleared !== sources) changed[key] = cleared
             if (com.parachord.shared.plugin.asksResolverAgain(cleared, resolverId)) again += key
         }
-        if (changed.isNotEmpty()) _trackSources.update { it + changed }
+        if (changed.isNotEmpty()) updateResolved(changed)
         val now = nowMs()
         synchronized(pendingRetries) {
             for (key in again) {
@@ -342,7 +439,7 @@ class TrackResolverCache constructor(
     ): List<ResolvedSource> {
         awaitLoaded()
         _trackSources.value[trackKey(title, artist)]?.let { cached ->
-            if (dueRetry(trackKey(title, artist)) == null) return cached
+            if (dueRetry(trackKey(title, artist)) == null) return withLibrary(trackKey(title, artist), cached)
         }
         return prioritySemaphore.withPermit {
             resolveTrack(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid)
@@ -354,7 +451,8 @@ class TrackResolverCache constructor(
      * ones, with any resolvers that failed asked again once due, or a fresh
      * resolve, stored with what couldn't answer (#566). Use this rather than
      * resolving and calling [putSources], which can't tell a failed resolve
-     * from a complete one.
+     * from a complete one. The answer includes the track's library sources
+     * (#872), which are never stored with the resolved ones.
      */
     suspend fun resolveTrack(
         title: String,
@@ -364,6 +462,23 @@ class TrackResolverCache constructor(
         soundcloudId: String? = null,
         isrc: String? = null,
         recordingMbid: String? = null,
+    ): List<ResolvedSource> = withLibrary(
+        trackKey(title, artist),
+        resolveTrackOnly(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid),
+    )
+
+    /** [sources] with the library sources for [key] laid over them. */
+    private fun withLibrary(key: String, sources: List<ResolvedSource>): List<ResolvedSource> =
+        com.parachord.shared.library.withLibrarySources(sources, libraryOverlay.value[key].orEmpty()).orEmpty()
+
+    private suspend fun resolveTrackOnly(
+        title: String,
+        artist: String,
+        spotifyId: String?,
+        appleMusicId: String?,
+        soundcloudId: String?,
+        isrc: String?,
+        recordingMbid: String?,
     ): List<ResolvedSource> {
         awaitLoaded()
         val key = trackKey(title, artist)
@@ -393,6 +508,23 @@ class TrackResolverCache constructor(
         return report.sources
     }
 
+    private data class BadgeSettings(
+        val order: List<String>,
+        val active: List<String>,
+        val disabled: List<String>,
+        val off: List<String>,
+    )
+
+    private val badgeMap = IncrementalDerivedMap<List<ResolvedSource>, List<com.parachord.shared.resolver.ResolverBadge>> { _, v, settings ->
+        val s = settings as BadgeSettings
+        ResolverBadges.badges(v, s.order, s.active, s.disabled, s.off)
+    }
+
+    private val durationMap = IncrementalDerivedMap<List<ResolvedSource>, Long> { _, v, order ->
+        @Suppress("UNCHECKED_CAST")
+        com.parachord.shared.ui.TrackRowRules.durationMs(null, v, order as List<String>)
+    }
+
     /**
      * The badges each track row shows (shared [ResolverBadges], #592, as
      * desktop draws them): playable sources only, from resolvers the user has
@@ -401,13 +533,14 @@ class TrackResolverCache constructor(
      */
     private val trackBadges: StateFlow<Map<String, List<com.parachord.shared.resolver.ResolverBadge>>> =
         combine(
-            _trackSources,
+            trackSources,
             settingsStore.getResolverOrderFlow(),
             settingsStore.getActiveResolversFlow(),
             settingsStore.getDisabledPluginsFlow(),
             notPlaying,
         ) { sources, resolverOrder, active, disabled, off ->
-            sources.mapValues { (_, v) -> ResolverBadges.badges(v, resolverOrder, active, disabled.toList(), off) }
+            // Only the entries a store changed are recomputed; a settings change recomputes all.
+            badgeMap.derive(sources, BadgeSettings(resolverOrder, active, disabled.toList(), off))
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** Resolver badge names per track key ("title|artist"), leftmost first ([trackBadges]). */
@@ -432,10 +565,8 @@ class TrackResolverCache constructor(
      * `TrackRowRules.pickDurationMs(track.duration, this[key])`.
      */
     val trackSourceDurations: StateFlow<Map<String, Long>> =
-        combine(_trackSources, settingsStore.getResolverOrderFlow()) { sources, order ->
-            sources.mapNotNull { (key, v) ->
-                com.parachord.shared.ui.TrackRowRules.durationMs(null, v, order)?.let { key to it }
-            }.toMap()
+        combine(trackSources, settingsStore.getResolverOrderFlow()) { sources, order ->
+            durationMap.derive(sources, order)
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /**
@@ -729,10 +860,19 @@ class TrackResolverCache constructor(
         return trackResolvers.value[key]
     }
 
+    /** The resolved sources only (no library ones, #872), or null if not yet resolved. */
+    fun getResolvedSources(title: String, artist: String): List<ResolvedSource>? =
+        _trackSources.value[trackKey(title, artist)]?.ifEmpty { null }
+
+    /** The plug-ins' library sources for a track (#872), empty when it has none. */
+    fun getLibrarySources(title: String, artist: String): List<ResolvedSource> =
+        libraryOverlay.value[trackKey(title, artist)].orEmpty()
+
     /** Get cached sources for a track, or null if not yet resolved. */
     fun getSources(title: String, artist: String): List<ResolvedSource>? {
         val key = trackKey(title, artist)
-        return _trackSources.value[key]?.ifEmpty { null }
+        val library = libraryOverlay.value[key].orEmpty()
+        return com.parachord.shared.library.withLibrarySources(_trackSources.value[key]?.ifEmpty { null }, library)
     }
 
     /** Fire MBID mapper lookups for tracks that don't yet have MBIDs. */
@@ -833,4 +973,4 @@ fun com.parachord.shared.model.PlaylistTrack.toTrackInfo() = PlaylistTrackInfo(
 
 /** Canonical key format for track resolver lookups. */
 fun trackKey(title: String, artist: String): String =
-    "${title.lowercase().trim()}|${artist.lowercase().trim()}"
+    com.parachord.shared.library.libraryTrackKey(title, artist)

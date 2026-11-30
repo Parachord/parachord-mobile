@@ -263,7 +263,7 @@ final class SettingsViewModel {
 
     // ── Plug-in switches and status (#707, desktop parachord#1505) ──────
     /// The three switch lists: an id is listed while its switch is off.
-    var switchLists = IosPluginSwitchLists(playbackOff: [], metadataOff: [], recommendationsOff: [])
+    var switchLists = IosPluginSwitchLists(playbackOff: [], metadataOff: [], recommendationsOff: [], libraryOff: [])
     /// Bumped when a plugin's status reply changes, so the account rows redraw.
     var statusTick = 0
     /// The plugin whose Sign in / Sign out is running.
@@ -311,7 +311,7 @@ final class SettingsViewModel {
     func statusLine(_ id: String) -> String { _ = statusTick; return container.pluginStatusLine(id: id) }
     func pluginSignedIn(_ id: String) -> Bool { _ = statusTick; return container.pluginSignedIn(id: id) }
 
-    /// `playback`, `metadata` or `recommendations`.
+    /// `playback`, `metadata`, `recommendations` or `library` (#872).
     func setPluginSwitch(_ kind: String, _ id: String, _ on: Bool) {
         Task { @MainActor in
             try? await container.setPluginSwitch(kind: kind, id: id, on: on)
@@ -1097,6 +1097,8 @@ private struct PluginConfigSheet: View {
     @State private var spotifyIdDraft = ""
     @State private var scanner = MediaLibraryScanner.shared
     @State private var showImporter = false
+    /// The Playlists section's state (#872): here, so a recycled row can't lose it.
+    @State private var playlistsModel = PluginPlaylistsModel()
 
     private var isAi: Bool { ["chatgpt", "claude", "gemini"].contains(service.id) }
 
@@ -1120,6 +1122,14 @@ private struct PluginConfigSheet: View {
                     switchRow(sheet.recommendationsLabel, sheet.recommendations.hint, on: sheet.recommendations.checked, nested: true,
                               locked: sheet.recommendations.disabled) {
                         model.setPluginSwitch("recommendations", service.id, $0)
+                    }
+                }
+                // "Show my library in the Collection" (#872): its songs,
+                // albums and artists shown there, never saved.
+                if sheet.library.shown {
+                    switchRow(sheet.libraryLabel, sheet.library.hint, on: sheet.library.checked, nested: true,
+                              locked: sheet.library.disabled) {
+                        model.setPluginSwitch("library", service.id, $0)
                     }
                 }
                 // "Playback quality" (shared `PlaybackQualityLine`): on iOS
@@ -1291,7 +1301,13 @@ private struct PluginConfigSheet: View {
 
                     serviceSection
                 }
+                // A server's playlists (#872, desktop's PluginPlaylists): shown
+                // while the plug-in is on and set up (shared `showsPluginPlaylists`).
+                if sheet.playlistsWhenConfigured && model.pluginConfigured[service.id] == true {
+                    PluginPlaylistsSection(service: service, model: playlistsModel)
+                }
             }
+            .modifier(PluginPlaylistsAlerts(model: playlistsModel))
             .navigationTitle("Configure").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear {
@@ -1970,6 +1986,15 @@ private struct PluginFieldsSection: View {
                     }
                 }
             }
+            // Save's feedback (desktop's "Credentials saved"): shown once the
+            // plug-in's own `isConfigured` says it's set up.
+            if configured {
+                HStack(spacing: 6) {
+                    PCIcon(icon: .check, size: 14, tint: PC.success)
+                    Text(PluginUserConfigKt.CREDENTIALS_SAVED).font(.system(size: 12)).foregroundStyle(PC.textSuccess)
+                }
+                .accessibilityElement(children: .combine)
+            }
             Button("Save") { model.savePluginFields(service.id, drafts) }
                 .foregroundStyle(PC.accent)
             Button {
@@ -2002,5 +2027,172 @@ private struct PluginFieldsSection: View {
 
     private func binding(_ key: String) -> Binding<String> {
         Binding(get: { drafts[key] ?? "" }, set: { drafts[key] = $0 })
+    }
+}
+
+/// The Playlists section's state (#872), held by `PluginConfigSheet` rather than
+/// the section: a `Form` tears down a row's views when it scrolls off screen
+/// (dismissing the import question hands focus back to a field at the top, which
+/// scrolls the section away), and `@State` there would lose the open question
+/// and its link, so the answer imported nothing. The question carries its link,
+/// so the answer never reads state that may be gone.
+@MainActor @Observable
+final class PluginPlaylistsModel {
+    struct Pending: Identifiable {
+        let id = UUID()
+        let url: String
+        let question: IosImportQuestion
+    }
+    var state: IosPluginPlaylists?
+    var importing: String?
+    var pending: Pending?
+    var message: String?
+    private var readFor: String?
+    private var container: IosContainer { IosContainer.companion.shared }
+
+    /// Reads once per plug-in; a later appearance of the section (scrolling back) keeps what's shown.
+    func readIfNeeded(_ id: String) async {
+        guard readFor != id else { return }
+        readFor = id
+        await read(id)
+    }
+
+    func read(_ id: String) async {
+        state = nil
+        state = (try? await container.pluginPlaylists(id: id)) ?? IosPluginPlaylists(failed: true, rows: [])
+    }
+
+    func start(_ url: String) {
+        guard importing == nil else { return }
+        // The answer mustn't depend on a text field's focus: drop the keyboard first.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        importing = url
+        Task {
+            let q = try? await container.playlistImportQuestion(url: url, confirmsExternalLink: false)
+            if let q {
+                importing = nil
+                pending = Pending(url: url, question: q)
+            } else {
+                await run(url, keepUpdated: -1)
+            }
+        }
+    }
+
+    func answer(_ p: Pending, keepUpdated: Int32) {
+        pending = nil
+        importing = p.url
+        Task { await run(p.url, keepUpdated: keepUpdated) }
+    }
+
+    private func run(_ url: String, keepUpdated: Int32) async {
+        let outcome = try? await container.importPlaylistLink(url: url, keepUpdated: keepUpdated)
+        importing = nil
+        if let failure = outcome?.failure {
+            message = failure
+        } else if outcome == nil {
+            message = PlaylistUpdateCopy.shared.IMPORT_FAILED
+        } else if let shown = state, let marked = try? await container.pluginPlaylistsWithMarks(shown: shown) {
+            // Mark the rows again without asking the server (shared `withImportedMarks`),
+            // so a list on screen is never replaced by a failed read.
+            state = marked
+        }
+    }
+}
+
+/// A server's playlists in its sheet (#872, desktop's `PluginPlaylists`): read
+/// when the section first shows, a failure says so with Try again, and each row's
+/// Import runs the app's link import (the shared question, kept updated or a
+/// snapshot, then the import). The question is asked here: the app's own
+/// import alert sits under Settings and can't show over it. Its state lives in
+/// [PluginPlaylistsModel], owned by the sheet.
+private struct PluginPlaylistsSection: View {
+    let service: PCService
+    @Bindable var model: PluginPlaylistsModel
+    private let copy = PluginPlaylistsCopy.shared
+
+    var body: some View {
+        Section {
+            Text(copy.hint(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
+            if let state = model.state {
+                if state.failed {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(copy.failedTitle(name: service.name)).font(.system(size: 14))
+                            Text(copy.failedHint(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Button(copy.TRY_AGAIN) { Task { await model.read(service.id) } }.buttonStyle(.bordered)
+                    }
+                } else if state.rows.isEmpty {
+                    Text(copy.empty(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.rows, id: \.url) { row in playlistRow(row) }
+                }
+            } else {
+                ForEach(0..<3, id: \.self) { _ in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 4).fill(PC.placeholder).frame(width: 140, height: 13)
+                            RoundedRectangle(cornerRadius: 4).fill(PC.placeholder).frame(width: 70, height: 12)
+                        }
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 6).fill(PC.placeholder).frame(width: 64, height: 28)
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+        } header: {
+            Text(copy.SECTION)
+        }
+        .task { await model.readIfNeeded(service.id) }
+    }
+
+    private func playlistRow(_ row: IosPluginPlaylistRow) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title).font(.system(size: 14))
+                if let hint = row.hint { Text(hint).font(.system(size: 12)).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            if model.importing == row.url {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(row.imported ? copy.IMPORTED : copy.IMPORT) { model.start(row.url) }
+                    .buttonStyle(.bordered)
+                    .disabled(row.imported || model.importing != nil)
+                    .accessibilityLabel(row.imported ? copy.importedLabel(title: row.title) : copy.importLabel(title: row.title))
+            }
+        }
+    }
+}
+
+/// The import question and the import's message for [PluginPlaylistsModel],
+/// attached to the sheet's `Form` (never recycled), not to the section.
+private struct PluginPlaylistsAlerts: ViewModifier {
+    @Bindable var model: PluginPlaylistsModel
+    private let copy = PluginPlaylistsCopy.shared
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                model.pending?.question.title ?? "",
+                isPresented: Binding(get: { model.pending != nil }, set: { if !$0 { model.pending = nil } }),
+                presenting: model.pending
+            ) { p in
+                let q = p.question
+                if q.options.isEmpty {
+                    Button(q.confirmLabel) { model.answer(p, keepUpdated: -1) }
+                } else {
+                    ForEach(q.options, id: \.label) { option in
+                        Button(option.label) { model.answer(p, keepUpdated: option.keepsUpdated ? 1 : 0) }
+                    }
+                }
+                Button(q.cancelLabel, role: .cancel) { model.pending = nil }
+            } message: { p in
+                Text(([p.question.blurb] + p.question.options.map { "\($0.label): \($0.hint)" }).joined(separator: "\n\n"))
+            }
+            .alert(copy.SECTION, isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+                Button("OK") { model.message = nil }
+            } message: { Text(model.message ?? "") }
     }
 }

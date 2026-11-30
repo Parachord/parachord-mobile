@@ -3346,6 +3346,10 @@ final class QueuePlaybackCoordinator {
             container.enrichTrackMbidInBackground(track: track)
 
             let cachedEntry = resolverCache.cached(artist: track.artist, title: track.title, album: track.album)
+            // Only a plug-in library's sources so far (#872): route by them. The
+            // play fill (`fillLocalPlay`, after the play started) is the one
+            // resolve that finds its other sources: a server's song counts as local.
+
             // The resolver this play is forced to. A slot's pick whose source
             // the cache no longer holds is dropped: the retry re-selects, so
             // Play can't loop on a source that's gone.

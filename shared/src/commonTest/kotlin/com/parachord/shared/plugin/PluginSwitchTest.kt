@@ -158,4 +158,36 @@ class PluginSwitchTest {
             assertEquals(PluginSwitchState(true, false, false, "Include it in search"), enableSwitchState(amazonMusic, active = false, signedIn = signedIn))
         }
     }
+
+    // #872: "Show my library in the Collection" (desktop's librarySwitchState).
+    private val subsonic = plugin("subsonic", "", "resolve", "search", "library")
+
+    @Test
+    fun `the library switch is shown only for an enabled plug-in that offers a library`() {
+        assertTrue(librarySwitchState(subsonic, active = true, libraryOff = false).shown)
+        assertFalse(librarySwitchState(subsonic, active = false, libraryOff = false).shown)
+        assertFalse(librarySwitchState(spotify, active = true, libraryOff = false).shown)
+        assertEquals("Show my library in the Collection", librarySwitchLabel)
+    }
+
+    @Test
+    fun `the library switch is on by default and off when listed`() {
+        assertEquals(
+            PluginSwitchState(true, true, false, "Its songs, albums and artists, shown but not saved"),
+            librarySwitchState(subsonic, active = true, libraryOff = false),
+        )
+        assertEquals(
+            PluginSwitchState(true, false, false, "Your library is left out of the Collection"),
+            librarySwitchState(subsonic, active = true, libraryOff = true),
+        )
+    }
+
+    @Test
+    fun `signed out the library switch is off and locked saying so`() {
+        assertEquals(
+            PluginSwitchState(true, false, true, "Sign in to subsonic first"),
+            librarySwitchState(subsonic, active = true, libraryOff = false, signedIn = false),
+        )
+        assertTrue(librarySwitchState(subsonic, active = true, libraryOff = false, signedIn = true).checked)
+    }
 }

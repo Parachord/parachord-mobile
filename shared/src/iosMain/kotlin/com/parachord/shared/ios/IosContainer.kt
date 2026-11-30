@@ -575,13 +575,76 @@ class IosContainer private constructor() {
             artists = artistDao.getAll(),
             kv = kvStore,
             libraryRepository = libraryRepository,
+            libraryFeeds = pluginLibraries.feeds,
             scope = appScope,
         )
     }
 
+    /**
+     * A music server's library in the Collection (#872): never saved. Each
+     * plug-in's rows are cached in `plugin_library_<id>.json` ([IosFileCache]),
+     * written only after a read completes. Android's Koin binding, on iOS's
+     * plug-in gate ([iosPluginIsOn]).
+     */
+    val pluginLibraries: com.parachord.shared.library.PluginLibraries by lazy {
+        com.parachord.shared.library.PluginLibraries(
+            libraryPlugins = { pluginManager.libraryPlugins() },
+            pluginsChanged = pluginManager.plugins,
+            libraryOff = settingsStore.getLibraryOffResolversFlow(),
+            resolverOrder = settingsStore.getResolverOrderFlow(),
+            isOn = { p -> iosPluginIsOn(p.id, false, com.parachord.shared.plugin.needsAccount(p)) },
+            isConfigured = { id -> pluginManager.isPluginConfiguredOrNull(id) },
+            signedIn = { id -> com.parachord.shared.plugin.statusSignedIn(pluginStatusStore.statuses.value[id]) },
+            config = { id ->
+                com.parachord.shared.library.pluginConfigObject(pluginManager.resolverConfigProvider?.invoke()?.get(id))
+            },
+            fetchPage = { id, since, cursor -> pluginManager.getLibraryPage(id, since, cursor) },
+            cacheRead = { id -> IosFileCache.read("plugin_library_$id.json") },
+            cacheWrite = { id, json -> IosFileCache.write("plugin_library_$id.json", json) },
+            shownInputs = kotlinx.coroutines.flow.combine(
+                settingsStore.getActiveResolversFlow(),
+                settingsStore.getDisabledPluginsFlow(),
+                settingsStore.getDisabledMetaProvidersFlow(),
+                pluginStatusStore.statuses,
+            ) { a, d, m, st -> listOf(a, d, m, st) },
+            scope = CoroutineScope(
+                SupervisorJob() + Dispatchers.Default +
+                    CoroutineExceptionHandler { _, e ->
+                        Log.e("PluginLibraries", "Library refresh failed: ${e.message}", e)
+                    },
+            ),
+        )
+    }
+
     /** Builds the merged Collection at launch (#713), so its first rebuild has
-     *  usually finished before a tab or an album page reads it. */
-    fun startCollection() { collectionRepository }
+     *  usually finished before a tab or an album page reads it, and starts the
+     *  plug-ins' libraries (#872): their cached rows, then a refresh. */
+    fun startCollection() {
+        collectionRepository
+        pluginLibraries.start()
+    }
+
+    /** A track's library sources (#872): never stored with its resolved ones. */
+    fun librarySources(artist: String, title: String): List<ResolvedSource> =
+        pluginLibraries.sourcesFor(title, artist)
+
+    /**
+     * A track's resolved sources with its library sources added (shared
+     * `withLibrarySources`): the list the play path and the badges read. Null
+     * when both are empty.
+     */
+    fun withLibrarySources(artist: String, title: String, resolved: List<ResolvedSource>?): List<ResolvedSource>? =
+        com.parachord.shared.library.withLibrarySources(resolved, pluginLibraries.sourcesFor(title, artist))
+
+    /**
+     * Calls [onChange] whenever the library sources change, on the main thread,
+     * with whether any track has one: Swift's badges re-read them, and skip the
+     * lookup altogether while there are none (no library set up).
+     */
+    fun watchLibrarySources(onChange: (Boolean) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(pluginLibraries.sourceIndex) { index ->
+            onChange((index as? Map<*, *>)?.isNotEmpty() == true)
+        }
 
     /** Per-playlist Sync menu backend — shared with Android (no drift). */
     private val playlistSyncChannelManager by lazy {
@@ -1106,6 +1169,8 @@ class IosContainer private constructor() {
             playlistDao = playlistDao,
             playlistTrackDao = playlistTrackDao,
             imageEnrichmentService = imageEnrichmentService,
+            // A document that's gone becomes a snapshot (#872): one rule, the updater's.
+            markGone = { p -> playlistLinkUpdater.markGone(p, serviceName = null) },
         )
     }
 
@@ -1245,7 +1310,10 @@ class IosContainer private constructor() {
             pluginLookupPlaylistJson = { url ->
                 // Brings soundcloud.axe's token up to date before the lookup.
                 pluginManager.ensureInitialized()
-                resolverRuntime.lookupPlaylist(url)
+                // A gone playlist names its plug-in (#872), for a play link's message.
+                com.parachord.shared.plugin.lookupPlaylistNamingGone(url, { pluginManager.playlistLookupPluginName(it) }) {
+                    resolverRuntime.lookupPlaylist(it)
+                }
             },
         )
     }
@@ -1273,8 +1341,26 @@ class IosContainer private constructor() {
             checkHostedXspf = { p -> hostedXspfService.check(p) },
             lastCheckedAt = { id -> settingsStore.getPlaylistLinkCheckedAt(id) },
             setLastCheckedAt = { id, at -> settingsStore.setPlaylistLinkCheckedAt(id, at) },
+            // A source that's gone (#872): kept until a screen in front shows it
+            // (a background task often finds it), then the coordinator's notice.
+            notify = { message -> pendingNotices.post(message) },
         )
     }
+
+    /** Messages raised while nothing may be on screen (#872, shared `PendingNotices`). */
+    private val pendingNotices by lazy { com.parachord.shared.ui.PendingNotices(kvStore) }
+
+    /**
+     * Calls [onChange] on the main thread whenever messages are waiting, so
+     * `RootView` can show them while the app is in front ([takePendingNotice]).
+     */
+    fun watchPendingNotices(onChange: (Boolean) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(pendingNotices.pending) { list ->
+            onChange((list as? List<*>)?.isNotEmpty() == true)
+        }
+
+    /** The oldest message waiting to be shown, removed; null when none. */
+    fun takePendingNotice(): String? = pendingNotices.take()
 
     /** Add/follow a friend by username or "service:username" / profile URL (#198,
      *  FAB "Add Friend"). Returns null on success, else a user-facing error. */
@@ -1552,7 +1638,10 @@ class IosContainer private constructor() {
             pluginLookupPlaylistJson = { url ->
                 // Brings soundcloud.axe's token up to date before the lookup.
                 pluginManager.ensureInitialized()
-                resolverRuntime.lookupPlaylist(url)
+                // A gone playlist names its plug-in (#872), for a play link's message.
+                com.parachord.shared.plugin.lookupPlaylistNamingGone(url, { pluginManager.playlistLookupPluginName(it) }) {
+                    resolverRuntime.lookupPlaylist(it)
+                }
             },
         )
     }
@@ -3426,7 +3515,10 @@ class IosContainer private constructor() {
             dispatchToPlugins = { event, track ->
                 appScope.launch {
                     try {
-                        pluginManager.evaluateJs(ScrobblePluginDispatch.dispatchScript(event, track))
+                        // The played track's sources (#872: a server's library source
+                        // at confidence 1.0), so the plug-in reads the played one as itself.
+                        val sources = scrobbleSourcesSnapshot?.takeIf { it.first == track.id }?.second.orEmpty()
+                        pluginManager.evaluateJs(ScrobblePluginDispatch.dispatchScript(event, track, sources))
                     } catch (e: Exception) {
                         Log.w("IosScrobbleDispatch", "dispatch($event) failed: ${e.message}")
                     }
@@ -3842,7 +3934,60 @@ class IosContainer private constructor() {
         pluginUserConfig.save(id, values)
         val configured = pluginManager.isPluginConfiguredOrNull(id)
         if (configured != null) applyPluginConfiguredToActive(id, configured)
+        // Another server (#872): its library is read again in full.
+        pluginLibraries.configChanged(id)
         return configured
+    }
+
+    /**
+     * A server's playlists for its sheet (#872, shared `loadPluginPlaylists`):
+     * each with its "12 tracks" hint and whether it's already imported. A read
+     * that failed is `failed` (Try again), never an empty list.
+     */
+    @Throws(Throwable::class)
+    suspend fun pluginPlaylists(id: String): IosPluginPlaylists =
+        when (val state = com.parachord.shared.playlist.loadPluginPlaylists(
+            id,
+            getPlaylists = { pluginManager.getPlaylists(it) },
+            isImported = { playlistUrlImporter.isImported(it) },
+        )) {
+            is com.parachord.shared.playlist.PluginPlaylistsState.Ready -> IosPluginPlaylists(
+                failed = false,
+                rows = state.items.map {
+                    IosPluginPlaylistRow(
+                        title = it.playlist.title,
+                        hint = it.hint,
+                        url = it.playlist.url,
+                        imported = it.imported,
+                    )
+                },
+            )
+            else -> IosPluginPlaylists(failed = true, rows = emptyList())
+        }
+
+    /**
+     * After an import (#872): the rows shown with each Imported mark read again
+     * (shared `withImportedMarks`), without asking the server, so a list on
+     * screen is never replaced by a failed read. A failed state comes back as it is.
+     */
+    @Throws(Throwable::class)
+    suspend fun pluginPlaylistsWithMarks(shown: IosPluginPlaylists): IosPluginPlaylists {
+        if (shown.failed) return shown
+        val state = com.parachord.shared.playlist.PluginPlaylistsState.Ready(
+            shown.rows.map {
+                com.parachord.shared.playlist.PluginPlaylistRow(
+                    playlist = com.parachord.shared.playlist.PluginPlaylist(id = it.url, title = it.title, url = it.url),
+                    hint = it.hint,
+                    imported = it.imported,
+                )
+            },
+        )
+        val marked = com.parachord.shared.playlist.withImportedMarks(state) { playlistUrlImporter.isImported(it) }
+            as? com.parachord.shared.playlist.PluginPlaylistsState.Ready ?: return shown
+        return IosPluginPlaylists(
+            failed = false,
+            rows = marked.items.map { IosPluginPlaylistRow(it.playlist.title, it.hint, it.playlist.url, it.imported) },
+        )
     }
 
     /**
@@ -4188,6 +4333,7 @@ class IosContainer private constructor() {
             "playback" -> com.parachord.shared.settings.SettingsStore.PLAYBACK_OFF_RESOLVERS
             "metadata" -> com.parachord.shared.settings.SettingsStore.METADATA_OFF_RESOLVERS
             "recommendations" -> com.parachord.shared.settings.SettingsStore.RECOMMENDATIONS_OFF_RESOLVERS
+            "library" -> com.parachord.shared.settings.SettingsStore.LIBRARY_OFF_RESOLVERS
             else -> return
         }
         settingsStore.setPluginSwitchOn(key, id, on)
@@ -4199,6 +4345,7 @@ class IosContainer private constructor() {
         playbackOff = settingsStore.getPlaybackOffResolvers().toList(),
         metadataOff = settingsStore.getMetadataOffResolvers().toList(),
         recommendationsOff = settingsStore.getRecommendationsOffResolvers().toList(),
+        libraryOff = settingsStore.getLibraryOffResolvers().toList(),
     )
 
     /**
@@ -4255,9 +4402,16 @@ class IosContainer private constructor() {
             metadata = com.parachord.shared.plugin.metadataSwitchState(info, shownActive, id in lists.metadataOff, signedIn),
             recommendationsLabel = com.parachord.shared.plugin.recommendationsSwitchLabel(name),
             recommendations = com.parachord.shared.plugin.recommendationsSwitchState(info, shownActive, id in lists.recommendationsOff, signedIn),
+            libraryLabel = com.parachord.shared.plugin.librarySwitchLabel,
+            library = com.parachord.shared.plugin.librarySwitchState(info, shownActive, id in lists.libraryOff, signedIn),
             hasStatus = info.capabilities["status"] == true,
             canSignIn = info.hasSignIn,
             canSignOut = info.hasSignOut,
+            playlistsWhenConfigured = com.parachord.shared.playlist.showsPluginPlaylists(
+                declaresPlaylists = info.capabilities["playlists"] == true,
+                enabled = shownActive,
+                configured = true,
+            ),
             qualityTitle = when (quality) {
                 is com.parachord.shared.playback.drm.PlaybackQualityLine.Follows -> quality.summary
                 is com.parachord.shared.playback.drm.PlaybackQualityLine.ExternalControl -> quality.title
@@ -5672,6 +5826,8 @@ data class IosPluginSwitchLists(
     val playbackOff: List<String>,
     val metadataOff: List<String>,
     val recommendationsOff: List<String>,
+    /** "Show my library in the Collection" off (`library_off_resolvers`, #872). */
+    val libraryOff: List<String> = emptyList(),
 )
 
 /** A plugin sheet's switches and account buttons ([IosContainer.pluginSheet], #707). */
@@ -5688,13 +5844,28 @@ data class IosPluginSheet(
     val metadata: com.parachord.shared.plugin.PluginSwitchState,
     val recommendationsLabel: String,
     val recommendations: com.parachord.shared.plugin.PluginSwitchState,
+    /** "Show my library in the Collection" (#872): shown for a plug-in with `capabilities.library`. */
+    val libraryLabel: String,
+    val library: com.parachord.shared.plugin.PluginSwitchState,
     val hasStatus: Boolean,
     val canSignIn: Boolean,
     val canSignOut: Boolean,
+    /**
+     * The Playlists section shows (#872, shared `showsPluginPlaylists`) once
+     * the plug-in is also configured: it declares `capabilities.playlists` and
+     * reads on.
+     */
+    val playlistsWhenConfigured: Boolean = false,
     /** The sheet's "Playback quality" line (shared `PlaybackQualityLine`): who sets it; null for none. */
     val qualityTitle: String? = null,
     val qualityDetail: String? = null,
 )
+
+/** A server's playlists for its sheet ([IosContainer.pluginPlaylists], #872). */
+data class IosPluginPlaylists(val failed: Boolean, val rows: List<IosPluginPlaylistRow>)
+
+/** One playlist: its title, its "12 tracks" hint (null when unknown), its link, whether it's imported. */
+data class IosPluginPlaylistRow(val title: String, val hint: String?, val url: String, val imported: Boolean)
 
 /** The import question for Swift (#689, shared `PlaylistImportQuestion`); no options means a plain confirmation. */
 data class IosImportQuestion(

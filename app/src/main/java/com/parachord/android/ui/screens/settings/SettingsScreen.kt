@@ -111,6 +111,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import org.koin.androidx.compose.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -553,6 +557,7 @@ private fun PlugInsTab(
     val playbackOff by settingsViewModel.playbackOffResolvers.collectAsStateWithLifecycle()
     val metadataOff by settingsViewModel.metadataOffResolvers.collectAsStateWithLifecycle()
     val recommendationsOff by settingsViewModel.recommendationsOffResolvers.collectAsStateWithLifecycle()
+    val libraryOff by settingsViewModel.libraryOffResolvers.collectAsStateWithLifecycle()
     val pluginStatuses by settingsViewModel.pluginStatuses.collectAsStateWithLifecycle()
     val pluginAccounts by settingsViewModel.pluginAccounts.collectAsStateWithLifecycle()
     val playbackLimits by settingsViewModel.playbackLimits.collectAsStateWithLifecycle()
@@ -984,6 +989,21 @@ private fun PlugInsTab(
     val lovePushEnabled by settingsViewModel.lovePushEnabled.collectAsStateWithLifecycle()
     val loveBackfillState by settingsViewModel.loveBackfillState.collectAsStateWithLifecycle()
 
+    // A server's playlists (#872): read per sheet; Import goes through the
+    // app's link import on the activity's MainViewModel, whose question
+    // dialog (keep it updated or a snapshot) sits at the app's root.
+    val pluginPlaylists by settingsViewModel.pluginPlaylists.collectAsStateWithLifecycle()
+    val activity = LocalContext.current.findComponentActivity()
+    val mainViewModel: com.parachord.android.ui.MainViewModel? =
+        activity?.let { koinViewModel(viewModelStoreOwner = it) }
+    val importAsk by (mainViewModel?.pendingImportAsk ?: MutableStateFlow(null)).collectAsStateWithLifecycle()
+    val importLoading by (mainViewModel?.importLoading ?: MutableStateFlow(false)).collectAsStateWithLifecycle()
+    var importingPlaylistUrl by remember { mutableStateOf<String?>(null) }
+    // The row's progress lasts while its question is open or its import runs.
+    LaunchedEffect(importAsk, importLoading) {
+        if (importAsk == null && !importLoading) importingPlaylistUrl = null
+    }
+
     // Config bottom sheet
     selectedPlugin?.let { plugin ->
         PluginConfigSheet(
@@ -1001,6 +1021,7 @@ private fun PlugInsTab(
             playbackOff = plugin.id in playbackOff,
             metadataOff = plugin.id in metadataOff,
             recommendationsOff = plugin.id in recommendationsOff,
+            libraryOff = plugin.id in libraryOff,
             playbackLimit = playbackLimits[plugin.id],
             qualityLine = com.parachord.shared.playback.drm.PlaybackQualityLine.forPlugin(
                 plugin.sharedInfo,
@@ -1015,6 +1036,7 @@ private fun PlugInsTab(
             onPlaybackOn = { settingsViewModel.setPlaybackOn(plugin.id, it) },
             onMetadataOn = { settingsViewModel.setMetadataOn(plugin.id, it) },
             onRecommendationsOn = { settingsViewModel.setRecommendationsOn(plugin.id, it) },
+            onLibraryOn = { settingsViewModel.setLibraryOn(plugin.id, it) },
             pluginStatus = pluginStatuses[plugin.id],
             pluginAccount = pluginAccounts[plugin.id],
             sessionBusy = pluginSessionBusy == plugin.id,
@@ -1088,8 +1110,29 @@ private fun PlugInsTab(
             pluginConnectionTests = pluginConnectionTests,
             onSavePluginConfig = { pluginId, values -> settingsViewModel.savePluginConfig(pluginId, values) },
             onTestPluginConnection = { pluginId -> settingsViewModel.testPluginConnection(pluginId) },
+            pluginPlaylists = pluginPlaylists[plugin.id],
+            onLoadPluginPlaylists = { settingsViewModel.loadPluginPlaylists(plugin.id) },
+            onImportPluginPlaylist = { url ->
+                mainViewModel?.let { vm ->
+                    importingPlaylistUrl = url
+                    vm.importPlaylistLink(url, confirmsExternalLink = false) {
+                        settingsViewModel.refreshPluginPlaylistMarks(plugin.id)
+                    }
+                }
+            },
+            importingPlaylistUrl = importingPlaylistUrl,
         )
     }
+}
+
+/** The activity hosting this composition (the sheet's context can be a wrapper). */
+private fun android.content.Context.findComponentActivity(): androidx.activity.ComponentActivity? {
+    var c: android.content.Context? = this
+    while (c is android.content.ContextWrapper) {
+        if (c is androidx.activity.ComponentActivity) return c
+        c = c.baseContext
+    }
+    return null
 }
 
 // ── Draggable Resolver Row ────────────────────────────────────────
@@ -1340,6 +1383,8 @@ private fun PluginConfigSheet(
     playbackOff: Boolean = false,
     metadataOff: Boolean = false,
     recommendationsOff: Boolean = false,
+    /** "Show my library in the Collection" off (#872). */
+    libraryOff: Boolean = false,
     playbackLimit: com.parachord.shared.home.PlaybackLimit? = null,
     /** The sheet's Playback quality line (shared rule); null for a plug-in with none. */
     qualityLine: com.parachord.shared.playback.drm.PlaybackQualityLine? = null,
@@ -1347,6 +1392,7 @@ private fun PluginConfigSheet(
     onPlaybackOn: (Boolean) -> Unit = {},
     onMetadataOn: (Boolean) -> Unit = {},
     onRecommendationsOn: (Boolean) -> Unit = {},
+    onLibraryOn: (Boolean) -> Unit = {},
     pluginStatus: com.parachord.shared.plugin.PluginStatusEntry? = null,
     /** Shared `signedInMap`'s verdict for this plug-in; null = none. */
     pluginAccount: Boolean? = null,
@@ -1411,6 +1457,14 @@ private fun PluginConfigSheet(
     pluginConnectionTests: Map<String, SettingsViewModel.PluginConnectionTest> = emptyMap(),
     onSavePluginConfig: (pluginId: String, values: Map<String, String>) -> Unit = { _, _ -> },
     onTestPluginConnection: (pluginId: String) -> Unit = {},
+    /** A server's playlists (#872): the section's state, null before the first read. */
+    pluginPlaylists: com.parachord.shared.playlist.PluginPlaylistsState? = null,
+    /** Read the playlists (Try again, the section showing). */
+    onLoadPluginPlaylists: () -> Unit = {},
+    /** Import one playlist's link through the app's import flow (the keep-updated question first). */
+    onImportPluginPlaylist: (url: String) -> Unit = {},
+    /** The link whose import is running, so its row shows progress. */
+    importingPlaylistUrl: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1535,6 +1589,21 @@ private fun PluginConfigSheet(
                         enabled = !recState.disabled,
                         nested = isResolver,
                         onCheckedChange = onRecommendationsOn,
+                    )
+                }
+                // "Show my library in the Collection" (#872): a music server's
+                // songs, albums and artists, shown but never saved.
+                val libraryState = com.parachord.shared.plugin.librarySwitchState(
+                    info, isResolver && enableState.checked, libraryOff, signedIn = signedIn,
+                )
+                if (libraryState.shown) {
+                    PluginSwitchRow(
+                        label = com.parachord.shared.plugin.librarySwitchLabel,
+                        hint = libraryState.hint,
+                        checked = libraryState.checked,
+                        enabled = !libraryState.disabled,
+                        nested = isResolver,
+                        onCheckedChange = onLibraryOn,
                     )
                 }
                 // "Playback quality": whether this plug-in follows Settings ›
@@ -1733,6 +1802,120 @@ private fun PluginConfigSheet(
             } else {
                 enableSection()
                 accountSection()
+            }
+            // A server's playlists (#872, desktop's PluginPlaylists): while the
+            // plug-in is on and set up (shared `showsPluginPlaylists`).
+            if (com.parachord.shared.playlist.showsPluginPlaylists(
+                    declaresPlaylists = info.capabilities["playlists"] == true,
+                    enabled = isResolver && enableState.checked,
+                    configured = pluginConfigured[plugin.id] == true,
+                )
+            ) {
+                PluginPlaylistsSection(
+                    name = plugin.name,
+                    state = pluginPlaylists,
+                    importingUrl = importingPlaylistUrl,
+                    onLoad = onLoadPluginPlaylists,
+                    onImport = onImportPluginPlaylist,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A server's playlists (#872, desktop's `PluginPlaylists`): read when the
+ * section shows, a failure says so with Try again (never an empty list), and
+ * each row's Import runs the app's link import, which asks whether it's kept
+ * updated. A row reads Imported once a playlist carries its link.
+ */
+@Composable
+private fun PluginPlaylistsSection(
+    name: String,
+    state: com.parachord.shared.playlist.PluginPlaylistsState?,
+    importingUrl: String?,
+    onLoad: () -> Unit,
+    onImport: (String) -> Unit,
+) {
+    val copy = com.parachord.shared.playlist.PluginPlaylistsCopy
+    LaunchedEffect(Unit) { onLoad() }
+    Spacer(modifier = Modifier.height(16.dp))
+    HorizontalDivider()
+    Spacer(modifier = Modifier.height(16.dp))
+    Text(text = copy.SECTION, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Spacer(modifier = Modifier.height(2.dp))
+    Text(
+        text = copy.hint(name),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    when (state) {
+        null, com.parachord.shared.playlist.PluginPlaylistsState.Loading -> repeat(3) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).clearAndSetSemantics {},
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.fillMaxWidth(0.4f).height(13.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+                    Box(Modifier.fillMaxWidth(0.2f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+                }
+                Box(Modifier.width(64.dp).height(28.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+            }
+        }
+        com.parachord.shared.playlist.PluginPlaylistsState.Failed -> Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = copy.failedTitle(name), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = copy.failedHint(name),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            OutlinedButton(onClick = onLoad, shape = RoundedCornerShape(8.dp)) { Text(copy.TRY_AGAIN) }
+        }
+        is com.parachord.shared.playlist.PluginPlaylistsState.Ready -> if (state.items.isEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = copy.empty(name),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            for (row in state.items) {
+                val p = row.playlist
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = p.title, style = MaterialTheme.typography.bodyMedium)
+                        row.hint?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    if (importingUrl == p.url) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        val label = if (row.imported) copy.importedLabel(p.title) else copy.importLabel(p.title)
+                        OutlinedButton(
+                            onClick = { onImport(p.url) },
+                            enabled = !row.imported && importingUrl == null,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.semantics { contentDescription = label },
+                        ) {
+                            Text(if (row.imported) copy.IMPORTED else copy.IMPORT)
+                        }
+                    }
+                }
             }
         }
     }
@@ -2564,6 +2747,29 @@ private fun PluginFieldsConfig(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+        Spacer(modifier = Modifier.height(10.dp))
+    }
+
+    // Save's feedback (desktop's "Credentials saved"): shown once the
+    // plug-in's own `isConfigured` says it's set up.
+    if (configured) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+        ) {
+            com.parachord.android.ui.components.ParachordIcon(
+                com.parachord.shared.ui.icons.AppIcon.Check,
+                contentDescription = null,
+                size = 14.dp,
+                tint = com.parachord.android.ui.theme.Success,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = com.parachord.shared.plugin.CREDENTIALS_SAVED,
+                fontSize = 12.sp,
+                color = com.parachord.android.ui.theme.TextSuccess,
+            )
+        }
         Spacer(modifier = Modifier.height(10.dp))
     }
 

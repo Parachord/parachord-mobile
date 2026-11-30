@@ -49,6 +49,8 @@ class SettingsViewModel constructor(
     private val scrobbleManager: com.parachord.shared.playback.scrobbler.ScrobbleManager,
     private val lastFmStatus: com.parachord.shared.api.LastFmStatus,
     private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
+    private val pluginLibraries: com.parachord.shared.library.PluginLibraries,
+    private val playlistUrlImporter: com.parachord.shared.playlist.PlaylistUrlImporter,
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
@@ -264,6 +266,8 @@ class SettingsViewModel constructor(
         viewModelScope.launch {
             pluginUserConfig.save(pluginId, values)
             loadPluginConfig(pluginId)
+            // Another server (#872): its library is read again in full.
+            pluginLibraries.configChanged(pluginId)
         }
     }
 
@@ -285,6 +289,44 @@ class SettingsViewModel constructor(
                 PluginConnectionTest.Failed(e.message ?: "Connection failed")
             }
             _pluginConnectionTests.value = _pluginConnectionTests.value + (pluginId to result)
+        }
+    }
+
+    // ── A server's playlists (#872, desktop's PluginPlaylists) ───────
+
+    /** Each plug-in's Playlists section (shared `loadPluginPlaylists`), per plugin id. */
+    private val _pluginPlaylists =
+        MutableStateFlow<Map<String, com.parachord.shared.playlist.PluginPlaylistsState>>(emptyMap())
+    val pluginPlaylists: StateFlow<Map<String, com.parachord.shared.playlist.PluginPlaylistsState>> =
+        _pluginPlaylists.asStateFlow()
+
+    /** Read [pluginId]'s playlists, showing the skeleton while it reads. */
+    fun loadPluginPlaylists(pluginId: String) {
+        _pluginPlaylists.value = _pluginPlaylists.value +
+            (pluginId to com.parachord.shared.playlist.PluginPlaylistsState.Loading)
+        viewModelScope.launch {
+            val state = com.parachord.shared.playlist.loadPluginPlaylists(
+                pluginId,
+                getPlaylists = { pluginManager.getPlaylists(it) },
+                isImported = { playlistUrlImporter.isImported(it) },
+            )
+            _pluginPlaylists.value = _pluginPlaylists.value + (pluginId to state)
+        }
+    }
+
+    /**
+     * After an import: mark the rows shown as Imported again (shared
+     * `withImportedMarks`) without asking the server, so a list on screen is
+     * never replaced by a failed read.
+     */
+    fun refreshPluginPlaylistMarks(pluginId: String) {
+        viewModelScope.launch {
+            val shown = _pluginPlaylists.value[pluginId] ?: return@launch
+            val marked = com.parachord.shared.playlist.withImportedMarks(shown) { playlistUrlImporter.isImported(it) }
+            // Only over the list it marked: a reload started meanwhile wins.
+            if (_pluginPlaylists.value[pluginId] === shown) {
+                _pluginPlaylists.value = _pluginPlaylists.value + (pluginId to marked)
+            }
         }
     }
 
@@ -578,6 +620,10 @@ class SettingsViewModel constructor(
     val recommendationsOffResolvers: StateFlow<Set<String>> = settingsStore.getRecommendationsOffResolversFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    /** "Show my library in the Collection" off (`library_off_resolvers`, #872). */
+    val libraryOffResolvers: StateFlow<Set<String>> = settingsStore.getLibraryOffResolversFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     /** The status-capable plugins' replies (the account row). */
     val pluginStatuses: StateFlow<Map<String, com.parachord.shared.plugin.PluginStatusEntry>> = pluginStatusStore.statuses
 
@@ -620,6 +666,10 @@ class SettingsViewModel constructor(
 
     fun setRecommendationsOn(id: String, on: Boolean) {
         viewModelScope.launch { settingsStore.setPluginSwitchOn(SettingsStore.RECOMMENDATIONS_OFF_RESOLVERS, id, on) }
+    }
+
+    fun setLibraryOn(id: String, on: Boolean) {
+        viewModelScope.launch { settingsStore.setPluginSwitchOn(SettingsStore.LIBRARY_OFF_RESOLVERS, id, on) }
     }
 
     /** Reads the plugins' status again: when Settings or one plugin's sheet opens. */

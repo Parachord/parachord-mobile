@@ -147,3 +147,25 @@ fun recommendationsSwitchState(
         PluginSwitchState(shown, checked = true, disabled = false, hint = "Its picks in Recommendations and on Home")
     }
 }
+
+/** The library switch's label (#872): desktop's, the same on every plug-in. */
+const val librarySwitchLabel = "Show my library in the Collection"
+
+/**
+ * Port of `librarySwitchState`: "Show my library in the Collection", for a
+ * plug-in that's on and offers a library (`capabilities.library`, #872).
+ */
+fun librarySwitchState(
+    plugin: PluginManager.PluginInfo,
+    active: Boolean,
+    libraryOff: Boolean,
+    signedIn: Boolean? = null,
+): PluginSwitchState {
+    val shown = plugin.cap("library") && active
+    if (signedIn == false) return signedOutState(plugin, shown)
+    return if (libraryOff) {
+        PluginSwitchState(shown, checked = false, disabled = false, hint = "Your library is left out of the Collection")
+    } else {
+        PluginSwitchState(shown, checked = true, disabled = false, hint = "Its songs, albums and artists, shown but not saved")
+    }
+}

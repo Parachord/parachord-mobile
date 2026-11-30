@@ -18,8 +18,12 @@ const val PROTOCOL_TRACKLIST_MAX_BYTES = 100 * 1024
 /** How many redirects a playlist fetch follows. */
 const val PLAYLIST_FETCH_MAX_REDIRECTS = 5
 
-/** A playlist URL the app refused to fetch, or a fetch that failed. */
-class PlaylistFetchException(message: String) : IllegalStateException(message)
+/**
+ * A playlist URL the app refused to fetch, or a fetch that failed. [status] is
+ * the HTTP status a server answered with, when that was the failure, so a
+ * hosted document that's gone (404, 410) can be told from one that failed.
+ */
+class PlaylistFetchException(message: String, val status: Int? = null) : IllegalStateException(message)
 
 /**
  * Fetch a user-supplied playlist URL (a hosted XSPF, a protocol tracklist) as
@@ -78,7 +82,7 @@ private suspend fun fetchOnce(client: HttpClient, url: String, maxBytes: Int): F
                 ?: throw PlaylistFetchException("Redirect without a location")
             return@execute FetchStep.Redirect(URLBuilder(url).takeFrom(location).buildString())
         }
-        if (!resp.status.isSuccess()) throw PlaylistFetchException("HTTP $status")
+        if (!resp.status.isSuccess()) throw PlaylistFetchException("HTTP $status", status)
         val tooLarge = "Playlist is too large (over ${maxBytes / 1024} KB)"
         resp.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let {
             if (it > maxBytes) throw PlaylistFetchException(tooLarge)

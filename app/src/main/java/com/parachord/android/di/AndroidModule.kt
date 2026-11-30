@@ -75,6 +75,8 @@ import com.parachord.android.ui.screens.sync.PlaylistSyncChannelsViewModel
 import com.parachord.android.ui.screens.sync.SyncViewModel
 import com.parachord.android.widget.MiniPlayerWidgetUpdater
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidContext
@@ -874,6 +876,8 @@ val androidModule = module {
             mbidEnrichment = get(),
             playlistTrackDao = get(),
             notPlaying = get<com.parachord.shared.plugin.PluginStatusStore>().notPlaying,
+            // A plug-in's library (#872): shown and played, never saved with these.
+            librarySources = get<com.parachord.shared.library.PluginLibraries>().sourceIndex,
             // Desktop keeps track sources 7 days.
             persisted = com.parachord.shared.cache.PersistentJsonCache(
                 kotlinx.serialization.builtins.ListSerializer(com.parachord.shared.resolver.ResolvedSource.serializer()),
@@ -952,6 +956,61 @@ val androidModule = module {
         )
     }
 
+    // A music server's library in the Collection (#872): never saved. Each
+    // plug-in's rows are cached in plugin_library_<id>.json, written only after
+    // a read completes.
+    single {
+        val context = androidContext()
+        val settings: com.parachord.shared.settings.SettingsStore = get()
+        val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        val statusStore: com.parachord.shared.plugin.PluginStatusStore = get()
+        fun file(id: String) = java.io.File(context.filesDir, "plugin_library_$id.json")
+        com.parachord.shared.library.PluginLibraries(
+            libraryPlugins = { pluginManager.libraryPlugins() },
+            pluginsChanged = pluginManager.plugins,
+            libraryOff = settings.getLibraryOffResolversFlow(),
+            resolverOrder = settings.getResolverOrderFlow(),
+            isOn = { p -> androidPluginIsOn(settings, p.id, false, com.parachord.shared.plugin.needsAccount(p)) },
+            isConfigured = { id -> pluginManager.isPluginConfiguredOrNull(id) },
+            signedIn = { id -> com.parachord.shared.plugin.statusSignedIn(statusStore.statuses.value[id]) },
+            config = { id ->
+                com.parachord.shared.library.pluginConfigObject(pluginManager.resolverConfigProvider?.invoke()?.get(id))
+            },
+            fetchPage = { id, since, cursor -> pluginManager.getLibraryPage(id, since, cursor) },
+            cacheRead = { id -> com.parachord.android.data.cache.CacheFiles.read(file(id)) },
+            cacheWrite = { id, json -> com.parachord.android.data.cache.CacheFiles.write(file(id), json) },
+            // Streamed: a big library's file is never held as one string (#872).
+            cacheReadEntry = { id ->
+                com.parachord.android.data.cache.CacheFiles.readStream(file(id)) { input ->
+                    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+                    com.parachord.shared.library.PluginLibraries.cacheJson.decodeFromStream(
+                        com.parachord.shared.library.LibraryCacheEntry.serializer(), input,
+                    )
+                }
+            },
+            cacheWriteEntry = { id, entry ->
+                com.parachord.android.data.cache.CacheFiles.writeStream(file(id)) { output ->
+                    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+                    com.parachord.shared.library.PluginLibraries.cacheJson.encodeToStream(
+                        com.parachord.shared.library.LibraryCacheEntry.serializer(), entry, output,
+                    )
+                }
+            },
+            shownInputs = kotlinx.coroutines.flow.combine(
+                settings.getActiveResolversFlow(),
+                settings.getDisabledPluginsFlow(),
+                settings.getDisabledMetaProvidersFlow(),
+                statusStore.statuses,
+            ) { a, d, m, st -> listOf(a, d, m, st) },
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        android.util.Log.e("PluginLibraries", "Library refresh failed: ${e.message}", e)
+                    },
+            ),
+        )
+    }
+
     // The Collection with the local library merged in (#713), the one both apps draw.
     single {
         val trackDao: com.parachord.shared.db.dao.TrackDao = get()
@@ -963,6 +1022,7 @@ val androidModule = module {
             artists = artistDao.getAll(),
             kv = get(),
             libraryRepository = get(),
+            libraryFeeds = get<com.parachord.shared.library.PluginLibraries>().feeds,
             scope = kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
                     kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
@@ -1460,6 +1520,8 @@ val androidModule = module {
             playlistDao = get(),
             playlistTrackDao = get(),
             imageEnrichmentService = get(),
+            // A document that's gone becomes a snapshot (#872): one rule, the updater's.
+            markGone = { p -> get<com.parachord.shared.playlist.PlaylistLinkUpdater>().markGone(p, serviceName = null) },
         )
     }
     single {
@@ -1492,8 +1554,13 @@ val androidModule = module {
             checkHostedXspf = { p -> get<com.parachord.shared.playlist.HostedXspfService>().check(p) },
             lastCheckedAt = { id -> settings.getPlaylistLinkCheckedAt(id) },
             setLastCheckedAt = { id, at -> settings.setPlaylistLinkCheckedAt(id, at) },
+            // A source that's gone (#872): "“X” is no longer on Y, so it’s now a snapshot…".
+            // Often found by the background worker, so it waits until a screen shows it.
+            notify = { message -> get<com.parachord.shared.ui.PendingNotices>().post(message) },
         )
     }
+    // Messages kept until a screen shows them (#872).
+    single { com.parachord.shared.ui.PendingNotices(get<com.parachord.shared.store.KvStore>()) }
     // Saves a recommended playlist kept updated, from its card or its opened view (#865).
     single {
         val importer = get<com.parachord.shared.playlist.PlaylistUrlImporter>()
@@ -1572,7 +1639,16 @@ val androidModule = module {
     singleOf(::ListenBrainzSyncProvider) bind com.parachord.shared.sync.SyncProvider::class
     single<List<com.parachord.shared.sync.SyncProvider>> { getAll() }
     singleOf(::SyncScheduler)
-    singleOf(::HostedPlaylistPoller)
+    // Explicit: a defaulted ctor param under singleOf crashes launch (CLAUDE.md #37).
+    single {
+        HostedPlaylistPoller(
+            httpClient = get(),
+            playlistDao = get(),
+            playlistTrackDao = get(),
+            imageEnrichmentService = get(),
+            markGone = { p -> get<com.parachord.shared.playlist.PlaylistLinkUpdater>().markGone(p, serviceName = null) },
+        )
+    }
     single { HostedPlaylistScheduler(androidContext(), get(), get()) }
     single { MediaScanner(get(), get(), get()) }
     singleOf(::PlaylistImportManager)

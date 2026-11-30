@@ -62,6 +62,11 @@ class KvStore(private val backing: ObservableSettings) {
         backing.putString(key, value)
     }
 
+    /** [setString] for a caller that can't suspend (the write is synchronous on both backends). */
+    fun setStringNow(key: String, value: String) {
+        backing.putString(key, value)
+    }
+
     fun observeString(key: String, default: String = ""): Flow<String> =
         backing.getStringFlow(key, default)
 
