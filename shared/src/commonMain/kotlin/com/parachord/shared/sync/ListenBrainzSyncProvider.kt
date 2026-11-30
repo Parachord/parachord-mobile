@@ -19,7 +19,7 @@ import kotlin.concurrent.Volatile
  * back to inherited defaults).
  *
  * V1 scope: playlists only (push + pull). Loved tracks stay on
- * [com.parachord.android.playback.LovesPushService]. Library surface
+ * [com.parachord.shared.loves.ListenBrainzLoveProvider]. Library surface
  * (saved tracks/albums, followed artists) inherits the no-op
  * defaults from [SyncProvider].
  *

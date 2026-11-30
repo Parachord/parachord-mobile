@@ -72,22 +72,4 @@ class LastFmScrobbler(
         Log.d(TAG, "Scrobbled: ${track.artist} - ${track.title}")
     }
 
-    /**
-     * Push a love (track.love) to Last.fm. Issue #125 — opt-in cross-service
-     * love sync. One-way (no unlove). Throws on auth/network/API failure so the
-     * caller (LovesPushService) can decide whether to write the idempotency key.
-     */
-    override suspend fun loveTrack(track: Track) {
-        val sessionKey = settingsStore.getLastFmSessionKey()
-            ?: throw IllegalStateException("Last.fm not authenticated (no session key)")
-        lastFmClient.loveTrack(
-            artist = track.artist,
-            title = track.title,
-            apiKey = apiKey,
-            sessionKey = sessionKey,
-            sharedSecret = sharedSecret,
-            recordingMbid = track.recordingMbid,
-        )
-        Log.d(TAG, "Loved on Last.fm: ${track.artist} — ${track.title}")
-    }
 }

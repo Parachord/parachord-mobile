@@ -985,8 +985,21 @@ private fun PlugInsTab(
     // ── Loved-tracks push state (issue #125) ─────────────────────────
     // Sourced from the local SettingsViewModel reference (line above) —
     // no need to plumb props all the way down from SettingsScreen.
-    val lovePushEnabled by settingsViewModel.lovePushEnabled.collectAsStateWithLifecycle()
-    val loveBackfillState by settingsViewModel.loveBackfillState.collectAsStateWithLifecycle()
+    val loveRows by settingsViewModel.loveRows.collectAsStateWithLifecycle()
+    val loveImportQuestion by settingsViewModel.loveImportQuestion.collectAsStateWithLifecycle()
+    loveImportQuestion?.let { (_, question) ->
+        AlertDialog(
+            onDismissRequest = { settingsViewModel.answerLoveImport(false) },
+            title = { Text(question.title) },
+            text = { Text(question.message) },
+            confirmButton = {
+                TextButton(onClick = { settingsViewModel.answerLoveImport(true) }) { Text(question.button) }
+            },
+            dismissButton = {
+                TextButton(onClick = { settingsViewModel.answerLoveImport(false) }) { Text("Cancel") }
+            },
+        )
+    }
 
     // A server's playlists (#872): read per sheet; Import goes through the
     // app's link import on the activity's MainViewModel, whose question
@@ -1099,11 +1112,10 @@ private fun PlugInsTab(
             onBandsintownDisconnect = { settingsViewModel.clearPluginApiKey("bandsintown") },
             onSongkickApiKeySubmit = { settingsViewModel.savePluginApiKey("songkick", it) },
             onSongkickDisconnect = { settingsViewModel.clearPluginApiKey("songkick") },
-            lovePushEnabled = lovePushEnabled,
-            loveBackfillState = loveBackfillState,
+            loveRows = loveRows,
             onLovePushToggle = { service, enabled -> settingsViewModel.setLovePushEnabled(service, enabled) },
-            onLoveBackfillClick = { service -> settingsViewModel.runLoveBackfill(service) },
-            onLoveBackfillDismiss = { settingsViewModel.dismissLoveBackfillState() },
+            onLoveSend = { service -> settingsViewModel.sendLoves(service) },
+            onLoveImport = { service -> settingsViewModel.importLoves(service) },
             pluginConfigValues = pluginConfigValues,
             pluginConfigured = pluginConfigured,
             pluginConnectionTests = pluginConnectionTests,
@@ -1444,12 +1456,10 @@ private fun PluginConfigSheet(
     onBandsintownDisconnect: () -> Unit = {},
     onSongkickApiKeySubmit: (String) -> Unit = {},
     onSongkickDisconnect: () -> Unit = {},
-    lovePushEnabled: Map<String, Boolean> = emptyMap(),
-    loveBackfillState: com.parachord.shared.playback.LovesPushService.BackfillState =
-        com.parachord.shared.playback.LovesPushService.BackfillState.Idle,
+    loveRows: Map<String, com.parachord.shared.loves.LoveRowsView> = emptyMap(),
     onLovePushToggle: (service: String, enabled: Boolean) -> Unit = { _, _ -> },
-    onLoveBackfillClick: (service: String) -> Unit = {},
-    onLoveBackfillDismiss: () -> Unit = {},
+    onLoveSend: (service: String) -> Unit = {},
+    onLoveImport: (service: String) -> Unit = {},
     // Plugin configurable fields (Subsonic; plan parachord-mobile#664)
     pluginConfigValues: Map<String, Map<String, String>> = emptyMap(),
     pluginConfigured: Map<String, Boolean> = emptyMap(),
@@ -1690,11 +1700,10 @@ private fun PluginConfigSheet(
                         onToggle = onToggleConnection,
                         scrobbling = scrobbling,
                         onScrobblingChanged = onScrobblingChanged,
-                        lovePushEnabled = lovePushEnabled,
-                        loveBackfillState = loveBackfillState,
+                        loveRows = loveRows,
                         onLovePushToggle = onLovePushToggle,
-                        onLoveBackfillClick = onLoveBackfillClick,
-                        onLoveBackfillDismiss = onLoveBackfillDismiss,
+                        onLoveSend = onLoveSend,
+                        onLoveImport = onLoveImport,
                     )
                     "listenbrainz" -> ListenBrainzConfig(
                         statusLine = listenBrainzStatusLine,
@@ -1704,11 +1713,10 @@ private fun PluginConfigSheet(
                         authError = listenBrainzAuthError,
                         scrobbling = scrobbling,
                         onScrobblingChanged = onScrobblingChanged,
-                        lovePushEnabled = lovePushEnabled,
-                        loveBackfillState = loveBackfillState,
+                        loveRows = loveRows,
                         onLovePushToggle = onLovePushToggle,
-                        onLoveBackfillClick = onLoveBackfillClick,
-                        onLoveBackfillDismiss = onLoveBackfillDismiss,
+                        onLoveSend = onLoveSend,
+                        onLoveImport = onLoveImport,
                     )
                     "librefm" -> LibreFmConfig(
                         isConnected = isConnected,
@@ -2840,11 +2848,10 @@ private fun LastFmConfig(
     onToggle: () -> Unit,
     scrobbling: Boolean,
     onScrobblingChanged: (Boolean) -> Unit,
-    lovePushEnabled: Map<String, Boolean>,
-    loveBackfillState: com.parachord.shared.playback.LovesPushService.BackfillState,
+    loveRows: Map<String, com.parachord.shared.loves.LoveRowsView>,
     onLovePushToggle: (service: String, enabled: Boolean) -> Unit,
-    onLoveBackfillClick: (service: String) -> Unit,
-    onLoveBackfillDismiss: () -> Unit,
+    onLoveSend: (service: String) -> Unit,
+    onLoveImport: (service: String) -> Unit,
 ) {
     Spacer(modifier = Modifier.height(16.dp))
     HorizontalDivider()
@@ -2924,15 +2931,12 @@ private fun LastFmConfig(
         )
     }
 
-    LovePushControls(
+    LovedTrackRows(
         serviceId = "lastfm",
-        serviceLabel = "Last.fm",
-        isConnected = isConnected,
-        lovePushEnabled = lovePushEnabled,
-        backfillState = loveBackfillState,
-        onLovePushToggle = onLovePushToggle,
-        onBackfillClick = onLoveBackfillClick,
-        onBackfillDismiss = onLoveBackfillDismiss,
+        rows = loveRows["lastfm"],
+        onPushToggle = onLovePushToggle,
+        onSend = onLoveSend,
+        onImport = onLoveImport,
     )
 }
 
@@ -2959,11 +2963,10 @@ private fun ListenBrainzConfig(
     authError: String? = null,
     scrobbling: Boolean,
     onScrobblingChanged: (Boolean) -> Unit,
-    lovePushEnabled: Map<String, Boolean>,
-    loveBackfillState: com.parachord.shared.playback.LovesPushService.BackfillState,
+    loveRows: Map<String, com.parachord.shared.loves.LoveRowsView>,
     onLovePushToggle: (service: String, enabled: Boolean) -> Unit,
-    onLoveBackfillClick: (service: String) -> Unit,
-    onLoveBackfillDismiss: () -> Unit,
+    onLoveSend: (service: String) -> Unit,
+    onLoveImport: (service: String) -> Unit,
 ) {
     Spacer(modifier = Modifier.height(16.dp))
     HorizontalDivider()
@@ -3082,123 +3085,77 @@ private fun ListenBrainzConfig(
         )
     }
 
-    LovePushControls(
+    LovedTrackRows(
         serviceId = "listenbrainz",
-        serviceLabel = "ListenBrainz",
-        isConnected = isConnected,
-        lovePushEnabled = lovePushEnabled,
-        backfillState = loveBackfillState,
-        onLovePushToggle = onLovePushToggle,
-        onBackfillClick = onLoveBackfillClick,
-        onBackfillDismiss = onLoveBackfillDismiss,
+        rows = loveRows["listenbrainz"],
+        onPushToggle = onLovePushToggle,
+        onSend = onLoveSend,
+        onImport = onLoveImport,
     )
 }
 
-// ── Love-Push Controls (issue #125) ────────────────────────────────
+// ── Loved tracks (#861) ─────────────────────────────────────────────
 
 /**
- * Per-service "love-push" toggle row + manual backfill button. Used by
- * both [LastFmConfig] and [ListenBrainzConfig] (Libre.fm has no
- * equivalent endpoint per desktop's design doc and is excluded).
- *
- * Both rows are disabled until the service is connected (`isConnected =
- * true`) — flipping them earlier would write a Settings entry that goes
- * nowhere, the toggle goes back to false on the first push attempt
- * because the scrobbler returns `isEnabled() = false`.
- *
- * Backfill state is shared across services (a single
- * [LovesPushService.BackfillState] StateFlow) — running one service's
- * backfill grays out the OTHER service's button mid-run, since the
- * service serializes with a 1-req/sec pacing loop. Done state shows a
- * compact summary line "Pushed N, skipped M, failed K" + a Dismiss
- * button that resets to Idle.
+ * A love provider's rows (shared `loveRowsView`, desktop's `LovedTracks`): Import
+ * (when the service can list loves; it needs a username, not a sign-in), "Push loves
+ * to X" (off and locked until signed in) and "Send N loved tracks to X" (signed in,
+ * with something unsent). Runs keep going when Settings closes; their results arrive
+ * as notices.
  */
 @Composable
-private fun LovePushControls(
+private fun LovedTrackRows(
     serviceId: String,
-    serviceLabel: String,
-    isConnected: Boolean,
-    lovePushEnabled: Map<String, Boolean>,
-    backfillState: com.parachord.shared.playback.LovesPushService.BackfillState,
-    onLovePushToggle: (service: String, enabled: Boolean) -> Unit,
-    onBackfillClick: (service: String) -> Unit,
-    onBackfillDismiss: () -> Unit,
+    rows: com.parachord.shared.loves.LoveRowsView?,
+    onPushToggle: (service: String, enabled: Boolean) -> Unit,
+    onSend: (service: String) -> Unit,
+    onImport: (service: String) -> Unit,
 ) {
-    val pushOn = lovePushEnabled[serviceId] == true
+    if (rows == null) return
     Spacer(modifier = Modifier.height(16.dp))
     HorizontalDivider()
     Spacer(modifier = Modifier.height(16.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Push loved tracks to $serviceLabel",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = "When you favorite a track, send it as a love to $serviceLabel.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (rows.importShown) {
+            LovedTrackRow(rows.importLabel, rows.importHint) {
+                TextButton(onClick = { onImport(serviceId) }, enabled = rows.importEnabled) {
+                    if (rows.importBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(rows.importButton)
+                    }
+                }
+            }
+        }
+        LovedTrackRow(rows.pushLabel, rows.pushHint) {
+            Switch(
+                checked = rows.pushChecked,
+                onCheckedChange = { onPushToggle(serviceId, it) },
+                enabled = rows.pushEnabled,
             )
         }
-        Switch(
-            checked = pushOn,
-            onCheckedChange = { onLovePushToggle(serviceId, it) },
-            enabled = isConnected,
-        )
+        if (rows.sendShown) {
+            LovedTrackRow(rows.sendLabel, rows.sendHint) {
+                TextButton(onClick = { onSend(serviceId) }, enabled = !rows.sendBusy) {
+                    if (rows.sendBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(com.parachord.shared.loves.LoveCopy.SEND_BUTTON)
+                    }
+                }
+            }
+        }
     }
+}
 
-    Spacer(modifier = Modifier.height(12.dp))
-
-    val running = backfillState as?
-        com.parachord.shared.playback.LovesPushService.BackfillState.Running
-    val done = backfillState as?
-        com.parachord.shared.playback.LovesPushService.BackfillState.Done
-    val isThisServiceRunning = running?.service == serviceId
-    val isThisServiceDone = done?.service == serviceId
-    val isOtherServiceRunning = running != null && running.service != serviceId
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+@Composable
+private fun LovedTrackRow(label: String, hint: String, control: @Composable () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Backfill loved tracks → $serviceLabel",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = when {
-                    isThisServiceRunning ->
-                        // running != null is implied by isThisServiceRunning (which is
-                        // running?.service == serviceId) but the compiler can't infer
-                        // it through the cast; the safe-call here keeps it null-safe.
-                        running?.let { "Pushing… ${it.pushed + it.skipped + it.failed} / ${it.total}" } ?: ""
-                    isThisServiceDone ->
-                        done?.let { "Pushed ${it.pushed}, skipped ${it.skipped}, failed ${it.failed}." } ?: ""
-                    else ->
-                        "One-time push of every track in your collection. Existing pushes are skipped via the per-track cache."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(text = label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(text = hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (isThisServiceDone) {
-            TextButton(onClick = onBackfillDismiss) {
-                Text("Dismiss")
-            }
-        } else {
-            TextButton(
-                onClick = { onBackfillClick(serviceId) },
-                enabled = isConnected && !isThisServiceRunning && !isOtherServiceRunning,
-            ) {
-                Text(if (isThisServiceRunning) "Running…" else "Backfill")
-            }
-        }
+        control()
     }
 }
 

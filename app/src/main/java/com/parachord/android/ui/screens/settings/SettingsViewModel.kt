@@ -15,7 +15,8 @@ import com.parachord.android.data.scanner.MediaScanner
 import com.parachord.android.data.scanner.ScanProgress
 import com.parachord.android.data.store.SettingsStore
 import com.parachord.android.data.repository.LibraryRepository
-import com.parachord.shared.playback.LovesPushService
+import com.parachord.shared.loves.LovesService
+import com.parachord.shared.loves.rowsFlow
 import com.parachord.android.playback.QueuePersistence
 import com.parachord.android.playback.handlers.MusicKitWebBridge
 import com.parachord.android.playback.scrobbler.LibreFmScrobbler
@@ -40,7 +41,7 @@ class SettingsViewModel constructor(
     private val mediaScanner: MediaScanner,
     private val pluginManager: com.parachord.android.plugin.PluginManager,
     private val pluginSyncService: com.parachord.shared.plugin.PluginSyncService,
-    private val lovesPushService: LovesPushService,
+    private val lovesService: LovesService,
     private val libraryRepository: LibraryRepository,
     private val syncEngine: com.parachord.android.sync.SyncEngine,
     private val pluginUserConfig: com.parachord.shared.plugin.PluginUserConfig,
@@ -1110,44 +1111,46 @@ class SettingsViewModel constructor(
         viewModelScope.launch { settingsStore.setConcertLocation(lat, lon, city) }
     }
 
-    // --- Loved-tracks push (issue #125) ---
+    // --- Loved tracks (#861): Import, Push and Send through the love providers ---
 
-    /**
-     * Per-service love-push toggle state. UI subscribes via
-     * `collectAsStateWithLifecycle()` and reflects flips immediately.
-     */
-    val lovePushEnabled: StateFlow<Map<String, Boolean>> =
-        settingsStore.getLovePushEnabledFlow()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    /** Each love provider's Settings rows (shared `loveRowsView`). */
+    val loveRows: StateFlow<Map<String, com.parachord.shared.loves.LoveRowsView>> =
+        lovesService.rowsFlow(
+            settingsStore,
+            libraryRepository.getAllTracks().map { com.parachord.shared.repository.lovedTracks(it) },
+            com.parachord.shared.loves.loveAccountChanges(settingsStore),
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** Backfill progress state for the Settings UI's per-service Backfill button. */
-    val loveBackfillState: StateFlow<LovesPushService.BackfillState> =
-        lovesPushService.backfillState
+    /** The question an import asks before it also loves on other services: (service, question). */
+    private val _loveImportQuestion =
+        MutableStateFlow<Pair<String, com.parachord.shared.loves.LoveImportStart.Confirm>?>(null)
+    val loveImportQuestion: StateFlow<Pair<String, com.parachord.shared.loves.LoveImportStart.Confirm>?> =
+        _loveImportQuestion.asStateFlow()
 
-    /** Toggle live love-push for [service] ("lastfm" / "listenbrainz"). */
+    /** "Push loves to X". */
     fun setLovePushEnabled(service: String, enabled: Boolean) {
         viewModelScope.launch { settingsStore.setLovePushEnabled(service, enabled) }
     }
 
-    /**
-     * Kick off the bulk backfill for [service]. Snapshots the current
-     * collection-tracks list once at the call point and hands it to
-     * `LovesPushService.runBackfill`. Service paces requests at 1 req/sec
-     * + writes idempotency keys per-track so resume-on-crash works.
-     */
-    fun runLoveBackfill(service: String) {
+    /** "Send N loved tracks to X". It runs on the loves service, so leaving Settings doesn't stop it. */
+    fun sendLoves(service: String) = lovesService.startSend(service)
+
+    /** "Import loved tracks": asks first when the loves will also go to other services. */
+    fun importLoves(service: String) {
         viewModelScope.launch {
-            try {
-                val tracks = libraryRepository.getAllTracks().first()
-                lovesPushService.runBackfill(service, tracks)
-            } catch (e: Exception) {
-                Log.w("SettingsVM", "Love backfill for $service failed: ${e.message}")
+            when (val start = lovesService.prepareImport(service)) {
+                is com.parachord.shared.loves.LoveImportStart.Confirm -> _loveImportQuestion.value = service to start
+                is com.parachord.shared.loves.LoveImportStart.Blocked -> Unit // already a notice
+                com.parachord.shared.loves.LoveImportStart.Ready -> lovesService.startImport(service)
+                com.parachord.shared.loves.LoveImportStart.NotAvailable -> Unit
             }
         }
     }
 
-    /** Reset the StateFlow → Idle (after the user has seen the Done summary). */
-    fun dismissLoveBackfillState() {
-        lovesPushService.resetBackfillState()
+    /** The answer to [loveImportQuestion]. */
+    fun answerLoveImport(confirmed: Boolean) {
+        val (service, _) = _loveImportQuestion.value ?: return
+        _loveImportQuestion.value = null
+        if (confirmed) lovesService.startImport(service, crossConfirmed = true) else lovesService.cancelImport(service)
     }
 }
