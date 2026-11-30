@@ -781,9 +781,6 @@ private fun PlugInsTab(
                             grayed = true,
                         )
                     }
-                    repeat(3 - offResolverPlugins.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
                 }
             }
         }
@@ -837,10 +834,6 @@ private fun PlugInsTab(
                             },
                         )
                     }
-                    // Fill remaining space
-                    repeat(3 - disabledResolverPlugins.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
                 }
             }
         }
@@ -892,36 +885,31 @@ private fun PlugInsTab(
             )
             Spacer(modifier = Modifier.height(12.dp))
         }
-        val concertRows = concertServices.chunked(3)
-        concertRows.forEach { rowPlugins ->
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = if (rowPlugins !== concertRows.last()) 12.dp else 0.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    rowPlugins.forEach { plugin ->
-                        val connected = isConnected(plugin.id)
-                        // A plugin whose own config isn't complete (Subsonic without
-                        // its server URL) shows "Set up" (plan parachord-mobile#664).
-                        val needsSetup = plugin.requiresAuth && plugin.configFields.isNotEmpty() &&
-                            com.parachord.shared.plugin.PluginUserConfig.usesGenericSettings(plugin.id) &&
-                            pluginConfigured[plugin.id] == false
-                        PluginTile(
-                            plugin = plugin,
-                            isConnected = connected,
-                            priorityNumber = null,
-                            onClick = { selectedPlugin = plugin },
-                            modifier = Modifier.weight(1f),
-                            grayed = !connected,
-                            statusLabel = if (needsSetup) "Set up" else null,
-                        )
-                    }
-                    repeat(3 - rowPlugins.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
+        // Concerts & Events tiles: wrap to multiple rows at fixed tile width
+        item {
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                concertServices.forEach { plugin ->
+                    val connected = isConnected(plugin.id)
+                    // A plugin whose own config isn't complete (Subsonic without
+                    // its server URL) shows "Set up" (plan parachord-mobile#664).
+                    val needsSetup = plugin.requiresAuth && plugin.configFields.isNotEmpty() &&
+                        com.parachord.shared.plugin.PluginUserConfig.usesGenericSettings(plugin.id) &&
+                        pluginConfigured[plugin.id] == false
+                    PluginTile(
+                        plugin = plugin,
+                        isConnected = connected,
+                        priorityNumber = null,
+                        onClick = { selectedPlugin = plugin },
+                        modifier = Modifier.width(100.dp),
+                        grayed = !connected,
+                        statusLabel = if (needsSetup) "Set up" else null,
+                    )
                 }
             }
         }

@@ -61,7 +61,9 @@ import com.parachord.android.ui.components.AnnouncementBanner
 import com.parachord.android.ui.components.AppleMusicReauthBanner
 import com.parachord.android.ui.components.SpotifyExpiryWarningBanner
 import com.parachord.android.ui.components.SpotifyReauthBanner
+import com.parachord.android.ui.components.layoutWidthDp
 import com.parachord.android.ui.components.shimmerBrush
+import com.parachord.shared.ui.LayoutRules
 import com.parachord.android.ui.theme.composeGradient
 import com.parachord.android.ui.theme.current
 import com.parachord.android.ui.theme.tokenColor
@@ -481,9 +483,10 @@ private fun HomeSkeleton() {
         bar(160, 14)
         Spacer(Modifier.size(12.dp))
         bar(140, 20)
-        repeat(2) {
+        val jumpCols = LayoutRules.jumpBackInColumns(layoutWidthDp())
+        repeat(4 / jumpCols) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(2) {
+                repeat(jumpCols) {
                     Box(
                         Modifier.weight(1f).height(72.dp)
                             .clip(RoundedCornerShape(DesignTokens.RADIUS_CARD.dp)).background(brush),

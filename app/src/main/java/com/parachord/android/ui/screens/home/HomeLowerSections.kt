@@ -371,12 +371,32 @@ fun HomeConcertsSection(
             page = DesignTokens.Page.CONCERTS,
             onSeeAll = onSeeAll,
         )
+        // One card a line on a phone, two across from LayoutRules.WIDE_MIN (matching iOS).
+        val columns = if (LayoutRules.isWide(layoutWidthDp())) 2 else 1
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            state.concerts.forEachIndexed { i, event ->
-                key(event.id.ifBlank { "concert-$i" }) { HomeConcertCard(event, state.concertArtistImages, onOpenArtistTour) }
+            if (columns == 1) {
+                state.concerts.forEachIndexed { i, event ->
+                    key(event.id.ifBlank { "concert-$i" }) { HomeConcertCard(event, state.concertArtistImages, onOpenArtistTour) }
+                }
+            } else {
+                state.concerts.withIndex().chunked(columns).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pair.forEach { (i, event) ->
+                            key(event.id.ifBlank { "concert-$i" }) {
+                                HomeConcertCard(
+                                    event = event,
+                                    artistImages = state.concertArtistImages,
+                                    onOpenArtistTour = onOpenArtistTour,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        repeat(columns - pair.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
         }
     }
