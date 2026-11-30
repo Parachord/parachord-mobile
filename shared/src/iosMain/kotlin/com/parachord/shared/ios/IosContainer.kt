@@ -547,7 +547,10 @@ class IosContainer private constructor() {
             settingsStore = settingsStore,
             providers = listOf(spotifySyncProvider, listenBrainzSyncProvider, appleMusicSyncProvider),
             tombstones = tombstoneService,
-        )
+        ).also { engine ->
+            // A copy of a plug-in's link import names that plug-in (#884).
+            engine.pluginNameOf = { id -> pluginManager.manifestName(id) }
+        }
     }
 
     val libraryRepository: LibraryRepository by lazy {

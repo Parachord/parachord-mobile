@@ -581,6 +581,12 @@ class PluginManager constructor(
         return null
     }
 
+    /** A loaded plug-in's manifest `name` by its id, or null when none is loaded under it. */
+    suspend fun manifestName(pluginId: String): String? {
+        ensureInitialized()
+        return plugins.value.firstOrNull { it.id == pluginId }?.name?.takeIf { it.isNotBlank() }
+    }
+
     /**
      * The name of the plugin whose `urlPatterns` claim [url] and that implements
      * `lookupPlaylist` (the resolver-loader's `findResolverForUrl`), else null.

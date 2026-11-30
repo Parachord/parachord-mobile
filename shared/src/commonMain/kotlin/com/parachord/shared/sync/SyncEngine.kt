@@ -83,6 +83,15 @@ class SyncEngine constructor(
      */
     var hydrationBudgetPerSync: Int = HYDRATION_BUDGET_PER_SYNC
 
+    /**
+     * A plug-in's manifest name by its id, for the marker on a copy of a
+     * playlist imported from that plug-in's link ([PlaylistCopies.pluginCopySource],
+     * #884 / desktop parachord#1712). Set at app start from the plug-in registry
+     * (a property, not a constructor parameter: Android binds this class with
+     * `singleOf`). Unset, the marker names the plug-in by its id capitalised.
+     */
+    var pluginNameOf: suspend (String) -> String? = { null }
+
     /** Remaining hydration-search budget for the in-flight sync; reset at the top
      *  of [syncPlaylists]. Guarded by [hydrationBudgetMutex] — the searches run in
      *  parallel, so the take-and-decrement must be atomic. */
@@ -2561,19 +2570,14 @@ class SyncEngine constructor(
                 // If so, merge into the existing entry to avoid duplicates.
                 var existingBySpotifyId = playlistDao.getBySpotifyId(remote.spotifyId)
 
-                // Cross-provider name-match fallback. If Spotify's pull
-                // sees "Workout 2024" but no Spotify-side sync_source
-                // exists, and an AM-pulled local row already has that
-                // exact name, link Spotify to the existing local row
-                // instead of creating a duplicate `spotify-X` next to
-                // `applemusic-Y`.
+                // A copy of a local playlist (the source rule), else the
+                // cross-provider name match: if Spotify's pull sees "Workout
+                // 2024" with no Spotify-side sync_source and an AM-pulled local
+                // row has that name, link Spotify to it instead of creating a
+                // duplicate `spotify-X` next to `applemusic-Y`
+                // ([findPulledPlaylistMatch]).
                 if (existingBySpotifyId == null) {
-                    val nameMatch = findCrossProviderNameMatch(remote.entity.name, providerId)
-                    if (nameMatch != null) {
-                        Log.d(TAG, "Pull name-match: Spotify remote '${remote.entity.name}' " +
-                            "absorbed by existing local ${nameMatch.id}")
-                        existingBySpotifyId = nameMatch
-                    }
+                    existingBySpotifyId = findPulledPlaylistMatch(remote, providerId)
                 }
                 val targetId = existingBySpotifyId?.id ?: remote.entity.id
 
@@ -2994,9 +2998,10 @@ class SyncEngine constructor(
                 var existingByLink = syncPlaylistLinkDao.selectByExternalId(providerId, remote.spotifyId)
                 var existingLocalPlaylist = existingByLink?.let { playlistDao.getById(it.localPlaylistId) }
 
-                // Cross-provider name-match fallback. When neither the
-                // sync_source nor sync_playlist_link rows have anything
-                // for (this-provider, this-external-id), check whether
+                // A copy of a local playlist (the source rule), else the
+                // cross-provider name match ([findPulledPlaylistMatch]). When
+                // neither the sync_source nor sync_playlist_link rows have
+                // anything for (this-provider, this-external-id), check whether
                 // an existing local row from a DIFFERENT provider has
                 // the same playlist name. If so, treat it as a cross-
                 // provider push mirror — link this provider's remote
@@ -3005,12 +3010,7 @@ class SyncEngine constructor(
                 // playlist on both Spotify and AM produces two local
                 // rows ("Workout 2024" appearing twice).
                 if (existingLocalPlaylist == null) {
-                    val nameMatch = findCrossProviderNameMatch(remote.entity.name, providerId)
-                    if (nameMatch != null) {
-                        Log.d(TAG, "Pull name-match: AM remote '${remote.entity.name}' " +
-                            "absorbed by existing local ${nameMatch.id}")
-                        existingLocalPlaylist = nameMatch
-                    }
+                    existingLocalPlaylist = findPulledPlaylistMatch(remote, providerId)
                 }
                 val targetId = existingLocalPlaylist?.id ?: remote.entity.id
 
@@ -3584,7 +3584,19 @@ class SyncEngine constructor(
                     externalId = existing.spotifyId
                     snapshotId = existing.snapshotId
                 } else {
-                    val created = provider.createPlaylist(playlist.name, playlist.description)
+                    // A copy of a playlist from another service carries the
+                    // marker naming it, so another client can tell it's a copy
+                    // (PlaylistCopies, #884 / desktop parachord#1707). Mobile sets a
+                    // description only here, so no later push can erase it.
+                    val services = copyServices()
+                    val pluginName = linkImportOrigin(playlist.id)?.let { pluginId ->
+                        try { pluginNameOf(pluginId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                    }
+                    val description = PlaylistCopies.copyDescription(
+                        playlist.description, copySource(playlist, services), providerId, services,
+                        PlaylistCopies.pluginCopySource(playlist.id, playlist.sourceUrl) { pluginName },
+                    )
+                    val created = provider.createPlaylist(playlist.name, description)
                     externalId = created.externalId
                     snapshotId = created.snapshotId
                     Log.d(TAG, "Created $providerId playlist '${playlist.name}' ($externalId)")
@@ -4787,6 +4799,64 @@ class SyncEngine constructor(
      * - if multiple match, pick the one with the most tracks
      *   (richest wins, deterministic tiebreak)
      */
+    private fun copyServices(): List<PlaylistCopies.Service> = providers.map { it.copyService() }
+
+    /**
+     * Where [playlist] came from, for its copies' marker and the source rule: its
+     * pull source, else the sync provider whose playlist link it was imported
+     * from. Owned unless it's read-only there (a followed playlist).
+     */
+    private suspend fun copySource(playlist: Playlist, services: List<PlaylistCopies.Service>): PlaylistCopies.Source? {
+        syncPlaylistSourceDao.selectForLocal(playlist.id)?.let {
+            return PlaylistCopies.Source(it.providerId, it.externalId, owned = playlist.writable)
+        }
+        return PlaylistCopies.linkSource(playlist.sourceUrl, services)
+    }
+
+    /**
+     * The local playlist a pulled [remote], linked to nothing, belongs to. First
+     * the source rule ([PlaylistCopies.findCopyOwner]): a copy of a local
+     * playlist from another service (its marker, a source you don't own, or the
+     * service order) is that playlist's mirror, whatever its name when its
+     * marker links it. A remote that carries a marker the rule can't place is
+     * never matched by name: the marker says which playlist it's a copy of.
+     * Otherwise the cross-provider name match, as before (step 3 of #884 decides
+     * when the remote should become the source instead).
+     */
+    private suspend fun findPulledPlaylistMatch(remote: SyncedPlaylist, providerId: String): Playlist? {
+        val services = copyServices()
+        val all = playlistDao.getAllSync()
+        val sources = syncPlaylistSourceDao.selectAll().associateBy { it.localPlaylistId }
+        val linked = syncPlaylistLinkDao.selectForProvider(providerId).map { it.localPlaylistId }.toSet()
+        val locals = all.map { p ->
+            val src = sources[p.id]?.let { PlaylistCopies.Source(it.providerId, it.externalId, owned = p.writable) }
+                ?: PlaylistCopies.linkSource(p.sourceUrl, services)
+            PlaylistCopies.Local(p.id, p.name, src, if (p.id in linked) setOf(providerId) else emptySet())
+        }
+        val ownerId = PlaylistCopies.findCopyOwner(
+            remoteExternalId = remote.spotifyId,
+            remoteName = remote.entity.name,
+            remoteDescription = remote.entity.description,
+            remoteIsOwned = remote.isOwned,
+            providerId = providerId,
+            locals = locals,
+            services = services,
+        )
+        if (ownerId != null) {
+            val owner = all.firstOrNull { it.id == ownerId }
+            if (owner != null) {
+                Log.d(TAG, "Pull: $providerId '${remote.entity.name}' is a copy of ${owner.id}; linked as its mirror")
+                return owner
+            }
+        }
+        if (PlaylistSourceRule.parseMarker(remote.entity.description) != null) return null
+        val nameMatch = findCrossProviderNameMatch(remote.entity.name, providerId)
+        if (nameMatch != null) {
+            Log.d(TAG, "Pull name-match: $providerId remote '${remote.entity.name}' absorbed by existing local ${nameMatch.id}")
+        }
+        return nameMatch
+    }
+
     private suspend fun findCrossProviderNameMatch(
         remoteName: String,
         currentProviderId: String,

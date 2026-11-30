@@ -41,6 +41,16 @@ class SpotifySyncProvider(
         const val PROVIDER_ID = "spotify"
         /** This service's place in the playlist source rule's order ([PlaylistSourceRule], desktop's `playlistRules.sourceRank`). */
         const val SOURCE_RANK = 1
+        /** Spotify refuses a playlist description over 300 characters. */
+        const val DESCRIPTION_MAX_LENGTH = 300
+        private val PLAYLIST_LINK = Regex("""^https?://open\.spotify\.com/(?:[a-z-]+/)?playlist/([A-Za-z0-9]+)""")
+
+        /** A playlist's public link (desktop's `playlistUrl`, parachord#1707). */
+        fun playlistUrlFor(externalId: String): String? =
+            if (externalId.isBlank()) null else "https://open.spotify.com/playlist/$externalId"
+
+        /** The playlist id in an open.spotify.com playlist link, or null. */
+        fun playlistIdIn(url: String): String? = PLAYLIST_LINK.find(url)?.groupValues?.get(1)
         private const val BATCH_SIZE = 50
         private const val PLAYLIST_TRACK_BATCH_SIZE = 100
         private const val MAX_RETRIES = 5
@@ -50,9 +60,12 @@ class SpotifySyncProvider(
     override val displayName: String = "Spotify"
 
     override fun nativeTrackId(track: Track): String? = track.spotifyId
+    override fun playlistUrl(externalId: String): String? = playlistUrlFor(externalId)
+    override fun playlistIdFromUrl(url: String): String? = playlistIdIn(url)
     override val features = ProviderFeatures(
         snapshots = SnapshotKind.Opaque,
         sourceRank = SOURCE_RANK,
+        descriptionMaxLength = DESCRIPTION_MAX_LENGTH,
         supportsFollow = true,
         supportsPlaylistDelete = true,
         supportsPlaylistRename = true,

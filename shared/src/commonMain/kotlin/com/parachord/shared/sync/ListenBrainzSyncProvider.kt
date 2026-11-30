@@ -34,11 +34,24 @@ class ListenBrainzSyncProvider(
         const val PROVIDER_ID = "listenbrainz"
         /** This service's place in the playlist source rule's order ([PlaylistSourceRule], desktop's `playlistRules.sourceRank`). */
         const val SOURCE_RANK = 3
+        private val PLAYLIST_LINK = Regex(
+            """^https?://(?:www\.)?listenbrainz\.org/playlist/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** A playlist's public link (desktop's `playlistUrl`, parachord#1707). */
+        fun playlistUrlFor(mbid: String): String? =
+            if (mbid.isBlank()) null else "https://listenbrainz.org/playlist/$mbid"
+
+        /** The playlist MBID in a listenbrainz.org playlist link, lowercased, or null. */
+        fun playlistIdIn(url: String): String? = PLAYLIST_LINK.find(url)?.groupValues?.get(1)?.lowercase()
         private const val TAG = "ListenBrainzSyncProvider"
     }
 
     override val id: String = PROVIDER_ID
     override val displayName: String = "ListenBrainz"
+    override fun playlistUrl(externalId: String): String? = playlistUrlFor(externalId)
+    override fun playlistIdFromUrl(url: String): String? = playlistIdIn(url)
 
     override val features: ProviderFeatures = ProviderFeatures(
         snapshots = SnapshotKind.DateString,         // LB returns last_modified_at ISO string

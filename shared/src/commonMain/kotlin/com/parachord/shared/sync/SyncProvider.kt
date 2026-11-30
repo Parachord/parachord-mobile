@@ -21,6 +21,16 @@ interface SyncProvider {
     val features: ProviderFeatures
 
     /**
+     * A playlist's public link, or null when the service has none (Apple Music
+     * library playlists). A copy's marker names its source by this link
+     * ([PlaylistCopies], desktop's `playlistUrl`, parachord#1707).
+     */
+    fun playlistUrl(externalId: String): String? = null
+
+    /** The playlist id in one of this service's playlist links, or null. The inverse of [playlistUrl]. */
+    fun playlistIdFromUrl(url: String): String? = null
+
+    /**
      * This provider's own id for a track (Spotify's track id, Apple Music's
      * catalog id), or null. Library sync matches an incoming track to the row
      * that already holds it by this id ([SyncTrackMatch], #682).
@@ -312,6 +322,12 @@ data class ProviderFeatures(
      * Null comes after every ranked service.
      */
     val sourceRank: Int? = null,
+    /**
+     * The longest description this service takes, or null for no limit
+     * (Spotify refuses one over 300 characters). A copy's marker shortens the
+     * text before it to fit ([PlaylistCopies.copyDescription]).
+     */
+    val descriptionMaxLength: Int? = null,
 )
 
 /**
