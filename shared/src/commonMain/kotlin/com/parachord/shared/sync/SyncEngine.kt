@@ -172,6 +172,10 @@ class SyncEngine constructor(
          *  ~2,359 lookups in one heal sync flooded MusicBrainz; cap it so the fill
          *  spreads across syncs instead of bursting. */
         private const val HYDRATION_BUDGET_PER_SYNC = 250
+        /** The most existing copies one provider's pass marks with their source in a sync (desktop's MARK_COPIES_PER_SYNC, #884). */
+        private const val MARK_COPIES_PER_SYNC = 10
+        /** The most playlists one provider's pass moves to a new source in a sync (#884). */
+        private const val TAKEOVERS_PER_SYNC = 10
 
         /**
          * Backfill `sync_playlist_source` from playlist rows whose id prefix
@@ -2779,6 +2783,10 @@ class SyncEngine constructor(
             }
         }
 
+        // #884 step 3: a copy the rule says is the source takes over, and the
+        // copies Spotify holds are marked with theirs.
+        if (spotifyPlaylistsEnabled) reconcileCopies(spotifyProvider, remotePlaylists)
+
         // ── Phase 4.5: per-provider push loop ────────────────────────
         // Iterate every enabled SyncProvider; for each, push the
         // playlists eligible for that provider (see `isPushCandidate`)
@@ -3269,6 +3277,10 @@ class SyncEngine constructor(
         // N-way-source chips the row removal never reaches. Reuses fullRemoteIds +
         // the goneIds already probed above (no extra fetch, no re-probe).
         reconcileStaleMirrorChips(provider, fullRemoteIds, goneIds)
+
+        // #884 step 3: a copy the rule says is the source takes over, and the
+        // copies this provider holds are marked with theirs.
+        reconcileCopies(provider, remotePlaylists)
 
         return TypeSyncResult(added = added, removed = removed, updated = updated, unchanged = unchanged)
     }
@@ -4811,6 +4823,169 @@ class SyncEngine constructor(
             return PlaylistCopies.Source(it.providerId, it.externalId, owned = playlist.writable)
         }
         return PlaylistCopies.linkSource(playlist.sourceUrl, services)
+    }
+
+    /**
+     * #884 step 3, run at the end of each provider's pull with that provider's
+     * playlist list. First, a playlist whose source is really one of its copies
+     * (the source rule, asked over what this pull can see: [PlaylistCopies.takeover])
+     * moves to the source: [rekeyPlaylist]. Then the copies this provider holds
+     * are marked with their source ([PlaylistCopies.markFor]), at most
+     * [MARK_COPIES_PER_SYNC] a sync and the description only, as desktop's
+     * `copiesToMark` (parachord#1711). A failed write is logged; the sync goes on.
+     */
+    private suspend fun reconcileCopies(provider: SyncProvider, remotes: List<SyncedPlaylist>) {
+        val providerId = provider.id
+        val services = copyServices()
+        val byExternalId = remotes.associateBy { it.spotifyId }
+        try {
+            // 1. Take over: a mirror here the rule calls the source, or a source
+            // here whose marker names one of its mirrors.
+            val sources = syncPlaylistSourceDao.selectAll()
+            val linksByLocal = syncPlaylistLinkDao.selectAll().groupBy { it.localPlaylistId }
+            var moved = 0
+            for (src in sources) {
+                if (moved >= TAKEOVERS_PER_SYNC) break
+                val playlist = playlistDao.getById(src.localPlaylistId) ?: continue
+                val linked = linksByLocal[src.localPlaylistId].orEmpty()
+                    .filter { it.providerId != src.providerId && it.pendingAction == null }
+                    .map { PlaylistCopies.Source(it.providerId, it.externalId) }
+                val here = if (src.providerId == providerId) {
+                    byExternalId[src.externalId]
+                } else {
+                    linked.firstOrNull { it.providerId == providerId }?.let { byExternalId[it.externalId] }
+                } ?: continue
+                val next = PlaylistCopies.takeover(
+                    source = PlaylistCopies.Source(src.providerId, src.externalId, owned = playlist.writable),
+                    linked = linked,
+                    remote = PlaylistCopies.Remote(providerId, here.spotifyId, here.isOwned, here.entity.description),
+                    services = services,
+                ) ?: continue
+                val newId = if (next.providerId == providerId) here.entity.id else "${next.providerId}-${next.externalId}"
+                val writable = if (next.providerId == providerId) here.writable else null
+                if (rekeyPlaylist(playlist, src, next, newId, writable)) moved++
+            }
+
+            // 2. Mark the copies this provider holds.
+            if (provider.features.descriptionFixedAtCreate) return
+            var marked = 0
+            for (link in syncPlaylistLinkDao.selectForProvider(providerId)) {
+                if (marked >= MARK_COPIES_PER_SYNC) break
+                val remote = byExternalId[link.externalId] ?: continue
+                val playlist = playlistDao.getById(link.localPlaylistId) ?: continue
+                val channels = settingsStore.getPlaylistChannels(playlist.id)
+                val pluginName = linkImportOrigin(playlist.id)?.let { pluginId ->
+                    try { pluginNameOf(pluginId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                }
+                val description = PlaylistCopies.markFor(
+                    ownDescription = playlist.description,
+                    source = copySource(playlist, services),
+                    pluginSource = PlaylistCopies.pluginCopySource(playlist.id, playlist.sourceUrl) { pluginName },
+                    remote = PlaylistCopies.Remote(providerId, remote.spotifyId, remote.isOwned, remote.entity.description),
+                    pendingAction = link.pendingAction != null,
+                    channelOn = channels == null || providerId in channels,
+                    services = services,
+                ) ?: continue
+                try {
+                    provider.updatePlaylistDetails(remote.spotifyId, remote.entity.name, description)
+                    marked++
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Couldn't mark the $providerId copy of '${playlist.name}' with its source: ${e.message}")
+                }
+            }
+            if (marked > 0) Log.d(TAG, "$providerId: marked $marked copies with their source")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Copy reconcile for $providerId failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Moves [playlist] to the source the rule chose (#884 step 3): it takes the
+     * id a pull from [next]'s provider would give it ([newId]), so every rule
+     * that reads a playlist's service from its id (the startup heal, push
+     * candidacy, the N-way reconcile) agrees with the new source. Its tracks,
+     * links, baseline, N-way tokens and sync sources move with it in one
+     * transaction; [next] becomes the pull source (no snapshot, so the next pull
+     * from it is an ordinary one), and the old source becomes a mirror. Its
+     * channel override, mirror-only flag and SELECTED push picks move too, and a
+     * playlist that no longer mirrors by default ([autoMirrorsByDefault]) keeps
+     * the channels it had. Nothing is created or deleted on any service. False
+     * when a playlist already has [newId].
+     */
+    private suspend fun rekeyPlaylist(
+        playlist: Playlist,
+        oldSource: SyncPlaylistSourceDao.Source,
+        next: PlaylistCopies.Source,
+        newId: String,
+        writable: Boolean?,
+    ): Boolean {
+        val oldId = playlist.id
+        if (newId == oldId) return false
+        if (playlistDao.getById(newId) != null) {
+            Log.w(TAG, "Source takeover for '${playlist.name}' skipped: $newId already exists")
+            return false
+        }
+        val channelsBefore = effectivePlaylistChannels(oldId)
+        val overrideBefore = settingsStore.getPlaylistChannels(oldId)
+        val mirrorOnly = settingsStore.getPlaylistMirrorOnly(oldId)
+        val oldLink = syncPlaylistLinkDao.selectForLink(oldId, oldSource.providerId)
+        val newLink = syncPlaylistLinkDao.selectForLink(oldId, next.providerId)
+        db.transaction {
+            for (sql in listOf(
+                "UPDATE playlists SET id = ? WHERE id = ?",
+                "UPDATE playlist_tracks SET playlistId = ? WHERE playlistId = ?",
+                "UPDATE sync_playlist_link SET localPlaylistId = ? WHERE localPlaylistId = ?",
+                "UPDATE sync_playlist_source SET localPlaylistId = ? WHERE localPlaylistId = ?",
+                "UPDATE sync_playlist_baseline SET localPlaylistId = ? WHERE localPlaylistId = ?",
+                "UPDATE sync_playlist_nway SET localPlaylistId = ? WHERE localPlaylistId = ?",
+                "UPDATE sync_sources SET itemId = ? WHERE itemId = ? AND itemType = 'playlist'",
+            )) {
+                driver.execute(null, sql, 2) {
+                    bindString(0, newId)
+                    bindString(1, oldId)
+                }
+            }
+        }
+        // The new source is no longer a mirror; the old one becomes one.
+        syncPlaylistLinkDao.deleteForLink(newId, next.providerId)
+        syncPlaylistSourceDao.upsert(newId, next.providerId, next.externalId, snapshotId = null, ownerId = null)
+        syncPlaylistLinkDao.upsertWithSnapshot(
+            localPlaylistId = newId,
+            providerId = oldSource.providerId,
+            externalId = oldSource.externalId,
+            snapshotId = oldLink?.snapshotId ?: oldSource.snapshotId,
+        )
+        val moved = playlistDao.getById(newId)
+        if (moved != null) {
+            playlistDao.update(moved.copy(
+                writable = writable ?: moved.writable,
+                spotifyId = if (next.providerId == SpotifySyncProvider.PROVIDER_ID) next.externalId else moved.spotifyId,
+            ))
+        }
+        // Per-playlist settings follow the id.
+        when {
+            overrideBefore != null -> settingsStore.setPlaylistChannels(newId, overrideBefore)
+            moved != null && !autoMirrorsByDefault(moved) -> settingsStore.setPlaylistChannels(newId, channelsBefore)
+        }
+        if (overrideBefore != null) settingsStore.setPlaylistChannels(oldId, null)
+        if (mirrorOnly) {
+            settingsStore.setPlaylistMirrorOnly(newId, true)
+            settingsStore.setPlaylistMirrorOnly(oldId, false)
+        }
+        for (pid in providers.map { it.id }) {
+            val selection = settingsStore.getPlaylistSelection(pid)
+            if (selection.mode == PlaylistSyncMode.SELECTED && oldId in selection.localPlaylistIds) {
+                settingsStore.setPlaylistSelection(pid, selection.copy(localPlaylistIds = selection.localPlaylistIds - oldId + newId))
+            }
+        }
+        Log.d(TAG, "Source takeover: '${playlist.name}' $oldId (from ${oldSource.providerId}) → $newId " +
+            "(from ${next.providerId}); ${oldSource.providerId} is now its mirror" +
+            if (newLink == null) " (the new source had no link)" else "")
+        return true
     }
 
     /**

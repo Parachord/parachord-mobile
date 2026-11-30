@@ -47,6 +47,8 @@ class AppleMusicSyncProviderConformanceTest {
             trackRemoveMode = TrackRemoveMode.Unsupported,
             // Its place in the playlist source rule's order (#884).
             sourceRank = 2,
+            // Apple refuses a description change after creation, so an existing copy can't be marked (#884).
+            descriptionFixedAtCreate = true,
         )
         assertEquals(expected, provider.features)
     }
