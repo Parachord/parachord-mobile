@@ -318,7 +318,7 @@ class PlaylistDetailViewModel constructor(
     /** A link button's work is running; the buttons wait for it. */
     val linkBusy: StateFlow<Boolean> = _linkBusy
 
-    /** Check now, Stop updating or Keep updated; says how it went in a toast. */
+    /** An Auto-update menu item (its switch or Refresh now); says how it went in a toast. */
     fun performLinkAction(action: com.parachord.shared.playlist.PlaylistLinkAction) {
         if (_linkBusy.value) return
         _linkBusy.value = true

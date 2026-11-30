@@ -55,11 +55,32 @@ class PlaylistUpdateModeTest {
         assertEquals(PlaylistUpdateCopy.SNAPSHOT_HINT, PlaylistUpdateCopy.options("Spotify")[1].hint)
     }
 
-    @Test fun `the page offers check and stop when kept updated — keep updated for a snapshot`() {
+    @Test fun `the Auto-update control says its state — with Refresh now only while it's on`() {
         val auto = playlistLinkPage(service(autoUpdate = true))!!
-        assertEquals(listOf(PlaylistLinkAction.CHECK_NOW, PlaylistLinkAction.STOP_UPDATING), auto.actions)
         assertEquals("Kept updated from Spotify, checked every hour.", auto.line)
-        assertEquals(listOf(PlaylistLinkAction.KEEP_UPDATED), playlistLinkPage(xspf(autoUpdate = false))!!.actions)
+        assertEquals("Auto-update · On", auto.buttonLabel(busy = false))
+        assertEquals("Updating…", auto.buttonLabel(busy = true))
+        assertEquals("Updates on its own from its link", auto.description)
+        assertEquals(
+            listOf(
+                PlaylistAutoUpdateItem("Keep updated from its link", PlaylistLinkAction.STOP_UPDATING, switchOn = true),
+                PlaylistAutoUpdateItem("Refresh now", PlaylistLinkAction.CHECK_NOW),
+            ),
+            auto.menu(busy = false),
+        )
+        assertEquals(
+            PlaylistAutoUpdateItem("Refreshing…", PlaylistLinkAction.CHECK_NOW, enabled = false),
+            auto.menu(busy = true)[1],
+        )
+
+        // A snapshot never changes, so it has no refresh; the switch turns it on.
+        val snapshot = playlistLinkPage(xspf(autoUpdate = false))!!
+        assertEquals("Auto-update · Off", snapshot.buttonLabel(busy = false))
+        assertEquals("A snapshot: it stays as it is", snapshot.description)
+        assertEquals(
+            listOf(PlaylistAutoUpdateItem("Keep updated from its link", PlaylistLinkAction.KEEP_UPDATED, switchOn = false)),
+            snapshot.menu(busy = false),
+        )
         assertNull(playlistLinkPage(Playlist(id = "local-1", name = "Mine")))
     }
 
