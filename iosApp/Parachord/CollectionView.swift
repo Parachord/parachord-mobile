@@ -13,9 +13,9 @@ import Shared
 // looked-up covers, Remove and an album card's tracks are all shared.
 //
 // Known gaps: friend-detail navigation has no iOS screen yet (#196) — rows show
-// activity + offer remove but don't push. The header Sync refreshes friend
-// activity for now; multi-provider library sync is #194. Remove is LOCAL-only
-// until #194 wires SyncEngine.onTrackRemoved into the facade.
+// activity + offer remove but don't push. The header Sync asks which service
+// (the shared `collectionSyncChoices`) and opens its "Configure what syncs"
+// sheet, the one Settings › Sync uses (Android's Collection does the same).
 // See docs/plans/2026-06-17-ios-collection-195.md.
 
 // ── Sort options: the shared CollectionSort (#593), Android's too ─────
@@ -176,6 +176,13 @@ struct CollectionView: View {
     @State private var searchExpanded = false
     @FocusState private var searchFocused: Bool
     @Environment(QueuePlaybackCoordinator.self) private var coordinator
+    @Environment(\.pcOpenSettingsTab) private var openSettingsTab
+    /// The header Sync: which service (shared `collectionSyncChoices`), then its
+    /// "Configure what syncs" sheet, the one Settings › Sync uses.
+    @State private var sync = SyncViewModel()
+    @State private var syncChoices: [CollectionSyncChoice] = []
+    @State private var showSyncPicker = false
+    @State private var syncSheet: SyncConfigSheet?
     // Non-private so the synthesized memberwise init (which carries `onMenu`)
     // stays accessible from RootView. Observed for resolver-badge re-renders.
     var resolverCache = IosTrackResolverCache.shared
@@ -183,13 +190,11 @@ struct CollectionView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                // Trailing Sync button mirrors Android's Collection header action.
-                // Multi-provider library sync is #194 (not wired on iOS yet), so
-                // for now it refreshes the only live/remote collection data —
-                // friend now-playing. Becomes the real sync trigger with #194.
+                // Trailing Sync: pick a service, then configure what syncs
+                // (Android's Collection header action).
                 PCPageHero(page: .collection, leading: .menu, onLeading: onMenu,
                            trailingIcon: "arrow.triangle.2.circlepath", trailingLabel: "Sync",
-                           onTrailing: { refresh() })
+                           onTrailing: { openSyncPicker() })
                 PCTabs(tabs: tabLabels, selection: Binding(
                     get: { tab.rawValue },
                     set: { tab = CollectionTab(rawValue: $0) ?? .artists }), page: .collection)
@@ -211,6 +216,47 @@ struct CollectionView: View {
         // Refresh friend now-playing whenever the Friends tab is shown (mirrors
         // Android's activity refresh). Cheap + gated by the repo's rate guards.
         .onChange(of: tab) { _, t in if t == .friends { model.syncFriends(); model.refreshFriends() } }
+        .confirmationDialog(CollectionSyncCopy.shared.TITLE, isPresented: $showSyncPicker, titleVisibility: .visible) {
+            if syncChoices.isEmpty {
+                Button(CollectionSyncCopy.shared.OPEN_SETTINGS) { openSettingsTab(SettingsTab.shared.SYNC) }
+            } else {
+                ForEach(syncChoices, id: \.providerId) { choice in
+                    Button("\(choice.name) · \(choice.hint)") { pickSync(choice) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(syncChoices.isEmpty ? CollectionSyncCopy.shared.NONE_CONNECTED : CollectionSyncCopy.shared.MESSAGE)
+        }
+        // Turning a service on opens its sheet as the enable gate (Apple Music
+        // asks for its sign-in first); sync starts at Done, as in Settings › Sync.
+        .onChange(of: sync.pendingEnable) { _, new in
+            if let id = new {
+                syncSheet = .gate(id: id, name: syncChoices.first { $0.providerId == id }?.name ?? id)
+            } else if case .gate = syncSheet {
+                syncSheet = nil
+            }
+        }
+        .onChange(of: sync.status) { _, new in
+            if new == SyncViewModel.appleMusicAuthFailed { coordinator.notice = .init(message: new ?? "") }
+        }
+        .sheet(item: $syncSheet, onDismiss: {
+            if sync.pendingEnable != nil { sync.cancelEnable() }
+        }) { sheet in
+            switch sheet {
+            case .configure(let id, let name):
+                ProviderSyncConfigSheet(target: ProviderConfigTarget(id: id, name: name))
+            case .gate(let id, let name):
+                ProviderSyncConfigSheet(
+                    target: ProviderConfigTarget(id: id, name: name),
+                    onDone: {
+                        sync.confirmEnable()
+                        coordinator.notice = .init(message: CollectionSyncCopy.shared.startedSyncing(name: name))
+                    },
+                    onCancel: { sync.cancelEnable() }
+                )
+            }
+        }
         // Consume a shell-requested sub-tab (#209 queue-source banner → Songs).
         .onChange(of: pendingTab, initial: true) { _, t in
             if let t { tab = t; pendingTab = nil }
@@ -277,9 +323,32 @@ struct CollectionView: View {
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
-    // Header Sync action — see PCTopBar wiring above. Refreshes friend activity
-    // (the only live/remote collection data until multi-provider sync lands, #194).
-    private func refresh() { model.refreshFriends() }
+    // Header Sync: the services this phone can sync (as Settings › Sync shows
+    // them: Spotify signed in with its Client ID, Apple Music, which asks for
+    // its sign-in when turned on, ListenBrainz with a token), marked syncing.
+    private func openSyncPicker() {
+        Task {
+            await sync.load()
+            let store = IosContainer.companion.shared.settingsStore
+            var connected = Set<String>(["applemusic"])
+            let spotifyToken = (try? await store.getSpotifyAccessToken()) ?? nil
+            let clientId = ((try? await store.getSpotifyClientId()) ?? nil) ?? ""
+            if spotifyToken != nil && !clientId.isEmpty { connected.insert("spotify") }
+            let lbToken = ((try? await store.getListenBrainzToken()) ?? nil) ?? ""
+            if !lbToken.isEmpty { connected.insert("listenbrainz") }
+            let syncing = Set(["spotify", "applemusic", "listenbrainz"].filter { sync.enabled($0) })
+            syncChoices = CollectionSyncChoicesKt.collectionSyncChoices(connected: connected, syncing: syncing)
+            showSyncPicker = true
+        }
+    }
+
+    private func pickSync(_ choice: CollectionSyncChoice) {
+        if choice.syncing {
+            syncSheet = .configure(id: choice.providerId, name: choice.name)
+        } else {
+            sync.requestEnable(choice.providerId)   // sets pendingEnable → the gate
+        }
+    }
 
     private var currentSortLabel: String {
         switch tab {
