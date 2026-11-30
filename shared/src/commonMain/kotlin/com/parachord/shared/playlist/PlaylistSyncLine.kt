@@ -214,9 +214,6 @@ object PlaylistSyncLine {
     fun stoppedMessage(name: String): String = "Stopped syncing this playlist to $name"
 
     /** "A", "A and B", "A, B and C" (desktop's `andList`). */
-    internal fun andList(names: List<String>, conjunction: String = "and"): String = when (names.size) {
-        0 -> ""
-        1 -> names[0]
-        else -> names.dropLast(1).joinToString(", ") + " $conjunction " + names.last()
-    }
+    internal fun andList(names: List<String>, conjunction: String = "and"): String =
+        com.parachord.shared.format.andList(names, conjunction)
 }

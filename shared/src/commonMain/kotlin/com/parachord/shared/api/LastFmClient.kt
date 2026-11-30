@@ -369,6 +369,17 @@ class LastFmClient(
             inspect = { status, body -> if (isLastFmHiddenListening(status, body)) throw LastFmHiddenListeningException(user) },
         ) { parameter("method", "user.getrecenttracks"); parameter("user", user); parameter("limit", limit); parameter("api_key", apiKey) }
 
+    /**
+     * One page of [user]'s loved tracks (`user.getLovedTracks`), raw, for the loved-tracks
+     * import (#861; `parseLastfmLovedPage` reads it). Unsigned: Last.fm publishes a
+     * user's loves, so the import needs only the username.
+     */
+    suspend fun getUserLovedTracks(user: String, apiKey: String, page: Int, limit: Int = 200): kotlinx.serialization.json.JsonElement =
+        guardedGet(kotlinx.serialization.json.JsonElement.serializer()) {
+            parameter("method", "user.getlovedtracks"); parameter("user", user); parameter("page", page)
+            parameter("limit", limit); parameter("api_key", apiKey)
+        }
+
     suspend fun getUserFriends(user: String, apiKey: String, limit: Int = 200): LfmUserFriendsResponse =
         guardedGet(LfmUserFriendsResponse.serializer()) { parameter("method", "user.getfriends"); parameter("user", user); parameter("limit", limit); parameter("api_key", apiKey) }
 

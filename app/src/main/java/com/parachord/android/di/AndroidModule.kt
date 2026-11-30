@@ -86,6 +86,7 @@ import org.koin.dsl.bind
 import org.koin.dsl.module
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -601,11 +602,29 @@ val androidModule = module {
         setOf(get<LastFmScrobbler>(), get<ListenBrainzScrobbler>(), get<LibreFmScrobbler>())
     }
 
-    // Loves push (issue #125) — orchestrates per-service loveTrack
-    // dispatch + idempotency cache for both single-track (live toggle)
-    // and bulk backfill paths. Explicit binding: the class has a defaulted
-    // constructor parameter, which singleOf would try to resolve (#37).
-    single { LovesPushService(get(), get()) }
+    // Loves (#861): the push, its retry queue, Send and the loved-tracks import,
+    // through the love providers. Explicit binding: defaulted constructor
+    // parameters, which singleOf would try to resolve (#37). The library
+    // lambdas reach LibraryRepository lazily (it depends on this service).
+    single {
+        val settings: com.parachord.shared.settings.SettingsStore = get()
+        val trackDao: com.parachord.shared.db.dao.TrackDao = get()
+        val musicBrainz: com.parachord.shared.api.MusicBrainzClient = get()
+        val notices: com.parachord.shared.ui.PendingNotices = get()
+        val koin = getKoin()
+        com.parachord.shared.loves.LovesService(
+            providers = listOf(
+                com.parachord.shared.loves.LastFmLoveProvider(settings, get(), get()),
+                com.parachord.shared.loves.ListenBrainzLoveProvider(settings, get(), get(), musicBrainz),
+            ),
+            settingsStore = settings,
+            tombstones = get(),
+            lovedTracks = { com.parachord.shared.repository.lovedTracks(trackDao.getAll().first()) },
+            insertImported = { rows -> koin.get<com.parachord.shared.repository.LibraryRepository>().addImportedLoves(rows) },
+            lookupRecordingTitle = { mbid -> musicBrainz.lookupRecordingTitle(mbid) },
+            notify = { message -> notices.post(message) },
+        ).also { it.start() }
+    }
 
     // ── Metadata ─────────────────────────────────────────────────────
 
@@ -924,7 +943,7 @@ val androidModule = module {
     // the shared-side signature isn't tightly coupled to MbidEnrichmentService.
     single {
         val mbidEnrichment: com.parachord.android.data.metadata.MbidEnrichmentService = get()
-        val lovesPush: com.parachord.android.playback.LovesPushService = get()
+        val loves: com.parachord.shared.loves.LovesService = get()
         com.parachord.shared.repository.LibraryRepository(
             trackDao = get(),
             albumDao = get(),
@@ -946,11 +965,11 @@ val androidModule = module {
                     }
                 )
             },
-            // Issue #125 — fire love push when the user adds a track to
-            // their collection AND has the per-service toggle enabled.
-            // LovesPushService is fire-and-forget internally; this lambda
-            // returns immediately.
-            pushLovedTrack = { track -> lovesPush.pushLoved(track) },
+            // A heart pushes its love to each service whose push is on (#125 / #861);
+            // a removal tombstones it for the loved-tracks import.
+            pushLovedTrack = { track -> loves.pushLoved(track) },
+            lovedTrackRemoved = { track -> loves.onLoveRemoved(track) },
+            lovedTrackAdded = { track -> loves.onLoveAdded(track) },
             tombstones = get(),
             kv = get(),
         )

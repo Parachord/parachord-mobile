@@ -55,10 +55,18 @@ class LibraryRepository(
      * track into their collection — NOT from the raw [addTrack] path
      * (sync, MediaScanner local-file scan, etc. shouldn't auto-love).
      *
-     * Wired to `LovesPushService.pushLoved` in `AndroidModule`. Default
-     * no-op so non-Android consumers and tests don't need to provide one.
+     * Wired to `LovesService.pushLoved` on both apps. Default no-op so tests
+     * don't need to provide one.
      */
     private val pushLovedTrack: (Track) -> Unit = {},
+    /**
+     * A love the person removed (#861): `LovesService.onLoveRemoved` tombstones it
+     * for the loved-tracks import and drops its push mark. Called for every row
+     * [removeFromCollection] unloves.
+     */
+    private val lovedTrackRemoved: suspend (Track) -> Unit = {},
+    /** A love the person added: `LovesService.onLoveAdded` lifts the import's tombstones. */
+    private val lovedTrackAdded: suspend (Track) -> Unit = {},
     /**
      * Track tombstone facade (#172). User-intent add paths ([addTrack] /
      * [addTracks]) clear a track's tombstones so a deliberately re-added
@@ -151,8 +159,9 @@ class LibraryRepository(
         // row's addedAt, which for a scanned local file is its scan date (#705).
         trackDao.insert(row)
         tombstones.clearAll(TrackTombstoneService.deriveTombstoneEntries(row))
+        lovedTrackAdded(row)
         mbidEnrichTrack(row.id, row.artist, row.title)
-        // Fire-and-forget; LovesPushService handles its own coroutine + idempotency.
+        // Fire-and-forget; LovesService handles its own coroutine + idempotency.
         pushLovedTrack(track)
     }
 
@@ -193,6 +202,20 @@ class LibraryRepository(
         // it; put each kept stamp back.
         for (row in rows) row.crossResolverEnrichedAt?.let { trackDao.markCrossResolverEnriched(row.id, it) }
         mbidEnrichBatch(rows)
+    }
+
+    /**
+     * Loves the loved-tracks import read from a service (#861): saved as loves, with
+     * no love push (the import marks them for their service) and no tombstone clear
+     * (the import already honoured the removals). A row whose id exists is skipped.
+     * Returns the ids added; throws when the save fails.
+     */
+    suspend fun addImportedLoves(rows: List<Track>): List<String> {
+        val fresh = rows.filter { trackDao.getById(it.id) == null }.map { it.copy(inCollection = true) }
+        if (fresh.isEmpty()) return emptyList()
+        trackDao.insertAll(fresh)
+        mbidEnrichBatch(fresh)
+        return fresh.map { it.id }
     }
 
     suspend fun addTracks(tracks: List<Track>) {
@@ -354,6 +377,7 @@ class LibraryRepository(
         val existing = trackDao.getById(track.id)?.takeIf { it.inCollection }
             ?: trackDao.getCollectionByTitleAndArtist(track.title, track.artist)
             ?: return false
+        lovedTrackRemoved(existing)
         if (isScannedLocalFile(existing)) {
             // The file stays in the local library; only the love goes (#705).
             syncEngine.onTrackRemoved(existing)
@@ -365,6 +389,7 @@ class LibraryRepository(
             // hearted, so its love goes too; the file stays in the library.
             val heartedFiles = trackDao.getLocalFiles().filter { it.inCollection && isScannedLocalFile(it) }
             CollectionLibrary.sameSongFile(existing, heartedFiles)?.let { file ->
+                lovedTrackRemoved(file)
                 syncEngine.onTrackRemoved(file)
                 trackDao.setInCollection(file.id, false)
             }

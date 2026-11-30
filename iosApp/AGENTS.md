@@ -1792,6 +1792,18 @@ adds only the web view:
   Sign in, Sign in opens the sheet on Amazon's page, and closing it answers
   "Could not sign in to Amazon Music".
 
+## Loved tracks: Import, Push and Send (#861)
+
+The Last.fm and ListenBrainz sheets draw `lovedTracksSection`: the shared
+`loveRowsView` rows from `IosContainer.watchLoveRows` (Import loved tracks,
+Push loves to X, Send N loved tracks to X), shown signed out too, since Import
+needs only a username. Import calls `IosContainer.importLoves`, which starts the
+run, or returns the shared question to ask first (an alert; the answer goes to
+`answerLoveImport`), or posts why it can't start. Runs live on the shared
+`LovesService` (`IosContainer.lovesService`), so closing Settings doesn't stop
+them, and their results arrive through the pending notices. Root `CLAUDE.md` →
+"Loved tracks: push, Send and import through love providers".
+
 ## Local files are the library, not loves (#705)
 
 The Music-library scan (`MediaLibraryScanner.swift` → `IosContainer.addLocalTracks`)
@@ -1799,7 +1811,7 @@ and imported files (`addImportedFiles`) save through the shared
 `LibraryRepository.addScannedLocalTracks`, so a file is listed in the
 Collection's songs but isn't a love until the user hearts it (`tracks.inCollection`;
 the column and a one-time cleanup run in `DriverFactory`'s `addColumnIfMissing`).
-Home's Recent Loves use the shared `recentLoves` (undated loves last); the love-push Backfill and
+Home's Recent Loves use the shared `recentLoves` (undated loves last); loves Send and Import and
 CarPlay's Loved Songs leave unloved files out. Removing a heart from a file keeps
 its row. Root `CLAUDE.md` → "Local files are the library, not loves".
 
