@@ -535,7 +535,8 @@ class DeepLinkViewModel constructor(
         // Resolvers that couldn't answer are asked again later (#566).
         if (sources.isNotEmpty()) {
             trackResolverCache.putSources(
-                track.title, track.artist, sources, report?.failed, album = track.album,
+                track.title, track.artist, sources, report?.failed,
+                album = track.album, isrc = track.isrc, mbid = track.recordingMbid,
             )
         }
         Log.d(TAG, "Linked track '${track.title}' by ${track.artist} from ${linked.source?.resolver}; sources ${sources.map { it.resolver }}")

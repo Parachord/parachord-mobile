@@ -253,8 +253,9 @@ fun <T> selectBestMatch(
     isrcOf: (T) -> String? = { null },
     /**
      * The album asked for, which breaks a tie between hits whose names match
-     * exactly (see the KDoc above). Omitted = no opinion, the results' own order
-     * stands.
+     * exactly (see the KDoc above), and how to read a hit's own album. **Pass
+     * both**: either alone is no tie-break — no target album, or no album to
+     * read — so the results' own order stands.
      */
     targetAlbum: String? = null,
     albumOf: (T) -> String? = { null },

@@ -184,9 +184,10 @@ class ResolverCoordinator(
                         async {
                             attempt(id) {
                                 // The target's identity rides along: a plug-in answering
-                                // its service's results as a list (#1258 step 2) is ranked
-                                // by the app, and an exact ISRC / recording MBID wins
-                                // before any name comparison, as on the single-track path.
+                                // its service's results as a list (parachord#1258 step 2,
+                                // when the plug-ins switch) is ranked by the app, and an
+                                // exact ISRC / recording MBID wins before any name
+                                // comparison, as it does for a single-track answer.
                                 runtime.resolveAxe(id, query, targetTitle, targetArtist, album, targetIsrc, targetMbid)
                             }
                         }
@@ -349,6 +350,11 @@ class ResolverCoordinator(
      * confidence >= MIN_CONFIDENCE_THRESHOLD` — else null (the same 0.60 floor
      * the ranked path applies). The iOS layer keeps `pluginManager.ensureInitialized()`
      * on top (platform lifecycle), not here.
+     *
+     * [targetIsrc] / [targetMbid] are passed through to the `.axe` pick
+     * ([pickResolveAnswer]) and the re-score, when the caller has them: the
+     * plug-in answers a list, the app ranks it. A caller that passes neither
+     * gets name matching, as before.
      *
      * Throws when the resolver couldn't answer (#566), so the caller can retry
      * it sooner than a real no-match (null).

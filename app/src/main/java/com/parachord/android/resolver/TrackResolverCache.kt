@@ -878,11 +878,17 @@ class TrackResolverCache constructor(
         artist: String,
         sources: List<ResolvedSource>,
         failed: Set<String>? = null,
-        /** The album the track is on, kept for a retry's pick (#719). */
+        /**
+         * What a retry of the resolvers that failed needs to pick among their
+         * results exactly as this resolve did: the album's tie-break (#719) and
+         * the recording identity (#402).
+         */
         album: String? = null,
+        isrc: String? = null,
+        mbid: String? = null,
     ) {
         if (sources.isEmpty()) return
-        store(trackKey(title, artist), sources, failed, RetryRequest(title, artist, null, null, album))
+        store(trackKey(title, artist), sources, failed, RetryRequest(title, artist, isrc, mbid, album))
     }
 
     /** Get cached resolvers for a track, or null if not yet resolved. */
