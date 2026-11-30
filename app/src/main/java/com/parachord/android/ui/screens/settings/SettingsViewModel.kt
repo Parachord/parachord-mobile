@@ -269,6 +269,8 @@ class SettingsViewModel constructor(
             loadPluginConfig(pluginId)
             // Another server (#872): its library is read again in full.
             pluginLibraries.configChanged(pluginId)
+            // Its love rows follow whether it's set up (#861).
+            lovesService.refreshRows()
         }
     }
 
@@ -1118,7 +1120,10 @@ class SettingsViewModel constructor(
         lovesService.rowsFlow(
             settingsStore,
             libraryRepository.getAllTracks().map { com.parachord.shared.repository.lovedTracks(it) },
-            com.parachord.shared.loves.loveAccountChanges(settingsStore),
+            kotlinx.coroutines.flow.combine(
+                com.parachord.shared.loves.loveAccountChanges(settingsStore),
+                pluginManager.plugins,
+            ) { a, p -> a to p },
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /** The question an import asks before it also loves on other services: (service, question). */

@@ -1657,6 +1657,15 @@ private fun PluginConfigSheet(
                         onSave = { values -> onSavePluginConfig(plugin.id, values) },
                         onTestConnection = { onTestPluginConnection(plugin.id) },
                     )
+                    // A plug-in's own loves (#861 step 2, Subsonic's stars): the same rows as
+                    // Last.fm's and ListenBrainz's.
+                    LovedTrackRows(
+                        serviceId = plugin.id,
+                        rows = loveRows[plugin.id],
+                        onPushToggle = onLovePushToggle,
+                        onSend = onLoveSend,
+                        onImport = onLoveImport,
+                    )
                 } else when (plugin.id) {
                     "spotify" -> SpotifyConfig(
                         isConnected = isConnected,

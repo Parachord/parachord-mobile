@@ -67,7 +67,8 @@ sealed class LoveImportStart {
  *   mark and the queued retry, so the next import doesn't bring it back.
  */
 class LovesService(
-    val providers: List<LoveProvider>,
+    /** The app's own providers (Last.fm, ListenBrainz). */
+    private val builtIn: List<LoveProvider>,
     private val settingsStore: SettingsStore,
     private val tombstones: TrackTombstoneService,
     /** The Collection's loves now. */
@@ -83,7 +84,28 @@ class LovesService(
     private val pageGapMs: Long = 300,
     private val retryDelaysMs: List<Long> = listOf(2000, 4000),
     private val clock: () -> Long = { currentTimeMillis() },
+    /**
+     * The loaded plug-ins' own providers (#861 step 2, a server's stars), asked each
+     * time: plug-ins load, update and get set up while the app runs. A plug-in with
+     * the id of a built-in one (Last.fm's and ListenBrainz's `.axe`) is left out:
+     * the built-in wins, as desktop's registered provider does.
+     */
+    private val pluginProviders: () -> List<LoveProvider> = { emptyList() },
 ) {
+    /** Every love provider: the built-in ones, then the plug-ins'. */
+    val providers: List<LoveProvider>
+        get() {
+            val ids = builtIn.map { it.id }.toSet()
+            return builtIn + pluginProviders().filter { it.id !in ids }.distinctBy { it.id }
+        }
+
+    private val _rowsRefresh = MutableStateFlow(0)
+    /** Bumped by [refreshRows]: a plug-in's setup changed, so its rows read again. */
+    internal val rowsRefresh: StateFlow<Int> = _rowsRefresh.asStateFlow()
+
+    /** Read the rows again: a plug-in was set up, signed in, or loaded. */
+    fun refreshRows() { _rowsRefresh.value++ }
+
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
             CoroutineExceptionHandler { _, e -> Log.w(TAG, "loves job crashed: ${e.message}") },
@@ -586,7 +608,7 @@ fun LovesService.rowsFlow(
     settingsStore.getLovePushedKeysFlow(),
     settingsStore.getLovePushEnabledFlow(),
     settingsStore.getLoveImportCursorsFlow(),
-    combine(importProgress, sendProgress, accountChanges) { i, s, _ -> i to s },
+    combine(importProgress, sendProgress, accountChanges, rowsRefresh) { i, s, _, _ -> i to s },
 ) { loved, marks, enabled, cursors, (imports, sends) ->
     Snapshot(loved, marks, enabled, cursors, imports, sends)
 }.let { snapshots ->
