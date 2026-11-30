@@ -5054,10 +5054,9 @@ class IosContainer private constructor() {
     @Throws(Throwable::class)
     suspend fun getPlaylistOrigin(id: String): IosPlaylistOrigin {
         val pull = libraryRepository.getPlaylistPullProvider(id)
-        val label = com.parachord.shared.playlist.PlaylistOrigin.label(id, playlistDao.getById(id)?.sourceUrl, pull)
         val push = com.parachord.shared.playlist.PlaylistOrigin.pushMirrors(libraryRepository.getPlaylistMirrors(id), pull)
         return IosPlaylistOrigin(
-            sourceLine = label?.let { com.parachord.shared.playlist.PlaylistOrigin.sourceLine(it) },
+            sourceLine = com.parachord.shared.playlist.PlaylistOrigin.pageLine(id, playlistDao.getById(id)?.sourceUrl, pull),
             pushMirrors = push.map { (provider, externalId) -> IosPlaylistMirrorLink(provider, externalId) },
         )
     }
@@ -5968,6 +5967,7 @@ class IosPlaylistLinkPage(private val page: com.parachord.shared.playlist.Playli
     val line: String get() = page.line
     val keptUpdated: Boolean get() = page.on
     val hint: String get() = page.description
+    val menuHeading: String get() = page.menuHeading
     fun buttonLabel(busy: Boolean): String = page.buttonLabel(busy)
     fun menu(busy: Boolean): List<IosAutoUpdateItem> = page.menu(busy).map {
         IosAutoUpdateItem(

@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parachord.android.R
@@ -116,27 +117,34 @@ fun PlaylistSyncLineRow(
     }
 
     @Composable
-    fun here() = Image(
-        painter = painterResource(R.drawable.widget_art_logo),
-        contentDescription = PlaylistSyncLine.HERE_LABEL,
+    // The launcher icon's two vector layers. Not widget_art_logo: that's a
+    // layer-list, which painterResource refuses (it threw on every page that
+    // showed this icon).
+    fun here() = Box(
         modifier = Modifier
             .alpha(dim)
             .size(TILE)
-            .clip(RoundedCornerShape(4.dp)),
-    )
+            .clip(RoundedCornerShape(4.dp))
+            .semantics { contentDescription = PlaylistSyncLine.HERE_LABEL },
+    ) {
+        Image(painter = painterResource(R.drawable.ic_launcher_background), contentDescription = null, modifier = Modifier.matchParentSize())
+        Image(painter = painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.matchParentSize())
+    }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    // Centred under the page's title and source line: the bordered row hugs its
+    // icons and chevron, and the summary is centred under it.
+    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
                 .padding(4.dp),
             verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // The tiles wrap among themselves; the chevron keeps its place on the first line.
             FlowRow(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1f, fill = false)
                     .heightIn(min = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -171,6 +179,7 @@ fun PlaylistSyncLineRow(
                 text = summary,
                 style = MaterialTheme.typography.bodySmall,
                 color = DesignTokens.textSecondary.current(),
+                textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -188,51 +197,20 @@ fun PlaylistSyncLineRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SyncLineMenuSheet(
     menu: SyncLineMenu,
     onDismiss: () -> Unit,
     onSelect: (SyncLineMenuItem) -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = ModalBg,
-        scrimColor = Color.Black.copy(alpha = 0.4f),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .size(width = 32.dp, height = 4.dp)
-                    .background(color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(2.dp)),
+    MenuSheet(heading = menu.heading, onDismiss = onDismiss) {
+        menu.items.forEach { item ->
+            MenuSheetRow(
+                label = item.label,
+                onClick = { onSelect(item) },
+                enabled = item.enabled,
+                separatorBefore = item.separatorBefore,
             )
-        },
-    ) {
-        Column(
-            modifier = Modifier
-                .background(Brush.verticalGradient(listOf(ModalBg, ModalBgDarker)))
-                .padding(bottom = 32.dp),
-        ) {
-            Text(
-                text = menu.heading,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = ModalTextActive,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
-            menu.items.forEach { item ->
-                if (item.separatorBefore) HorizontalDivider(color = ModalDivider)
-                Text(
-                    text = item.label,
-                    fontSize = 14.sp,
-                    color = if (item.enabled) ModalTextPrimary else ModalTextSecondary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (item.enabled) Modifier.hapticClickable { onSelect(item) } else Modifier)
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                )
-            }
         }
     }
 }
