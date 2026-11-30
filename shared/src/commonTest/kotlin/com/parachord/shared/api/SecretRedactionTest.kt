@@ -81,6 +81,17 @@ class SecretRedactionTest {
     }
 
     @Test
+    fun `a Plex sign-in in a link or a JSON answer is redacted`() {
+        val line = "GET https://192-168-1-2.abc.plex.direct:32400/library/sections?X-Plex-Token=plexSecret123&type=10"
+        val out = SecretRedaction.redactSecrets(line)
+        assertFalse(out.contains("plexSecret123"), out)
+        assertTrue(out.contains("X-Plex-Token=REDACTED&type=10"), out)
+        assertFalse(SecretRedaction.redactSecrets("?x-plex-token=abc12345").contains("abc12345"))
+        assertFalse(SecretRedaction.redactSecrets("""{"authToken":"plexSecret123"}""").contains("plexSecret123"))
+        assertTrue(SecretRedaction.isSecretHeader("x-plex-token"))
+    }
+
+    @Test
     fun `secret headers match case-insensitively`() {
         listOf("authorization", "X-Api-Key", "X-GOOG-API-KEY", "Api-Key", "music-user-token").forEach {
             assertTrue(SecretRedaction.isSecretHeader(it), it)

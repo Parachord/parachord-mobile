@@ -7,7 +7,7 @@ package com.parachord.shared.api
  * Android's OkHttp logging interceptor. [redactSecrets] removes credentials
  * from free text: a URL's credential query values (Gemini's `key=`, Last.fm's
  * `api_key=`, Subsonic's `t=` / `s=` token and salt, an OAuth redirect's
- * `code=` / `state=`), JSON token fields (a token endpoint's answer), Bearer tokens, and
+ * `code=` / `state=`, Plex's `X-Plex-Token=`), JSON token fields (a token endpoint's answer), Bearer tokens, and
  * OpenAI, Anthropic and Google key literals. Every logged line of both HTTP
  * clients goes through it, so a URL carrying a key is logged without it.
  */
@@ -20,21 +20,24 @@ object SecretRedaction {
         "x-goog-api-key",
         "api-key",
         "Music-User-Token",
+        "X-Plex-Token",
     )
 
     /**
      * Query parameters whose values are credentials. `code` and `state` are an
      * OAuth redirect's (the code is exchanged for a token; the state guards
-     * it), `sk` a Last.fm session key.
+     * it), `sk` a Last.fm session key, `X-Plex-Token` the Plex sign-in, which
+     * plex.tv and every Plex server take in the link (#905).
      */
     val SECRET_QUERY_PARAMS: List<String> = listOf(
         "key", "api_key", "apikey", "access_token", "refresh_token", "token", "t", "s", "sk",
-        "code", "state", "client_secret", "code_verifier",
+        "code", "state", "client_secret", "code_verifier", "X-Plex-Token",
     )
 
     /** JSON fields whose string values are credentials (a token endpoint's answer, a session). */
     val SECRET_JSON_FIELDS: List<String> = listOf(
         "access_token", "refresh_token", "id_token", "token", "key", "api_key", "session_key", "client_secret", "code",
+        "authToken", "accessToken",
     )
 
     fun isSecretHeader(name: String): Boolean = SECRET_HEADERS.any { it.equals(name, ignoreCase = true) }
