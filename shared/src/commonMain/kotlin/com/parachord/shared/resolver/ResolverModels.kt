@@ -97,6 +97,13 @@ data class ResolvedSource(
      * Null for every other resolver.
      */
     val pluginFields: Map<String, String>? = null,
+    /**
+     * True for a source made from a music-server plug-in's library listing
+     * (#872, desktop's `fromLibrary`): shown in the Collection, never searched
+     * for. The enrichment gate treats it like a local file, so a 50k-track
+     * server never fires a search per track on every service.
+     */
+    val fromLibrary: Boolean = false,
 )
 
 // ── Confidence Scoring ──────────────────────────────────────────────
