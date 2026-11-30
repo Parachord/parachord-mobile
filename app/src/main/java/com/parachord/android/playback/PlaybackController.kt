@@ -4676,15 +4676,14 @@ class PlaybackController constructor(
     private fun fillLocalTrackSources(track: TrackEntity) {
         val key = trackKey(track.title, track.artist)
         // A music server's song (#872) counts as local: it plays from the
-        // plug-in's library, so its other sources are found the same way.
-        // Decided from the overlay itself: the merged list leaves a library
-        // source out when a resolved source of that plug-in is cached.
-        val library = trackResolverCache.getLibrarySources(track.title, track.artist)
-        val playingFromLibrary = library.any { it.resolver == track.resolver }
-        val resolved = trackResolverCache.getResolvedSources(track.title, track.artist)
-        // A resolved source of the playing server is the same song on it, not another source.
-        val cached = resolved.orEmpty().filterNot { playingFromLibrary && it.resolver == track.resolver } + library
-        if (!com.parachord.shared.resolver.LocalPlayFill.shouldFill(track.resolver, cached, playingFromLibrary)) return
+        // plug-in's library, so its other sources are found the same way
+        // (shared `fillInput`, decided from the overlay itself).
+        val input = com.parachord.shared.resolver.LocalPlayFill.fillInput(
+            track.resolver,
+            trackResolverCache.getResolvedSources(track.title, track.artist),
+            trackResolverCache.getLibrarySources(track.title, track.artist),
+        )
+        if (!com.parachord.shared.resolver.LocalPlayFill.shouldFill(track.resolver, input)) return
         if (!playFillTracker.claim(key)) return
         scope.launch(Dispatchers.IO) {
             try {

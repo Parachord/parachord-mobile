@@ -41,9 +41,12 @@ fun libraryTrackKey(title: String, artist: String): String = "${title.lowercase(
 /**
  * A track's cached sources with its library sources added: a library source
  * whose resolver the cache already has is left out (the cached one stays).
- * Null when both are empty.
+ * With no library sources, [cached] is returned as it is: an empty entry (the
+ * resolvers answered with nothing) stays empty, never null, so the track still
+ * reads as resolved. Null only when [cached] is null and there's no library source.
  */
 fun withLibrarySources(cached: List<ResolvedSource>?, library: List<ResolvedSource>): List<ResolvedSource>? {
+    if (library.isEmpty()) return cached
     val have = cached.orEmpty()
     val resolvers = have.mapTo(HashSet()) { it.resolver }
     val out = have + library.filter { it.resolver !in resolvers }

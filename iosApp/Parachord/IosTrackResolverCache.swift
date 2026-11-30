@@ -121,13 +121,20 @@ final class IosTrackResolverCache {
     /// Bumped when a plug-in's library sources change (#872), so a view that
     /// read `cached(...)` re-renders: the overlay lives in Kotlin, not in `cache`.
     private var libraryRevision = 0
+    /// Whether any track has a library source; false (no library set up) skips
+    /// the overlay lookup, so a row never crosses into Kotlin for it.
+    private var libraryHasAny = false
     @ObservationIgnored private var libraryWatch: Cancellable?
 
     init() {
         purgeStaleCacheFiles()
         loadFromDisk()
-        libraryWatch = container.watchLibrarySources { [weak self] in
-            Task { @MainActor in self?.libraryRevision += 1 }
+        libraryWatch = container.watchLibrarySources { [weak self] hasAny in
+            let any = hasAny.boolValue
+            Task { @MainActor in
+                self?.libraryHasAny = any
+                self?.libraryRevision += 1
+            }
         }
     }
 
@@ -190,9 +197,16 @@ final class IosTrackResolverCache {
     /// (#872, shared `withLibrarySources`). The library sources are never
     /// stored in `cache`, so they're never saved and never count as resolved.
     func cached(artist: String, title: String, album: String?) -> [ResolvedSource]? {
+        let resolved = resolvedOnly(artist: artist, title: title, album: album)
+        guard hasLibrarySources(artist: artist, title: title) else { return resolved }
+        return container.withLibrarySources(artist: artist, title: title, resolved: resolved)
+    }
+
+    /// Whether a plug-in's library has this track (#872).
+    private func hasLibrarySources(artist: String, title: String) -> Bool {
         _ = libraryRevision
-        return container.withLibrarySources(artist: artist, title: title,
-                                            resolved: resolvedOnly(artist: artist, title: title, album: album))
+        guard libraryHasAny else { return false }
+        return !container.librarySources(artist: artist, title: title).isEmpty
     }
 
     /// The resolvers' own answer, without library sources: nil when the track
@@ -207,7 +221,8 @@ final class IosTrackResolverCache {
     /// tracks `cache`/`inFlight`, so a view reading this re-renders when either flips.
     func isResolving(artist: String, title: String, album: String?) -> Bool {
         let key = ResolveRequest(artist: artist, title: title, album: album).key
-        return cache[key] == nil && inFlight.contains(key)
+        // A library-only track (#872) already has a source for its row.
+        return cache[key] == nil && inFlight.contains(key) && !hasLibrarySources(artist: artist, title: title)
     }
 
     /// Submit ONE track for resolution with a priority `order` (its row index).
@@ -265,15 +280,12 @@ final class IosTrackResolverCache {
                        isrc: String?, recordingMbid: String?) {
         let key = ResolveRequest(artist: artist, title: title, album: album).key
         // A music server's song (#872) counts as local: it plays from the
-        // plug-in's library, so its other sources are found the same way.
-        // Decided from the library sources themselves; a resolved source of
-        // the playing server is the same song on it, not another source.
-        let library = container.librarySources(artist: artist, title: title)
-        let playingFromLibrary = playedResolver.map { r in library.contains { $0.resolver == r } } ?? false
-        let resolved = (cache[key] ?? []).filter { !(playingFromLibrary && $0.resolver == playedResolver) }
-        let fillCached: [ResolvedSource]? = cache[key] == nil && library.isEmpty ? nil : resolved + library
-        guard LocalPlayFill.shared.shouldFill(playingResolver: playedResolver, cached: fillCached,
-                                              playingFromLibrary: playingFromLibrary),
+        // plug-in's library, so its other sources are found the same way
+        // (shared `fillInput`).
+        let input = LocalPlayFill.shared.fillInput(
+            playingResolver: playedResolver, resolved: cache[key],
+            library: container.librarySources(artist: artist, title: title))
+        guard LocalPlayFill.shared.shouldFill(playingResolver: playedResolver, input: input),
               playFillTracker.claim(key: key)
         else { return }
         Task { @MainActor in

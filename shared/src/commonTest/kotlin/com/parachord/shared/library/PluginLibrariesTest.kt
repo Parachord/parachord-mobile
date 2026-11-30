@@ -357,7 +357,14 @@ class PluginLibrariesTest {
         assertEquals(listOf(libPlex), withLibrarySources(null, listOf(libPlex)))
         assertEquals(listOf(spotify), withLibrarySources(listOf(spotify), emptyList()))
         assertNull(withLibrarySources(null, emptyList()))
-        assertNull(withLibrarySources(emptyList(), emptyList()))
+        assertEquals(emptyList(), withLibrarySources(emptyList(), emptyList()))
+    }
+
+    @Test
+    fun `withLibrarySources keeps a resolved-to-nothing entry empty`() {
+        // The resolvers answered with nothing: the track still reads as resolved.
+        assertEquals(emptyList<ResolvedSource>(), withLibrarySources(emptyList(), emptyList()))
+        assertNull(withLibrarySources(null, emptyList()))
     }
 
     @Test

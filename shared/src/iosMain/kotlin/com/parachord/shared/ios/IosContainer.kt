@@ -630,13 +630,15 @@ class IosContainer private constructor() {
     fun withLibrarySources(artist: String, title: String, resolved: List<ResolvedSource>?): List<ResolvedSource>? =
         com.parachord.shared.library.withLibrarySources(resolved, pluginLibraries.sourcesFor(title, artist))
 
-    /** Whether [resolverId] plays this track from a plug-in's library (#872): the play fill counts it as local. */
-    fun playsFromLibrary(artist: String, title: String, resolverId: String?): Boolean =
-        resolverId != null && pluginLibraries.sourcesFor(title, artist).any { it.resolver == resolverId }
-
-    /** Calls [onChange] whenever the library sources change, so Swift's badges re-read them (on the main thread). */
-    fun watchLibrarySources(onChange: () -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(pluginLibraries.sourceIndex) { onChange() }
+    /**
+     * Calls [onChange] whenever the library sources change, on the main thread,
+     * with whether any track has one: Swift's badges re-read them, and skip the
+     * lookup altogether while there are none (no library set up).
+     */
+    fun watchLibrarySources(onChange: (Boolean) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(pluginLibraries.sourceIndex) { index ->
+            onChange((index as? Map<*, *>)?.isNotEmpty() == true)
+        }
 
     /** Per-playlist Sync menu backend — shared with Android (no drift). */
     private val playlistSyncChannelManager by lazy {
