@@ -1909,6 +1909,10 @@ The rules are shared (`ScrobblerStatus`, `ScrobblerStatusNotices`, `FailedScrobb
 - **Settings lines.** `SettingsModel.scrobblerStatus` (`IosScrobblerStatus`, watched through `IosContainer.watchScrobblerStatus`) holds Last.fm's line (`lastFmLine`: "Last.fm is unavailable…" for a refused key, "signed you out" for an invalid session) and ListenBrainz's ("signed you out" on a 401). Last.fm's sheet shows "Sign in again" instead of "Last.fm connected" only while `lastFmOffersSignIn` is true (session invalid, key working); a refused key shows the line alone. Signing in again calls `IosContainer.connectLastFm`, which retries the queued listens.
 - **The banner.** `RootView` shows the first pending notice from `ScrobblerStatusNoticeModel` (`watchScrobblerStatusNotices`) above the playback notice. Each notice appears once per session, stays until dismissed (`dismissScrobblerStatusNotice`) and its button ("Open Last.fm" / "Open ListenBrainz") opens that plug-in's Settings sheet through the existing open-plug-in-settings path.
 
+## A playlist whose source is gone (#872)
+
+A kept-updated link import whose source is gone becomes a snapshot and says so (root `CLAUDE.md` → "A source that's gone makes it a snapshot"). The rule is the shared `PlaylistLinkUpdater.markGone`; `IosResolverRuntime.lookupPlaylist` reads the plug-in's `not-found` through the shared `pluginPlaylistLookupAnswer` (the poll script is the shared `pluginPlaylistLookupScript`), and `HostedXspfService` passes a 404 or 410 to it. The message reaches the coordinator's notice through `IosContainer.playlistNoticeSink`, which `AppBootstrap` sets.
+
 ## Playlist duplicates banner
 
 `SavedPlaylistDetailView` shows a banner under the top bar (not while editing) when `SavedPlaylistModel.duplicateCount` > 0; it's recounted whenever the playlist or its tracks change, through `IosContainer.playlistDuplicateCount` (shared `PlaylistDuplicates`), never in Swift. The confirm alert and the "Removed N duplicate tracks" note use `PlaylistDuplicateCopy`; the removal is `IosContainer.removePlaylistDuplicates`. See CLAUDE.md → "Playlist duplicates — the banner".

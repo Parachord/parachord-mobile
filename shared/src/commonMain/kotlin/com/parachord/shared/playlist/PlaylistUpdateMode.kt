@@ -1,5 +1,6 @@
 package com.parachord.shared.playlist
 
+import com.parachord.shared.deeplink.PlaylistFetchException
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.playback.resolverDisplayName
 import com.parachord.shared.sync.isLinkImportedPlaylistId
@@ -58,6 +59,31 @@ fun serviceLinkRefreshDue(playlist: Playlist, lastCheckedAt: Long?, now: Long): 
     if (!isServiceLinkPlaylist(playlist) || playlistUpdateMode(playlist) != PlaylistUpdateMode.AUTO) return false
     val last = lastCheckedAt ?: playlist.createdAt
     return now - last >= SERVICE_LINK_REFRESH_MS
+}
+
+/**
+ * The source of a link import is gone for good (#872, desktop's
+ * `isSourceGone`): a plug-in's `lookupPlaylist` threw with `reason: 'not-found'`
+ * ([PlaylistSourceGoneException]), or a hosted document's server answered 404
+ * or 410. Anything else (offline, signed out, a 500) is a failure that retries.
+ */
+fun isSourceGone(error: Throwable?): Boolean = when (error) {
+    is PlaylistSourceGoneException -> true
+    is PlaylistFetchException -> hostedStatusIsGone(error.status)
+    else -> false
+}
+
+/** A hosted document's HTTP status that means it's gone (desktop's `hostedStatusIsGone`). */
+fun hostedStatusIsGone(status: Int?): Boolean = status == 404 || status == 410
+
+/**
+ * What the person is told when a kept-updated playlist's source is gone and it
+ * became a snapshot (desktop's `goneSnapshotMessage`). [serviceName] null for a
+ * tracklist document.
+ */
+fun goneSnapshotMessage(title: String, serviceName: String?): String {
+    val where = if (serviceName != null) "on $serviceName" else "at its link"
+    return "“$title” is no longer $where, so it’s now a snapshot. Its tracks are kept."
 }
 
 /** What the playlist page offers for a link import (desktop's playlist header buttons). */

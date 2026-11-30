@@ -1495,6 +1495,8 @@ val androidModule = module {
             playlistDao = get(),
             playlistTrackDao = get(),
             imageEnrichmentService = get(),
+            // A document that's gone becomes a snapshot (#872): one rule, the updater's.
+            markGone = { p -> get<com.parachord.shared.playlist.PlaylistLinkUpdater>().markGone(p, serviceName = null) },
         )
     }
     single {
@@ -1527,6 +1529,11 @@ val androidModule = module {
             checkHostedXspf = { p -> get<com.parachord.shared.playlist.HostedXspfService>().check(p) },
             lastCheckedAt = { id -> settings.getPlaylistLinkCheckedAt(id) },
             setLastCheckedAt = { id, at -> settings.setPlaylistLinkCheckedAt(id, at) },
+            // A source that's gone (#872): "“X” is no longer on Y, so it’s now a snapshot…"
+            notify = { message ->
+                get<com.parachord.android.playback.PlaybackController>()
+                    .showNotice(com.parachord.android.playback.PlaybackNotice(message))
+            },
         )
     }
     // Saves a recommended playlist kept updated, from its card or its opened view (#865).
@@ -1607,7 +1614,16 @@ val androidModule = module {
     singleOf(::ListenBrainzSyncProvider) bind com.parachord.shared.sync.SyncProvider::class
     single<List<com.parachord.shared.sync.SyncProvider>> { getAll() }
     singleOf(::SyncScheduler)
-    singleOf(::HostedPlaylistPoller)
+    // Explicit: a defaulted ctor param under singleOf crashes launch (CLAUDE.md #37).
+    single {
+        HostedPlaylistPoller(
+            httpClient = get(),
+            playlistDao = get(),
+            playlistTrackDao = get(),
+            imageEnrichmentService = get(),
+            markGone = { p -> get<com.parachord.shared.playlist.PlaylistLinkUpdater>().markGone(p, serviceName = null) },
+        )
+    }
     single { HostedPlaylistScheduler(androidContext(), get(), get()) }
     single { MediaScanner(get(), get(), get()) }
     singleOf(::PlaylistImportManager)

@@ -22,13 +22,16 @@ import io.ktor.client.HttpClient
  *
  * Errors are logged and swallowed — the next tick retries. This matches
  * desktop's pollHostedPlaylists (app.js L32167+) where a failed fetch is
- * non-fatal.
+ * non-fatal. A document that's gone (404 or 410, the shared [isSourceGone])
+ * makes the playlist a snapshot through [markGone] (the shared
+ * `PlaylistLinkUpdater.markGone`, #872), keeping its tracks.
  */
 class HostedPlaylistPoller constructor(
     private val httpClient: HttpClient,
     private val playlistDao: PlaylistDao,
     private val playlistTrackDao: PlaylistTrackDao,
     private val imageEnrichmentService: ImageEnrichmentService,
+    private val markGone: suspend (PlaylistEntity) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "HostedPlaylistPoller"
@@ -105,6 +108,7 @@ class HostedPlaylistPoller constructor(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Hosted playlist '${playlist.name}' fetch error: ${e.message}")
+            if (com.parachord.shared.playlist.isSourceGone(e)) markGone(playlist)
             return@withContext false
         }
 

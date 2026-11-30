@@ -40,6 +40,9 @@ data class XspfImportResult(
  * every fetch (a DNS record can change between import and a later poll).
  *
  * Errors are logged and swallowed — the next tick retries (desktop parity).
+ * A document that's gone (the server answers 404 or 410, [hostedStatusIsGone])
+ * is the exception: the playlist becomes a snapshot through [markGone]
+ * ([PlaylistLinkUpdater.markGone], #872), keeping its tracks.
  *
  * Both apps import hosted XSPF links through [importHostedXspf] (via
  * [PlaylistUrlImporter]). Android still polls with its own `HostedPlaylistPoller`
@@ -51,6 +54,11 @@ class HostedXspfService(
     private val playlistDao: PlaylistDao,
     private val playlistTrackDao: PlaylistTrackDao,
     private val imageEnrichmentService: ImageEnrichmentService,
+    /**
+     * A kept-updated playlist whose document is gone becomes a snapshot and the
+     * person is told: [PlaylistLinkUpdater.markGone], so the rule lives once.
+     */
+    private val markGone: suspend (Playlist) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "HostedXspfService"
@@ -99,6 +107,7 @@ class HostedXspfService(
         throw e
     } catch (e: Exception) {
         Log.w(TAG, "Hosted '${playlist.name}': ${e.message}")
+        if (isSourceGone(e)) markGone(playlist)
         false
     }
 

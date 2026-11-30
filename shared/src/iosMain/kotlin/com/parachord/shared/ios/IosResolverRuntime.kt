@@ -393,35 +393,21 @@ class IosResolverRuntime(
      * [resolveOne]/[listModelsDynamic]. Returns the raw `{playlist, resolverId}` JSON
      * (caller parses), or null when no resolver claims it / it lacks `lookupPlaylist`
      * / the lookup fails. JSC returns the JS string value raw, so no unquoting.
+     * Throws `PlaylistSourceGoneException` when the plug-in says it's gone (#872).
      */
     @Throws(Throwable::class)
     suspend fun lookupPlaylist(url: String): String? {
         val key = "lpl_${callCounter++}"
         val u = url.jsEsc()
-        jsRuntime.evaluate(
-            """
-            (function() {
-                window.__resolveResults = window.__resolveResults || {};
-                window.__resolveResults['$key'] = 'pending';
-                (async () => {
-                    try {
-                        var result = await window.__resolverLoader.lookupPlaylist('$u');
-                        window.__resolveResults['$key'] = result ? JSON.stringify(result) : 'null';
-                    } catch (e) {
-                        window.__resolveResults['$key'] = 'error:' + ((e && e.message) ? e.message : String(e));
-                    }
-                })();
-            })();
-            """.trimIndent(),
-        )
+        jsRuntime.evaluate(com.parachord.shared.plugin.pluginPlaylistLookupScript(key, u))
         // As long as Android waits (shared PLAYLIST_LOOKUP_TIMEOUT_MS, #778).
         repeat((com.parachord.shared.plugin.PLAYLIST_LOOKUP_TIMEOUT_MS / POLL_INTERVAL_MS).toInt()) {
             delay(POLL_INTERVAL_MS)
             val raw = jsRuntime.evaluate("window.__resolveResults['$key']")
             if (raw != null && raw != "pending") {
                 jsRuntime.evaluate("delete window.__resolveResults['$key']; null")
-                if (raw == "null" || raw.startsWith("error:")) return null
-                return raw
+                // A `not-found` reason throws PlaylistSourceGoneException (#872).
+                return com.parachord.shared.plugin.pluginPlaylistLookupAnswer(raw)
             }
         }
         return null

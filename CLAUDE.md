@@ -409,6 +409,20 @@ Common Mistakes #6 — don't reimplement plugin logic natively — applied to *d
   (`PlaylistLinkUpdater.perform`, which says how it went). Re-importing an XSPF link checks the
   existing playlist instead of saving a second one. Import failures show
   `PlaylistUpdateCopy.importFailed`, never a raw error.
+  **A source that's gone makes it a snapshot (#872, desktop's `snapshotGoneSource`).** When a
+  kept-updated playlist's check says its source is gone for good (shared `isSourceGone`: a
+  plug-in's `lookupPlaylist` threw with `reason: 'not-found'`, carried through the poll as
+  `error:reason:not-found:…` and read by the shared `pluginPlaylistLookupAnswer` into
+  `PlaylistSourceGoneException`; or a hosted XSPF answered 404 or 410, `hostedStatusIsGone` over
+  `PlaylistFetchException.status`), it becomes a snapshot (`autoUpdate = false`), keeps its tracks,
+  and the person is told `goneSnapshotMessage` ("“X” is no longer on Subsonic, so it’s now a
+  snapshot. Its tracks are kept.", "at its link" for a document) through each app's notice
+  (`PlaylistLinkUpdater(notify = …)`: Android `PlaybackController.showNotice`, iOS
+  `IosContainer.playlistNoticeSink` → the coordinator's notice). One rule,
+  `PlaylistLinkUpdater.markGone`, which the hourly service-link check, Check now (which returns the
+  message instead of notifying) and both hosted pollers (`HostedXspfService` and Android's
+  `HostedPlaylistPoller`, through their `markGone`) use. Any other failure keeps it kept updated.
+  Told once needs no flag: a snapshot is never checked again.
   Both apps used to choose by URL shape (`open.spotify.com` / `music.apple.com`, else XSPF),
   so a SoundCloud set was fetched as XSPF and failed. A Spotify link imports without a
   Spotify connection too, from the public embed page (tracks keep their Spotify ids).

@@ -545,7 +545,9 @@ class PluginManager constructor(
      * Registry-driven playlist resolution (#281): the resolver-loader finds the
      * resolver whose `urlPatterns` claim [url] and calls its `lookupPlaylist`.
      * Returns the raw `{playlist, resolverId}` JSON (caller parses), or null if no
-     * resolver claims it / it has no `lookupPlaylist` / the lookup fails. This is
+     * resolver claims it / it has no `lookupPlaylist` / the lookup fails. Throws
+     * [com.parachord.shared.playlist.PlaylistSourceGoneException] when the plug-in
+     * says the playlist is gone (`reason: 'not-found'`, #872). This is
      * what makes any resolver "just work" for playlist URLs — no per-provider code.
      *
      * Uses the unique-key POLL (not a bare `(async()=>)()`, which yields the
@@ -555,29 +557,14 @@ class PluginManager constructor(
         ensureInitialized()
         val key = "lpl_${lookupCounter++}"
         val escaped = escapeForJs(url)
-        jsRuntime.evaluate(
-            """
-            (function() {
-                window.__resolveResults = window.__resolveResults || {};
-                window.__resolveResults['$key'] = 'pending';
-                (async () => {
-                    try {
-                        var result = await window.__resolverLoader.lookupPlaylist('$escaped');
-                        window.__resolveResults['$key'] = result ? JSON.stringify(result) : 'null';
-                    } catch (e) {
-                        window.__resolveResults['$key'] = 'error:' + ((e && e.message) ? e.message : String(e));
-                    }
-                })();
-            })();
-            """.trimIndent(),
-        )
+        jsRuntime.evaluate(pluginPlaylistLookupScript(key, escaped))
         repeat((PLAYLIST_LOOKUP_TIMEOUT_MS / LOOKUP_POLL_INTERVAL_MS).toInt()) {
             delay(LOOKUP_POLL_INTERVAL_MS)
             val raw = jsRuntime.evaluate("window.__resolveResults['$key']")?.unquote()
             if (raw != null && raw != "pending") {
                 jsRuntime.evaluate("delete window.__resolveResults['$key']; null")
-                if (raw == "null" || raw.startsWith("error:")) return null
-                return raw
+                // A `not-found` reason throws PlaylistSourceGoneException (#872).
+                return pluginPlaylistLookupAnswer(raw)
             }
         }
         return null

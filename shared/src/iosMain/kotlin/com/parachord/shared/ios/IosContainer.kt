@@ -1163,6 +1163,8 @@ class IosContainer private constructor() {
             playlistDao = playlistDao,
             playlistTrackDao = playlistTrackDao,
             imageEnrichmentService = imageEnrichmentService,
+            // A document that's gone becomes a snapshot (#872): one rule, the updater's.
+            markGone = { p -> playlistLinkUpdater.markGone(p, serviceName = null) },
         )
     }
 
@@ -1330,8 +1332,17 @@ class IosContainer private constructor() {
             checkHostedXspf = { p -> hostedXspfService.check(p) },
             lastCheckedAt = { id -> settingsStore.getPlaylistLinkCheckedAt(id) },
             setLastCheckedAt = { id, at -> settingsStore.setPlaylistLinkCheckedAt(id, at) },
+            // A source that's gone (#872): shown in the coordinator's notice.
+            notify = { message -> playlistNoticeSink?.invoke(message) },
         )
     }
+
+    /**
+     * Set from Swift at start-up (`AppBootstrap`): shows a message in the
+     * coordinator's notice. A kept-updated playlist whose source is gone tells
+     * the person through it (#872, shared `goneSnapshotMessage`).
+     */
+    var playlistNoticeSink: ((String) -> Unit)? = null
 
     /** Add/follow a friend by username or "service:username" / profile URL (#198,
      *  FAB "Add Friend"). Returns null on success, else a user-facing error. */
