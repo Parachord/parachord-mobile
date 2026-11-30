@@ -116,14 +116,19 @@ fun PlaylistSyncLineRow(
     }
 
     @Composable
-    fun here() = Image(
-        painter = painterResource(R.drawable.widget_art_logo),
-        contentDescription = PlaylistSyncLine.HERE_LABEL,
+    // The launcher icon's two vector layers. Not widget_art_logo: that's a
+    // layer-list, which painterResource refuses (it threw on every page that
+    // showed this icon).
+    fun here() = Box(
         modifier = Modifier
             .alpha(dim)
             .size(TILE)
-            .clip(RoundedCornerShape(4.dp)),
-    )
+            .clip(RoundedCornerShape(4.dp))
+            .semantics { contentDescription = PlaylistSyncLine.HERE_LABEL },
+    ) {
+        Image(painter = painterResource(R.drawable.ic_launcher_background), contentDescription = null, modifier = Modifier.matchParentSize())
+        Image(painter = painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.matchParentSize())
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
