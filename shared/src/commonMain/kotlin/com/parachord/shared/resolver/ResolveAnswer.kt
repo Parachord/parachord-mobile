@@ -41,8 +41,11 @@ import kotlinx.serialization.json.contentOrNull
  * candidate the caller can't turn into a source is a miss, as it is for a single
  * answer.
  *
- * A pure function of its arguments, so the desktop renderer, desktop's main
- * process and both apps' hosts agree on the pick (`sync-providers/resolve-answer.js`).
+ * A port of desktop's `sync-providers/resolve-answer.js`, with one deliberate
+ * difference: desktop ranks a single object as a one-item list (so the matcher
+ * gates it), while here it is left alone — see above. Mobile re-scores every
+ * source centrally instead ([ResolverGating.rescore]), which drops a wrong song
+ * below the 0.60 floor, and a plug-in's `resolvePicks` choice survives.
  */
 fun pickResolveAnswer(
     answerJson: String?,

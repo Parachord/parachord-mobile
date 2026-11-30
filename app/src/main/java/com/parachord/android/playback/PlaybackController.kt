@@ -4709,12 +4709,14 @@ class PlaybackController constructor(
                     Log.d(TAG, "Play fill: nothing new for '${track.title}'" +
                         if (report.failed.isNotEmpty()) " (couldn't answer: ${report.failed})" else "")
                     if (current == null && report.sources.isNotEmpty()) {
-                        trackResolverCache.putSources(track.title, track.artist, report.sources, report.failed)
+                        trackResolverCache.putSources(
+                            track.title, track.artist, report.sources, report.failed, album = track.album,
+                        )
                     }
                     return@launch
                 }
                 Log.d(TAG, "Play fill: '${track.title}' → ${merged.map { it.resolver }}")
-                trackResolverCache.putSources(track.title, track.artist, merged, report.failed)
+                trackResolverCache.putSources(track.title, track.artist, merged, report.failed, album = track.album)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Play fill failed for '${track.title}': ${e.message}")
@@ -4750,7 +4752,7 @@ class PlaybackController constructor(
 
             // Cache the results so reselectBestSource works for queue tracks too;
             // resolvers that couldn't answer are asked again later (#566).
-            trackResolverCache.putSources(track.title, track.artist, sources, report.failed)
+            trackResolverCache.putSources(track.title, track.artist, sources, report.failed, album = track.album)
 
             val best = resolverScoring.selectBest(sources)
                 ?: return OnTheFlyResolve(track, resolversCouldNotAnswer = report.failed.isNotEmpty())

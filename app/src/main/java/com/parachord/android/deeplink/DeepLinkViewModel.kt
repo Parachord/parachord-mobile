@@ -521,6 +521,9 @@ class DeepLinkViewModel constructor(
                 "${track.title} ${track.artist}",
                 targetTitle = track.title,
                 targetArtist = track.artist,
+                // The linked track's own album breaks a tie between recordings
+                // that share artist and title (#719).
+                album = track.album,
             )
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -530,7 +533,11 @@ class DeepLinkViewModel constructor(
         val others = report?.sources.orEmpty()
         val sources = others.filter { it.resolver != linked.source?.resolver } + listOfNotNull(linked.source)
         // Resolvers that couldn't answer are asked again later (#566).
-        if (sources.isNotEmpty()) trackResolverCache.putSources(track.title, track.artist, sources, report?.failed)
+        if (sources.isNotEmpty()) {
+            trackResolverCache.putSources(
+                track.title, track.artist, sources, report?.failed, album = track.album,
+            )
+        }
         Log.d(TAG, "Linked track '${track.title}' by ${track.artist} from ${linked.source?.resolver}; sources ${sources.map { it.resolver }}")
         playbackController.playTrack(track)
     }

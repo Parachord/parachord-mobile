@@ -92,7 +92,7 @@ class IosResolverRuntime(
     ): ResolvedSource? = when (resolverId) {
         // No developer token → the catalog makes no request. The album breaks a
         // tie between catalog songs that share artist and title exactly.
-        "applemusic" -> resolveAppleMusicNative(query, targetTitle, targetArtist, album = album)
+        "applemusic" -> resolveAppleMusicNative(query, targetTitle, targetArtist, targetAlbum = album)
         "localfiles" -> resolveLocalFileNative(targetTitle, targetArtist)
         else -> null
     }

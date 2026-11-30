@@ -260,9 +260,12 @@ fun <T> selectBestMatch(
     albumOf: (T) -> String? = { null },
 ): T? {
     // Tier 1: exact recording MBID, trimmed + lower-cased on both sides, as
-    // desktop's `pickTrackMatch` compares it and as [scoreConfidence]'s own
-    // identity tier does: a service that upper-cases its tag (or a caller that
-    // does) is still the same recording. An empty value on either side is no id.
+    // desktop's `pickTrackMatch` compares it: a service that upper-cases its tag
+    // (or a caller that does) is still the same recording. An empty value on
+    // either side is no id. [scoreConfidence] compares case-insensitively but
+    // does NOT trim — desktop has the same asymmetry, so a padded MBID is picked
+    // here and then scored by name; trim on both sides there first if that
+    // matters.
     if (!targetMbid.isNullOrEmpty()) {
         val wanted = targetMbid.trim().lowercase()
         results.firstOrNull {
@@ -283,17 +286,8 @@ fun <T> selectBestMatch(
     // The album ranking, in the order a hit is preferred: agreeing, no album
     // named, another album. Each tier below walks that order, so the album only
     // ever decides between hits the names already tied, and the results' own
-    // order breaks what is left.
-    fun albumRank(result: T): Int {
-        if (targetAlbumKey.isEmpty()) return NO_ALBUM_OPINION
-        val found = normalizeAlbumTitle(albumOf(result))
-        return when {
-            // A hit that names no album has no opinion, like a request that names none.
-            found.isEmpty() -> NO_ALBUM_OPINION
-            found == targetAlbumKey -> ALBUM_AGREES
-            else -> ALBUM_DISAGREES
-        }
-    }
+    // order breaks what is left. Folded once per hit, since every tier reads it.
+    val ranked = results.map { it to albumRank(it, targetAlbumKey, albumOf) }
     // Tier 3: exact normalized title and artist. A trailing remaster label on
     // the result ("- 2016 Remaster", "(Remastered 2009)") doesn't count
     // against it unless the request names one too: services label remastered
@@ -305,26 +299,36 @@ fun <T> selectBestMatch(
         return normalizeStr(title) == nt && normalizeStr(artistOf(result)) == na
     }
     for (rank in ALBUM_RANK_ORDER) {
-        results.firstOrNull { albumRank(it) == rank && exactName(it) }?.let { return it }
+        ranked.firstOrNull { (r, k) -> k == rank && exactName(r) }?.let { return it.first }
     }
     // Tier 4: a name match that isn't another version (a live cut, remix or
     // cover the target doesn't name). Tier 5: any name match, so
     // "Song - Remastered"-style catalog titles and variant-only results still
     // resolve (desktop parachord#1115). The album breaks a tie in both, in the
     // same order as tier 3.
-    val namesMatch: (T) -> Boolean = {
-        titlesMatch(targetTitle, titleOf(it)) && artistsMatch(targetArtist, artistOf(it))
+    fun namesMatch(result: T): Boolean =
+        titlesMatch(targetTitle, titleOf(result)) && artistsMatch(targetArtist, artistOf(result))
+    for (rank in ALBUM_RANK_ORDER) {
+        ranked.firstOrNull { (r, k) ->
+            k == rank && namesMatch(r) && !isOtherVersion(titleOf(r), artistOf(r), targetTitle, targetArtist)
+        }?.let { return it.first }
     }
     for (rank in ALBUM_RANK_ORDER) {
-        results.firstOrNull {
-            albumRank(it) == rank && namesMatch(it) &&
-                !isOtherVersion(titleOf(it), artistOf(it), targetTitle, targetArtist)
-        }?.let { return it }
-    }
-    for (rank in ALBUM_RANK_ORDER) {
-        results.firstOrNull { albumRank(it) == rank && namesMatch(it) }?.let { return it }
+        ranked.firstOrNull { (r, k) -> k == rank && namesMatch(r) }?.let { return it.first }
     }
     return null
+}
+
+/** [albumRank]'s three ranks, from a hit and the target's already-folded album. */
+private fun <T> albumRank(result: T, normalizedTargetAlbum: String, albumOf: (T) -> String?): Int {
+    if (normalizedTargetAlbum.isEmpty()) return NO_ALBUM_OPINION
+    val found = normalizeAlbumTitle(albumOf(result))
+    return when {
+        // A hit that names no album has no opinion, like a request that names none.
+        found.isEmpty() -> NO_ALBUM_OPINION
+        found == normalizedTargetAlbum -> ALBUM_AGREES
+        else -> ALBUM_DISAGREES
+    }
 }
 
 /** A hit naming the album asked for (folded): preferred over every other tier of album agreement. */

@@ -6,8 +6,9 @@ import kotlin.test.assertNull
 
 /**
  * The album breaks a tie in [selectBestMatch], never a gate — desktop's
- * `tests/chat/track-match.test.js` vectors (parachord#1258 step 1), which
- * `docs/architecture/android-parity.md` holds this matcher to (mobile #719).
+ * `tests/chat/track-match.test.js` vectors (parachord#1258 step 1). Desktop's
+ * parity doc (its `docs/architecture/android-parity.md`, not in this repo) holds
+ * this matcher to `pickTrackMatch`'s ties for the same reason (mobile #719).
  *
  * Two recordings of one song can share artist AND title exactly — a studio cut
  * and a live album's copy of it, neither tagged "(Live)" — so both score 0.95,

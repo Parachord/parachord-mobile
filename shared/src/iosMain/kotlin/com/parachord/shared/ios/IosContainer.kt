@@ -4623,9 +4623,9 @@ class IosContainer private constructor() {
             trackDao = trackDao,
             mbidEnrichmentService = mbidEnrichmentService,
             achordionClient = achordionClient,
-            resolveByTitleArtist = { title, artist ->
+            resolveTrack = { title, artist, album ->
                 com.parachord.shared.enrichment.CrossResolverEnrichmentService.ResolvedSources.fromSources(
-                    resolveSources(artist, title, null),
+                    resolveSources(artist, title, album),
                 )
             },
         )
