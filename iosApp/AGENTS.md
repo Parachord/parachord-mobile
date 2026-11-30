@@ -415,7 +415,9 @@ The runtime split: **Kotlin owns lifecycle, Swift owns polyfills.**
 - **The plug-in host (`this.host`) comes from `BOOTSTRAP_JS`'s `plugin-host-supplier`
   block**, the same text as Android's `bootstrap.html` (a test compares them):
   `IosJsRuntime` builds the loader with `new ResolverLoader({ host: window.__parachordHostSupplier })`,
-  and `openExternal` is a Swift callable on `NativeBridge` (`JsPolyfills`). Root
+  and `openExternal` and `saveConfig` are Swift callables on `NativeBridge` (`JsPolyfills`).
+  `saveConfig` forwards to `IosContainer.pluginSaveConfig`, the shared
+  `PluginConfigJsCalls` / `PluginConfigSaver` (#905): Plex keeps its sign-in that way. Root
   `CLAUDE.md` → "The plug-in host contract".
 - Storage polyfill enforces the same allowlist as Android
   (`parachord.*` / `plugin.*` key prefixes only).

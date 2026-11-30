@@ -45,6 +45,8 @@ class JsBridge constructor(
     private val settingsStore: com.parachord.shared.settings.SettingsStore,
     /** The `webSession` host bridge NativeBridge answers plugins' `this.host.webSession` with. */
     private val webSessionBridge: com.parachord.shared.websession.WebSessionBridge,
+    /** `this.host.saveConfig` (desktop parachord#1728): the shared [com.parachord.shared.plugin.PluginConfigSaver]. */
+    private val saveConfig: suspend (pluginId: String, patchJson: String) -> String,
 ) : JsRuntime {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -66,7 +68,7 @@ class JsBridge constructor(
         if (System.currentTimeMillis() - initFailedAt < INIT_RETRY_MS) return@withContext
 
         val pageLoaded = CompletableDeferred<Unit>()
-        val nativeBridge = NativeBridge(httpClient, scope, dataStore, mbidEnrichment, appleMusicCatalog, settingsStore, webSessionBridge)
+        val nativeBridge = NativeBridge(httpClient, scope, dataStore, mbidEnrichment, appleMusicCatalog, settingsStore, webSessionBridge, saveConfig)
 
         val wv = WebView(context).apply {
             settings.javaScriptEnabled = true

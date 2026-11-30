@@ -3591,6 +3591,35 @@ class IosContainer private constructor() {
         )
     }
 
+    /**
+     * A plugin saving its own settings (`this.host.saveConfig`, desktop
+     * parachord#1728): store the merge, write it into the running plugin, keep
+     * `active_resolvers` in step with its configured answer (as a field-editor
+     * save does, #670) and read its library again in full (#872).
+     */
+    val pluginConfigSaver: com.parachord.shared.plugin.PluginConfigSaver by lazy {
+        com.parachord.shared.plugin.PluginConfigSaver(
+            userConfig = pluginUserConfig,
+            pluginManager = { pluginManager },
+            afterSave = { id ->
+                pluginManager.isPluginConfiguredOrNull(id)?.let { applyPluginConfiguredToActive(id, it) }
+                pluginLibraries.configChanged(id)
+            },
+        )
+    }
+
+    private val pluginConfigJs: com.parachord.shared.plugin.PluginConfigJsCalls by lazy {
+        com.parachord.shared.plugin.PluginConfigJsCalls(
+            scope = appScope,
+            evaluate = { script -> withContext(Dispatchers.Main) { pluginJsRuntime.evaluate(script) } },
+            save = { id, patchJson -> pluginConfigSaver.save(id, patchJson) },
+        )
+    }
+
+    /** `NativeBridge.saveConfig` (the supplier's `saveConfig`); false for a malformed callback id. Nothing in the patch is logged. */
+    fun pluginSaveConfig(callbackId: String, pluginId: String, patchJson: String): Boolean =
+        pluginConfigJs.call(callbackId, pluginId, patchJson)
+
     /** `NativeBridge.webSessionCall` (the bootstrap's `__wsCall`); false for a malformed callback id. */
     fun webSessionCall(callbackId: String, method: String, argsJson: String): Boolean =
         webSessionJs.call(callbackId, method, argsJson)

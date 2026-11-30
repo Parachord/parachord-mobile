@@ -219,6 +219,16 @@ class PluginManager constructor(
     }
 
     /**
+     * Write the host's config into the running plugins now, after a plugin
+     * saved its own settings (`this.host.saveConfig`, [PluginConfigSaver]), so
+     * its next `getConfig()` sees them; [appliedConfigs] follows, so the next
+     * apply doesn't count the change again.
+     */
+    suspend fun reapplyResolverConfigs() {
+        if (initialized) applyResolverConfigs()
+    }
+
+    /**
      * Write the host's config into each resolver it covers (`r.config`, which
      * every resolver-loader call falls back to). Skips the JS round-trip when
      * the config hasn't changed since it was last written.
