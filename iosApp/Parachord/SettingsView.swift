@@ -1299,6 +1299,11 @@ private struct PluginConfigSheet: View {
 
                     serviceSection
                 }
+                // A server's playlists (#872, desktop's PluginPlaylists): shown
+                // while the plug-in is on and set up (shared `showsPluginPlaylists`).
+                if sheet.playlistsWhenConfigured && model.pluginConfigured[service.id] == true {
+                    PluginPlaylistsSection(service: service)
+                }
             }
             .navigationTitle("Configure").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -1978,6 +1983,15 @@ private struct PluginFieldsSection: View {
                     }
                 }
             }
+            // Save's feedback (desktop's "Credentials saved"): shown once the
+            // plug-in's own `isConfigured` says it's set up.
+            if configured {
+                HStack(spacing: 6) {
+                    PCIcon(icon: .check, size: 14, tint: PC.success)
+                    Text(PluginUserConfigKt.CREDENTIALS_SAVED).font(.system(size: 12)).foregroundStyle(PC.textSuccess)
+                }
+                .accessibilityElement(children: .combine)
+            }
             Button("Save") { model.savePluginFields(service.id, drafts) }
                 .foregroundStyle(PC.accent)
             Button {
@@ -2010,5 +2024,135 @@ private struct PluginFieldsSection: View {
 
     private func binding(_ key: String) -> Binding<String> {
         Binding(get: { drafts[key] ?? "" }, set: { drafts[key] = $0 })
+    }
+}
+
+/// A server's playlists in its sheet (#872, desktop's `PluginPlaylists`): read
+/// when the section shows, a failure says so with Try again, and each row's
+/// Import runs the app's link import (the shared question, kept updated or a
+/// snapshot, then the import). The question is asked here: the app's own
+/// import alert sits under Settings and can't show over it.
+private struct PluginPlaylistsSection: View {
+    let service: PCService
+    @State private var state: IosPluginPlaylists?
+    @State private var importing: String?
+    @State private var question: IosImportQuestion?
+    @State private var questionUrl = ""
+    @State private var message: String?
+    private let copy = PluginPlaylistsCopy.shared
+    private var container: IosContainer { IosContainer.companion.shared }
+
+    var body: some View {
+        Section {
+            Text(copy.hint(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
+            if let state {
+                if state.failed {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(copy.failedTitle(name: service.name)).font(.system(size: 14))
+                            Text(copy.failedHint(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Button(copy.TRY_AGAIN) { Task { await read() } }.buttonStyle(.bordered)
+                    }
+                } else if state.rows.isEmpty {
+                    Text(copy.empty(name: service.name)).font(.system(size: 12)).foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.rows, id: \.url) { row in playlistRow(row) }
+                }
+            } else {
+                ForEach(0..<3, id: \.self) { _ in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 4).fill(PC.placeholder).frame(width: 140, height: 13)
+                            RoundedRectangle(cornerRadius: 4).fill(PC.placeholder).frame(width: 70, height: 12)
+                        }
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 6).fill(PC.placeholder).frame(width: 64, height: 28)
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+        } header: {
+            Text(copy.SECTION)
+        }
+        .task { await read() }
+        .alert(question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } })) {
+            if let q = question {
+                if q.options.isEmpty {
+                    Button(q.confirmLabel) { answer(-1) }
+                } else {
+                    ForEach(q.options, id: \.label) { option in
+                        Button(option.label) { answer(option.keepsUpdated ? 1 : 0) }
+                    }
+                }
+                Button(q.cancelLabel, role: .cancel) { question = nil }
+            }
+        } message: {
+            if let q = question {
+                Text(([q.blurb] + q.options.map { "\($0.label): \($0.hint)" }).joined(separator: "\n\n"))
+            }
+        }
+        .alert(copy.SECTION, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK") { message = nil }
+        } message: { Text(message ?? "") }
+    }
+
+    private func playlistRow(_ row: IosPluginPlaylistRow) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title).font(.system(size: 14))
+                if let hint = row.hint { Text(hint).font(.system(size: 12)).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            if importing == row.url {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(row.imported ? copy.IMPORTED : copy.IMPORT) { start(row.url) }
+                    .buttonStyle(.bordered)
+                    .disabled(row.imported || importing != nil)
+                    .accessibilityLabel(row.imported ? copy.importedLabel(title: row.title) : copy.importLabel(title: row.title))
+            }
+        }
+    }
+
+    private func read() async {
+        state = nil
+        state = (try? await container.pluginPlaylists(id: service.id)) ?? IosPluginPlaylists(failed: true, rows: [])
+    }
+
+    private func start(_ url: String) {
+        guard importing == nil else { return }
+        importing = url
+        Task {
+            let q = try? await container.playlistImportQuestion(url: url, confirmsExternalLink: false)
+            if let q {
+                importing = nil
+                questionUrl = url
+                question = q
+            } else {
+                await run(url, keepUpdated: -1)
+            }
+        }
+    }
+
+    private func answer(_ keepUpdated: Int32) {
+        let url = questionUrl
+        question = nil
+        importing = url
+        Task { await run(url, keepUpdated: keepUpdated) }
+    }
+
+    private func run(_ url: String, keepUpdated: Int32) async {
+        let outcome = try? await container.importPlaylistLink(url: url, keepUpdated: keepUpdated)
+        importing = nil
+        if let failure = outcome?.failure {
+            message = failure
+        } else if outcome == nil {
+            message = PlaylistUpdateCopy.shared.IMPORT_FAILED
+        } else if let fresh = try? await container.pluginPlaylists(id: service.id) {
+            // Re-read quietly, so the row now reads Imported without a skeleton.
+            state = fresh
+        }
     }
 }

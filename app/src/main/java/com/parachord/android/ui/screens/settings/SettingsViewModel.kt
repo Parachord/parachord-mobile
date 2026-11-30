@@ -50,6 +50,7 @@ class SettingsViewModel constructor(
     private val lastFmStatus: com.parachord.shared.api.LastFmStatus,
     private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
     private val pluginLibraries: com.parachord.shared.library.PluginLibraries,
+    private val playlistUrlImporter: com.parachord.shared.playlist.PlaylistUrlImporter,
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
@@ -288,6 +289,33 @@ class SettingsViewModel constructor(
                 PluginConnectionTest.Failed(e.message ?: "Connection failed")
             }
             _pluginConnectionTests.value = _pluginConnectionTests.value + (pluginId to result)
+        }
+    }
+
+    // ── A server's playlists (#872, desktop's PluginPlaylists) ───────
+
+    /** Each plug-in's Playlists section (shared `loadPluginPlaylists`), per plugin id. */
+    private val _pluginPlaylists =
+        MutableStateFlow<Map<String, com.parachord.shared.playlist.PluginPlaylistsState>>(emptyMap())
+    val pluginPlaylists: StateFlow<Map<String, com.parachord.shared.playlist.PluginPlaylistsState>> =
+        _pluginPlaylists.asStateFlow()
+
+    /**
+     * Read [pluginId]'s playlists. [quiet] keeps the rows on screen while it
+     * reads (after an import, so the row turns to Imported without a skeleton).
+     */
+    fun loadPluginPlaylists(pluginId: String, quiet: Boolean = false) {
+        if (!quiet) {
+            _pluginPlaylists.value = _pluginPlaylists.value +
+                (pluginId to com.parachord.shared.playlist.PluginPlaylistsState.Loading)
+        }
+        viewModelScope.launch {
+            val state = com.parachord.shared.playlist.loadPluginPlaylists(
+                pluginId,
+                getPlaylists = { pluginManager.getPlaylists(it) },
+                isImported = { playlistUrlImporter.isImported(it) },
+            )
+            _pluginPlaylists.value = _pluginPlaylists.value + (pluginId to state)
         }
     }
 

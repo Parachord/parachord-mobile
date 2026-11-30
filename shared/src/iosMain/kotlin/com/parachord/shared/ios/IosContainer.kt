@@ -3952,6 +3952,32 @@ class IosContainer private constructor() {
     }
 
     /**
+     * A server's playlists for its sheet (#872, shared `loadPluginPlaylists`):
+     * each with its "12 tracks" hint and whether it's already imported. A read
+     * that failed is `failed` (Try again), never an empty list.
+     */
+    @Throws(Throwable::class)
+    suspend fun pluginPlaylists(id: String): IosPluginPlaylists =
+        when (val state = com.parachord.shared.playlist.loadPluginPlaylists(
+            id,
+            getPlaylists = { pluginManager.getPlaylists(it) },
+            isImported = { playlistUrlImporter.isImported(it) },
+        )) {
+            is com.parachord.shared.playlist.PluginPlaylistsState.Ready -> IosPluginPlaylists(
+                failed = false,
+                rows = state.items.map {
+                    IosPluginPlaylistRow(
+                        title = it.playlist.title,
+                        hint = it.hint,
+                        url = it.playlist.url,
+                        imported = it.imported,
+                    )
+                },
+            )
+            else -> IosPluginPlaylists(failed = true, rows = emptyList())
+        }
+
+    /**
      * At launch: a plug-in with the field editor that is configured and was
      * never put in `active_resolvers` is added once (an install that set
      * Subsonic up before this change); one whose config is gone is taken out.
@@ -4368,6 +4394,11 @@ class IosContainer private constructor() {
             hasStatus = info.capabilities["status"] == true,
             canSignIn = info.hasSignIn,
             canSignOut = info.hasSignOut,
+            playlistsWhenConfigured = com.parachord.shared.playlist.showsPluginPlaylists(
+                declaresPlaylists = info.capabilities["playlists"] == true,
+                enabled = shownActive,
+                configured = true,
+            ),
             qualityTitle = when (quality) {
                 is com.parachord.shared.playback.drm.PlaybackQualityLine.Follows -> quality.summary
                 is com.parachord.shared.playback.drm.PlaybackQualityLine.ExternalControl -> quality.title
@@ -5806,10 +5837,22 @@ data class IosPluginSheet(
     val hasStatus: Boolean,
     val canSignIn: Boolean,
     val canSignOut: Boolean,
+    /**
+     * The Playlists section shows (#872, shared `showsPluginPlaylists`) once
+     * the plug-in is also configured: it declares `capabilities.playlists` and
+     * reads on.
+     */
+    val playlistsWhenConfigured: Boolean = false,
     /** The sheet's "Playback quality" line (shared `PlaybackQualityLine`): who sets it; null for none. */
     val qualityTitle: String? = null,
     val qualityDetail: String? = null,
 )
+
+/** A server's playlists for its sheet ([IosContainer.pluginPlaylists], #872). */
+data class IosPluginPlaylists(val failed: Boolean, val rows: List<IosPluginPlaylistRow>)
+
+/** One playlist: its title, its "12 tracks" hint (null when unknown), its link, whether it's imported. */
+data class IosPluginPlaylistRow(val title: String, val hint: String?, val url: String, val imported: Boolean)
 
 /** The import question for Swift (#689, shared `PlaylistImportQuestion`); no options means a plain confirmation. */
 data class IosImportQuestion(

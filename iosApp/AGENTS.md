@@ -1716,6 +1716,11 @@ shared; iOS supplies AVPlayer and the sheet.
   plug-in's own search). Passwords go to the Keychain; `PluginUserConfig`
   caches the configs in memory until a save. Unconfigured, its disabled row
   reads "Set up" (`SettingsViewModel.needsSetup`).
+  Once configured it shows "Credentials saved" under the fields
+  (`CREDENTIALS_SAVED`). A plug-in with `capabilities.playlists` also gets a
+  Playlists section (`PluginPlaylistsSection`, #872; root `CLAUDE.md` → "A
+  server's playlists in its sheet"): it asks the import question itself,
+  since `RootView`'s import alert can't present over Settings.
 - **`active_resolvers` must hold it.** iOS's coordinator asks only active
   resolvers, so `savePluginConfig` adds it when the save leaves it configured
   and removes it when the config is cleared (shared

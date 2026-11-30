@@ -170,6 +170,12 @@ fun activeResolversAfterConfig(active: List<String>, pluginId: String, configure
     else -> null
 }
 
+/**
+ * The generic field editor's line once the plug-in is set up, under its
+ * fields (desktop's `plugin-settings-dialog.js`): the feedback for Save.
+ */
+const val CREDENTIALS_SAVED = "Credentials saved"
+
 /** Test connection's line when the plug-in's search answered (desktop's wording). */
 fun connectionTestOkMessage(resultCount: Int): String =
     "Connected — $resultCount result${if (resultCount == 1) "" else "s"} for \"test\""
