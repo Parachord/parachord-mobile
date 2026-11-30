@@ -197,22 +197,27 @@ object PlaylistCopies {
     private fun rankOf(services: List<Service>, id: String) = services.firstOrNull { it.id == id }?.sourceRank
 
     /**
-     * Step 3 of #884: the service the rule says a local playlist's source really
-     * is, when it isn't the one mobile holds, else null. Mobile's sources were
-     * picked by pull order (the cross-provider name match), so a client can hold
-     * a copy as the source; desktop's links are its history and its markers say so.
+     * Step 3 of #884: the copy that should be a local playlist's source instead
+     * of the one mobile holds, else null. Mobile's sources were partly picked by
+     * pull order (the cross-provider name match), so it can hold a copy as the
+     * source. Its links aren't evidence (some are name matches, some to
+     * playlists the person only follows), so only a marker moves a source, with
+     * one exception for Apple Music, which can't carry one.
      *
      * Asked during one provider's pull, with that provider's [remote]:
-     * - [remote] is one of the playlist's mirrors ([linked]): the rule is asked
-     *   over the source (owned unless read-only there) and the remote (its
-     *   marker and owner as the service shows them). The remote wins when the
-     *   rule makes it the source: it's yours to someone else's, or it ranks
-     *   higher, or the source isn't what its marker names.
      * - [remote] is the playlist's source and carries a marker naming one of its
-     *   mirrors: that mirror is the source (rule 1).
-     *
-     * Only what this pull can see takes part: a mirror on another service whose
-     * marker and owner aren't known here is never made the source by rank alone.
+     *   mirrors ([linked]): that mirror is the source (rule 1, the marker
+     *   desktop writes on the copies it made).
+     * - [remote] is one of its mirrors and the source is on a service that can't
+     *   carry a marker (`descriptionFixedAtCreate`, Apple Music): the mirror
+     *   becomes the source when it's yours, carries no marker at all (a marked
+     *   copy is a copy, whatever it names) and ranks higher. That is the only
+     *   move by rank: desktop marks the Spotify copy of a playlist made in Apple
+     *   Music, so an unmarked one is taken as the source (#1705's case).
+     * - Nothing else moves a source: not rank off Spotify or ListenBrainz, never
+     *   a playlist the person only follows. On a Pixel those moved ListenBrainz
+     *   playlists onto same-named public Spotify playlists the old name match
+     *   had linked.
      */
     fun takeover(
         source: Source,
@@ -224,12 +229,14 @@ object PlaylistCopies {
         val markedFrom = resolveMarker(PlaylistSourceRule.parseMarker(remote.description), services)
         if (remote.providerId != source.providerId) {
             if (linked.none { it.providerId == remote.providerId && it.externalId == remote.externalId }) return null
+            if (services.first { it.id == source.providerId }.descriptionFixedAtCreate.not()) return null
+            if (remote.isOwned != true || PlaylistSourceRule.parseMarker(remote.description) != null) return null
             val pick = PlaylistSourceRule.pickPlaylistSource(listOf(
                 PlaylistSourceRule.Candidate(source.providerId, source.externalId, source.owned, rankOf(services, source.providerId)),
-                PlaylistSourceRule.Candidate(remote.providerId, remote.externalId, remote.isOwned, rankOf(services, remote.providerId), markedFrom),
+                PlaylistSourceRule.Candidate(remote.providerId, remote.externalId, true, rankOf(services, remote.providerId)),
             )) ?: return null
             return if (pick.source.providerId == remote.providerId) {
-                Source(remote.providerId, remote.externalId, remote.isOwned)
+                Source(remote.providerId, remote.externalId, true)
             } else null
         }
         if (remote.externalId != source.externalId) return null
@@ -245,42 +252,6 @@ object PlaylistCopies {
         return if (pick.source.providerId == mirror.providerId) mirror.copy(owned = null) else null
     }
 
-    /**
-     * The description to write into an existing copy so it carries the marker
-     * (#884 step 3, after desktop's `copiesToMark`, parachord#1711), or null to
-     * leave it. Mobile marks less than desktop, because its links aren't all its
-     * history (a pull's name match made some): a copy is marked only when it
-     * carries no marker at all (another client's marker is never written over),
-     * it's yours, nothing is pending on it, its channel is on, the service can
-     * still change a description (never Apple Music), and the rule, reading the
-     * two unmarked, agrees the local's source is the source. A copy of a plug-in
-     * playlist ([pluginSource]) has no rule to ask and is marked as it is.
-     */
-    fun markFor(
-        ownDescription: String?,
-        source: Source?,
-        pluginSource: PlaylistSourceRule.Marker?,
-        remote: Remote,
-        pendingAction: Boolean,
-        channelOn: Boolean,
-        services: List<Service>,
-    ): String? {
-        val target = services.firstOrNull { it.id == remote.providerId } ?: return null
-        if (target.descriptionFixedAtCreate || remote.isOwned == false || pendingAction || !channelOn) return null
-        if (PlaylistSourceRule.parseMarker(remote.description) != null) return null
-        if (source != null && services.any { it.id == source.providerId }) {
-            if (source.providerId == remote.providerId) return null
-            val pick = PlaylistSourceRule.pickPlaylistSource(listOf(
-                PlaylistSourceRule.Candidate(source.providerId, source.externalId, source.owned, rankOf(services, source.providerId)),
-                PlaylistSourceRule.Candidate(remote.providerId, remote.externalId, remote.isOwned, rankOf(services, remote.providerId)),
-            )) ?: return null
-            if (pick.source.providerId != source.providerId) return null
-        } else if (pluginSource == null) {
-            return null
-        }
-        val wanted = copyDescription(ownDescription, source, remote.providerId, services, pluginSource)
-        return wanted?.takeIf { PlaylistSourceRule.parseMarker(it) != null }
-    }
 }
 
 /** [PlaylistCopies.Service] for this provider, from the registry. */

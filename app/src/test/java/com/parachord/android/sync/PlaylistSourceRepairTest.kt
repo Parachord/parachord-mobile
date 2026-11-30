@@ -93,7 +93,7 @@ class PlaylistSourceRepairTest {
             settingsStore = settings,
             providers = listOf(am, lb),
             tombstones = TrackTombstoneService(InMemoryTombstoneStore()),
-        ).also { it.copyReconcileEnabled = true }
+        )
 
         /** A playlist pulled from [providerId] with a mirror on [mirrorProvider]. */
         suspend fun seed(id: String, providerId: String, externalId: String, mirrorProvider: String, mirrorId: String) {
@@ -163,18 +163,29 @@ class PlaylistSourceRepairTest {
     }
 
     @Test
-    fun `an existing ListenBrainz copy of an Apple Music playlist is marked — once`() = runBlocking {
+    fun `an existing ListenBrainz copy is never marked or written`() = runBlocking {
         val h = Harness(setOf("listenbrainz"))
         h.seed("applemusic-p.1", "applemusic", "p.1", "listenbrainz", mbid)
         lb.remotes = listOf(remote("listenbrainz", mbid, null))
 
         assertTrue(h.engine.syncAll().success)
-        assertEquals(listOf(Triple(mbid, "Road Trip", "Road songs Synced by Parachord from Apple Music")), lb.detailWrites)
+        assertEquals(emptyList<Any>(), lb.detailWrites)
         assertNotNull("nothing moved", h.playlistDao.getById("applemusic-p.1"))
-
-        lb.remotes = listOf(remote("listenbrainz", mbid, "Road songs Synced by Parachord from Apple Music"))
-        lb.detailWrites.clear()
-        assertTrue(h.engine.syncAll().success)
-        assertEquals("a marked copy isn't written again", emptyList<Any>(), lb.detailWrites)
     }
+
+
+    @Test
+    fun `a duplicate whose remote another playlist already holds as its copy isn't moved`() = runBlocking {
+        val h = Harness(setOf("applemusic"))
+        h.seed("applemusic-p.1", "applemusic", "p.1", "listenbrainz", mbid)
+        // Another playlist, sourced elsewhere, already has p.1 as its copy.
+        h.seed("listenbrainz-other", "listenbrainz", "other", "applemusic", "p.1")
+        am.remotes = listOf(remote("applemusic", "p.1",
+            "Road songs Synced by Parachord from ListenBrainz · https://listenbrainz.org/playlist/$mbid"))
+
+        assertTrue(h.engine.syncAll().success)
+        assertNotNull(h.playlistDao.getById("applemusic-p.1"))
+        assertNull(h.playlistDao.getById("listenbrainz-$mbid"))
+    }
+
 }
