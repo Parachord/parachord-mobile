@@ -1560,7 +1560,7 @@ val androidModule = module {
         )
     }
     // Messages kept until a screen shows them (#872).
-    single { com.parachord.shared.ui.PendingNotices() }
+    single { com.parachord.shared.ui.PendingNotices(get<com.parachord.shared.store.KvStore>()) }
     // Saves a recommended playlist kept updated, from its card or its opened view (#865).
     single {
         val importer = get<com.parachord.shared.playlist.PlaylistUrlImporter>()

@@ -1915,7 +1915,7 @@ The shared `PluginLibraries` (root `CLAUDE.md` → "A music server's library is 
 
 ## A playlist whose source is gone (#872)
 
-A kept-updated link import whose source is gone becomes a snapshot and says so (root `CLAUDE.md` → "A source that's gone makes it a snapshot"). The rule is the shared `PlaylistLinkUpdater.markGone`; `IosResolverRuntime.lookupPlaylist` reads the plug-in's `not-found` through the shared `pluginPlaylistLookupAnswer` (the poll script is the shared `pluginPlaylistLookupScript`), and `HostedXspfService` passes a 404 or 410 to it. The message waits in the shared `PendingNotices` (a background task often finds it) until `RootView` is active with no other notice up, then shows as the coordinator's notice (`IosContainer.watchPendingNotices` / `takePendingNotice`, `PendingNoticeModel`).
+A kept-updated link import whose source is gone becomes a snapshot and says so (root `CLAUDE.md` → "A source that's gone makes it a snapshot"). The rule is the shared `PlaylistLinkUpdater.markGone`; `IosResolverRuntime.lookupPlaylist` reads the plug-in's `not-found` through the shared `pluginPlaylistLookupAnswer` (the poll script is the shared `pluginPlaylistLookupScript`), and `HostedXspfService` passes a 404 or 410 to it. The message waits in the shared `PendingNotices` (a background task often finds it; saved in KvStore under `pending_notices`, so it outlives the process) until `RootView` is active with no other notice up, then shows as the coordinator's notice (`IosContainer.watchPendingNotices` / `takePendingNotice`, `PendingNoticeModel`).
 
 ## Playlist duplicates banner
 

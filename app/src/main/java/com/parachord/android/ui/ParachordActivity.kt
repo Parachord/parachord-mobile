@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.koin.androidx.compose.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import com.parachord.android.playback.showsLoading
 import com.parachord.android.ui.navigation.bottomNavSelected
@@ -350,22 +351,23 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
         }
     }
 
-    // Messages raised while no screen showed (a playlist whose source is gone,
-    // found by the background worker, #872): shown once a screen is started.
-    val pendingNotices = org.koin.compose.koinInject<com.parachord.shared.ui.PendingNotices>()
-    val noticeController = org.koin.compose.koinInject<com.parachord.android.playback.PlaybackController>()
-    val pendingMessages by pendingNotices.pending.collectAsStateWithLifecycle()
-    LaunchedEffect(pendingMessages) {
-        while (true) {
-            val message = pendingNotices.peek() ?: break
-            if (!noticeController.showNotice(com.parachord.android.playback.PlaybackNotice(message))) break
-            pendingNotices.shown(message)
-        }
-    }
-
     // Playback messages with an action ("Open in SoundCloud" for a track its
     // widget won't play).
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    // Messages raised while no screen showed (a playlist whose source is gone,
+    // found by the background worker, #872): shown straight in the snackbar
+    // while the activity is started, and removed only once shown (shared
+    // `PendingNotices.deliver`). Not through the playback notices' flow, which
+    // has no replay and would drop one emitted before its collector started.
+    val pendingNotices = org.koin.compose.koinInject<com.parachord.shared.ui.PendingNotices>()
+    val noticeLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(noticeLifecycle) {
+        noticeLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            pendingNotices.deliver { message ->
+                snackbarHostState.showSnackbar(message = message, withDismissAction = true)
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         mainViewModel.playbackNotices.collect { notice ->
             val result = snackbarHostState.showSnackbar(

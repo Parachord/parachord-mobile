@@ -1348,7 +1348,7 @@ class IosContainer private constructor() {
     }
 
     /** Messages raised while nothing may be on screen (#872, shared `PendingNotices`). */
-    private val pendingNotices = com.parachord.shared.ui.PendingNotices()
+    private val pendingNotices by lazy { com.parachord.shared.ui.PendingNotices(kvStore) }
 
     /**
      * Calls [onChange] on the main thread whenever messages are waiting, so

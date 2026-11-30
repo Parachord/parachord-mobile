@@ -421,10 +421,11 @@ Common Mistakes #6 — don't reimplement plugin logic natively — applied to *d
   snapshot. Its tracks are kept.", "at its link" for a document) through each app's notice
   (`PlaylistLinkUpdater(notify = …)`). The check often runs with no screen (Android's
   `HostedPlaylistWorker`, iOS's background task), so the message goes to the shared
-  `PendingNotices` and waits there until a screen is in front: Android's activity shows it in its
-  snackbar once started (`PlaybackController.showNotice`), iOS's `RootView` in the coordinator's
-  notice while active and no other notice is up (`IosContainer.watchPendingNotices` /
-  `takePendingNotice`). A play link to a gone playlist says "That playlist is no longer on
+  `PendingNotices` and waits there until a screen is in front, saved in KvStore
+  (`pending_notices`, at most 20) so it outlives the process: Android's activity shows it straight
+  in its snackbar while started and removes it only once shown (`PendingNotices.deliver`, not the
+  playback notices' flow, which has no replay), iOS's `RootView` in the coordinator's notice while
+  active and no other notice is up (`IosContainer.watchPendingNotices` / `takePendingNotice`). A play link to a gone playlist says "That playlist is no longer on
   Subsonic." (`PlaylistSourceGoneException`'s message; the plug-in's name is filled in by
   `lookupPlaylistNamingGone`, in `PluginManager.lookupPlaylist` and iOS's lookup lambdas). One rule,
   `PlaylistLinkUpdater.markGone`, which the hourly service-link check, Check now (which returns the
