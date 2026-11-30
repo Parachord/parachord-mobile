@@ -87,6 +87,37 @@ class CalPlaybackBridge(
         playbackController.playFromQueue(index)
     }
 
+    fun togglePlayPause() = onMain {
+        playbackController.togglePlayPause()
+    }
+
+    fun skipNext() = onMain {
+        playbackController.skipNext()
+    }
+
+    fun skipPrevious() = onMain {
+        playbackController.skipPrevious()
+    }
+
+    /**
+     * Add or remove the playing track from the collection using `currentTrack`
+     * (never `effectiveTrack`, #721), matching the Media3 heart custom action.
+     */
+    fun toggleLove() {
+        val track = stateHolder.state.value.currentTrack ?: return
+        scope.launch {
+            try {
+                val loved = libraryRepository.isTrackInCollection(track.title, track.artist).first()
+                if (loved) libraryRepository.removeFromCollection(track)
+                else libraryRepository.addToCollection(track)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                say("Couldn’t update collection")
+            }
+        }
+    }
+
     /** Toggles Parachord's shuffle, as the phone's Now Playing button does. */
     fun toggleShuffle() = onMain {
         playbackController.toggleShuffle()

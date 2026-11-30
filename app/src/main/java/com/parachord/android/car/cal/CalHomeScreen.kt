@@ -9,10 +9,15 @@ import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.GridItem
 import androidx.car.app.model.GridSection
+import androidx.car.app.model.GridTemplate
 import androidx.car.app.model.Header
+import androidx.car.app.model.ItemList
+import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.RowSection
 import androidx.car.app.model.Section
+import androidx.car.app.model.SectionedItemList
 import androidx.car.app.model.SectionedItemTemplate
 import androidx.car.app.model.Tab
 import androidx.car.app.model.TabContents
@@ -45,14 +50,16 @@ import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
 /**
- * The car home as a `TabTemplate`:
+ * The car home as a `TabTemplate` (API 6+):
  * - **Library**: draws the shared [CarBrowse] root (`Playlists`, `Loved Songs`,
- *   `Collection Radio`) — identical titles, order, and drill-down behavior to
- *   Android Auto and CarPlay — plus the parked-only "Open Parachord" row on AAOS.
- * - **For You**: albums, artists (circular cards), and playlists from the shared
- *   recommendations page rendered as `GridSection` card grids (single-track rows
- *   omitted via shared [carForYouSections]).
- * - **Now Playing**: pushes `MediaPlaybackTemplate`.
+ *   `Collection Radio`) plus the parked-only "Open Parachord" row on AAOS
+ *   (`SectionedItemTemplate` on API 8+, `ListTemplate` on API 6–7).
+ * - **For You**: albums, artists, and playlists from the shared recommendations
+ *   page (single-track rows omitted via shared [carForYouSections]), rendered as
+ *   `GridSection`s on API 8+ or a `GridTemplate` (with `MessageTemplate` when
+ *   empty) on API 6–7.
+ * - **Now Playing**: pushes [CalNowPlayingScreen] (`MediaPlaybackTemplate` on
+ *   API 8+, `PaneTemplate` on API 6–7).
  * - **Search**: pushes `SearchTemplate`.
  */
 class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
@@ -172,33 +179,59 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
         val reserved = if (isAutomotive) 1 else 0
         val limit = (carListLimit(carContext) - reserved).coerceAtLeast(1)
         val shownUrls = HashSet<String>()
-        val library = RowSection.Builder()
-            .setTitle("Library")
-            .apply {
-                rootItems.take(limit).forEach { item ->
-                    addItem(
-                        carBrowseItemRow(
+        val emptyMsg = if (!libraryLoaded) "Loading…" else "Nothing here yet"
+        val rows = rootItems.take(limit).map { item ->
+            carBrowseItemRow(
+                carContext = carContext,
+                item = item,
+                art = art,
+                shownUrls = shownUrls,
+                onBrowse = { child ->
+                    screenManager.push(
+                        CalBrowseScreen(
                             carContext = carContext,
-                            item = item,
-                            art = art,
-                            shownUrls = shownUrls,
-                            onBrowse = { child ->
-                                screenManager.push(
-                                    CalBrowseScreen(
-                                        carContext = carContext,
-                                        parentId = child.id,
-                                        title = child.title.ifBlank { "Library" },
-                                    ),
-                                )
-                            },
-                            onPlay = { child -> playback.playCarItem(child.id) },
+                            parentId = child.id,
+                            title = child.title.ifBlank { "Library" },
                         ),
                     )
-                }
-            }
-            .setNoItemsMessage(if (!libraryLoaded) "Loading…" else "Nothing here yet")
-            .build()
+                },
+                onPlay = { child -> playback.playCarItem(child.id) },
+            )
+        }
         activeTabArtworkUrls = shownUrls
+        if (!carContext.supportsCal18MediaTemplates()) {
+            if (!libraryLoaded && rows.isEmpty()) {
+                return ListTemplate.Builder().setLoading(true).build()
+            }
+            if (rows.isEmpty() && !isAutomotive) {
+                return ListTemplate.Builder()
+                    .setSingleList(ItemList.Builder().setNoItemsMessage(emptyMsg).build())
+                    .build()
+            }
+            return ListTemplate.Builder()
+                .apply {
+                    if (rows.isNotEmpty()) {
+                        val libraryList = ItemList.Builder()
+                            .apply { rows.forEach { addItem(it) } }
+                            .build()
+                        addSectionedList(SectionedItemList.create(libraryList, "Library"))
+                    }
+                    if (isAutomotive) {
+                        addSectionedList(
+                            SectionedItemList.create(
+                                ItemList.Builder().addItem(settingsRow()).build(),
+                                "Full app",
+                            ),
+                        )
+                    }
+                }
+                .build()
+        }
+        val library = RowSection.Builder()
+            .setTitle("Library")
+            .apply { rows.forEach { addItem(it) } }
+            .setNoItemsMessage(emptyMsg)
+            .build()
         val sections = buildList<Section<*>> {
             add(library)
             if (isAutomotive) add(settingsSection())
@@ -210,45 +243,108 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
     }
 
     /** The parked-only way into the full app on AAOS (settings, accounts, setup). */
+    private fun settingsRow(): Row =
+        Row.Builder()
+            .setTitle("Open Parachord")
+            .addText("Settings and setup — parked")
+            .setImage(
+                CarIcon.Builder(
+                    IconCompat.createWithResource(carContext, R.drawable.ic_car_settings),
+                ).build(),
+            )
+            .setOnClickListener {
+                // From the application context, not the CarContext: the
+                // CarContext targets the host's virtual display (the
+                // SecurityException "with launchDisplayId=13"), while the
+                // app context starts ParachordActivity on the car's own display.
+                carContext.applicationContext.startActivity(
+                    Intent(carContext, ParachordActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            .build()
+
     private fun settingsSection(): Section<*> =
         RowSection.Builder()
             .setTitle("Full app")
-            .addItem(
-                Row.Builder()
-                    .setTitle("Open Parachord")
-                    .addText("Settings and setup — parked")
-                    .setImage(
-                        CarIcon.Builder(
-                            IconCompat.createWithResource(carContext, R.drawable.ic_car_settings),
-                        ).build(),
-                    )
-                    .setOnClickListener {
-                        // From the application context, not the CarContext: the
-                        // CarContext targets the host's virtual display (the
-                        // SecurityException "with launchDisplayId=13"), while the
-                        // app context starts ParachordActivity on the car's own display.
-                        carContext.applicationContext.startActivity(
-                            Intent(carContext, ParachordActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                    .build(),
-            )
+            .addItem(settingsRow())
             .build()
 
-    // ── For You tab (GridSections: albums, circular artists, playlists) ──
+    // ── For You tab (GridSections on API 8+, GridTemplate on API 6–7) ──
 
     private fun forYouTemplate(): Template {
         val state = recommendationsRepository.page.value
-        val sections = mutableListOf<Section<*>>()
         val shownUrls = HashSet<String>()
-        val reserved = if (isAutomotive) 1 else 0
+        val reserved = if (isAutomotive && carContext.supportsCal18MediaTemplates()) 1 else 0
         val totalGridBudget = (carGridLimit(carContext) - reserved).coerceAtLeast(1)
+        val groups = carForYouSections(state, totalLimit = totalGridBudget)
         var enrichBudget = MAX_ENRICH_PER_PASS
 
-        for (group in carForYouSections(state, totalLimit = totalGridBudget)) {
-            val items = group.items
-            if (items.isEmpty()) continue
+        fun buildGridItem(
+            group: com.parachord.shared.car.CarForYouSection,
+            item: com.parachord.shared.recommendations.RecommendationItem,
+        ): GridItem {
+            val img = item.imageUrl?.takeIf { it.isNotBlank() }
+            val loadedIcon = if (img != null) {
+                shownUrls.add(img)
+                art.load(carContext, img)
+                art.icon(img)
+            } else {
+                if (enrichBudget > 0) {
+                    val recKey = "${item.type}:${item.name}:${item.artist.orEmpty()}"
+                    if (enrichedRecKeys.add(recKey)) {
+                        recommendationsRepository.cardShown(item)
+                        enrichBudget--
+                    }
+                }
+                null
+            }
+            val (cardIcon, imageType) = if (loadedIcon != null) {
+                loadedIcon to GridItem.IMAGE_TYPE_LARGE
+            } else {
+                fallbackRecIcon(item.type) to GridItem.IMAGE_TYPE_ICON
+            }
+            return GridItem.Builder()
+                .setTitle(item.name.ifBlank { "Untitled" })
+                .apply {
+                    item.artist?.takeIf { it.isNotBlank() }?.let { setText(it) }
+                }
+                .setImage(cardIcon, imageType)
+                .setOnClickListener {
+                    playback.playRecommendation(group.row, item, group.items)
+                }
+                .build()
+        }
+
+        val emptyMessage = when {
+            state.loading -> "Loading recommendations…"
+            state.error is RecommendationsError.NotConfigured ->
+                "Connect a music service in Settings to get recommendations"
+            else -> "Nothing here yet — try again in a moment"
+        }
+
+        if (!carContext.supportsCal18MediaTemplates()) {
+            val allCards = groups.flatMap { group -> group.items.map { item -> buildGridItem(group, item) } }
+            activeTabArtworkUrls = shownUrls
+            if (allCards.isEmpty()) {
+                return if (state.loading) {
+                    GridTemplate.Builder().setLoading(true).build()
+                } else {
+                    MessageTemplate.Builder(emptyMessage).build()
+                }
+            }
+            val list = ItemList.Builder()
+                .apply { allCards.forEach { addItem(it) } }
+                .setNoItemsMessage(emptyMessage)
+                .build()
+            return GridTemplate.Builder()
+                .setSingleList(list)
+                .build()
+        }
+
+        val sections = mutableListOf<Section<*>>()
+        for (group in groups) {
+            if (group.items.isEmpty()) continue
             val shape = if (group.shape == CarForYouShape.CIRCLE) {
                 GridSection.ITEM_IMAGE_SHAPE_CIRCLE
             } else {
@@ -258,42 +354,7 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
                 .setTitle(group.title)
                 .setItemSize(GridSection.ITEM_SIZE_LARGE)
                 .setItemImageShape(shape)
-                .apply {
-                    items.forEach { item ->
-                        val img = item.imageUrl?.takeIf { it.isNotBlank() }
-                        val loadedIcon = if (img != null) {
-                            shownUrls.add(img)
-                            art.load(carContext, img)
-                            art.icon(img)
-                        } else {
-                            if (enrichBudget > 0) {
-                                val recKey = "${item.type}:${item.name}:${item.artist.orEmpty()}"
-                                if (enrichedRecKeys.add(recKey)) {
-                                    recommendationsRepository.cardShown(item)
-                                    enrichBudget--
-                                }
-                            }
-                            null
-                        }
-                        val (cardIcon, imageType) = if (loadedIcon != null) {
-                            loadedIcon to GridItem.IMAGE_TYPE_LARGE
-                        } else {
-                            fallbackRecIcon(item.type) to GridItem.IMAGE_TYPE_ICON
-                        }
-                        addItem(
-                            GridItem.Builder()
-                                .setTitle(item.name.ifBlank { "Untitled" })
-                                .apply {
-                                    item.artist?.takeIf { it.isNotBlank() }?.let { setText(it) }
-                                }
-                                .setImage(cardIcon, imageType)
-                                .setOnClickListener {
-                                    playback.playRecommendation(group.row, item, group.items)
-                                }
-                                .build(),
-                        )
-                    }
-                }
+                .apply { group.items.forEach { addItem(buildGridItem(group, it)) } }
                 .setNoItemsMessage("Nothing here yet")
                 .build()
             sections.add(grid)
@@ -303,14 +364,7 @@ class CalHomeScreen(carContext: CarContext) : Screen(carContext) {
             sections.add(
                 RowSection.Builder()
                     .setTitle("For You")
-                    .setNoItemsMessage(
-                        when {
-                            state.loading -> "Loading recommendations…"
-                            state.error is RecommendationsError.NotConfigured ->
-                                "Connect a music service in Settings to get recommendations"
-                            else -> "Nothing here yet — try again in a moment"
-                        },
-                    )
+                    .setNoItemsMessage(emptyMessage)
                     .build(),
             )
         }
