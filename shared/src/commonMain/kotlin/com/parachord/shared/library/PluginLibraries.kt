@@ -72,10 +72,15 @@ class PluginLibraries(
     private val entries = mutableMapOf<String, LibraryCacheEntry>()
     private val loaded = mutableSetOf<String>()
     private val readLocks = mutableMapOf<String, Mutex>()
-    private val forced = mutableSetOf<String>()
+    /** Pending full reads asked for by [configChanged]: id → how many times; a read clears only the request it saw. */
+    private val forced = mutableMapOf<String, Int>()
     private var shown: List<String> = emptyList()
     private var order: List<String> = emptyList()
     private var off: Set<String> = emptySet()
+    /** Each shown-set computation takes a number; an older one never lands over a newer one. */
+    private var shownAsked = 0L
+    private var shownApplied = 0L
+    /** start() is called once, from app startup, so a plain flag guards it. */
     private var started = false
 
     /** Loads the caches, then refreshes; ticks every 30 minutes; follows the plug-ins, the switches and the order. Idempotent. */
@@ -85,13 +90,18 @@ class PluginLibraries(
         scope.launch {
             combine(libraryOff, pluginsChanged) { o, _ -> o }.collect { o ->
                 state.withLock { off = o }
-                runCatchingLogged("refresh") { refresh() }
+                // What shows changes at once; reads run on their own so a switch-off never waits behind one.
+                runCatchingLogged("refresh") {
+                    for (id in updateShown()) scope.launch { runCatchingLogged("read") { read(id, false) } }
+                }
             }
         }
         scope.launch {
             resolverOrder.collect { o ->
-                state.withLock { order = o }
-                publish()
+                state.withLock {
+                    order = o
+                    publishLocked()
+                }
             }
         }
         scope.launch {
@@ -105,7 +115,7 @@ class PluginLibraries(
     /** After a plug-in's config is saved: read that plug-in again in full. */
     fun configChanged(pluginId: String) {
         scope.launch {
-            state.withLock { forced.add(pluginId) }
+            state.withLock { forced[pluginId] = (forced[pluginId] ?: 0) + 1 }
             runCatchingLogged("config") { refresh() }
         }
     }
@@ -115,8 +125,13 @@ class PluginLibraries(
 
     /** Works out which plug-ins show, shows their cached rows, then reads the ones due ([force]: every shown one in full). */
     suspend fun refresh(force: Boolean = false) {
+        for (id in updateShown()) read(id, force)
+    }
+
+    /** Recomputes and publishes which plug-ins show; returns the ones that can be read. */
+    private suspend fun updateShown(): List<String> {
+        val (ticket, offNow) = state.withLock { ++shownAsked to off }
         val plugins = libraryPlugins().filter { it.capabilities["library"] == true }
-        val offNow = state.withLock { off }
         val nowShown = mutableListOf<String>()
         val readable = mutableListOf<String>()
         for (p in plugins) {
@@ -129,14 +144,27 @@ class PluginLibraries(
                 if (configured == true) readable += p.id
             }
         }
-        state.withLock { shown = nowShown }
-        publish()
-        for (id in readable) read(id, force)
+        state.withLock {
+            if (ticket > shownApplied) {
+                shownApplied = ticket
+                shown = nowShown
+                publishLocked()
+            }
+        }
+        return readable
     }
 
     private suspend fun loadCache(id: String) {
         if (state.withLock { id in loaded }) return
-        val text = try { cacheRead(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        val text = try {
+            cacheRead(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Not marked loaded: the next refresh tries the file again.
+            Log.w(TAG, "$id library cache not read (${e::class.simpleName})")
+            return
+        }
         val entry = text?.let {
             try {
                 json.decodeFromString(LibraryCacheEntry.serializer(), it)
@@ -161,9 +189,9 @@ class PluginLibraries(
                 return
             }
             val key = PluginLibrary.configKey(cfg)
-            val (entry, forceThis) = state.withLock { entries[id] to (id in forced) }
+            val (entry, forcedSeen) = state.withLock { entries[id] to (forced[id] ?: 0) }
             val readStart = now()
-            val plan = PluginLibrary.refreshPlan(entry, readStart, key, force || forceThis) ?: return
+            val plan = PluginLibrary.refreshPlan(entry, readStart, key, force || forcedSeen > 0) ?: return
             val rows = try {
                 PluginLibrary.readLibrary(id, plan, entry?.rows.orEmpty(), { since, cursor ->
                     parseLibraryPage(fetchPage(id, since, cursor))
@@ -182,9 +210,11 @@ class PluginLibraries(
             )
             state.withLock {
                 entries[id] = next
-                forced.remove(id)
+                // Clear only the requests this read saw; one made while it ran forces the next read.
+                val pending = (forced[id] ?: 0) - forcedSeen
+                if (pending > 0) forced[id] = pending else forced.remove(id)
+                publishLocked()
             }
-            publish()
             try {
                 cacheWrite(id, json.encodeToString(LibraryCacheEntry.serializer(), next))
             } catch (e: CancellationException) {
@@ -195,16 +225,14 @@ class PluginLibraries(
         }
     }
 
-    private suspend fun publish() {
-        val (ids, byId) = state.withLock {
-            val rank = order.withIndex().associate { (i, r) -> r to i }
-            val sorted = shown.filter { it in entries }
-                .sortedWith(compareBy<String>({ rank[it] ?: Int.MAX_VALUE }, { it }))
-            sorted to sorted.associateWith { entries.getValue(it).rows }
-        }
-        _feeds.value = ids.map { id -> LibraryFeed(id, byId.getValue(id).map { it.track }) }
+    /** Sets [feeds] and [sourceIndex] together from the shown plug-ins; call with [state] held, so publishes never interleave. */
+    private fun publishLocked() {
+        val rank = order.withIndex().associate { (i, r) -> r to i }
+        val ids = shown.filter { it in entries }
+            .sortedWith(compareBy<String>({ rank[it] ?: Int.MAX_VALUE }, { it }))
+        _feeds.value = ids.map { id -> LibraryFeed(id, entries.getValue(id).rows.map { it.track }) }
         val index = LinkedHashMap<String, MutableList<ResolvedSource>>()
-        for (id in ids) for (row in byId.getValue(id)) {
+        for (id in ids) for (row in entries.getValue(id).rows) {
             val list = index.getOrPut(libraryTrackKey(row.track.title, row.track.artist)) { mutableListOf() }
             if (list.none { it.resolver == row.source.resolver }) list += row.source
         }

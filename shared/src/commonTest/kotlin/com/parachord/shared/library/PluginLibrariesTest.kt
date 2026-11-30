@@ -177,6 +177,76 @@ class PluginLibrariesTest {
     }
 
     @Test
+    fun `the switch off hides the library at once while a read is still running`() = runTest {
+        val f = Fake(this, listOf("plex"))
+        f.cache["plex"] = entry(listOf(row("plex", "1")), fullAt = 0, readAt = 0)
+        val gate = CompletableDeferred<Unit>()
+        f.fetch = { _, _, _ -> gate.await(); page("8") }
+        val libs = libraries(f)
+        libs.start()
+        runCurrent()
+        assertEquals(1, f.fetches.size)
+        assertEquals(listOf("T1"), libs.titles("plex"))
+        f.off.value = setOf("plex")
+        runCurrent()
+        assertNull(libs.titles("plex"))
+        assertTrue(libs.sourceIndex.value.isEmpty())
+        gate.complete(Unit)
+        runCurrent()
+        assertNull(libs.titles("plex"))
+        assertTrue(libs.sourceIndex.value.isEmpty())
+        assertEquals(listOf("plex"), f.writes)
+        f.off.value = emptySet()
+        runCurrent()
+        assertEquals(listOf("T8"), libs.titles("plex"))
+    }
+
+    @Test
+    fun `a cache file that could not be read is tried again on the next refresh`() = runTest {
+        val f = Fake(this, listOf("plex"))
+        val good = entry(listOf(row("plex", "1")))
+        var calls = 0
+        val libs = PluginLibraries(
+            libraryPlugins = { listOf(plugin("plex")) },
+            pluginsChanged = f.plugins.map { ids -> ids.map { plugin(it) } },
+            libraryOff = f.off,
+            resolverOrder = f.order,
+            isOn = { true },
+            isConfigured = { null },
+            signedIn = { null },
+            config = { config("https://one") },
+            fetchPage = { _, _, _ -> page() },
+            cacheRead = { calls++; if (calls == 1) throw IllegalStateException("disk busy") else good },
+            cacheWrite = { _, _ -> },
+            scope = backgroundScope,
+            now = { base + testScheduler.currentTime },
+        )
+        libs.start()
+        runCurrent()
+        assertNull(libs.titles("plex"))
+        libs.refresh()
+        assertEquals(listOf("T1"), libs.titles("plex"))
+    }
+
+    @Test
+    fun `a config change during a read still forces the next read`() = runTest {
+        val f = Fake(this, listOf("plex"))
+        f.cache["plex"] = entry(listOf(row("plex", "1")), fullAt = 0, readAt = 0)
+        val gate = CompletableDeferred<Unit>()
+        f.fetch = { _, _, _ -> gate.await(); page("6") }
+        val libs = libraries(f)
+        libs.start()
+        runCurrent()
+        assertEquals(1, f.fetches.size)
+        libs.configChanged("plex")
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, f.fetches.size)
+        assertNull(f.fetches[1].second)
+    }
+
+    @Test
     fun `signed out or not configured hides the feed and unknown configured skips the read`() = runTest {
         val f = Fake(this, listOf("a", "b", "c"))
         for (id in listOf("a", "b", "c")) f.cache[id] = entry(listOf(row(id, "1")), fullAt = 0, readAt = 0)
