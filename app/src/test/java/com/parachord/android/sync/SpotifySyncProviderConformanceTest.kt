@@ -47,6 +47,8 @@ class SpotifySyncProviderConformanceTest {
             canReorder = true,
             // Its place in the playlist source rule's order (#884).
             sourceRank = 1,
+            // Spotify refuses a description over 300 characters; a copy's marker fits it (#884).
+            descriptionMaxLength = 300,
         )
         assertEquals(expected, provider.features)
     }
