@@ -328,6 +328,13 @@ data class ProviderFeatures(
      * text before it to fit ([PlaylistCopies.copyDescription]).
      */
     val descriptionMaxLength: Int? = null,
+    /**
+     * The service takes a playlist description only when the playlist is
+     * created (Apple Music refuses a change after), so an existing copy there
+     * can't be given the marker ([PlaylistCopies.markFor], desktop's
+     * `playlistRules.descriptionFixedAtCreate`, parachord#1711).
+     */
+    val descriptionFixedAtCreate: Boolean = false,
 )
 
 /**

@@ -116,6 +116,7 @@ class AppleMusicSyncProvider(
     override val features = ProviderFeatures(
         snapshots = SnapshotKind.DateString,
         sourceRank = SOURCE_RANK,
+        descriptionFixedAtCreate = true,
         // Apple has no follow/unfollow API for artists.
         supportsFollow = false,
         // PATCH/PUT/DELETE on library playlists all return 401 in
