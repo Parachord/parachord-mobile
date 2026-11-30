@@ -4671,7 +4671,10 @@ class PlaybackController constructor(
     private fun fillLocalTrackSources(track: TrackEntity) {
         val key = trackKey(track.title, track.artist)
         val cached = trackResolverCache.getSources(track.title, track.artist)
-        if (!com.parachord.shared.resolver.LocalPlayFill.shouldFill(track.resolver, cached)) return
+        // A music server's song (#872) counts as local: it plays from the
+        // plug-in's library, so its other sources are found the same way.
+        val playingFromLibrary = cached.orEmpty().any { it.fromLibrary && it.resolver == track.resolver }
+        if (!com.parachord.shared.resolver.LocalPlayFill.shouldFill(track.resolver, cached, playingFromLibrary)) return
         if (!playFillTracker.claim(key)) return
         scope.launch(Dispatchers.IO) {
             try {

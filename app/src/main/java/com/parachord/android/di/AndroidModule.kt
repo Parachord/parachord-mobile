@@ -874,6 +874,8 @@ val androidModule = module {
             mbidEnrichment = get(),
             playlistTrackDao = get(),
             notPlaying = get<com.parachord.shared.plugin.PluginStatusStore>().notPlaying,
+            // A plug-in's library (#872): shown and played, never saved with these.
+            librarySources = get<com.parachord.shared.library.PluginLibraries>().sourceIndex,
             // Desktop keeps track sources 7 days.
             persisted = com.parachord.shared.cache.PersistentJsonCache(
                 kotlinx.serialization.builtins.ListSerializer(com.parachord.shared.resolver.ResolvedSource.serializer()),
@@ -952,6 +954,38 @@ val androidModule = module {
         )
     }
 
+    // A music server's library in the Collection (#872): never saved. Each
+    // plug-in's rows are cached in plugin_library_<id>.json, written only after
+    // a read completes.
+    single {
+        val context = androidContext()
+        val settings: com.parachord.shared.settings.SettingsStore = get()
+        val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        val statusStore: com.parachord.shared.plugin.PluginStatusStore = get()
+        fun file(id: String) = java.io.File(context.filesDir, "plugin_library_$id.json")
+        com.parachord.shared.library.PluginLibraries(
+            libraryPlugins = { pluginManager.libraryPlugins() },
+            pluginsChanged = pluginManager.plugins,
+            libraryOff = settings.getLibraryOffResolversFlow(),
+            resolverOrder = settings.getResolverOrderFlow(),
+            isOn = { p -> androidPluginIsOn(settings, p.id, false, com.parachord.shared.plugin.needsAccount(p)) },
+            isConfigured = { id -> pluginManager.isPluginConfiguredOrNull(id) },
+            signedIn = { id -> com.parachord.shared.plugin.statusSignedIn(statusStore.statuses.value[id]) },
+            config = { id ->
+                com.parachord.shared.library.pluginConfigObject(pluginManager.resolverConfigProvider?.invoke()?.get(id))
+            },
+            fetchPage = { id, since, cursor -> pluginManager.getLibraryPage(id, since, cursor) },
+            cacheRead = { id -> com.parachord.android.data.cache.CacheFiles.read(file(id)) },
+            cacheWrite = { id, json -> com.parachord.android.data.cache.CacheFiles.write(file(id), json) },
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        android.util.Log.e("PluginLibraries", "Library refresh failed: ${e.message}", e)
+                    },
+            ),
+        )
+    }
+
     // The Collection with the local library merged in (#713), the one both apps draw.
     single {
         val trackDao: com.parachord.shared.db.dao.TrackDao = get()
@@ -963,6 +997,7 @@ val androidModule = module {
             artists = artistDao.getAll(),
             kv = get(),
             libraryRepository = get(),
+            libraryFeeds = get<com.parachord.shared.library.PluginLibraries>().feeds,
             scope = kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
                     kotlinx.coroutines.CoroutineExceptionHandler { _, e ->

@@ -553,6 +553,7 @@ private fun PlugInsTab(
     val playbackOff by settingsViewModel.playbackOffResolvers.collectAsStateWithLifecycle()
     val metadataOff by settingsViewModel.metadataOffResolvers.collectAsStateWithLifecycle()
     val recommendationsOff by settingsViewModel.recommendationsOffResolvers.collectAsStateWithLifecycle()
+    val libraryOff by settingsViewModel.libraryOffResolvers.collectAsStateWithLifecycle()
     val pluginStatuses by settingsViewModel.pluginStatuses.collectAsStateWithLifecycle()
     val pluginAccounts by settingsViewModel.pluginAccounts.collectAsStateWithLifecycle()
     val playbackLimits by settingsViewModel.playbackLimits.collectAsStateWithLifecycle()
@@ -1001,6 +1002,7 @@ private fun PlugInsTab(
             playbackOff = plugin.id in playbackOff,
             metadataOff = plugin.id in metadataOff,
             recommendationsOff = plugin.id in recommendationsOff,
+            libraryOff = plugin.id in libraryOff,
             playbackLimit = playbackLimits[plugin.id],
             qualityLine = com.parachord.shared.playback.drm.PlaybackQualityLine.forPlugin(
                 plugin.sharedInfo,
@@ -1015,6 +1017,7 @@ private fun PlugInsTab(
             onPlaybackOn = { settingsViewModel.setPlaybackOn(plugin.id, it) },
             onMetadataOn = { settingsViewModel.setMetadataOn(plugin.id, it) },
             onRecommendationsOn = { settingsViewModel.setRecommendationsOn(plugin.id, it) },
+            onLibraryOn = { settingsViewModel.setLibraryOn(plugin.id, it) },
             pluginStatus = pluginStatuses[plugin.id],
             pluginAccount = pluginAccounts[plugin.id],
             sessionBusy = pluginSessionBusy == plugin.id,
@@ -1340,6 +1343,8 @@ private fun PluginConfigSheet(
     playbackOff: Boolean = false,
     metadataOff: Boolean = false,
     recommendationsOff: Boolean = false,
+    /** "Show my library in the Collection" off (#872). */
+    libraryOff: Boolean = false,
     playbackLimit: com.parachord.shared.home.PlaybackLimit? = null,
     /** The sheet's Playback quality line (shared rule); null for a plug-in with none. */
     qualityLine: com.parachord.shared.playback.drm.PlaybackQualityLine? = null,
@@ -1347,6 +1352,7 @@ private fun PluginConfigSheet(
     onPlaybackOn: (Boolean) -> Unit = {},
     onMetadataOn: (Boolean) -> Unit = {},
     onRecommendationsOn: (Boolean) -> Unit = {},
+    onLibraryOn: (Boolean) -> Unit = {},
     pluginStatus: com.parachord.shared.plugin.PluginStatusEntry? = null,
     /** Shared `signedInMap`'s verdict for this plug-in; null = none. */
     pluginAccount: Boolean? = null,
@@ -1535,6 +1541,21 @@ private fun PluginConfigSheet(
                         enabled = !recState.disabled,
                         nested = isResolver,
                         onCheckedChange = onRecommendationsOn,
+                    )
+                }
+                // "Show my library in the Collection" (#872): a music server's
+                // songs, albums and artists, shown but never saved.
+                val libraryState = com.parachord.shared.plugin.librarySwitchState(
+                    info, isResolver && enableState.checked, libraryOff, signedIn = signedIn,
+                )
+                if (libraryState.shown) {
+                    PluginSwitchRow(
+                        label = com.parachord.shared.plugin.librarySwitchLabel,
+                        hint = libraryState.hint,
+                        checked = libraryState.checked,
+                        enabled = !libraryState.disabled,
+                        nested = true,
+                        onCheckedChange = onLibraryOn,
                     )
                 }
                 // "Playback quality": whether this plug-in follows Settings ›

@@ -19,6 +19,22 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
+/**
+ * A plug-in's config as `resolverConfigProvider` supplies it (one JSON string
+ * per plug-in id), as an object for [PluginLibraries]' `config`; empty when
+ * it's missing or doesn't parse. Only ever hashed: never log or store it.
+ */
+fun pluginConfigObject(raw: String?): JsonObject {
+    if (raw.isNullOrBlank()) return JsonObject(emptyMap())
+    return try {
+        Json.parseToJsonElement(raw) as? JsonObject ?: JsonObject(emptyMap())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        JsonObject(emptyMap())
+    }
+}
+
 /** The overlay's key for a song: title and artist, lowercased and trimmed. */
 fun libraryTrackKey(title: String, artist: String): String = "${title.lowercase().trim()}|${artist.lowercase().trim()}"
 

@@ -49,6 +49,7 @@ class SettingsViewModel constructor(
     private val scrobbleManager: com.parachord.shared.playback.scrobbler.ScrobbleManager,
     private val lastFmStatus: com.parachord.shared.api.LastFmStatus,
     private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
+    private val pluginLibraries: com.parachord.shared.library.PluginLibraries,
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
@@ -264,6 +265,8 @@ class SettingsViewModel constructor(
         viewModelScope.launch {
             pluginUserConfig.save(pluginId, values)
             loadPluginConfig(pluginId)
+            // Another server (#872): its library is read again in full.
+            pluginLibraries.configChanged(pluginId)
         }
     }
 
@@ -578,6 +581,10 @@ class SettingsViewModel constructor(
     val recommendationsOffResolvers: StateFlow<Set<String>> = settingsStore.getRecommendationsOffResolversFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    /** "Show my library in the Collection" off (`library_off_resolvers`, #872). */
+    val libraryOffResolvers: StateFlow<Set<String>> = settingsStore.getLibraryOffResolversFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     /** The status-capable plugins' replies (the account row). */
     val pluginStatuses: StateFlow<Map<String, com.parachord.shared.plugin.PluginStatusEntry>> = pluginStatusStore.statuses
 
@@ -620,6 +627,10 @@ class SettingsViewModel constructor(
 
     fun setRecommendationsOn(id: String, on: Boolean) {
         viewModelScope.launch { settingsStore.setPluginSwitchOn(SettingsStore.RECOMMENDATIONS_OFF_RESOLVERS, id, on) }
+    }
+
+    fun setLibraryOn(id: String, on: Boolean) {
+        viewModelScope.launch { settingsStore.setPluginSwitchOn(SettingsStore.LIBRARY_OFF_RESOLVERS, id, on) }
     }
 
     /** Reads the plugins' status again: when Settings or one plugin's sheet opens. */
