@@ -575,13 +575,68 @@ class IosContainer private constructor() {
             artists = artistDao.getAll(),
             kv = kvStore,
             libraryRepository = libraryRepository,
+            libraryFeeds = pluginLibraries.feeds,
             scope = appScope,
         )
     }
 
+    /**
+     * A music server's library in the Collection (#872): never saved. Each
+     * plug-in's rows are cached in `plugin_library_<id>.json` ([IosFileCache]),
+     * written only after a read completes. Android's Koin binding, on iOS's
+     * plug-in gate ([iosPluginIsOn]).
+     */
+    val pluginLibraries: com.parachord.shared.library.PluginLibraries by lazy {
+        com.parachord.shared.library.PluginLibraries(
+            libraryPlugins = { pluginManager.libraryPlugins() },
+            pluginsChanged = pluginManager.plugins,
+            libraryOff = settingsStore.getLibraryOffResolversFlow(),
+            resolverOrder = settingsStore.getResolverOrderFlow(),
+            isOn = { p -> iosPluginIsOn(p.id, false, com.parachord.shared.plugin.needsAccount(p)) },
+            isConfigured = { id -> pluginManager.isPluginConfiguredOrNull(id) },
+            signedIn = { id -> com.parachord.shared.plugin.statusSignedIn(pluginStatusStore.statuses.value[id]) },
+            config = { id ->
+                com.parachord.shared.library.pluginConfigObject(pluginManager.resolverConfigProvider?.invoke()?.get(id))
+            },
+            fetchPage = { id, since, cursor -> pluginManager.getLibraryPage(id, since, cursor) },
+            cacheRead = { id -> IosFileCache.read("plugin_library_$id.json") },
+            cacheWrite = { id, json -> IosFileCache.write("plugin_library_$id.json", json) },
+            scope = CoroutineScope(
+                SupervisorJob() + Dispatchers.Default +
+                    CoroutineExceptionHandler { _, e ->
+                        Log.e("PluginLibraries", "Library refresh failed: ${e.message}", e)
+                    },
+            ),
+        )
+    }
+
     /** Builds the merged Collection at launch (#713), so its first rebuild has
-     *  usually finished before a tab or an album page reads it. */
-    fun startCollection() { collectionRepository }
+     *  usually finished before a tab or an album page reads it, and starts the
+     *  plug-ins' libraries (#872): their cached rows, then a refresh. */
+    fun startCollection() {
+        collectionRepository
+        pluginLibraries.start()
+    }
+
+    /** A track's library sources (#872): never stored with its resolved ones. */
+    fun librarySources(artist: String, title: String): List<ResolvedSource> =
+        pluginLibraries.sourcesFor(title, artist)
+
+    /**
+     * A track's resolved sources with its library sources added (shared
+     * `withLibrarySources`): the list the play path and the badges read. Null
+     * when both are empty.
+     */
+    fun withLibrarySources(artist: String, title: String, resolved: List<ResolvedSource>?): List<ResolvedSource>? =
+        com.parachord.shared.library.withLibrarySources(resolved, pluginLibraries.sourcesFor(title, artist))
+
+    /** Whether [resolverId] plays this track from a plug-in's library (#872): the play fill counts it as local. */
+    fun playsFromLibrary(artist: String, title: String, resolverId: String?): Boolean =
+        resolverId != null && pluginLibraries.sourcesFor(title, artist).any { it.resolver == resolverId }
+
+    /** Calls [onChange] whenever the library sources change, so Swift's badges re-read them (on the main thread). */
+    fun watchLibrarySources(onChange: () -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(pluginLibraries.sourceIndex) { onChange() }
 
     /** Per-playlist Sync menu backend — shared with Android (no drift). */
     private val playlistSyncChannelManager by lazy {
@@ -3889,6 +3944,8 @@ class IosContainer private constructor() {
         pluginUserConfig.save(id, values)
         val configured = pluginManager.isPluginConfiguredOrNull(id)
         if (configured != null) applyPluginConfiguredToActive(id, configured)
+        // Another server (#872): its library is read again in full.
+        pluginLibraries.configChanged(id)
         return configured
     }
 
@@ -4235,6 +4292,7 @@ class IosContainer private constructor() {
             "playback" -> com.parachord.shared.settings.SettingsStore.PLAYBACK_OFF_RESOLVERS
             "metadata" -> com.parachord.shared.settings.SettingsStore.METADATA_OFF_RESOLVERS
             "recommendations" -> com.parachord.shared.settings.SettingsStore.RECOMMENDATIONS_OFF_RESOLVERS
+            "library" -> com.parachord.shared.settings.SettingsStore.LIBRARY_OFF_RESOLVERS
             else -> return
         }
         settingsStore.setPluginSwitchOn(key, id, on)
@@ -4246,6 +4304,7 @@ class IosContainer private constructor() {
         playbackOff = settingsStore.getPlaybackOffResolvers().toList(),
         metadataOff = settingsStore.getMetadataOffResolvers().toList(),
         recommendationsOff = settingsStore.getRecommendationsOffResolvers().toList(),
+        libraryOff = settingsStore.getLibraryOffResolvers().toList(),
     )
 
     /**
@@ -4302,6 +4361,8 @@ class IosContainer private constructor() {
             metadata = com.parachord.shared.plugin.metadataSwitchState(info, shownActive, id in lists.metadataOff, signedIn),
             recommendationsLabel = com.parachord.shared.plugin.recommendationsSwitchLabel(name),
             recommendations = com.parachord.shared.plugin.recommendationsSwitchState(info, shownActive, id in lists.recommendationsOff, signedIn),
+            libraryLabel = com.parachord.shared.plugin.librarySwitchLabel,
+            library = com.parachord.shared.plugin.librarySwitchState(info, shownActive, id in lists.libraryOff, signedIn),
             hasStatus = info.capabilities["status"] == true,
             canSignIn = info.hasSignIn,
             canSignOut = info.hasSignOut,
@@ -5719,6 +5780,8 @@ data class IosPluginSwitchLists(
     val playbackOff: List<String>,
     val metadataOff: List<String>,
     val recommendationsOff: List<String>,
+    /** "Show my library in the Collection" off (`library_off_resolvers`, #872). */
+    val libraryOff: List<String> = emptyList(),
 )
 
 /** A plugin sheet's switches and account buttons ([IosContainer.pluginSheet], #707). */
@@ -5735,6 +5798,9 @@ data class IosPluginSheet(
     val metadata: com.parachord.shared.plugin.PluginSwitchState,
     val recommendationsLabel: String,
     val recommendations: com.parachord.shared.plugin.PluginSwitchState,
+    /** "Show my library in the Collection" (#872): shown for a plug-in with `capabilities.library`. */
+    val libraryLabel: String,
+    val library: com.parachord.shared.plugin.PluginSwitchState,
     val hasStatus: Boolean,
     val canSignIn: Boolean,
     val canSignOut: Boolean,

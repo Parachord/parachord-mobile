@@ -3346,6 +3346,13 @@ final class QueuePlaybackCoordinator {
             container.enrichTrackMbidInBackground(track: track)
 
             let cachedEntry = resolverCache.cached(artist: track.artist, title: track.title, album: track.album)
+            // Only a plug-in library's sources so far (#872): route by them,
+            // and still resolve the track so its other sources are found.
+            if cachedEntry != nil,
+               resolverCache.resolvedOnly(artist: track.artist, title: track.title, album: track.album) == nil {
+                resolverCache.resolve(ResolveRequest(artist: track.artist, title: track.title, album: track.album,
+                                                     spotifyId: track.spotifyId), order: 0)
+            }
             // The resolver this play is forced to. A slot's pick whose source
             // the cache no longer holds is dropped: the retry re-selects, so
             // Play can't loop on a source that's gone.

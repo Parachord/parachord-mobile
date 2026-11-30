@@ -263,7 +263,7 @@ final class SettingsViewModel {
 
     // ── Plug-in switches and status (#707, desktop parachord#1505) ──────
     /// The three switch lists: an id is listed while its switch is off.
-    var switchLists = IosPluginSwitchLists(playbackOff: [], metadataOff: [], recommendationsOff: [])
+    var switchLists = IosPluginSwitchLists(playbackOff: [], metadataOff: [], recommendationsOff: [], libraryOff: [])
     /// Bumped when a plugin's status reply changes, so the account rows redraw.
     var statusTick = 0
     /// The plugin whose Sign in / Sign out is running.
@@ -311,7 +311,7 @@ final class SettingsViewModel {
     func statusLine(_ id: String) -> String { _ = statusTick; return container.pluginStatusLine(id: id) }
     func pluginSignedIn(_ id: String) -> Bool { _ = statusTick; return container.pluginSignedIn(id: id) }
 
-    /// `playback`, `metadata` or `recommendations`.
+    /// `playback`, `metadata`, `recommendations` or `library` (#872).
     func setPluginSwitch(_ kind: String, _ id: String, _ on: Bool) {
         Task { @MainActor in
             try? await container.setPluginSwitch(kind: kind, id: id, on: on)
@@ -1120,6 +1120,14 @@ private struct PluginConfigSheet: View {
                     switchRow(sheet.recommendationsLabel, sheet.recommendations.hint, on: sheet.recommendations.checked, nested: true,
                               locked: sheet.recommendations.disabled) {
                         model.setPluginSwitch("recommendations", service.id, $0)
+                    }
+                }
+                // "Show my library in the Collection" (#872): its songs,
+                // albums and artists shown there, never saved.
+                if sheet.library.shown {
+                    switchRow(sheet.libraryLabel, sheet.library.hint, on: sheet.library.checked, nested: true,
+                              locked: sheet.library.disabled) {
+                        model.setPluginSwitch("library", service.id, $0)
                     }
                 }
                 // "Playback quality" (shared `PlaybackQualityLine`): on iOS

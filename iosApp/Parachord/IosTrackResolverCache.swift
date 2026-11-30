@@ -118,9 +118,17 @@ final class IosTrackResolverCache {
     }()
     private var saveScheduled = false
 
+    /// Bumped when a plug-in's library sources change (#872), so a view that
+    /// read `cached(...)` re-renders: the overlay lives in Kotlin, not in `cache`.
+    private var libraryRevision = 0
+    @ObservationIgnored private var libraryWatch: Cancellable?
+
     init() {
         purgeStaleCacheFiles()
         loadFromDisk()
+        libraryWatch = container.watchLibrarySources { [weak self] in
+            Task { @MainActor in self?.libraryRevision += 1 }
+        }
     }
 
     /// Delete any resolver-cache file that isn't the current schema version — the
@@ -178,7 +186,18 @@ final class IosTrackResolverCache {
         scheduleSave()
     }
 
+    /// The track's sources: its resolved ones plus any plug-in library source
+    /// (#872, shared `withLibrarySources`). The library sources are never
+    /// stored in `cache`, so they're never saved and never count as resolved.
     func cached(artist: String, title: String, album: String?) -> [ResolvedSource]? {
+        _ = libraryRevision
+        return container.withLibrarySources(artist: artist, title: title,
+                                            resolved: resolvedOnly(artist: artist, title: title, album: album))
+    }
+
+    /// The resolvers' own answer, without library sources: nil when the track
+    /// hasn't been resolved.
+    func resolvedOnly(artist: String, title: String, album: String?) -> [ResolvedSource]? {
         cache[ResolveRequest(artist: artist, title: title, album: album).key]
     }
 
@@ -245,7 +264,16 @@ final class IosTrackResolverCache {
     func fillLocalPlay(artist: String, title: String, album: String?, playedResolver: String?,
                        isrc: String?, recordingMbid: String?) {
         let key = ResolveRequest(artist: artist, title: title, album: album).key
-        guard LocalPlayFill.shared.shouldFill(playingResolver: playedResolver, cached: cache[key]),
+        // A music server's song (#872) counts as local: it plays from the
+        // plug-in's library, so its other sources are found the same way.
+        // Decided from the library sources themselves; a resolved source of
+        // the playing server is the same song on it, not another source.
+        let library = container.librarySources(artist: artist, title: title)
+        let playingFromLibrary = playedResolver.map { r in library.contains { $0.resolver == r } } ?? false
+        let resolved = (cache[key] ?? []).filter { !(playingFromLibrary && $0.resolver == playedResolver) }
+        let fillCached: [ResolvedSource]? = cache[key] == nil && library.isEmpty ? nil : resolved + library
+        guard LocalPlayFill.shared.shouldFill(playingResolver: playedResolver, cached: fillCached,
+                                              playingFromLibrary: playingFromLibrary),
               playFillTracker.claim(key: key)
         else { return }
         Task { @MainActor in
