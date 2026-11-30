@@ -112,6 +112,8 @@ class SettingsStore(
         const val DELETED_FRIEND_KEYS = "deleted_friend_keys"
         /** Resolver ids the user switched off for Recommendations (CSV). */
         const val RECOMMENDATIONS_OFF_RESOLVERS = "recommendations_off_resolvers"
+        /** Plug-ins whose library is left out of the Collection (CSV, #872). On unless listed. */
+        const val LIBRARY_OFF_RESOLVERS = "library_off_resolvers"
         /** Music plug-ins whose "Play from X" is off (CSV, #707, desktop parachord#1505). */
         const val PLAYBACK_OFF_RESOLVERS = "playback_off_resolvers"
         /** Music plug-ins whose "Use metadata from X" is off (CSV, #707). */
@@ -1261,6 +1263,20 @@ class SettingsStore(
     }
 
     fun getRecommendationsOffResolversFlow(): Flow<Set<String>> = csvSetFlow(RECOMMENDATIONS_OFF_RESOLVERS)
+
+    // ── Library off-list (#872) ──────────────────────────────────────
+
+    @Throws(Throwable::class)
+    suspend fun getLibraryOffResolvers(): Set<String> {
+        ensureMigrated(); return kv.getStringSetCsv(LIBRARY_OFF_RESOLVERS)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setLibraryOffResolvers(ids: Set<String>) {
+        ensureMigrated(); kv.setStringSetCsv(LIBRARY_OFF_RESOLVERS, ids)
+    }
+
+    fun getLibraryOffResolversFlow(): Flow<Set<String>> = csvSetFlow(LIBRARY_OFF_RESOLVERS)
 
     // ── Plug-in switches (#707, desktop parachord#1505) ──────────────
     //

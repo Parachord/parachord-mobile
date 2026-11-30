@@ -47,6 +47,8 @@ private const val ALBUM_POLL_ATTEMPTS = 85
 /** A recommendation provider gets 20 s, desktop's `CACHE_TTL.recommendationProvider`:
  *  nobody waits on it, and ListenBrainz's own retries can take several seconds. */
 private const val RECOMMENDATION_POLL_ATTEMPTS = 200
+/** A plug-in's library page or playlist list gets about 60 s (#872): a big server answers slowly. */
+private const val LIBRARY_POLL_ATTEMPTS = (60_000L / LOOKUP_POLL_INTERVAL_MS).toInt()
 /** The loader's own status budget is 8 s; the poll waits a little longer for its failed marker. */
 private const val STATUS_POLL_ATTEMPTS = 100
 
@@ -706,6 +708,54 @@ class PluginManager constructor(
             attempts = RECOMMENDATION_POLL_ATTEMPTS,
             throwOnFailure = true,
         ) ?: "[]"
+    }
+
+    // ── A plug-in's library and playlists (#872) ───────────────────────
+
+    /** Loaded plugins that declare `capabilities.library`: their library shows in the Collection. */
+    fun libraryPlugins(): List<PluginInfo> = plugins.value.filter { it.capabilities["library"] == true }
+
+    /** Loaded plugins that declare `capabilities.playlists`: their playlists can be imported. */
+    fun playlistPlugins(): List<PluginInfo> = plugins.value.filter { it.capabilities["playlists"] == true }
+
+    /**
+     * One page of a plug-in's `getLibrary(config, { since, cursor })`, as the
+     * answer's JSON (`{"items":[...],"next":...}`), for the shared page parser.
+     * [since] is epoch seconds or null for a full read; [cursor] is the
+     * previous page's `next`, never interpolated raw.
+     *
+     * Throws when the plug-in is missing or lacks the method, threw, or didn't
+     * answer in time: a failed read is never an empty library.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    suspend fun getLibraryPage(resolverId: String, since: Long?, cursor: String?): String {
+        ensureInitialized()
+        val cursorLiteral = Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(cursor))
+        val b64 = Base64.encode(cursorLiteral.encodeToByteArray())
+        return pollAsync(
+            "glib",
+            "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
+                "if (!r || !r.getLibrary) throw new Error('library not available'); " +
+                "return await r.getLibrary(r.config || {}, { since: ${since ?: "null"}, cursor: JSON.parse(atob('$b64')) }); })()",
+            attempts = LIBRARY_POLL_ATTEMPTS,
+            throwOnFailure = true,
+        ) ?: throw IllegalStateException("Plugin returned no library page")
+    }
+
+    /**
+     * A plug-in's `getPlaylists(config)`: the answer's JSON array. Throws like
+     * [getLibraryPage] when the read failed.
+     */
+    suspend fun getPlaylists(resolverId: String): String {
+        ensureInitialized()
+        return pollAsync(
+            "gpl",
+            "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
+                "if (!r || !r.getPlaylists) throw new Error('playlists not available'); " +
+                "return await r.getPlaylists(r.config || {}); })()",
+            attempts = LIBRARY_POLL_ATTEMPTS,
+            throwOnFailure = true,
+        ) ?: throw IllegalStateException("Plugin returned no playlists")
     }
 
     /** Loaded plugins that declare `capabilities.similarUsers`, as (id, name). */

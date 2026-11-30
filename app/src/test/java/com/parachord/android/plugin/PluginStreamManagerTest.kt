@@ -94,6 +94,30 @@ class PluginStreamManagerTest {
     }
 
     @Test
+    fun `getLibraryPage asks the plugin with since and the cursor and returns the page`() = runBlocking {
+        val runtime = FakeRuntime("{}")
+        val pm = manager(runtime)
+        pm.getLibraryPage("subsonic", 1700000000L, "o\"k")
+        assertTrue(
+            "asked getLibrary with the config: ${runtime.setups}",
+            runtime.setups.any {
+                it.contains("r.getLibrary(r.config || {}, { since: 1700000000, cursor: JSON.parse(atob(") && !it.contains("o\"k")
+            },
+        )
+    }
+
+    @Test
+    fun `a failed library read throws rather than answering an empty library`() {
+        val pm = manager(FakeRuntime("error:library not available"))
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { pm.getLibraryPage("subsonic", null, null) }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { pm.getPlaylists("subsonic") }
+        }
+    }
+
+    @Test
     fun `a not-configured plugin stays out of resolution`() = runBlocking {
         val runtime = FakeRuntime("[]", configured = "false")
         val pm = manager(runtime)
