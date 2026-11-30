@@ -2,9 +2,6 @@ package com.parachord.android.ui.screens.playlists
 
 import com.parachord.android.ui.components.playlistMosaicFallback
 import com.parachord.shared.playlist.PlaylistOrigin
-import com.parachord.android.ui.components.ParachordBadge
-import com.parachord.android.ui.theme.serviceColor
-import com.parachord.shared.ui.PlaylistSyncBadges
 import com.parachord.android.ui.theme.FillAccent
 import com.parachord.android.ui.components.rememberPlayFromSource
 import com.parachord.android.ui.components.ResolveWhileVisible
@@ -13,6 +10,7 @@ import com.parachord.android.ui.components.ParachordIcon
 import com.parachord.shared.ui.icons.AppIcon
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import com.parachord.shared.playlist.SyncLineAction
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
@@ -103,8 +101,10 @@ fun PlaylistDetailScreen(
     onNavigateToArtist: (String) -> Unit = {},
     onNavigateToAlbum: (albumTitle: String, artistName: String) -> Unit = { _, _ -> },
     onNavigateToEdit: () -> Unit = {},
+    onOpenPluginSettings: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PlaylistDetailViewModel = koinViewModel(),
+    syncViewModel: com.parachord.android.ui.screens.sync.PlaylistSyncChannelsViewModel = koinViewModel(),
 ) {
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
     val mirrors by viewModel.mirrors.collectAsStateWithLifecycle()
@@ -426,30 +426,39 @@ fun PlaylistDetailScreen(
                         }
                     }
 
-                    // A badge per service it pushes to; each opens the playlist there.
-                    val pushMirrors = PlaylistOrigin.pushMirrors(mirrors, pullProvider)
-                    if (pushMirrors.isNotEmpty()) {
-                        val mirrorCtx = LocalContext.current
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val byProvider = pushMirrors
-                            PlaylistSyncBadges.of(byProvider.keys.toList(), playlist?.localOnly == true).forEach { badge ->
-                                val url = byProvider[badge.providerId]?.let { PlaylistSyncBadges.pageUrl(badge.providerId, it) }
-                                ParachordBadge(
-                                    text = badge.label,
-                                    color = if (badge.colored) serviceColor(badge.providerId) else null,
-                                    description = badge.note,
-                                    onClick = url?.let { u ->
-                                        {
-                                            runCatching {
-                                                mirrorCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
-                                            }
-                                            Unit
-                                        }
-                                    },
-                                )
-                            }
+                    // Where it syncs (#898, desktop's sync line): the source, then its
+                    // mirrors, joined by arrows; a menu for each service and for the row
+                    // (stop syncing, sync to another, keep local only). It replaced the
+                    // badges. Reloaded whenever the playlist or its mirrors change.
+                    val syncLine by syncViewModel.syncLine.collectAsStateWithLifecycle()
+                    val lineCtx = LocalContext.current
+                    LaunchedEffect(playlist?.id, mirrors, pullProvider, playlist?.localOnly) {
+                        playlist?.id?.let { syncViewModel.load(it) }
+                    }
+                    LaunchedEffect(Unit) {
+                        syncViewModel.notices.collect { msg ->
+                            android.widget.Toast.makeText(lineCtx, msg, android.widget.Toast.LENGTH_SHORT).show()
                         }
+                    }
+                    syncLine?.let { line ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        com.parachord.android.ui.components.PlaylistSyncLineRow(
+                            model = line,
+                            nameOf = { com.parachord.shared.playback.resolverDisplayName(it) },
+                            onSelect = { item ->
+                                when (item.action) {
+                                    SyncLineAction.OPEN_PLUGIN -> item.providerId?.let(onOpenPluginSettings)
+                                    SyncLineAction.STOP -> item.providerId?.let(syncViewModel::requestStop)
+                                    SyncLineAction.START -> item.providerId?.let(syncViewModel::startSync)
+                                    SyncLineAction.TOGGLE_LOCAL_ONLY -> syncViewModel.setLocalOnly(!line.paused)
+                                    SyncLineAction.OPEN_PAGE -> item.url?.let { u ->
+                                        runCatching { lineCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+                                    }
+                                    SyncLineAction.NONE -> Unit
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                        )
                     }
 
                     // "Last updated" line. Uses `lastModified` (set on every
@@ -585,6 +594,12 @@ fun PlaylistDetailScreen(
                     playlistName = pl.name,
                     onDismiss = { showSyncSheet = false },
                 )
+            }
+        }
+        // The sync line's Stop syncing asks here; the sheet shows its own while it's open.
+        if (!showSyncSheet) {
+            playlist?.let { pl ->
+                com.parachord.android.ui.components.StopSyncingDialogs(viewModel = syncViewModel, playlistName = pl.name)
             }
         }
 

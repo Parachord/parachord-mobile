@@ -68,8 +68,6 @@ fun PlaylistSyncChannelsSheet(
     val accent = if (ParachordTheme.isDark) PurpleDark else PurpleLight
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
-    val pendingOff by viewModel.pendingOff.collectAsStateWithLifecycle()
-    val headsUp by viewModel.headsUp.collectAsStateWithLifecycle()
     val mirrorOnly by viewModel.mirrorOnly.collectAsStateWithLifecycle()
     val mirrorOnlyForced by viewModel.mirrorOnlyForced.collectAsStateWithLifecycle()
 
@@ -147,7 +145,21 @@ fun PlaylistSyncChannelsSheet(
         }
     }
 
-    // Toggle OFF → keep on the service, or delete it there too?
+    StopSyncingDialogs(viewModel = viewModel, playlistName = playlistName)
+}
+
+/**
+ * Stopping a service that has a copy asks first (desktop's
+ * `SyncChannelDisableDialog`): keep the copy on the service and just stop
+ * syncing it (the main choice), or delete it there too. When the service can't
+ * delete it (Apple Music) a heads-up says to remove it by hand. Shared by the
+ * Sync sheet's switches and the playlist page's sync line.
+ */
+@Composable
+fun StopSyncingDialogs(viewModel: PlaylistSyncChannelsViewModel, playlistName: String) {
+    val pendingOff by viewModel.pendingOff.collectAsStateWithLifecycle()
+    val headsUp by viewModel.headsUp.collectAsStateWithLifecycle()
+
     pendingOff?.let { ch ->
         AlertDialog(
             onDismissRequest = { viewModel.cancelDisable() },
@@ -159,19 +171,21 @@ fun PlaylistSyncChannelsSheet(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.confirmDisable(ch, deleteRemote = true) }) {
-                    Text("Delete from ${ch.displayName} too", color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                Row {
+                    TextButton(onClick = { viewModel.confirmDisable(ch, deleteRemote = true) }) {
+                        Text("Delete from ${ch.displayName} too", color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = { viewModel.confirmDisable(ch, deleteRemote = false) }) {
+                        Text("Stop syncing")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.confirmDisable(ch, deleteRemote = false) }) {
-                    Text("Just stop syncing")
-                }
+                TextButton(onClick = { viewModel.cancelDisable() }) { Text("Cancel") }
             },
         )
     }
 
-    // AM-can't-delete "Heads up"
     headsUp?.let { service ->
         AlertDialog(
             onDismissRequest = { viewModel.dismissHeadsUp() },

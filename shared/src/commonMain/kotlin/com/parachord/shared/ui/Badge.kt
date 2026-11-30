@@ -35,34 +35,18 @@ object BadgeSpec {
 enum class BadgeTone { NEUTRAL, INFO, ACCENT, SURFACE }
 
 /**
- * One service a playlist syncs to (desktop's playlist page: "one Badge per
- * service, named and coloured from its plugin"). [colored] is false while the
- * playlist is kept local only: then the badge is neutral, and [note] says it's
- * only linked.
+ * A playlist's services on its page (#898's sync line, shared
+ * [com.parachord.shared.playlist.PlaylistSyncLine]): the order its mirrors
+ * show in, and each copy's page on its service.
  */
-data class PlaylistSyncBadge(
-    val providerId: String,
-    val label: String,
-    val colored: Boolean,
-    val note: String,
-)
-
 object PlaylistSyncBadges {
-    /** The order the badges show in; another service follows, by name. */
+    /** The order a playlist's services show in; another service follows, by name. */
     val ORDER = listOf("spotify", "applemusic", "listenbrainz")
 
-    /** A badge per service in [providerIds], in [ORDER]. */
-    fun of(providerIds: List<String>, localOnly: Boolean = false): List<PlaylistSyncBadge> =
+    /** [providerIds] in [ORDER], each once. */
+    fun sorted(providerIds: Collection<String>): List<String> =
         providerIds.distinct()
             .sortedWith(compareBy<String>({ ORDER.indexOf(it).let { i -> if (i < 0) ORDER.size else i } }, { it }))
-            .map { id ->
-                val label = resolverDisplayName(id)
-                PlaylistSyncBadge(id, label, colored = !localOnly, note = note(label, localOnly))
-            }
-
-    /** Desktop's tooltip, read out as the badge's description. */
-    fun note(label: String, localOnly: Boolean): String =
-        if (localOnly) "Linked to $label, but kept local only" else "Syncs to $label"
 
     /** The playlist's page on that service, or null when it has none to open. */
     fun pageUrl(providerId: String, externalId: String): String? = when (providerId) {

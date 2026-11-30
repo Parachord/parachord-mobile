@@ -5115,6 +5115,27 @@ class IosContainer private constructor() {
         appScope.launch(Dispatchers.Default) { runCatching { syncEngine.syncAll() } }
     }
 
+    /** The playlist page's sync line (#898, shared `PlaylistSyncLine`), or nil when there's nothing to show. */
+    @Throws(Throwable::class)
+    suspend fun playlistSyncLine(localId: String): IosSyncLine? =
+        playlistSyncChannelManager.syncLine(localId)?.let(::IosSyncLine)
+
+    /** Keep local only, or resume syncing (#898); returns the line to show (desktop's toast). */
+    @Throws(Throwable::class)
+    suspend fun setPlaylistLocalOnly(localId: String, localOnly: Boolean): String {
+        playlistSyncChannelManager.setLocalOnly(localId, localOnly)
+        return com.parachord.shared.playlist.PlaylistSyncLine.localOnlyMessage(localOnly)
+    }
+
+    /** The sync line's "Sync to X": turn the channel on (the next sync makes the copy) and say so. */
+    @Throws(Throwable::class)
+    suspend fun startPlaylistSync(localId: String, providerId: String): String {
+        setPlaylistChannel(localId, providerId, enabled = true)
+        return com.parachord.shared.playlist.PlaylistSyncLine.startMessage(
+            com.parachord.shared.playback.resolverDisplayName(providerId),
+        )
+    }
+
     /**
      * Turn a channel OFF for a playlist, with the "delete from this service too"
      * choice. [deleteRemote] = true also removes the playlist on that provider's
@@ -5606,6 +5627,69 @@ data class IosPlaylistOrigin(
  *  playlist currently syncs with it; [available] = the playlist CAN sync with it
  *  (it's the source, or a valid push target) — a non-available channel can't be
  *  toggled on. */
+/**
+ * The playlist page's sync line (#898) for Swift: the shared
+ * [com.parachord.shared.playlist.SyncLineModel] with its words and menus
+ * already worked out, so Swift only draws it.
+ */
+class IosSyncLine(private val model: com.parachord.shared.playlist.SyncLineModel) {
+    private val nameOf: (String) -> String = { com.parachord.shared.playback.resolverDisplayName(it) }
+    val twoWay: Boolean get() = model.twoWay
+    val paused: Boolean get() = model.paused
+    val summary: String get() = com.parachord.shared.playlist.PlaylistSyncLine.summary(model, nameOf)
+    /** The source, or null for a playlist made here (Parachord's icon first). */
+    val source: IosSyncLineParty? get() = model.source?.let(::party)
+    val mirrors: List<IosSyncLineParty> get() = model.mirrors.map(::party)
+    val hereLabel: String get() = com.parachord.shared.playlist.PlaylistSyncLine.HERE_LABEL
+    val rowMenuLabel: String get() = com.parachord.shared.playlist.PlaylistSyncLine.ROW_MENU_LABEL
+    fun rowMenu(): IosSyncLineMenu = menu(com.parachord.shared.playlist.PlaylistSyncLine.rowMenu(model, nameOf))
+
+    private fun party(p: com.parachord.shared.playlist.SyncLineParty) = IosSyncLineParty(
+        providerId = p.id,
+        name = nameOf(p.id),
+        hasProblem = p.problem != null,
+        label = com.parachord.shared.playlist.PlaylistSyncLine.partyDescription(p, nameOf),
+        menu = menu(com.parachord.shared.playlist.PlaylistSyncLine.partyMenu(p, nameOf)),
+    )
+
+    private fun menu(m: com.parachord.shared.playlist.SyncLineMenu) = IosSyncLineMenu(
+        heading = m.heading,
+        items = m.items.mapIndexed { i, it ->
+            IosSyncLineItem(
+                key = "$i:${it.action.name}:${it.providerId ?: ""}",
+                label = it.label,
+                actionId = it.action.name,
+                providerId = it.providerId,
+                enabled = it.enabled,
+                separatorBefore = it.separatorBefore,
+                url = it.url,
+            )
+        },
+    )
+}
+
+data class IosSyncLineParty(
+    val providerId: String,
+    val name: String,
+    val hasProblem: Boolean,
+    /** The icon's accessibility label (desktop's tooltip). */
+    val label: String,
+    val menu: IosSyncLineMenu,
+)
+
+data class IosSyncLineMenu(val heading: String, val items: List<IosSyncLineItem>)
+
+/** [actionId] is a `SyncLineAction` name: OPEN_PLUGIN, STOP, START, TOGGLE_LOCAL_ONLY, OPEN_PAGE, NONE. */
+data class IosSyncLineItem(
+    val key: String,
+    val label: String,
+    val actionId: String,
+    val providerId: String?,
+    val enabled: Boolean,
+    val separatorBefore: Boolean,
+    val url: String?,
+)
+
 data class IosSyncChannel(
     val providerId: String,
     val displayName: String,
