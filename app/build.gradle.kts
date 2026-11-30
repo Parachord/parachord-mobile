@@ -299,7 +299,7 @@ dependencies {
 // AUTOMOTIVE_BUILD (0–9); a phone release (versionCode + 1) outranks every
 // car build of the one before, so set it back to 0 then.
 val AUTOMOTIVE_VERSION_CODE_BASE = 1_000_000
-val AUTOMOTIVE_BUILD = 1
+val AUTOMOTIVE_BUILD = 2
 
 fun automotiveVersionCode(phoneVersionCode: Int): Int {
     require(AUTOMOTIVE_BUILD in 0..9) { "AUTOMOTIVE_BUILD must be 0–9" }
