@@ -1488,6 +1488,9 @@ class SyncEngine constructor(
     ): NwayShadowEntry? {
         val localId = baseline.localPlaylistId
         val playlist = playlistDao.getById(localId) ?: return null
+        // Kept local only (#898): nothing is sent, so no copy is reconciled. The
+        // baseline stays as it was, so Resume picks up from there.
+        if (playlist.localOnly) return null
         val mirrors = getPlaylistMirrors(localId)
         if (mirrors.isEmpty()) return null
         val storedTokens = syncPlaylistNwayDao.selectForLocal(localId).associateBy { it.providerId }
@@ -3390,8 +3393,9 @@ class SyncEngine constructor(
         // ListenBrainz still defaults to a NONE selection, so a fresh install with no
         // LB links never pushes to LB (candidates empty → whole push short-circuits).
         val allPlaylists = playlistDao.getAllSync()
+        // Kept local only (#898, desktop's push loops): the links stay, nothing is sent.
         val candidates = allPlaylists.filter {
-            it.name.isNotBlank() && shouldPushToProvider(it, providerId)
+            it.name.isNotBlank() && !it.localOnly && shouldPushToProvider(it, providerId)
         }
 
         val remoteById = remotePlaylists.associateBy { it.spotifyId }
@@ -4028,6 +4032,8 @@ class SyncEngine constructor(
         // two exceptions: CancellationException (KMP cancellation rule) and
         // AppleMusicReauthRequiredException (a 401 reauth must surface to the
         // higher-level handler — a transient 400 must not).
+        // Kept local only (#898, desktop's push loops): the links stay, nothing is sent.
+        if (playlist.localOnly) return
         // Already held this sync for unmatched tracks (#807): don't search again.
         if (hydrationBudgetMutex.withLock { "${playlist.id}|${provider.id}" in heldPushes }) return
         try {

@@ -188,6 +188,11 @@ class PlaylistDao(private val db: ParachordDb) {
         queries.getBySourceUrl(url).executeAsOneOrNull()?.toPlaylist()
     }
 
+    /** Keep local only (#898): the links stay, nothing is sent to them. */
+    suspend fun setLocalOnly(id: String, localOnly: Boolean): Unit = withContext(Dispatchers.Default) {
+        queries.setLocalOnly(if (localOnly) 1L else 0L, id)
+    }
+
     /** How a link import updates: true kept updated, false a snapshot. */
     suspend fun setAutoUpdate(id: String, autoUpdate: Boolean): Unit = withContext(Dispatchers.Default) {
         queries.setAutoUpdate(if (autoUpdate) 1L else 0L, id)

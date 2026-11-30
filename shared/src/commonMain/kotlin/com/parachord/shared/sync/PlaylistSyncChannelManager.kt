@@ -1,6 +1,10 @@
 package com.parachord.shared.sync
 
 import com.parachord.shared.db.dao.PlaylistDao
+import com.parachord.shared.playlist.PlaylistOrigin
+import com.parachord.shared.playlist.PlaylistSyncLine
+import com.parachord.shared.playlist.SyncLineModel
+import com.parachord.shared.ui.PlaylistSyncBadges
 import com.parachord.shared.repository.LibraryRepository
 import com.parachord.shared.settings.SettingsStore
 
@@ -9,6 +13,8 @@ import com.parachord.shared.settings.SettingsStore
  * enabled for sync (else dim + "connect in Settings"); [enabled] = this playlist
  * currently syncs with it; [available] = the playlist CAN sync with it (it's the
  * source, or a valid push target) — a non-available channel can't be toggled on.
+ * [pushTarget] = a push destination it could mirror to (desktop's `pushTarget`):
+ * the sync line's "Sync to X" offers only these, never the source.
  */
 data class PlaylistSyncChannel(
     val providerId: String,
@@ -16,6 +22,7 @@ data class PlaylistSyncChannel(
     val connected: Boolean,
     val enabled: Boolean,
     val available: Boolean,
+    val pushTarget: Boolean = false,
 )
 
 /**
@@ -102,6 +109,7 @@ class PlaylistSyncChannelManager(
                 connected = pid in enabledProviders,
                 enabled = pid in effective,
                 available = isSource || canPush,
+                pushTarget = canPush,
             )
         }
     }
@@ -205,6 +213,37 @@ class PlaylistSyncChannelManager(
      *  playlist. */
     suspend fun setMirrorOnly(localId: String, mirrorOnly: Boolean) {
         settingsStore.setPlaylistMirrorOnly(localId, mirrorOnly)
+    }
+
+    /**
+     * The playlist page's sync line (#898, shared [PlaylistSyncLine]): its source,
+     * its push mirrors (in [PlaylistSyncBadges.ORDER], each with when it was last
+     * synced), the channels it could add, mirror only and the engine mode.
+     * Null when it has neither a source nor a mirror.
+     */
+    suspend fun syncLine(localId: String): SyncLineModel? {
+        val playlist = playlistDao.getById(localId) ?: return null
+        val source = libraryRepository.getPlaylistPullProvider(localId)
+        val times = libraryRepository.getPlaylistMirrorSyncTimes(localId)
+        val all = libraryRepository.getPlaylistMirrors(localId)
+        val mirrors = PlaylistSyncBadges.sorted(PlaylistOrigin.pushMirrors(all, source).keys)
+            .map { it to times[it] }
+        val oneWay = getMirrorOnlyState(localId)
+        return PlaylistSyncLine.model(
+            sourceId = source,
+            mirrors = mirrors,
+            localOnly = playlist.localOnly,
+            channels = getChannels(localId),
+            nway = settingsStore.getSyncEngineMode() == SyncEngineMode.NEW,
+            mirrorOnly = oneWay.effective,
+            mirrorForced = oneWay.forced,
+            pageUrls = all.mapNotNull { (pid, ext) -> PlaylistSyncBadges.pageUrl(pid, ext)?.let { pid to it } }.toMap(),
+        )
+    }
+
+    /** Keep local only, or resume (#898): the links stay; while it's on nothing is sent. */
+    suspend fun setLocalOnly(localId: String, localOnly: Boolean) {
+        playlistDao.setLocalOnly(localId, localOnly)
     }
 
     /**

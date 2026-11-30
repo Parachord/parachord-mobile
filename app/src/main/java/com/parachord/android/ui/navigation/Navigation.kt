@@ -290,6 +290,7 @@ fun ParachordNavHost(
                 onNavigateToEdit = {
                     navController.navigate(Routes.playlistEdit(playlistId))
                 },
+                onOpenPluginSettings = { pluginId -> navController.navigate(Routes.settings(pluginId)) },
             )
         }
         composable(
