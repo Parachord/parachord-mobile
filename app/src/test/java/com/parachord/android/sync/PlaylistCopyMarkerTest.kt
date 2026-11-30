@@ -78,7 +78,7 @@ class PlaylistCopyMarkerTest {
         override suspend fun deletePlaylist(externalPlaylistId: String): DeleteResult = DeleteResult.Success
     }
 
-    private class Harness(am: AppleMusic, push: Boolean = true) {
+    private class Harness(am: AppleMusic, push: Boolean = true, channels: Map<String, Set<String>> = emptyMap()) {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ParachordDb.Schema.create(it) }
         val db = ParachordDb(driver)
         val playlistDao = PlaylistDao(db)
@@ -94,7 +94,7 @@ class PlaylistCopyMarkerTest {
             syncPlaylistBaselineDao = SyncPlaylistBaselineDao(db),
             syncPlaylistNwayDao = SyncPlaylistNwayDao(db),
             trackProviderIdCacheDao = TrackProviderIdCacheDao(db),
-            settingsStore = Settings(push),
+            settingsStore = Settings(push, channels),
             providers = listOf(
                 LinkService("spotify", "Spotify", 1, { SpotifySyncProvider.playlistUrlFor(it) }, { SpotifySyncProvider.playlistIdIn(it) }),
                 am,
@@ -113,7 +113,7 @@ class PlaylistCopyMarkerTest {
         }
     }
 
-    private class Settings(private val push: Boolean) : SyncSettingsProvider {
+    private class Settings(private val push: Boolean, private val channels: Map<String, Set<String>>) : SyncSettingsProvider {
         private var dataVersion = 5
         override suspend fun getSyncSettings() = SyncSettings(enabled = false, syncTracks = false, syncAlbums = false,
             syncArtists = false, syncPlaylists = true, pushLocalPlaylists = push)
@@ -128,7 +128,7 @@ class PlaylistCopyMarkerTest {
         override suspend fun setPlaylistSelection(providerId: String, selection: ProviderPlaylistSelection) {}
         override suspend fun getPullPlaylists(providerId: String): Set<String> = emptySet()
         override suspend fun setPullPlaylists(providerId: String, externalIds: Set<String>) {}
-        override suspend fun getPlaylistChannels(localPlaylistId: String): Set<String>? = null
+        override suspend fun getPlaylistChannels(localPlaylistId: String): Set<String>? = channels[localPlaylistId]
         override suspend fun setPlaylistChannels(localPlaylistId: String, channels: Set<String>?) {}
         override suspend fun getTrackDedupV1Done(): Boolean = true
         override suspend fun setTrackDedupV1Done() {}
@@ -152,6 +152,21 @@ class PlaylistCopyMarkerTest {
             listOf("Road Trip" to "Songs for the drive. Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc"),
             am.created,
         )
+    }
+
+    @Test
+    fun `an Apple Music copy of a Subsonic link import names the plug-in`() = runBlocking {
+        val am = AppleMusic(emptyList())
+        val h = Harness(am, channels = mapOf("subsonic-import-1" to setOf("applemusic")))
+        h.engine.pluginNameOf = { id -> if (id == "subsonic") "Subsonic" else null }
+        h.playlistDao.insert(Playlist(id = "subsonic-import-1", name = "Server Mix", sourceUrl = "subsonic:playlist:42",
+            trackCount = 1, createdAt = 1_000L, updatedAt = 1_000L, lastModified = 1_000L))
+        h.playlistTrackDao.insertAll(listOf(
+            PlaylistTrack(playlistId = "subsonic-import-1", position = 0, trackTitle = "Song", trackArtist = "A", trackAppleMusicId = "111"),
+        ))
+
+        assertTrue(h.engine.syncAll().success)
+        assertEquals(listOf("Server Mix" to "Synced by Parachord from Subsonic"), am.created)
     }
 
     @Test

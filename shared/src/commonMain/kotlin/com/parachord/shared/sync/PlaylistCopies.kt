@@ -43,7 +43,9 @@ object PlaylistCopies {
     /**
      * The description a copy of a playlist gets on [targetProviderId]: its own
      * text, then the marker naming its [source], when the source is a playlist on
-     * another sync provider. A playlist made here (no source), or a push back to
+     * another sync provider; else the plug-in a link import came from
+     * ([pluginSource], from [pluginCopySource]), since a sync-provider source
+     * always wins over it. A playlist made here (neither), or a push back to
      * the source itself, keeps its text as is. An old marker on the text is
      * replaced, never stacked; the text is shortened to fit the target's limit.
      */
@@ -52,12 +54,45 @@ object PlaylistCopies {
         source: Source?,
         targetProviderId: String,
         services: List<Service>,
+        pluginSource: PlaylistSourceRule.Marker? = null,
     ): String? {
-        if (source == null || source.externalId.isEmpty() || source.providerId == targetProviderId) return own
-        val from = services.firstOrNull { it.id == source.providerId } ?: return own
         val target = services.firstOrNull { it.id == targetProviderId }
-        val marker = PlaylistSourceRule.markerLine(from.displayName.ifBlank { from.id }, from.playlistUrl(source.externalId))
+        val from = source?.takeIf { it.externalId.isNotEmpty() }
+            ?.let { s -> services.firstOrNull { it.id == s.providerId } }
+        val marker = when {
+            from != null -> {
+                if (from.id == targetProviderId) return own
+                PlaylistSourceRule.markerLine(from.displayName.ifBlank { from.id }, from.playlistUrl(source!!.externalId))
+            }
+            pluginSource != null && pluginSource.serviceName.isNotBlank() -> PlaylistSourceRule.markerLine(
+                pluginSource.serviceName.trim().take(PLUGIN_NAME_MAX),
+                pluginSource.link?.trim()?.takeIf { WEB_LINK.matches(it) },
+            )
+            else -> return own
+        }
         return PlaylistSourceRule.withMarker(own, marker, target?.descriptionMaxLength)
+    }
+
+    private const val PLUGIN_NAME_MAX = 100
+    private val WEB_LINK = Regex("""^https?://\S+$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * What a copy of a playlist imported from a plug-in's link names as its
+     * source (desktop's `copySourceFor`, `src/renderer/lib/copy-source.js`,
+     * parachord#1710 / #1712): the plug-in its id names (`<plug-in>-import-…`,
+     * [linkImportOrigin]), by [pluginName] (the plug-in's manifest name, else its
+     * id capitalised), and its link when that's a web link (Subsonic's
+     * `subsonic:playlist:<id>` isn't, so its copies are named only). Null for a
+     * playlist that isn't a link import or has no link. [copyDescription] uses it
+     * only when the playlist has no sync-provider source.
+     */
+    fun pluginCopySource(playlistId: String, sourceUrl: String?, pluginName: (String) -> String?): PlaylistSourceRule.Marker? {
+        val url = sourceUrl?.trim()
+        if (url.isNullOrEmpty()) return null
+        val pluginId = linkImportOrigin(playlistId) ?: return null
+        val name = pluginName(pluginId)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: pluginId.replaceFirstChar { it.uppercaseChar() }
+        return PlaylistSourceRule.Marker(name, url.takeIf { WEB_LINK.matches(it) })
     }
 
     /**

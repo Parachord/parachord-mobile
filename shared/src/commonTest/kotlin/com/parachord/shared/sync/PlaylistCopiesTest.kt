@@ -191,4 +191,51 @@ class PlaylistCopiesTest {
         val imported = local(id = "spotify-import-link-1", source = PlaylistCopies.linkSource("https://open.spotify.com/playlist/abc", services))
         assertEquals(imported.id, owner(listOf(imported)))
     }
+
+    // pluginCopySource + copyDescription for a plug-in's link import (desktop parachord#1710 / #1712)
+
+    private val registry = mapOf("plex" to "Plex", "subsonic" to "Subsonic", "spotify" to "Spotify")
+    private fun plugin(id: String, url: String?, names: Map<String, String> = registry) =
+        PlaylistCopies.pluginCopySource(id, url) { names[it] }
+
+    @Test fun `a Plex playlist names Plex and its link`() {
+        assertEquals(
+            PlaylistSourceRule.Marker("Plex", "https://app.plex.tv/desktop/#!/playlist?key=1"),
+            plugin("plex-import-link-1", "https://app.plex.tv/desktop/#!/playlist?key=1"),
+        )
+    }
+
+    @Test fun `a Subsonic playlist is named only — its link is not a web link`() {
+        assertEquals(PlaylistSourceRule.Marker("Subsonic", null), plugin("subsonic-import-1", "subsonic:playlist:42"))
+    }
+
+    @Test fun `the name comes from the plug-in registry — else the id capitalised`() {
+        assertEquals("Plex Media Server", plugin("plex-import-1", "https://app.plex.tv/x", mapOf("plex" to "Plex Media Server"))?.serviceName)
+        assertEquals("Navidrome", plugin("navidrome-import-1", "https://music.example.com/p/1", emptyMap())?.serviceName)
+    }
+
+    @Test fun `nothing for a playlist made here or a hosted XSPF or one with no link`() {
+        assertNull(plugin("local-1", "https://example.com/a"))
+        assertNull(plugin("hosted-xspf-1", "https://example.com/a.xspf"))
+        assertNull(plugin("plex-import-1", null))
+        assertNull(plugin("plex-import-1", "  "))
+    }
+
+    @Test fun `a copy of a plug-in playlist carries its marker`() {
+        val d = PlaylistCopies.copyDescription("Mix.", null, "spotify", services, plugin("subsonic-import-1", "subsonic:playlist:42"))
+        assertEquals("Mix. Synced by Parachord from Subsonic", d)
+        val plex = PlaylistCopies.copyDescription(null, null, "applemusic", services, plugin("plex-import-1", " https://app.plex.tv/x "))
+        assertEquals("Synced by Parachord from Plex · https://app.plex.tv/x", plex)
+    }
+
+    @Test fun `a sync-provider source always wins over the plug-in`() {
+        val d = PlaylistCopies.copyDescription("", spotifySource, "applemusic", services, PlaylistSourceRule.Marker("Plex", "https://app.plex.tv/x"))
+        assertEquals("Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc", d)
+        assertEquals("", PlaylistCopies.copyDescription("", spotifySource, "spotify", services, PlaylistSourceRule.Marker("Plex", null)))
+    }
+
+    @Test fun `a plug-in name is trimmed and capped at 100 characters`() {
+        val d = PlaylistCopies.copyDescription(null, null, "applemusic", services, PlaylistSourceRule.Marker("  " + "P".repeat(150) + " ", null))!!
+        assertEquals("Synced by Parachord from " + "P".repeat(100), d)
+    }
 }

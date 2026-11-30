@@ -54,6 +54,13 @@ class ParachordApplication : Application() {
         // battery-not-low. Idempotent via WorkManager KEEP policy.
         crossResolverEnrichmentScheduler.enable()
 
+        // A copy of a plug-in's link import names that plug-in by its manifest
+        // name (#884). A property, since SyncEngine is bound with singleOf; set
+        // here because every entry point (a screen, a sync worker) runs this first.
+        org.koin.core.context.GlobalContext.get().get<com.parachord.shared.sync.SyncEngine>().pluginNameOf = { id ->
+            org.koin.core.context.GlobalContext.get().get<com.parachord.shared.plugin.PluginManager>().manifestName(id)
+        }
+
         // Build the merged Collection now (#713), so its first rebuild has
         // usually finished before a tab or an album page reads it.
         appScope.launch {

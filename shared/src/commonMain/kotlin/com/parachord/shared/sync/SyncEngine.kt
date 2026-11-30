@@ -83,6 +83,15 @@ class SyncEngine constructor(
      */
     var hydrationBudgetPerSync: Int = HYDRATION_BUDGET_PER_SYNC
 
+    /**
+     * A plug-in's manifest name by its id, for the marker on a copy of a
+     * playlist imported from that plug-in's link ([PlaylistCopies.pluginCopySource],
+     * #884 / desktop parachord#1712). Set at app start from the plug-in registry
+     * (a property, not a constructor parameter: Android binds this class with
+     * `singleOf`). Unset, the marker names the plug-in by its id capitalised.
+     */
+    var pluginNameOf: suspend (String) -> String? = { null }
+
     /** Remaining hydration-search budget for the in-flight sync; reset at the top
      *  of [syncPlaylists]. Guarded by [hydrationBudgetMutex] — the searches run in
      *  parallel, so the take-and-decrement must be atomic. */
@@ -3580,8 +3589,12 @@ class SyncEngine constructor(
                     // (PlaylistCopies, #884 / desktop parachord#1707). Mobile sets a
                     // description only here, so no later push can erase it.
                     val services = copyServices()
+                    val pluginName = linkImportOrigin(playlist.id)?.let { pluginId ->
+                        try { pluginNameOf(pluginId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                    }
                     val description = PlaylistCopies.copyDescription(
                         playlist.description, copySource(playlist, services), providerId, services,
+                        PlaylistCopies.pluginCopySource(playlist.id, playlist.sourceUrl) { pluginName },
                     )
                     val created = provider.createPlaylist(playlist.name, description)
                     externalId = created.externalId
