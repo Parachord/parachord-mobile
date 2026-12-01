@@ -666,6 +666,7 @@ class CarPlaceholderArtTest {
         assertEquals(CarArt.ARTIST, carPlaceholderArt(item("artist:a", CarItemKind.ARTIST)))
         assertEquals(CarArt.PLAYLIST, carPlaceholderArt(item("playlist:a", CarItemKind.PLAYLIST)))
         assertEquals(null, carPlaceholderArt(item(CarIds.ALBUMS, CarItemKind.FOLDER)))
+        assertEquals(CarArt.LOVED, carPlaceholderArt(item(CarIds.LOVED, CarItemKind.FOLDER)))
         assertEquals(CarArt.ARTIST, carPlaceholderArt(item(CarIds.listenAlong("kutx"), CarItemKind.RECOMMENDATION)))
     }
 }

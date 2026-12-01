@@ -118,6 +118,7 @@ enum CarArtwork {
             switch CarBrowseKt.carPlaceholderArt(item: item) {
             case .shuffle: name = "shuffle"
             case .radio: name = "dot.radiowaves.left.and.right"
+            case .loved: name = "heart.fill"
             case .play: name = "play.fill"
             case .artist: name = "person.fill"
             case .playlist: name = "music.note.list"

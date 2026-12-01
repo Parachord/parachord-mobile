@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
@@ -468,6 +469,37 @@ class PlaybackService : MediaLibraryService() {
             stateHolder.state.map { it.shuffleEnabled }.distinctUntilChanged().collect {
                 wrapper.publishShuffleMode()
             }
+        }
+
+        // For You is read once when the car opens it, and on a cold start its
+        // sources (the recommendations page, the history mixes, Home's feeds,
+        // friends' now playing) arrive after that, so the car kept a short tab.
+        // Tell it to read For You again whenever one of them changes, at most
+        // every 2 s.
+        serviceScope.launch {
+            val recs: com.parachord.shared.repository.RecommendationsRepository = org.koin.java.KoinJavaComponent.get(
+                com.parachord.shared.repository.RecommendationsRepository::class.java,
+            )
+            val mixes: com.parachord.shared.repository.HistoryMixesRepository = org.koin.java.KoinJavaComponent.get(
+                com.parachord.shared.repository.HistoryMixesRepository::class.java,
+            )
+            val home: com.parachord.shared.home.HomeSources = org.koin.java.KoinJavaComponent.get(
+                com.parachord.shared.home.HomeSources::class.java,
+            )
+            val friends: com.parachord.shared.db.dao.FriendDao = org.koin.java.KoinJavaComponent.get(
+                com.parachord.shared.db.dao.FriendDao::class.java,
+            )
+            kotlinx.coroutines.flow.merge(
+                recs.page.map { it.sections.size },
+                mixes.mixes.map { it.flat.size },
+                home.freshDrops.map { it.items.size },
+                home.criticalDarlings.map { it.items.size },
+                friends.getAllFriends().map { list -> list.count { it.isOnAir } },
+            )
+                .debounceForCar()
+                .collect {
+                    mediaSession?.notifyChildrenChanged(CarIds.FOR_YOU, 50, null)
+                }
         }
 
         // Keep the heart and Spinoff in step with the playing track, the
@@ -1218,6 +1250,7 @@ class PlaybackService : MediaLibraryService() {
             com.parachord.shared.car.CarArt.PLAY -> "ic_car_art_play"
             com.parachord.shared.car.CarArt.SHUFFLE -> "ic_car_art_shuffle"
             com.parachord.shared.car.CarArt.RADIO -> "ic_car_art_radio"
+            com.parachord.shared.car.CarArt.LOVED -> "ic_car_art_loved"
         }
 
         private fun carItemToMediaItem(item: CarItem): MediaItem {
@@ -2681,3 +2714,7 @@ internal fun resolvePlaceholderTitleSubtitle(
         ?: "Parachord"
     return title to subtitle
 }
+
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+private fun <T> kotlinx.coroutines.flow.Flow<T>.debounceForCar(): kotlinx.coroutines.flow.Flow<T> =
+    this.debounce(2_000L)

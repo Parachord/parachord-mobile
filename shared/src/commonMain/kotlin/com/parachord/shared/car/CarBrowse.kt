@@ -1237,13 +1237,14 @@ fun carForYouGroup(type: RecommendationType): String = when (type) {
  * desktop's icon on a square (`ic_car_art_*`, served through
  * `MediaArtworkProvider`); CarPlay uses the matching symbol.
  */
-enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE, RADIO }
+enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE, RADIO, LOVED }
 
 /**
  * [CarArt] for [item]: a Shuffle row (and Collection Radio) shuffles, any other
  * action plays, a person (an artist, an on-air friend) is the avatar. Null for a folder.
  */
-fun carPlaceholderArt(item: CarItem): CarArt? = if (CarIds.listenAlongFriendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
+fun carPlaceholderArt(item: CarItem): CarArt? = if (item.id == CarIds.LOVED) CarArt.LOVED
+else if (CarIds.listenAlongFriendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
     CarItemKind.FOLDER -> null
     CarItemKind.ACTION ->
         when {
