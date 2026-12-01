@@ -221,6 +221,9 @@ class DjToolExecutor constructor(
             appleMusicId = appleMusicId,
             targetTitle = title,
             targetArtist = artist,
+            // The search row's album breaks a tie between recordings that share
+            // artist and title (#719); the identity decides first.
+            album = album,
             targetIsrc = isrc,
             targetMbid = mbid,
         )

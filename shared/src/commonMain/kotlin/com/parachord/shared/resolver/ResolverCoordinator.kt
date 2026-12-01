@@ -157,7 +157,7 @@ class ResolverCoordinator(
         val tasks = buildList {
             if (isActive("spotify")) {
                 add(async {
-                    listOf(attempt("spotify") { resolveSpotify(query, MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid)) })
+                    listOf(attempt("spotify") { resolveSpotify(query, MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid, album)) })
                 })
             }
             for (id in runtime.nativeResolverIds) {
@@ -180,7 +180,18 @@ class ResolverCoordinator(
                     nativeResolverIds = runtime.nativeResolverIds + "spotify",
                 )
                 axeIds.filter { wanted(it) }
-                    .map { id -> async { attempt(id) { runtime.resolveAxe(id, query, targetTitle, targetArtist, album) } } }
+                    .map { id ->
+                        async {
+                            attempt(id) {
+                                // The target's identity rides along: a plug-in answering
+                                // its service's results as a list (parachord#1258 step 2,
+                                // when the plug-ins switch) is ranked by the app, and an
+                                // exact ISRC / recording MBID wins before any name
+                                // comparison, as it does for a single-track answer.
+                                runtime.resolveAxe(id, query, targetTitle, targetArtist, album, targetIsrc, targetMbid)
+                            }
+                        }
+                    }
                     .map { it.await() }
             })
         }
@@ -208,8 +219,15 @@ class ResolverCoordinator(
      * sources, order by resolver priority (a [preferredResolver] jumps to the
      * front). Mirrors iOS's `IosResolverCoordinator.resolveSources()`.
      *
-     * [album] is forwarded to the runtime's `.axe` / native resolve (iOS's
-     * `.axe` resolvers use it for disambiguation; Android drops it for `.axe`).
+     * ### The album, and which edition plays
+     *
+     * [album] is forwarded to the runtime's `.axe` / native resolve on both
+     * platforms and to a plug-in's own `resolve(artist, title, album)`: it
+     * breaks a tie between recordings that share artist and title exactly
+     * (mobile #719, desktop parachord#1258 step 1), and `applemusic.axe` uses it
+     * for its album-search fallback (#424). It is also why Android's
+     * `ResolverManager` no longer sends `null` here for `.axe`.
+     *
      * No `excludeResolvers` param by design: the ranked path (iOS
      * `resolveSources`) has no exclude concept; Android's exclude-aware path
      * calls [resolveScored] directly (via `resolveWithHints`).
@@ -333,6 +351,11 @@ class ResolverCoordinator(
      * the ranked path applies). The iOS layer keeps `pluginManager.ensureInitialized()`
      * on top (platform lifecycle), not here.
      *
+     * [targetIsrc] / [targetMbid] are passed through to the `.axe` pick
+     * ([pickResolveAnswer]) and the re-score, when the caller has them: the
+     * plug-in answers a list, the app ranks it. A caller that passes neither
+     * gets name matching, as before.
+     *
      * Throws when the resolver couldn't answer (#566), so the caller can retry
      * it sooner than a real no-match (null).
      */
@@ -346,11 +369,14 @@ class ResolverCoordinator(
         targetMbid: String? = null,
     ): ResolvedSource? {
         val raw = when {
-            resolverId == "spotify" -> resolveSpotify(query, MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid))
+            resolverId == "spotify" -> resolveSpotify(
+                query,
+                MatchTarget(targetTitle, targetArtist, targetIsrc, targetMbid, album),
+            )
             resolverId in runtime.nativeResolverIds ->
                 runtime.resolveNative(resolverId, query, targetTitle, targetArtist, album, targetIsrc, targetMbid)
             getPlugins().any { it.id == resolverId } ->
-                runtime.resolveAxe(resolverId, query, targetTitle, targetArtist, album)
+                runtime.resolveAxe(resolverId, query, targetTitle, targetArtist, album, targetIsrc, targetMbid)
             else -> null
         } ?: return null
 

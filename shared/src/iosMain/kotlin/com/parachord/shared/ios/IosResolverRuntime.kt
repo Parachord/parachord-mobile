@@ -9,6 +9,7 @@ import com.parachord.shared.resolver.AppleMusicCatalogLookup
 import com.parachord.shared.resolver.AppleMusicCatalogResolver
 import com.parachord.shared.resolver.ResolvedSource
 import com.parachord.shared.resolver.ResolverRuntime
+import com.parachord.shared.resolver.pickResolveAnswer
 import com.parachord.shared.settings.SettingsStore
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
@@ -89,8 +90,9 @@ class IosResolverRuntime(
         targetArtist: String?,
         album: String?,
     ): ResolvedSource? = when (resolverId) {
-        // No developer token → the catalog makes no request.
-        "applemusic" -> resolveAppleMusicNative(query, targetTitle, targetArtist)
+        // No developer token → the catalog makes no request. The album breaks a
+        // tie between catalog songs that share artist and title exactly.
+        "applemusic" -> resolveAppleMusicNative(query, targetTitle, targetArtist, targetAlbum = album)
         "localfiles" -> resolveLocalFileNative(targetTitle, targetArtist)
         else -> null
     }
@@ -99,7 +101,9 @@ class IosResolverRuntime(
      * Identity-aware dispatch (#402): the Apple Music catalog search returns up to
      * ten hits, so it gets the target ISRC to prefer an exact recording before
      * name matching (desktop `findBestMatch` tier 2; catalog songs carry an ISRC,
-     * not an MBID). Android parity: `AndroidResolverRuntime.resolveNative`.
+     * not an MBID), and the album to break a tie between recordings that share
+     * artist and title (mobile #719). Android parity:
+     * `AndroidResolverRuntime.resolveNative`.
      */
     override suspend fun resolveNative(
         resolverId: String,
@@ -111,7 +115,7 @@ class IosResolverRuntime(
         targetMbid: String?,
     ): ResolvedSource? =
         if (resolverId == "applemusic") {
-            resolveAppleMusicNative(query, targetTitle, targetArtist, targetIsrc)
+            resolveAppleMusicNative(query, targetTitle, targetArtist, targetIsrc, album)
         } else {
             resolveNative(resolverId, query, targetTitle, targetArtist, album)
         }
@@ -148,15 +152,32 @@ class IosResolverRuntime(
         targetTitle: String?,
         targetArtist: String?,
         album: String?,
+    ): ResolvedSource? = resolveAxe(resolverId, query, targetTitle, targetArtist, album, null, null)
+
+    /**
+     * The album and the target's recording identity ride along: a plug-in that
+     * answers its service's results as a list is ranked by the app
+     * ([pickResolveAnswer]), the album breaking a tie between recordings that
+     * share artist and title exactly, an exact ISRC or recording MBID deciding
+     * before any name comparison (mobile #719, desktop parachord#1258 step 1).
+     */
+    override suspend fun resolveAxe(
+        resolverId: String,
+        query: String,
+        targetTitle: String?,
+        targetArtist: String?,
+        album: String?,
+        targetIsrc: String?,
+        targetMbid: String?,
     ): ResolvedSource? {
         val refresh = refreshSoundCloudAfterRejection
-            ?: return resolveOne(resolverId, targetArtist ?: "", targetTitle ?: "", album)
+            ?: return resolveOne(resolverId, targetArtist ?: "", targetTitle ?: "", album, targetIsrc, targetMbid)
         // A SoundCloud 401 refreshes the sign-in and asks once more (#598).
         return retryAfterSoundCloudRejection(
             resolverId,
             currentToken = { settingsStore.getSoundCloudToken() },
             refreshAfterRejection = refresh,
-        ) { resolveOne(resolverId, targetArtist ?: "", targetTitle ?: "", album) }
+        ) { resolveOne(resolverId, targetArtist ?: "", targetTitle ?: "", album, targetIsrc, targetMbid) }
     }
 
     /**
@@ -169,6 +190,8 @@ class IosResolverRuntime(
         artist: String,
         title: String,
         album: String?,
+        targetIsrc: String? = null,
+        targetMbid: String? = null,
     ): ResolvedSource? {
         // The runtime not ready or the plugin not loaded is a resolver that
         // couldn't answer, never "found nothing" (#873).
@@ -206,7 +229,20 @@ class IosResolverRuntime(
                 jsRuntime.evaluate("delete window.__resolveResults['$key']; null")
                 if (raw.startsWith("error:")) throw IllegalStateException("$resolverId resolve failed: ${raw.removePrefix("error:")}")
                 if (raw == "null") return null
-                val parsed = json.decodeFromString<AxeResolveResult>(raw)
+                // One track or the service's results as a list (desktop
+                // parachord#1258 step 2): a single object is a one-item list and
+                // gets the same check, a list is ranked with the shared matcher,
+                // the target's album and identity breaking ties (mobile #719).
+                // What follows runs on the chosen candidate, so the id and URL
+                // extraction is the same either way.
+                val chosen = pickResolveAnswer(raw, title, artist, album, targetIsrc, targetMbid)
+                if (chosen == null) {
+                    // A plug-in's own pick is only a candidate: say why it was
+                    // refused, as desktop does.
+                    Log.w("IosResolverRuntime", "$resolverId answered but nothing in it is '$title' by '$artist'")
+                    return null
+                }
+                val parsed = json.decodeFromString<AxeResolveResult>(chosen)
 
                 // ID-based resolvers (Apple Music, Spotify) return NO top-level
                 // `url` — they carry a catalog ID (appleMusicId / spotifyUri) and
@@ -220,7 +256,7 @@ class IosResolverRuntime(
                 val playableUrl = parsed.url
                     // The plugin's own `<resolverId>Url` (Bandcamp returns
                     // only `bandcampUrl`).
-                    ?: com.parachord.shared.resolver.pluginServiceUrl(raw, resolverId)
+                    ?: com.parachord.shared.resolver.pluginServiceUrl(chosen, resolverId)
                     ?: parsed.previewUrl
                     ?: parsed.soundcloudUrl
                     ?: parsed.appleMusicUrl
@@ -233,8 +269,8 @@ class IosResolverRuntime(
                 // Kept under the non-secret placeholder (`subsonic:track:<id>`),
                 // as Android's resolveViaPlugin does.
                 val streamPlugin = playsThroughStreamUrl(resolverId)
-                val pluginTrackId = com.parachord.shared.resolver.pluginTrackId(raw, resolverId)
-                val pluginFields = if (streamPlugin) com.parachord.shared.resolver.pluginResultFields(raw) else null
+                val pluginTrackId = com.parachord.shared.resolver.pluginTrackId(chosen, resolverId)
+                val pluginFields = if (streamPlugin) com.parachord.shared.resolver.pluginResultFields(chosen) else null
                 val placeholder = if (!streamPlugin) null else
                     (pluginTrackId ?: pluginFields?.get("id"))?.let { com.parachord.shared.resolver.pluginTrackUrl(resolverId, it) }
                 if (playableUrl == null && !hasRoutableId && placeholder == null) return null
@@ -250,7 +286,7 @@ class IosResolverRuntime(
                     soundcloudId = parsed.soundcloudId,
                     soundcloudUrl = parsed.soundcloudUrl,
                     appleMusicId = parsed.appleMusicId,
-                    bandcampTrackId = com.parachord.shared.resolver.pluginBandcampTrackId(raw),
+                    bandcampTrackId = com.parachord.shared.resolver.pluginBandcampTrackId(chosen),
                     pluginTrackId = pluginTrackId,
                     pluginFields = pluginFields,
                     // Optional `.axe` result field — a streaming resolver MAY
@@ -287,8 +323,9 @@ class IosResolverRuntime(
         targetTitle: String?,
         targetArtist: String?,
         targetIsrc: String? = null,
+        targetAlbum: String? = null,
     ): ResolvedSource? =
-        when (val result = appleMusicResolver.lookup(query, targetTitle, targetArtist, targetIsrc)) {
+        when (val result = appleMusicResolver.lookup(query, targetTitle, targetArtist, targetIsrc, targetAlbum)) {
             is AppleMusicCatalogLookup.Found -> result.source
             AppleMusicCatalogLookup.Unavailable -> {
                 Log.d("IosResolverRuntime", "Apple Music catalog unavailable — Apple Music source skipped")

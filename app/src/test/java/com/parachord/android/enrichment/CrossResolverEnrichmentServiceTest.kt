@@ -58,12 +58,12 @@ class CrossResolverEnrichmentServiceTest {
         trackDao: TrackDao,
         mbidService: MbidEnrichmentService = mockk(relaxed = true),
         achordion: AchordionClient = mockk(relaxed = true),
-        resolve: suspend (String, String) -> ResolvedSources = { _, _ -> ResolvedSources() },
+        resolve: suspend (String, String, String?) -> ResolvedSources = { _, _, _ -> ResolvedSources() },
     ) = CrossResolverEnrichmentService(
         trackDao = trackDao,
         mbidEnrichmentService = mbidService,
         achordionClient = achordion,
-        resolveByTitleArtist = resolve,
+        resolveTrack = resolve,
     )
 
     @Test
@@ -89,7 +89,7 @@ class CrossResolverEnrichmentServiceTest {
         coEvery { dao.selectCrossResolverEnrichmentCandidates(any(), any()) } returns listOf(track)
         coEvery { dao.getById("t1") } returns track
         val achordion = mockk<AchordionClient>(relaxed = true)
-        val service = newService(dao, achordion = achordion) { _, _ -> ResolvedSources() }
+        val service = newService(dao, achordion = achordion) { _, _, _ -> ResolvedSources() }
 
         val result = service.runOnce()
 
@@ -110,7 +110,7 @@ class CrossResolverEnrichmentServiceTest {
         // mbidService is a relaxed mock and writes nothing).
         coEvery { dao.getById("t1") } returns track
         val achordion = mockk<AchordionClient>(relaxed = true)
-        val service = newService(dao, achordion = achordion) { _, _ ->
+        val service = newService(dao, achordion = achordion) { _, _, _ ->
             ResolvedSources(spotifyId = "SPOT123")
         }
 
@@ -142,7 +142,7 @@ class CrossResolverEnrichmentServiceTest {
         val achordion = mockk<AchordionClient>(relaxed = true)
         coEvery { achordion.submitTrackLinks(any()) } returns SubmitResult.Ok
         val payload = slot<SubmitTrackLinksRequest>()
-        val service = newService(dao, achordion = achordion) { _, _ ->
+        val service = newService(dao, achordion = achordion) { _, _, _ ->
             ResolvedSources(spotifyId = "SPOT", appleMusicId = "AM")
         }
 
@@ -168,7 +168,7 @@ class CrossResolverEnrichmentServiceTest {
         val dao = mockk<TrackDao>(relaxed = true)
         coEvery { dao.selectCrossResolverEnrichmentCandidates(any(), any()) } returns tracks
         coEvery { dao.getById(any()) } answers { tracks.find { it.id == firstArg() } }
-        val service = newService(dao) { _, _ -> ResolvedSources() }
+        val service = newService(dao) { _, _, _ -> ResolvedSources() }
 
         val start = testScheduler.currentTime
         service.runOnce()
@@ -195,7 +195,7 @@ class CrossResolverEnrichmentServiceTest {
         coEvery { dao.getById("t1") } returns track.copy(appleMusicId = "AM_NEW")
         val achordion = mockk<AchordionClient>(relaxed = true)
         coEvery { achordion.submitTrackLinks(any()) } returns SubmitResult.Ok
-        val service = newService(dao, achordion = achordion) { _, _ ->
+        val service = newService(dao, achordion = achordion) { _, _, _ ->
             ResolvedSources(spotifyId = "DIFFERENT_SPOT", appleMusicId = "AM_NEW")
         }
 

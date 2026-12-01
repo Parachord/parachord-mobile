@@ -98,9 +98,15 @@ class ResolverManager constructor(
          */
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        /**
+         * The album the track is on, when known. A resolver that picks among its
+         * own results prefers a hit on it over another album's copy of a song
+         * with the same artist and title (#719).
+         */
+        album: String? = null,
     ): List<ResolvedSource> = resolveReport(
         query, targetTitle, targetArtist, excludeResolvers,
-        targetIsrc = targetIsrc, targetMbid = targetMbid,
+        targetIsrc = targetIsrc, targetMbid = targetMbid, album = album,
     ).sources
 
     /**
@@ -117,6 +123,8 @@ class ResolverManager constructor(
         onlyResolvers: Set<String>? = null,
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        /** The album the track is on, when known; see [resolve]. */
+        album: String? = null,
     ): com.parachord.shared.resolver.ResolveReport {
         // Proactively refresh stale tokens before resolving (no-op, see KDoc).
         ensureTokensFresh()
@@ -124,7 +132,7 @@ class ResolverManager constructor(
             query = query,
             targetTitle = targetTitle,
             targetArtist = targetArtist,
-            album = null,
+            album = album,
             excludeResolvers = excludeResolvers,
             onlyResolvers = onlyResolvers,
             targetIsrc = targetIsrc,
@@ -154,9 +162,11 @@ class ResolverManager constructor(
         /** Target recording identity for the identity tier (#402); see [resolve]. */
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        /** The album the track is on, when known; see [resolve]. */
+        album: String? = null,
     ): List<ResolvedSource> = resolveWithHintsReport(
         query, spotifyId, soundcloudId, appleMusicId, targetTitle, targetArtist,
-        targetIsrc = targetIsrc, targetMbid = targetMbid,
+        targetIsrc = targetIsrc, targetMbid = targetMbid, album = album,
     ).sources
 
     /**
@@ -174,6 +184,8 @@ class ResolverManager constructor(
         targetArtist: String? = null,
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        /** The album the track is on, when known; see [resolve]. */
+        album: String? = null,
     ): com.parachord.shared.resolver.ResolveReport = coroutineScope {
         val results = mutableListOf<ResolvedSource>()
 
@@ -265,7 +277,7 @@ class ResolverManager constructor(
             if (results.any { it.resolver == "spotify" }) setOf("spotify") else emptySet()
         val cascade = resolveReport(
             query, targetTitle, targetArtist, excludeResolvers = excludeFromCascade,
-            targetIsrc = targetIsrc, targetMbid = targetMbid,
+            targetIsrc = targetIsrc, targetMbid = targetMbid, album = album,
         )
         val cascadeResults = cascade.sources
         val cascadeByResolver = cascadeResults.associateBy { it.resolver }

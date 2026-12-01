@@ -928,11 +928,12 @@ val androidModule = module {
             trackDao = get(),
             mbidEnrichmentService = get(),
             achordionClient = get(),
-            resolveByTitleArtist = { title, artist ->
+            resolveTrack = { title, artist, album ->
                 val sources = resolverManager.resolveWithHints(
                     query = "$artist - $title",
                     targetTitle = title,
                     targetArtist = artist,
+                    album = album,
                 )
                 com.parachord.shared.enrichment.CrossResolverEnrichmentService.ResolvedSources.fromSources(sources)
             },
