@@ -36,3 +36,14 @@ iosApp/Parachord.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.p
 # $(LASTFM_API_KEY) / $(LASTFM_SHARED_SECRET); real values live here only.
 # Committed Config.xcconfig optionally #includes this; copy from the .example.
 iosApp/Parachord/Secrets.xcconfig
+
+# Local agent/editor tooling and stray npm manifests. These are per-developer
+# state, never part of the app: the `.pi` agent config (a symlink into a sibling
+# checkout), Serena's project config, and the empty package.json/lock some tools
+# drop at the root. Root-anchored, so a real manifest under a subdirectory is
+# still tracked. `/.pi` has no trailing slash on purpose: it is a symlink to a
+# sibling checkout here, and a trailing slash would only match a real directory.
+/.pi
+/.serena/
+/package.json
+/package-lock.json

@@ -1403,6 +1403,14 @@ and removes what this device has that the file doesn't, except those keys. On
 Android the restore's writes use `commit()`, not `apply()` — the app exits a
 moment later and a queued write would go with it.
 
+**A full restore is not a reliable undo for playlist damage that sync caused**
+(#925). It puts the sync state back too — links, sources, baselines, tokens — so
+the next sync pulls or merges the damaged remote copies straight back in. That
+is why the backup tool is described as "everything this app stores", never as a
+rollback; a real rollback for playlists needs the per-playlist restore #925
+asks for, which reuses this file's reader and saves the playlist as a local
+edit so the fix syncs out.
+
 **After a restore the app has to start over.** A running process holds the
 playback engine's track, each repository's lists and the plug-in manager's
 configs, none of which a swap of the database can update. Android restarts
