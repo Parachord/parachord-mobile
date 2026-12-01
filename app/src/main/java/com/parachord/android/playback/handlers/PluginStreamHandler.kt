@@ -47,19 +47,19 @@ class PluginStreamHandler(
         val trackId = trackIdFor(track, resolver)
             ?: throw PluginStreamStartException(settingsMessage)
 
-        // The `track` desktop hands the plugin: the plugin's own result shape.
-        // The id key is the `<resolverId>Id` convention (`subsonicId`).
-        val trackJson = buildString {
-            append('{')
-            append('"').append(pluginTrackIdKey(resolver)).append("\":")
-            append(kotlinx.serialization.json.JsonPrimitive(trackId))
-            if (track.title.isNotEmpty()) append(",\"title\":${kotlinx.serialization.json.JsonPrimitive(track.title)}")
-            if (track.artist.isNotEmpty()) append(",\"artist\":${kotlinx.serialization.json.JsonPrimitive(track.artist)}")
-            if (!track.album.isNullOrEmpty()) append(",\"album\":${kotlinx.serialization.json.JsonPrimitive(track.album)}")
-            val durationMs = track.duration ?: 0L
-            if (durationMs > 0) append(",\"duration\":${kotlinx.serialization.json.JsonPrimitive(durationMs / 1000)}")
-            append('}')
-        }
+        // The `track` desktop hands the plugin: the plugin's own result
+        // record (its fields, e.g. Plex's `plexPartKey`), with the id under
+        // the `<resolverId>Id` convention (`subsonicId`). The source may be a
+        // library row's (#872), which `trackSources` lays over the resolved ones.
+        trackResolverCache.awaitLoaded()
+        val source = trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
+            ?.filter { it.resolver == resolver && !it.noMatch }
+            ?.maxByOrNull { if (it.pluginFields != null) 1 else 0 }
+        val trackJson = com.parachord.shared.playback.pluginStreamTrackJson(
+            trackId = trackId, title = track.title, artist = track.artist, album = track.album,
+            durationMs = track.duration, resolverId = resolver,
+            pluginTrackId = trackId, source = source,
+        ).toString()
 
         // A failed getStreamUrl (the plugin threw, timed out) is a resolver
         // that couldn't answer, not a settings problem: the generic
