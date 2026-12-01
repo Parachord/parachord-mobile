@@ -1811,6 +1811,14 @@ lists each love provider without library sync as a button, "Last.fm loves · On"
 that flips its push or opens its settings while it can't push
 (`IosContainer.loveSyncMenuRows`); ListenBrainz's "Configure what syncs" sheet
 has the "Loved tracks" switch (`loveSyncSheetRow`, `ProviderSyncConfigSheet`).
+Apple Music's favourites (step 4) are its plug-in's loves through the `musicKit`
+host bridge: `IosJsRuntime`'s `musickit-bridge` block calls the Swift
+`NativeBridge.appleMusicMusicKit` (in `JsPolyfills.installNativeBridge`), which
+forwards to `IosContainer.appleMusicMusicKit` (the shared `MusicKitBridgeCalls`,
+reading the Music User Token from the Keychain) and resumes
+`window.__amMusicKitCallbacks[callbackId]` with the JSON answer. Its rows show in
+Apple Music's sheet and its "Loved tracks" switch in Apple Music's "Configure
+what syncs" sheet, like ListenBrainz's.
 
 ## Local files are the library, not loves (#705)
 

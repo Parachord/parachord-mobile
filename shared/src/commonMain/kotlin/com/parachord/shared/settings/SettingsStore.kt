@@ -807,6 +807,9 @@ class SettingsStore(
     suspend fun getAppleMusicUserToken(): String? =
         secureStore.get("apple_music_user_token")?.ifBlank { null }
 
+    /** The Music User Token as it changes (the love rows follow an Apple Music sign-in). */
+    fun getAppleMusicUserTokenFlow(): Flow<String?> = secureStore.observe("apple_music_user_token")
+
     @Throws(Throwable::class)
     suspend fun setAppleMusicUserToken(token: String) {
         secureStore.set("apple_music_user_token", token)
