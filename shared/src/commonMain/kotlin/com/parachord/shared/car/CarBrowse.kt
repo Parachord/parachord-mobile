@@ -82,6 +82,9 @@ object CarIds {
     const val COLLECTION_RADIO = "action:collection-radio"
 
     private const val FOR_YOU_ITEM_PREFIX = "for-you:"
+    private const val JUMP_PREFIX = "jump:"
+    private const val MIX_PREFIX = "mix:"
+    const val HOME_LOVES = "home:recent-loves"
     private const val ALBUM_PREFIX = "album:"
     private const val ALBUM_SHUFFLE_PREFIX = "album-shuffle:"
     private const val ALBUM_PLAY_PREFIX = "album-play:"
@@ -111,6 +114,14 @@ object CarIds {
      * album that was now first.
      */
     fun forYouItem(type: String, itemId: String) = "$FOR_YOU_ITEM_PREFIX$type:$itemId"
+
+    /** A Jump back in tile, keyed by Home's own [com.parachord.shared.home.jumpTileKey]. */
+    fun jump(key: String) = "$JUMP_PREFIX$key"
+    internal fun jumpKeyOrNull(id: String) = id.takeIf { it.startsWith(JUMP_PREFIX) }?.removePrefix(JUMP_PREFIX)
+
+    /** A history mix in Made from your listening, keyed by the mix's id. */
+    fun mix(mixId: String) = "$MIX_PREFIX$mixId"
+    internal fun mixIdOrNull(id: String) = id.takeIf { it.startsWith(MIX_PREFIX) }?.removePrefix(MIX_PREFIX)
 
     /** (type token, item id) from [forYouItem]; the item id may itself contain ':'. */
     internal fun forYouItemKeyOrNull(id: String): Pair<String, String>? {
@@ -518,6 +529,8 @@ class CarBrowse(
      * Null, or no answer in [CAR_TOP_TRACKS_WAIT_MS], shows the library's tracks.
      */
     private val artistTopSongs: (suspend (String) -> CatalogQueue?)? = null,
+    /** Home's Jump back in and Made from your listening, shown at the top of For You. */
+    private val home: CarHomeSource? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) {
 
@@ -527,7 +540,7 @@ class CarBrowse(
         CarIds.artistKeyOrNull(parentId)?.let { return artistChildren(it) }
         return when (parentId) {
             CarIds.ROOT -> listOfNotNull(
-                recommendations?.let { forYouFolder() }, albumsFolder(), artistsFolder(), playlistsFolder(),
+                (recommendations ?: home)?.let { forYouFolder() }, albumsFolder(), artistsFolder(), playlistsFolder(),
             )
             CarIds.FOR_YOU -> forYouChildren()
             CarIds.ALBUMS -> recentlyAddedFirst(carAlbumGroups(songs())).take(CAR_ALBUMS_CAP).map { albumItem(it) }
@@ -580,6 +593,17 @@ class CarBrowse(
             )
         }
         CarIds.forYouItemKeyOrNull(id)?.let { return forYouRequest(id) }
+        if (id == CarIds.HOME_LOVES) return home?.let { homeRequest { it.playLoves() } }
+        CarIds.jumpKeyOrNull(id)?.let { key ->
+            val source = home ?: return null
+            val tile = homeRows()?.jump?.firstOrNull { com.parachord.shared.home.jumpTileKey(it) == key } ?: return null
+            return homeRequest { source.playTile(tile) }
+        }
+        CarIds.mixIdOrNull(id)?.let { mixId ->
+            val source = home ?: return null
+            val mix = homeRows()?.mixes?.firstOrNull { it.id == mixId } ?: return null
+            return homeRequest { source.playMix(mix) }
+        }
         CarIds.albumKeyOrNull(id)?.let { key -> return albumRequest(key, null) }
         CarIds.albumShuffleKeyOrNull(id)?.let { key -> return albumRequest(key, true) }
         CarIds.albumPlayKeyOrNull(id)?.let { key -> return albumRequest(key, false) }
@@ -608,6 +632,9 @@ class CarBrowse(
     fun isBrowseTreeId(id: String): Boolean =
         id == CarIds.COLLECTION_RADIO ||
             CarIds.forYouItemKeyOrNull(id) != null ||
+            id == CarIds.HOME_LOVES ||
+            CarIds.jumpKeyOrNull(id) != null ||
+            CarIds.mixIdOrNull(id) != null ||
             CarIds.albumKeyOrNull(id) != null ||
             CarIds.albumShuffleKeyOrNull(id) != null ||
             CarIds.albumPlayKeyOrNull(id) != null ||
@@ -651,8 +678,10 @@ class CarBrowse(
         val order = tiles.indices.sortedWith(
             compareBy({ rank[tiles[it].item.type] ?: rank.size }, { arts[it] == null }),
         )
+        val rows = homeRows()
         return buildList {
             add(collectionRadio(arts.firstOrNull { it != null }))
+            if (rows != null) addAll(homeItems(rows))
             order.forEach { index ->
                 recommendations?.cardShown(tiles[index].item)
                 add(
@@ -660,11 +689,73 @@ class CarBrowse(
                         tiles[index],
                         CarIds.forYouItem(tiles[index].item.type.name, tiles[index].item.id),
                         arts[index],
-                    ),
+                    ).copy(group = carForYouGroup(tiles[index].item.type)),
                 )
             }
         }
     }
+
+    private suspend fun homeRows(): CarHomeRows? {
+        val source = home ?: return null
+        return try {
+            source.rows()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Jump back in, then Made from your listening (Recent Loves, then the mixes). */
+    private fun homeItems(rows: CarHomeRows): List<CarItem> = buildList {
+        rows.jump.forEach { tile ->
+            val art = com.parachord.shared.home.jumpTileArt(tile, rows.loves)
+            add(
+                CarItem(
+                    id = CarIds.jump(com.parachord.shared.home.jumpTileKey(tile)),
+                    title = com.parachord.shared.home.jumpTileTitle(tile),
+                    subtitle = tile.subtitle,
+                    artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
+                    album = (tile as? com.parachord.shared.home.JumpTile.Album)?.album?.album,
+                    isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+                    group = com.parachord.shared.home.HomeCopy.JUMP_BACK_IN,
+                ),
+            )
+        }
+        if (rows.loves.isNotEmpty()) {
+            val art = com.parachord.shared.home.jumpTileArt(com.parachord.shared.home.JumpTile.Loves(rows.loves), rows.loves)
+            add(
+                CarItem(
+                    id = CarIds.HOME_LOVES,
+                    title = com.parachord.shared.home.HomeCopy.RECENT_LOVES,
+                    subtitle = com.parachord.shared.home.HomeCopy.lovesSubtitle(rows.loves.size),
+                    artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
+                    album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+                    group = com.parachord.shared.home.HomeCopy.MIXES_TITLE,
+                ),
+            )
+        }
+        carMixCards(rows).forEach { mix ->
+            add(
+                CarItem(
+                    id = CarIds.mix(mix.id),
+                    title = mix.title,
+                    subtitle = mix.resolverName,
+                    artworkUrl = mix.imageUrl ?: mix.mosaic.firstOrNull(),
+                    album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+                    group = com.parachord.shared.home.HomeCopy.MIXES_TITLE,
+                ),
+            )
+        }
+    }
+
+    /** A Home tap's queue as a car play; a queue that failed or is empty plays nothing. */
+    private suspend fun homeRequest(queue: suspend () -> com.parachord.shared.home.HomeQueue): CarPlayRequest? =
+        when (val q = try { queue() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }) {
+            is com.parachord.shared.home.HomeQueue.Play ->
+                if (q.tracks.isEmpty()) null else CarPlayRequest(q.tracks, 0, q.shuffle, q.context)
+            else -> null
+        }
 
     /** The tile with this id, found in the page as it stands now. */
     private suspend fun forYouEntry(id: String): CarForYouEntry? {
@@ -981,4 +1072,12 @@ fun carPlaylistSubtitle(p: Playlist, nowMs: Long): String? {
     val refreshed = com.parachord.shared.home.playlistSubtitle(p, nowMs).refreshed
     val badge = com.parachord.shared.home.changeBadge(p, nowMs)
     return if (badge != null) "$badge · $refreshed" else refreshed
+}
+
+/** The section a For You recommendation sits under, by what it is. */
+fun carForYouGroup(type: RecommendationType): String = when (type) {
+    RecommendationType.ALBUM -> com.parachord.shared.home.HomeCopy.ALBUMS_TITLE
+    RecommendationType.ARTIST -> "Artists you might like"
+    RecommendationType.PLAYLIST -> "Playlists for you"
+    RecommendationType.SONG -> "Tracks for you"
 }

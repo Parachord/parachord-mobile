@@ -1523,8 +1523,9 @@ rules change; with it false every path is the phone's.
 ## The CarPlay screens (`iosApp/Parachord/CarPlay/`)
 
 CarPlay shows the same library as Android Auto: one root list ("Parachord")
-with For You, Albums, Artists and Playlists (Loved Songs first in Playlists),
-and the same album and artist pages. The rows, their order and
+with For You (Play Collection Radio, Jump back in, Made from your listening,
+then the recommendations), Albums, Artists and Playlists (Loved Songs first in
+Playlists), and the same album and artist pages. The rows, their order and
 caps, and what a tap plays all come from the shared `CarBrowse`
 (`shared/.../car/CarBrowse.kt`), which Android Auto renders too. The Swift side
 only draws it.

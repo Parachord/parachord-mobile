@@ -2025,6 +2025,15 @@ class IosContainer private constructor() {
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
             artistTopSongs = { name -> artistTopSongsQueue(name) },
+            // Home's Jump back in and Made from your listening, at the top of For You.
+            home = com.parachord.shared.car.RepositoryCarHome(
+                playlists = { playlistDao.getAllSync() },
+                collectionTracks = { trackDao.getAll().first() },
+                mixesSnapshot = { historyMixesRepository.mixes.value },
+                loadMixes = { historyMixesRepository.load() },
+                playing = { homePlayingContext.value },
+                queues = homeQueues,
+            ),
             // For You, on the car: the same cached page and the same shared
             // `recommendationItemPlay` the phone's Recommendations page uses.
             recommendations = com.parachord.shared.car.RepositoryCarRecommendations(

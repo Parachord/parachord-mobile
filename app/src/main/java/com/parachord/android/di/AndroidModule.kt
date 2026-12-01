@@ -1068,6 +1068,39 @@ val androidModule = module {
                 com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
                     .artistTopSongs(name)
             },
+            // Home's Jump back in and Made from your listening, at the top of For You.
+            home = run {
+                val trackDao: com.parachord.shared.db.dao.TrackDao = get()
+                val playlistDao: com.parachord.shared.db.dao.PlaylistDao = get()
+                val libraryRepository: com.parachord.shared.repository.LibraryRepository = get()
+                val mixes: com.parachord.shared.repository.HistoryMixesRepository = get()
+                val stateHolder: com.parachord.android.playback.PlaybackStateHolder = get()
+                com.parachord.shared.car.RepositoryCarHome(
+                    playlists = { playlistDao.getAllSync() },
+                    collectionTracks = { trackDao.getAll().first() },
+                    mixesSnapshot = { mixes.mixes.value },
+                    loadMixes = { mixes.load() },
+                    playing = { stateHolder.state.value.playbackContext },
+                    queues = com.parachord.shared.home.HomeQueues(
+                        lovedTracks = {
+                            com.parachord.shared.repository.recentLoves(
+                                trackDao.getAll().first(), com.parachord.shared.home.HOME_RECENT_LOVES,
+                            )
+                        },
+                        playlistTracks = { id ->
+                            libraryRepository.getPlaylistTracks(id).first().map { libraryRepository.playlistTrackToTrackEntity(it) }
+                        },
+                        mixTracks = { url ->
+                            get<com.parachord.shared.deeplink.ProviderPlaylistResolver>().resolve(url)
+                                ?.let { com.parachord.shared.recommendations.servicePlaylistTracks(it) }
+                                .orEmpty()
+                        },
+                        catalogQueues = com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>()),
+                        // Collection Radio is the car tree's own tile; this queue never asks for it.
+                        collectionRadio = { null },
+                    ),
+                )
+            },
             // For You, on the car: the phone Recommendations page's own cached
             // snapshot, played through the same shared `recommendationItemPlay`.
             recommendations = run {

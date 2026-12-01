@@ -568,3 +568,68 @@ class CarArtistPageTest {
         assertNull(CarIds.parseArtistTopTrack("artist-top:x"))
     }
 }
+
+class CarForYouHomeRowsTest {
+    private val playlist = Playlist(id = "p1", name = "Road Trip", tracksChangedAt = 5, artworkUrl = "https://art/p1")
+    private val love = Track(id = "t1", title = "Old Friends", artist = "Pinegrove", album = "Cardinal", addedAt = 9, artworkUrl = "https://art/cardinal")
+    private val mix = com.parachord.shared.home.HistoryMix(
+        id = "dj", name = "Daily Jams", title = "Daily Jams", url = "https://lb/dj",
+        resolverId = "listenbrainz", resolverName = "ListenBrainz", imageUrl = "https://art/dj",
+    )
+    private val played = mutableListOf<String>()
+
+    private val home = object : CarHomeSource {
+        override suspend fun rows() = CarHomeRows(
+            jump = listOf(com.parachord.shared.home.JumpTile.Playlist(playlist, "Playlist")),
+            loves = listOf(love),
+            mixes = listOf(mix),
+        )
+        override suspend fun playTile(tile: com.parachord.shared.home.JumpTile): com.parachord.shared.home.HomeQueue {
+            played += "tile"
+            return com.parachord.shared.home.HomeQueue.Play(listOf(love), com.parachord.shared.home.jumpTileContext(tile))
+        }
+        override suspend fun playMix(mix: com.parachord.shared.home.HistoryMix): com.parachord.shared.home.HomeQueue {
+            played += "mix:${mix.id}"
+            return com.parachord.shared.home.HomeQueue.Failed("Could not load Daily Jams")
+        }
+        override suspend fun playLoves(): com.parachord.shared.home.HomeQueue {
+            played += "loves"
+            return com.parachord.shared.home.HomeQueue.Play(listOf(love), com.parachord.shared.playback.PlaybackContext("loves", "Recent Loves"), null)
+        }
+    }
+
+    @Test
+    fun `for you opens with the radio — then Jump back in — then Made from your listening`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        assertEquals(listOf("browse:for-you", "browse:albums", "browse:artists", "browse:playlists"), b.children(CarIds.ROOT).map { it.id })
+        val items = b.children(CarIds.FOR_YOU)
+        assertEquals(CarIds.COLLECTION_RADIO, items[0].id)
+        assertEquals(listOf("Road Trip"), items.filter { it.group == "Jump back in" }.map { it.title })
+        assertEquals(
+            listOf("Recent Loves", "Daily Jams"),
+            items.filter { it.group == "Made from your listening" }.map { it.title },
+        )
+        assertEquals("https://art/p1", items[1].artworkUrl)
+        assertEquals("ListenBrainz", items.first { it.title == "Daily Jams" }.subtitle)
+    }
+
+    @Test
+    fun `a home tile plays its queue — and one that failed plays nothing`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        val tile = b.playRequest(CarIds.jump("playlist:p1"))!!
+        assertEquals(listOf("t1"), tile.tracks.map { it.id })
+        assertEquals("playlist", tile.context?.type)
+        assertEquals("loves", b.playRequest(CarIds.HOME_LOVES)!!.context?.type)
+        assertNull(b.playRequest(CarIds.mix("dj")))
+        assertNull(b.playRequest(CarIds.jump("playlist:gone")))
+        assertEquals(listOf("tile", "loves", "mix:dj"), played)
+        assertTrue(b.isBrowseTreeId(CarIds.mix("dj")))
+        assertTrue(b.isBrowseTreeId(CarIds.HOME_LOVES))
+    }
+
+    @Test
+    fun `recommendations sit under a section named for what they are`() {
+        assertEquals("Albums you might love", carForYouGroup(com.parachord.shared.recommendations.RecommendationType.ALBUM))
+        assertEquals("Tracks for you", carForYouGroup(com.parachord.shared.recommendations.RecommendationType.SONG))
+    }
+}
