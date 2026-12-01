@@ -64,7 +64,7 @@ internal object IosBackupCaches {
 }
 
 /** A `ByteArray` as `NSData`, for writing a backup file. */
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 internal fun ByteArray.toNSData(): NSData = memScoped {
     NSData.create(bytes = allocArrayOf(this@toNSData), length = this@toNSData.size.toULong())
 }
@@ -85,6 +85,6 @@ internal fun readFileBytes(path: String): ByteArray? =
     NSData.dataWithContentsOfFile(path)?.toByteArray()
 
 /** Writes [bytes] to [path]; false when it couldn't be written. */
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 internal fun writeFileBytes(path: String, bytes: ByteArray): Boolean =
     bytes.toNSData().writeToFile(path, atomically = true)
