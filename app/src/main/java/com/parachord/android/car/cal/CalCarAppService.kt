@@ -102,6 +102,7 @@ class CalMediaSession : Session() {
             PlaybackService.sessionCompatTokenFlow
                 .filterNotNull()
                 .collect { token ->
+                    if (!carContext.supportsCal18MediaTemplates()) return@collect
                     try {
                         carContext.getCarService(MediaPlaybackManager::class.java)
                             .registerMediaPlaybackToken(token)
