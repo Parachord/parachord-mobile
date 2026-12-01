@@ -45,6 +45,7 @@ class FriendsListenAlongPollTest {
         override fun set(key: String, value: String) {}
         override fun remove(key: String) {}
         override fun contains(key: String): Boolean = false
+        override fun keys(): Set<String> = emptySet()
         override fun observe(key: String): Flow<String?> = flowOf(null)
     }
 

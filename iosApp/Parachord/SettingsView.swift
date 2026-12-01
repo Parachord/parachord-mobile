@@ -846,6 +846,9 @@ final class SettingsViewModel {
 
 struct SettingsView: View {
     @State private var model = SettingsViewModel()
+    /// Settings › Backup's model, owned here so a backup or restore in flight
+    /// survives the person switching tabs.
+    @State private var backupModel = BackupModel()
     @State private var tab = 0
     @State private var configService: PCService?
     /// A plugin whose settings sheet shows on open (`PCOpenPluginSettings`), once.
@@ -859,14 +862,15 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             PCTopBar(title: "Settings", leading: .back, onLeading: { dismiss() })
-            PCTabs(tabs: ["Plug-ins", "Sync", "General", "About"], selection: $tab)
+            PCTabs(tabs: ["Plug-ins", "Sync", "General", "About", "Backup"], selection: $tab)
             ScrollView {
                 Group {
                     switch tab {
                     case 0: PlugInsTab(model: model, onConfig: { configService = $0 })
                     case 1: SyncSettingsView(model: model)
                     case 2: GeneralTab(model: model)
-                    default: AboutTab()
+                    case 3: AboutTab()
+                    default: BackupTab(model: backupModel)
                     }
                 }
                 // On an iPad the rows sit in a readable column (their own 20 gutters
@@ -890,11 +894,15 @@ struct SettingsView: View {
             case SettingsTab.shared.SYNC: tab = 1
             case SettingsTab.shared.GENERAL: tab = 2
             case SettingsTab.shared.ABOUT: tab = 3
+            case SettingsTab.shared.BACKUP: tab = 4
             default: break
             }
             if let id = initialService { configService = PCServices.find(id) }
         }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            model.stop()
+            backupModel.stop()
+        }
     }
 }
 

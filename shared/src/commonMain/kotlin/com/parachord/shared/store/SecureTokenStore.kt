@@ -34,4 +34,11 @@ interface SecureTokenStore {
      * re-emits whenever the key is updated via [set] or [remove].
      */
     fun observe(key: String): Flow<String?>
+
+    /**
+     * Every key this store holds — for a backup, which must carry the
+     * sign-ins and API keys or a restore lands signed out of everything.
+     * Never a value; the key names are the only thing a caller enumerates.
+     */
+    fun keys(): Set<String>
 }

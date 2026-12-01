@@ -66,6 +66,8 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
 
     override fun contains(key: String): Boolean = prefs.contains(key)
 
+    override fun keys(): Set<String> = prefs.all.keys.toSet()
+
     override fun observe(key: String): Flow<String?> =
         keyChanges
             .filter { it == key }

@@ -113,6 +113,11 @@ actual class PluginFileAccess {
         data?.writeToFile(filePath, atomically = true)
     }
 
+    actual fun deleteCachedPlugin(filename: String) {
+        validateSafeFilename(filename)
+        NSFileManager.defaultManager.removeItemAtPath("$pluginsCacheDir/$filename", error = null)
+    }
+
     actual val cacheDir: String
         get() = pluginsCacheDir
 

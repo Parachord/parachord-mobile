@@ -25,6 +25,9 @@ expect class PluginFileAccess {
     /** Write a cached .axe plugin (downloaded from marketplace). */
     fun writeCachedPlugin(filename: String, content: String)
 
+    /** Remove a cached .axe plugin (a restore replaces the cached set). */
+    fun deleteCachedPlugin(filename: String)
+
     /** Path to the plugin cache directory (for PluginSyncService). */
     val cacheDir: String
 }

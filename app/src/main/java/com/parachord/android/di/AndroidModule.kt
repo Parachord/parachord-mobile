@@ -70,6 +70,7 @@ import com.parachord.android.ui.screens.library.LibraryViewModel
 import com.parachord.android.ui.screens.nowplaying.NowPlayingViewModel
 import com.parachord.android.ui.screens.playlists.*
 import com.parachord.android.ui.screens.search.SearchViewModel
+import com.parachord.android.ui.screens.settings.BackupViewModel
 import com.parachord.android.ui.screens.settings.SettingsViewModel
 import com.parachord.android.ui.screens.sync.PlaylistSyncChannelsViewModel
 import com.parachord.android.ui.screens.sync.SyncViewModel
@@ -444,6 +445,21 @@ val androidModule = module {
         )
     }
     single { com.parachord.shared.sync.TrackTombstoneService(get()) }
+    // Backup & restore (Settings › Backup): everything the app stores, in one
+    // encrypted file. The service is shared; only the derived-cache cleaner is
+    // Android's (iOS clears its own caches on its side).
+    single {
+        com.parachord.shared.backup.BackupService(
+            driver = get(),
+            kv = get(),
+            secrets = get(),
+            plugins = com.parachord.shared.backup.backupPluginFiles(get()),
+            tombstones = get(),
+            appVersion = get<com.parachord.shared.config.AppConfig>().appVersion,
+            platform = get<com.parachord.shared.config.AppConfig>().parachordClient,
+            clearDerivedCaches = { com.parachord.android.backup.BackupCaches.clear(androidContext()) },
+        )
+    }
     // One-shot DataStore→KvStore migration (Phase 9B Stage 3). Runs the first
     // time SettingsStore accesses KvStore on an upgraded install; subsequent
     // launches see the `_migration_v1` marker and skip the copy.
@@ -1706,6 +1722,7 @@ val androidModule = module {
 
     viewModelOf(::MainViewModel)
     viewModelOf(::SettingsViewModel)
+    viewModelOf(::BackupViewModel)
     viewModelOf(::HomeViewModel)
     viewModelOf(::LibraryViewModel)
     viewModelOf(::SearchViewModel)
