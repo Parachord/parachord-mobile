@@ -43,10 +43,18 @@ object ResolverVolume {
 
     /**
      * What a plug-in's volume row offers, decided by the plug-in's declared
-     * capabilities and never by its id (desktop parachord#1522, settings-page.js).
+     * capabilities and what its player can do, never by its id (desktop
+     * parachord#1522, settings-page.js).
      *
+     * - [playsAtPhoneVolume] ([playsAtPhoneVolume] of its id): off, reason
+     *   "Phone volume". It plays at the phone's media volume and nothing in
+     *   the app can change that.
      * - `capabilities.systemVolume` (its player follows the system volume:
-     *   Apple Music's MusicKit): off, reason "System vol".
+     *   Apple Music's MusicKit): off, reason "System vol", unless
+     *   [webPlayerVolumeApplies]. Android plays Apple Music in MusicKit JS in
+     *   a web view, and that page's `<audio>` element takes a volume (checked
+     *   on a Pixel 9a: 0.2 was clearly quieter), so Android passes true and
+     *   the row works. MusicKit's own `music.volume` does nothing there.
      * - Neither `stream` nor `embedPlayer` (it plays in the browser): off,
      *   reason "Browser".
      * - **iOS difference ([embedVolumeApplies] false):** a plug-in that plays in
@@ -58,21 +66,41 @@ object ResolverVolume {
      * - Otherwise on. Unknown capabilities ([capabilities] null, the plug-in
      *   not loaded yet) count as on.
      */
-    fun controllability(capabilities: Map<String, Boolean>?, embedVolumeApplies: Boolean): VolumeControl {
+    fun controllability(
+        capabilities: Map<String, Boolean>?,
+        embedVolumeApplies: Boolean,
+        webPlayerVolumeApplies: Boolean = false,
+        playsAtPhoneVolume: Boolean = false,
+    ): VolumeControl {
+        if (playsAtPhoneVolume) return VolumeControl(false, REASON_PHONE, TipKind.DEVICE)
         if (capabilities == null) return VolumeControl.ON
         val systemVolume = capabilities["systemVolume"] == true
         val stream = capabilities["stream"] == true
         val embed = capabilities["embedPlayer"] == true
         return when {
-            systemVolume -> VolumeControl(false, REASON_SYSTEM, TipKind.SYSTEM)
+            systemVolume && !webPlayerVolumeApplies -> VolumeControl(false, REASON_SYSTEM, TipKind.SYSTEM)
+            systemVolume -> VolumeControl.ON
             !stream && !embed -> VolumeControl(false, REASON_BROWSER, TipKind.BROWSER)
             embed && !embedVolumeApplies -> VolumeControl(false, REASON_SYSTEM, TipKind.SYSTEM)
             else -> VolumeControl.ON
         }
     }
 
+    /**
+     * Whether the phones play [resolverId] at the phone's own media volume.
+     * Spotify: the apps play it in the Spotify app on the phone through
+     * Spotify Connect, and Spotify refuses a volume for a phone (it lists the
+     * phone with `supports_volume: false` and answers `PUT
+     * /v1/me/player/volume` with 403 `VOLUME_CONTROL_DISALLOW`; seen on a
+     * Pixel 9a, Nov 2026). It's an engine fact, not a plug-in capability:
+     * Spotify's engine is native on both apps. Desktop plays on its own
+     * Connect device, which takes a volume, so its row works there.
+     */
+    fun playsAtPhoneVolume(resolverId: String): Boolean = resolverId == "spotify"
+
     const val REASON_SYSTEM = "System vol"
     const val REASON_BROWSER = "Browser"
+    const val REASON_PHONE = "Phone volume"
 
     /**
      * A changed offset is re-applied at once only to the playback it belongs
@@ -81,13 +109,14 @@ object ResolverVolume {
     fun reappliesLive(changedResolver: String, currentResolver: String?): Boolean =
         currentResolver != null && currentResolver == changedResolver
 
-    enum class TipKind { SYSTEM, BROWSER }
+    enum class TipKind { SYSTEM, BROWSER, DEVICE }
 
     data class VolumeControl(val controllable: Boolean, val reason: String?, val tipKind: TipKind?) {
         /** Desktop's tooltip for a disabled row. */
         fun tip(pluginName: String): String? = when (tipKind) {
             TipKind.SYSTEM -> "Use system volume to control $pluginName"
             TipKind.BROWSER -> "Browser playback - volume control not available"
+            TipKind.DEVICE -> "$pluginName on this phone plays at your phone\u2019s volume."
             null -> null
         }
 

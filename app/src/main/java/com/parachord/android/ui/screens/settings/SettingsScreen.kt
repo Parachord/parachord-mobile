@@ -3806,11 +3806,16 @@ private fun GeneralTab(
                 Spacer(modifier = Modifier.height(8.dp))
             }
             items(volumeRows, key = { "vol-${it.id}" }) { (id, name, capabilities) ->
-                // Apple Music is listed but DISABLED, as on desktop and iOS:
-                // MusicKit's `music.volume` is inert on Android WebView (DRM
-                // audio bypasses the JS pipeline), so a working slider is
-                // impossible. Hiding the row would be worse.
-                val control = ResolverVolume.controllability(capabilities, embedVolumeApplies = true)
+                // Android's Apple Music plays in a web page whose <audio>
+                // element takes a volume (MusicKit's own `music.volume`
+                // doesn't), so its row works here. Spotify plays at the
+                // phone's volume, so its row reads "Phone volume".
+                val control = ResolverVolume.controllability(
+                    capabilities,
+                    embedVolumeApplies = true,
+                    webPlayerVolumeApplies = true,
+                    playsAtPhoneVolume = ResolverVolume.playsAtPhoneVolume(id),
+                )
                 val controllable = control.controllable
                 val reason = control.reason
                 val offset = resolverVolumeOffsets[id] ?: 0
@@ -3840,6 +3845,15 @@ private fun GeneralTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.width(72.dp),
                         textAlign = TextAlign.End,
+                    )
+                }
+                // Why a device's row is off: nothing in the app can change it.
+                if (control.tipKind == ResolverVolume.TipKind.DEVICE) {
+                    Text(
+                        text = control.tip(name) ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                     )
                 }
             }

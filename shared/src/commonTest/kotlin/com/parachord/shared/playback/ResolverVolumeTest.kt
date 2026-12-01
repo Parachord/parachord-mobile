@@ -146,4 +146,23 @@ class ResolverVolumeTest {
         assertFalse(ResolverVolume.reappliesLive("spotify", "bandcamp"))
         assertFalse(ResolverVolume.reappliesLive("spotify", null))
     }
+
+    @Test
+    fun `Apple Music's row works where its web page takes a volume — Android`() {
+        assertTrue(ResolverVolume.controllability(appleMusic, embedVolumeApplies = true, webPlayerVolumeApplies = true).controllable)
+        val ios = ResolverVolume.controllability(appleMusic, embedVolumeApplies = false)
+        assertFalse(ios.controllable)
+        assertEquals("System vol", ios.reason)
+    }
+
+    @Test
+    fun `Spotify on a phone reads Phone volume — with why`() {
+        assertTrue(ResolverVolume.playsAtPhoneVolume("spotify"))
+        assertFalse(ResolverVolume.playsAtPhoneVolume("applemusic"))
+        val c = ResolverVolume.controllability(spotify, embedVolumeApplies = true, playsAtPhoneVolume = true)
+        assertFalse(c.controllable)
+        assertEquals("Phone volume", c.reason)
+        assertEquals("Spotify on this phone plays at your phone\u2019s volume.", c.tip("Spotify"))
+        assertFalse(ResolverVolume.controllability(null, embedVolumeApplies = true, playsAtPhoneVolume = true).controllable)
+    }
 }

@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
  */
 class AppleMusicPlaybackHandler constructor(
     val musicKitBridge: MusicKitWebBridge,
-) : SourceHandler, ExternalPlaybackHandler {
+) : SourceHandler, ExternalPlaybackHandler, PageVolumeHandler {
 
     companion object {
         private const val TAG = "AppleMusicHandler"
@@ -52,8 +52,19 @@ class AppleMusicPlaybackHandler constructor(
      *   retry. Offline, MusicKit's play fails at once ("Unable to complete
      *   request for https://api.music.apple.com/…").
      */
+    /**
+     * Apple Music's dB offset as a gain on the page's `<audio>` element, set
+     * before each play (the page re-applies it to every element that starts)
+     * and live when the offset changes. MusicKit's own `music.volume` does
+     * nothing on Android; the element's does.
+     */
+    override var volumeFraction: Float = 1f
+
+    override suspend fun setVolume(fraction: Float) { musicKitBridge.setVolume(fraction) }
+
     override suspend fun play(track: TrackEntity) {
         val songId = track.appleMusicId ?: return
+        musicKitBridge.pendingVolume = volumeFraction
         playStartedAt = System.currentTimeMillis()
         // Ensure configured — configure() also restores saved MUT if available
         if (!musicKitBridge.configured.value && !musicKitBridge.configure()) {

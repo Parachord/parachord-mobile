@@ -1779,7 +1779,8 @@ private struct GeneralTab: View {
     /// per-app volume and `ApplicationMusicPlayer` follows the system, so a
     /// working slider is impossible — showing one would be a placebo. Hiding
     /// the row entirely would be worse: users would wonder why the loudest
-    /// source is missing from the loudness control.
+    /// source is missing from the loudness control. Spotify reads "Phone volume"
+    /// (shared `ResolverVolume.playsAtPhoneVolume`), with the reason under it.
     @ViewBuilder private var volumeNormalizationSection: some View {
         label("Volume Normalization")
         Text("Balance loudness between different sources")
@@ -1793,6 +1794,7 @@ private struct GeneralTab: View {
                 if let svc = model.resolverService(id) {
                     let controllable = IosContainer.companion.shared.isResolverVolumeControllable(resolverId: id)
                     let reason = IosContainer.companion.shared.resolverVolumeDisabledReason(resolverId: id)
+                    let deviceTip = IosContainer.companion.shared.resolverVolumeDeviceTip(resolverId: id, pluginName: svc.name)
                     HStack(spacing: 12) {
                         Text(svc.name)
                             .font(.system(size: 13, weight: .medium))
@@ -1813,8 +1815,14 @@ private struct GeneralTab: View {
                             .foregroundStyle(PC.fg3)
                             .frame(width: 62, alignment: .trailing)
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 10)
+                    .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, deviceTip == nil ? 10 : 2)
                     .opacity(controllable ? 1 : 0.5)
+                    if let deviceTip {
+                        Text(deviceTip)
+                            .font(.system(size: 12)).foregroundStyle(PC.fg3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20).padding(.bottom, 10)
+                    }
                     if i < model.resolverOrder.count - 1 { Divider().padding(.leading, 20) }
                 }
             }
