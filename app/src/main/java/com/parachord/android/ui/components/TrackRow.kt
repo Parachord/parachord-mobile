@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import com.parachord.android.resolver.trackKey
 import com.parachord.android.ui.theme.LocalSourceColumnWidth
 import com.parachord.android.ui.theme.LocalTrackRowCache
@@ -101,6 +103,7 @@ fun TrackRow(
     val dimmed = !resolving && allResolvers.isEmpty() &&
         (unplayable ?: (cachedBadges != null && cachedBadges.isEmpty()))
     val sourceLength = sourceDurationMs ?: rowCache?.sourceDurations?.value?.get(key)
+    val looking = rowCache?.looking?.value?.get(key) ?: 0
 
     Row(
         modifier = modifier
@@ -184,6 +187,7 @@ fun TrackRow(
             resolvers = allResolvers,
             confidences = resolverConfidences,
             resolving = resolving,
+            looking = looking,
             onPlaySource = onPlaySource,
         )
 
@@ -195,14 +199,18 @@ fun TrackRow(
 
 /**
  * A track row's source icon column: [LocalSourceColumnWidth] wide, the icons
- * at its right edge (right up against the duration), two shimmer squares while
- * the row resolves with nothing yet, nothing when nothing can play.
+ * at its right edge (right up against the duration), then a grey square per
+ * service still being asked (at most three, [TrackRowRules.lookingSquares]);
+ * two shimmer squares while the row resolves with nothing yet, nothing when
+ * nothing can play.
  */
 @Composable
 fun TrackRowSources(
     resolvers: List<String>,
     confidences: Map<String, Float>?,
     resolving: Boolean,
+    /** Services still being asked: a square each after the icons, at most three (#922). */
+    looking: Int = 0,
     onPlaySource: ((String) -> Unit)? = null,
 ) {
     Row(
@@ -219,16 +227,34 @@ fun TrackRowSources(
                 confidences = confidences,
                 onIconClick = onPlaySource,
             )
-        } else if (resolving) {
-            repeat(2) { i ->
-                if (i > 0) Spacer(modifier = Modifier.width(TrackRowRules.SOURCE_ICON_GAP.dp))
-                Box(
-                    modifier = Modifier
-                        .size(TrackRowRules.SOURCE_ICON.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(shimmerBrush()),
-                )
+            // Desktop's "still looking" placeholders (parachord#1704): a grey
+            // square per service still being asked, read out as one element.
+            val squares = TrackRowRules.lookingSquares(looking, showsIcons = true)
+            if (squares > 0) {
+                Spacer(modifier = Modifier.width(TrackRowRules.SOURCE_ICON_GAP.dp))
+                ShimmerSquares(squares, TrackRowRules.FINDING_MORE_SOURCES)
             }
+        } else if (resolving) {
+            ShimmerSquares(2, TrackRowRules.FINDING_SOURCES)
+        }
+    }
+}
+
+/** [count] shimmer squares in the source icon's size and gap, read out as [label]. */
+@Composable
+private fun ShimmerSquares(count: Int, label: String) {
+    Row(
+        modifier = Modifier.clearAndSetSemantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { i ->
+            if (i > 0) Spacer(modifier = Modifier.width(TrackRowRules.SOURCE_ICON_GAP.dp))
+            Box(
+                modifier = Modifier
+                    .size(TrackRowRules.SOURCE_ICON.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(shimmerBrush()),
+            )
         }
     }
 }

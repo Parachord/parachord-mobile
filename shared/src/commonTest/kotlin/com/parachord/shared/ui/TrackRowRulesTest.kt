@@ -104,4 +104,22 @@ class TrackRowRulesTest {
         assertEquals(140, TrackRowRules.sourceColumnWidth(6))
         assertEquals(140, TrackRowRules.sourceColumnWidth(12))
     }
+
+    @Test
+    fun `a row with icons shows a square per service still asked — at most three`() {
+        assertEquals(0, TrackRowRules.lookingSquares(0, showsIcons = true))
+        assertEquals(1, TrackRowRules.lookingSquares(1, showsIcons = true))
+        assertEquals(3, TrackRowRules.lookingSquares(3, showsIcons = true))
+        assertEquals(3, TrackRowRules.lookingSquares(7, showsIcons = true))
+        // A row with nothing yet keeps its two-square shimmer instead.
+        assertEquals(0, TrackRowRules.lookingSquares(5, showsIcons = false))
+    }
+
+    @Test
+    fun `a full lookup asks the playback services the user has on`() {
+        val order = listOf("spotify", "applemusic", "bandcamp", "soundcloud", "localfiles")
+        assertEquals(5, TrackRowRules.servicesAsked(order, emptyList(), emptyList(), emptyList()))
+        assertEquals(2, TrackRowRules.servicesAsked(order, listOf("spotify", "bandcamp", "youtube"), emptyList(), emptyList()))
+        assertEquals(3, TrackRowRules.servicesAsked(order, emptyList(), listOf("soundcloud"), listOf("applemusic")))
+    }
 }

@@ -53,6 +53,31 @@ final class IosTrackResolverCache {
     private(set) var cache: [String: [ResolvedSource]] = [:]
     private var inFlight: Set<String> = []
 
+    /// Services still being asked per key (#922, desktop's `lookingSources`,
+    /// parachord#1704): a row that already shows a match draws a grey square
+    /// per service still asked (shared `TrackRowRules.lookingSquares`). Its
+    /// own map, never stored with the sources, so it can't be saved.
+    private(set) var looking: [String: Int] = [:]
+
+    /// How many services are still being asked for this track.
+    func lookingCount(artist: String, title: String, album: String?) -> Int {
+        looking[ResolveRequest(artist: artist, title: title, album: album).key] ?? 0
+    }
+
+    private func markLooking(_ key: String, _ delta: Int) {
+        guard delta != 0 else { return }
+        let n = (looking[key] ?? 0) + delta
+        looking[key] = n > 0 ? n : nil
+    }
+
+    /// How many services a full lookup asks (shared `TrackRowRules.servicesAsked`).
+    private var servicesAsked: Int {
+        let prefs = ResolverPrefs.shared
+        return Int(TrackRowRules.shared.servicesAsked(
+            order: prefs.order, active: Array(prefs.active),
+            disabled: Array(prefs.disabled), notPlaying: Array(prefs.notPlaying)))
+    }
+
     /// Last-seen request per key, so a newly-enabled resolver (#1) can
     /// additively re-resolve a cached track (we need its artist/title/album).
     private var requests: [String: ResolveRequest] = [:]
@@ -288,12 +313,15 @@ final class IosTrackResolverCache {
         guard LocalPlayFill.shared.shouldFill(playingResolver: playedResolver, input: input),
               playFillTracker.claim(key: key)
         else { return }
+        let asked = servicesAsked
+        markLooking(key, asked)
         Task { @MainActor in
-            guard let report = try? await self.container.resolveSourcesReport(
+            let report = try? await self.container.resolveSourcesReport(
                 artist: artist, title: title, album: album,
                 spotifyId: nil, appleMusicId: nil,
                 targetIsrc: isrc, targetMbid: recordingMbid)
-            else { return }
+            self.markLooking(key, -asked)
+            guard let report else { return }
             let current = self.cache[key]
             let merged = LocalPlayFill.shared.mergeFoundSources(current: current, found: report.sources)
             let base = current ?? []
@@ -443,7 +471,9 @@ final class IosTrackResolverCache {
                 if inFlight.contains(flightKey) { continue }
                 inFlight.insert(flightKey)
                 activeWorkers += 1
+                markLooking(key, 1)
                 Task { @MainActor in
+                    defer { self.markLooking(key, -1) }
                     do {
                         if let resolved = try await self.container.resolveSingleResolver(
                             resolverId: mergeResolver,
@@ -473,7 +503,10 @@ final class IosTrackResolverCache {
             if cache[key] != nil || inFlight.contains(key) { continue }
             inFlight.insert(key)
             activeWorkers += 1
+            let asked = servicesAsked
+            markLooking(key, asked)
             Task { @MainActor in
+                defer { self.markLooking(key, -asked) }
                 let report = try? await self.container.resolveSourcesReport(
                     artist: item.req.artist, title: item.req.title, album: item.req.album,
                     // #211: pass the metadata-known Spotify ID so the resolver emits

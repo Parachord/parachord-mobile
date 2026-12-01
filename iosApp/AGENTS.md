@@ -537,6 +537,8 @@ plugin that threw, timed out or wasn't loaded yet, #873) waits 2, 4, 8 … 60 mi
 `ResolveReport.missed` / `.failed`), and `resolveSingleResolver` throws for a
 resolver that couldn't answer, so Swift catches it rather than reading a nil.
 
+While a row's lookups run, the cache keeps how many services they're asking (`looking`, #922): a full resolve the shared `TrackRowRules.servicesAsked`, a single-resolver merge one, a played local track's fill the full count, each cleared when its task ends. `PCTrackRow` reads `lookingCount` and, once it shows icons, draws up to three grey squares after them (`TrackRowRules.lookingSquares`), one VoiceOver element, "Finding more sources…". It's never stored with the sources.
+
 When Library / Search / other list screens land, wire them the same way
 (`.onAppear { resolve(req, order: index) }`); don't bulk-submit and don't
 drop the index. Search does: its rules (two characters, the 300 ms debounce,
