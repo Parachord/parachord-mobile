@@ -1657,15 +1657,6 @@ private fun PluginConfigSheet(
                         onSave = { values -> onSavePluginConfig(plugin.id, values) },
                         onTestConnection = { onTestPluginConnection(plugin.id) },
                     )
-                    // A plug-in's own loves (#861 step 2, Subsonic's stars): the same rows as
-                    // Last.fm's and ListenBrainz's.
-                    LovedTrackRows(
-                        serviceId = plugin.id,
-                        rows = loveRows[plugin.id],
-                        onPushToggle = onLovePushToggle,
-                        onSend = onLoveSend,
-                        onImport = onLoveImport,
-                    )
                 } else when (plugin.id) {
                     "spotify" -> SpotifyConfig(
                         isConnected = isConnected,
@@ -1687,27 +1678,16 @@ private fun PluginConfigSheet(
                         onDisconnect = onSoundCloudDisconnect,
                         onClearCredentials = onSoundCloudClearCredentials,
                     )
-                    "applemusic" -> {
-                        AppleMusicConfig(
-                            hasToken = appleMusicHasToken,
-                            configured = appleMusicConfigured,
-                            authorized = appleMusicAuthorized,
-                            connecting = appleMusicConnecting,
-                            onSaveToken = onAppleMusicSaveToken,
-                            onSaveStorefront = onAppleMusicSaveStorefront,
-                            onConnect = onAppleMusicAuthorize,
-                            onDisconnect = onAppleMusicDisconnect,
-                        )
-                        // Apple Music's favourites (#861 step 4): its plug-in's loves,
-                        // through the musicKit host bridge.
-                        LovedTrackRows(
-                            serviceId = plugin.id,
-                            rows = loveRows[plugin.id],
-                            onPushToggle = onLovePushToggle,
-                            onSend = onLoveSend,
-                            onImport = onLoveImport,
-                        )
-                    }
+                    "applemusic" -> AppleMusicConfig(
+                        hasToken = appleMusicHasToken,
+                        configured = appleMusicConfigured,
+                        authorized = appleMusicAuthorized,
+                        connecting = appleMusicConnecting,
+                        onSaveToken = onAppleMusicSaveToken,
+                        onSaveStorefront = onAppleMusicSaveStorefront,
+                        onConnect = onAppleMusicAuthorize,
+                        onDisconnect = onAppleMusicDisconnect,
+                    )
                     "local-files", "localfiles" -> LocalFilesConfig(
                         scanProgress = scanProgress,
                         onScanLocalFiles = onScanLocalFiles,
@@ -1816,6 +1796,21 @@ private fun PluginConfigSheet(
                         title = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
                         enabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "${plugin.name} is enabled" },
                         disabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "Enable ${plugin.name}" },
+                    )
+                }
+                // A plug-in's own loves (#861: Subsonic's stars, Apple Music's
+                // favourites, Plex's likes): the same rows as Last.fm's and
+                // ListenBrainz's, which draw theirs inside their own sections. For
+                // every love provider, with or without settings fields: Plex signs
+                // in with its own PIN flow and declares none (iOS's sheet draws
+                // them the same way, for any id in its love rows).
+                if (plugin.id != "lastfm" && plugin.id != "listenbrainz") {
+                    LovedTrackRows(
+                        serviceId = plugin.id,
+                        rows = loveRows[plugin.id],
+                        onPushToggle = onLovePushToggle,
+                        onSend = onLoveSend,
+                        onImport = onLoveImport,
                     )
                 }
             }
