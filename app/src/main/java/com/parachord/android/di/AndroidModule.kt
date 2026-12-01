@@ -1065,34 +1065,34 @@ val androidModule = module {
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
             // For You, on the car: the phone Recommendations page's own cached
             // snapshot, played through the same shared `recommendationItemPlay`.
-            recommendations = object : com.parachord.shared.car.CarRecommendationSource {
-                private val repository: com.parachord.shared.repository.RecommendationsRepository = get()
-                private val weekly: com.parachord.shared.repository.WeeklyPlaylistsRepository = get()
-                private val playlistResolver: com.parachord.shared.deeplink.ProviderPlaylistResolver = get()
-                private val catalogQueues =
+            recommendations = run {
+                val recommendationsRepository: com.parachord.shared.repository.RecommendationsRepository = get()
+                val catalogQueues =
                     com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
-
-                override suspend fun page() = repository.page.value
-
-                override suspend fun play(
-                    row: com.parachord.shared.recommendations.RecommendationRow,
-                    item: com.parachord.shared.recommendations.RecommendationItem,
-                    rowItems: List<com.parachord.shared.recommendations.RecommendationItem>,
-                ): com.parachord.shared.playback.CatalogQueue? =
-                    when (
-                        val result = com.parachord.shared.recommendations.recommendationItemPlay(
-                            row = row,
-                            item = item,
-                            rowItems = rowItems,
-                            albumQueue = { title, artist -> catalogQueues.album(title, artist) },
-                            artistTopSongs = { artist -> catalogQueues.artistTopSongs(artist) },
-                            weeklyTracksLoader = { id -> weekly.loadPlaylistTracks(id) },
-                            servicePlaylistResolver = { url -> playlistResolver.resolve(url) },
-                        )
-                    ) {
-                        is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
-                        is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
-                    }
+                com.parachord.shared.car.RepositoryCarRecommendations(
+                    pageSnapshot = { recommendationsRepository.page.value },
+                    load = { recommendationsRepository.load(force = false) },
+                    playQueue = { row, item, rowItems ->
+                        when (
+                            val result = com.parachord.shared.recommendations.recommendationItemPlay(
+                                row = row,
+                                item = item,
+                                rowItems = rowItems,
+                                albumQueue = { title, artist -> catalogQueues.album(title, artist) },
+                                artistTopSongs = { artist -> catalogQueues.artistTopSongs(artist) },
+                                weeklyTracksLoader = { id ->
+                                    get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(id)
+                                },
+                                servicePlaylistResolver = { url ->
+                                    get<com.parachord.shared.deeplink.ProviderPlaylistResolver>().resolve(url)
+                                },
+                            )
+                        ) {
+                            is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
+                            is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
+                        }
+                    },
+                )
             },
         )
     }

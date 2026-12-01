@@ -43,7 +43,7 @@ private class FakeRecommendations(
 
     override suspend fun page() = state
 
-    override suspend fun play(
+    override suspend fun playItem(
         row: RecommendationRow,
         item: RecommendationItem,
         rowItems: List<RecommendationItem>,
@@ -203,7 +203,7 @@ class CarForYouTest {
         )
         val throwing = object : CarRecommendationSource {
             override suspend fun page() = state
-            override suspend fun play(
+            override suspend fun playItem(
                 row: RecommendationRow,
                 item: RecommendationItem,
                 rowItems: List<RecommendationItem>,

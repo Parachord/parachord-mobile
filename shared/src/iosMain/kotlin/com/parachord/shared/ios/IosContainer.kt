@@ -2025,28 +2025,26 @@ class IosContainer private constructor() {
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // For You, on the car: the same cached page and the same shared
             // `recommendationItemPlay` the phone's Recommendations page uses.
-            recommendations = object : com.parachord.shared.car.CarRecommendationSource {
-                override suspend fun page() = recommendationsRepository.page.value
-
-                override suspend fun play(
-                    row: com.parachord.shared.recommendations.RecommendationRow,
-                    item: com.parachord.shared.recommendations.RecommendationItem,
-                    rowItems: List<com.parachord.shared.recommendations.RecommendationItem>,
-                ): com.parachord.shared.playback.CatalogQueue? = when (
-                    val result = com.parachord.shared.recommendations.recommendationItemPlay(
-                        row = row,
-                        item = item,
-                        rowItems = rowItems,
-                        albumQueue = { title, artist -> albumQueue(title, artist) },
-                        artistTopSongs = { artist -> artistTopSongsQueue(artist) },
-                        weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
-                        servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
-                    )
-                ) {
-                    is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
-                    is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
-                }
-            },
+            recommendations = com.parachord.shared.car.RepositoryCarRecommendations(
+                pageSnapshot = { recommendationsRepository.page.value },
+                load = { recommendationsRepository.load(force = false) },
+                playQueue = { row, item, rowItems ->
+                    when (
+                        val result = com.parachord.shared.recommendations.recommendationItemPlay(
+                            row = row,
+                            item = item,
+                            rowItems = rowItems,
+                            albumQueue = { title, artist -> albumQueue(title, artist) },
+                            artistTopSongs = { artist -> artistTopSongsQueue(artist) },
+                            weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
+                            servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
+                        )
+                    ) {
+                        is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
+                        is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
+                    }
+                },
+            ),
         )
     }
 

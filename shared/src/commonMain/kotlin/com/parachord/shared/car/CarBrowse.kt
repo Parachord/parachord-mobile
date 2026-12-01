@@ -339,7 +339,7 @@ interface CarRecommendationSource {
     suspend fun page(): RecommendationPageState?
 
     /** Plays [item] of [row] (whose items are [rowItems]); null when it can't. */
-    suspend fun play(row: RecommendationRow, item: RecommendationItem, rowItems: List<RecommendationItem>): CatalogQueue?
+    suspend fun playItem(row: RecommendationRow, item: RecommendationItem, rowItems: List<RecommendationItem>): CatalogQueue?
 }
 
 /**
@@ -483,7 +483,7 @@ class CarBrowse(
         val entry = forYouEntry(index) ?: return null
         val source = recommendations ?: return null
         val queue = try {
-            source.play(entry.row, entry.item, entry.row.items)
+            source.playItem(entry.row, entry.item, entry.row.items)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
