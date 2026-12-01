@@ -1217,11 +1217,13 @@ class PlaybackService : MediaLibraryService() {
             com.parachord.shared.car.CarArt.PLAYLIST -> "ic_car_art_playlist"
             com.parachord.shared.car.CarArt.PLAY -> "ic_car_art_play"
             com.parachord.shared.car.CarArt.SHUFFLE -> "ic_car_art_shuffle"
+            com.parachord.shared.car.CarArt.RADIO -> "ic_car_art_radio"
         }
 
         private fun carItemToMediaItem(item: CarItem): MediaItem {
             val builder = MediaMetadata.Builder().setTitle(item.title)
             item.subtitle?.let { builder.setSubtitle(it) }
+            item.description?.let { builder.setDescription(it) }
             when (item.kind) {
                 CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
                 CarItemKind.ALBUM -> {

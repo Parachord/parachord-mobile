@@ -305,6 +305,11 @@ data class CarItem(
      * [layout]: an artist page lists its tracks but shows its albums as covers.
      */
     val itemLayout: CarItemLayout? = null,
+    /**
+     * A third line under [subtitle], where the car draws one (an on-air
+     * friend's artist, under their track). CarPlay joins it onto the detail line.
+     */
+    val description: String? = null,
 )
 
 /**
@@ -728,7 +733,7 @@ class CarBrowse(
         return buildList {
             // In the Jump back in row, so it doesn't sit alone on a row of its own.
             add(
-                // Always the purple shuffle tile, so it reads as the button it is.
+                // Always the purple radio tile, so it reads as the button it is.
                 collectionRadio(null).copy(
                     title = HomeCopy.COLLECTION_RADIO,
                     group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
@@ -823,7 +828,8 @@ class CarBrowse(
         CarItem(
             id = CarIds.listenAlong(f.id),
             title = f.displayName,
-            subtitle = listOfNotNull(f.cachedTrackName, f.cachedTrackArtist).joinToString(" · ").ifEmpty { null },
+            subtitle = f.cachedTrackName?.takeIf { it.isNotBlank() },
+            description = f.cachedTrackArtist?.takeIf { it.isNotBlank() },
             // Their avatar, else the avatar placeholder (carPlaceholderArt): the tile is the person.
             artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
             album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
@@ -1230,7 +1236,7 @@ fun carForYouGroup(type: RecommendationType): String = when (type) {
  * desktop's icon on a square (`ic_car_art_*`, served through
  * `MediaArtworkProvider`); CarPlay uses the matching symbol.
  */
-enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE }
+enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE, RADIO }
 
 /**
  * [CarArt] for [item]: a Shuffle row (and Collection Radio) shuffles, any other
@@ -1239,7 +1245,11 @@ enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE }
 fun carPlaceholderArt(item: CarItem): CarArt? = if (CarIds.listenAlongFriendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
     CarItemKind.FOLDER -> null
     CarItemKind.ACTION ->
-        if (item.id == CarIds.COLLECTION_RADIO || item.id.contains("-shuffle:")) CarArt.SHUFFLE else CarArt.PLAY
+        when {
+            item.id == CarIds.COLLECTION_RADIO -> CarArt.RADIO
+            item.id.contains("-shuffle:") -> CarArt.SHUFFLE
+            else -> CarArt.PLAY
+        }
     CarItemKind.ARTIST -> CarArt.ARTIST
     CarItemKind.PLAYLIST -> CarArt.PLAYLIST
     CarItemKind.ALBUM, CarItemKind.TRACK, CarItemKind.RECOMMENDATION -> CarArt.MUSIC

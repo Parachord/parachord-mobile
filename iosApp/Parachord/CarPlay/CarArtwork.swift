@@ -112,11 +112,12 @@ enum CarArtwork {
         case CarIds.shared.ARTISTS: name = "person.fill"
         case CarIds.shared.PLAYLISTS: name = "music.note.list"
         case CarIds.shared.LOVED: name = "heart.fill"
-        case CarIds.shared.COLLECTION_RADIO: name = "shuffle"
+        case CarIds.shared.COLLECTION_RADIO: name = "dot.radiowaves.left.and.right"
         default:
             // The shared rule (Android draws the same choice as desktop's icons).
             switch CarBrowseKt.carPlaceholderArt(item: item) {
             case .shuffle: name = "shuffle"
+            case .radio: name = "dot.radiowaves.left.and.right"
             case .play: name = "play.fill"
             case .artist: name = "person.fill"
             case .playlist: name = "music.note.list"

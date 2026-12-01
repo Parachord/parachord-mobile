@@ -104,7 +104,9 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
     // MARK: Rows
 
     private func makeRow(_ item: CarItem, parentId: String, listTitle: String) -> CPListItem {
-        let row = CPListItem(text: item.title, detailText: item.subtitle,
+        // A third line (a friend's artist) joins the detail line: a CarPlay row has two.
+        let detail = [item.subtitle, item.description].compactMap { $0 }.joined(separator: " · ")
+        let row = CPListItem(text: item.title, detailText: detail.isEmpty ? nil : detail,
                              image: CarArtwork.placeholder(for: item))
         if item.isBrowsable { row.accessoryType = .disclosureIndicator }
         row.handler = { [weak self] _, completion in

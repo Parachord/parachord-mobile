@@ -607,7 +607,7 @@ class CarForYouHomeRowsTest {
             listOf("Recent Loves", "Daily Jams"),
             items.filter { it.group == "Made from your listening" }.map { it.title },
         )
-        assertEquals(null, items[0].artworkUrl) // the purple shuffle tile
+        assertEquals(null, items[0].artworkUrl) // the purple radio tile
         assertEquals("https://art/p1", items[1].artworkUrl)
         assertEquals("ListenBrainz", items.first { it.title == "Daily Jams" }.subtitle)
     }
@@ -659,7 +659,7 @@ class CarPlaceholderArtTest {
     @Test
     fun `nothing is a blank square — and play and shuffle rows read as buttons`() {
         assertEquals(CarArt.SHUFFLE, carPlaceholderArt(item(CarIds.albumShuffle("a"), CarItemKind.ACTION)))
-        assertEquals(CarArt.SHUFFLE, carPlaceholderArt(item(CarIds.COLLECTION_RADIO, CarItemKind.ACTION)))
+        assertEquals(CarArt.RADIO, carPlaceholderArt(item(CarIds.COLLECTION_RADIO, CarItemKind.ACTION)))
         assertEquals(CarArt.PLAY, carPlaceholderArt(item(CarIds.artistTop("a"), CarItemKind.ACTION)))
         assertEquals(CarArt.PLAY, carPlaceholderArt(item(CarIds.albumPlay("a"), CarItemKind.ACTION)))
         assertEquals(CarArt.MUSIC, carPlaceholderArt(item("album:a", CarItemKind.ALBUM)))
@@ -732,7 +732,8 @@ class CarOnAirFriendsTest {
         assertEquals("newer", carOnAirFriends(list).first().id)
         val items = b.children(CarIds.FOR_YOU).filter { it.group == CarGroups.ON_AIR }
         assertEquals(listOf("NEWER", "KUTX"), items.map { it.title })
-        assertEquals("Spin Our Wheels · Artist newer", items[0].subtitle)
+        assertEquals("Spin Our Wheels", items[0].subtitle)
+        assertEquals("Artist newer", items[0].description)
         assertEquals("kutx", b.listenAlongFriend(items[1].id)?.id)
         assertNull(b.listenAlongFriend(CarIds.listenAlong("old")))
         assertNull(b.playRequest(items[0].id))
