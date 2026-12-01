@@ -745,6 +745,7 @@ class PlaybackService : MediaLibraryService() {
                 Futures.immediateFuture(LibraryResult.ofItem(rootItem(), null))
             else -> {
                 val future = SettableFuture.create<LibraryResult<MediaItem>>()
+                Log.d(TAG, "onGetItem $mediaId from ${browser.packageName}")
                 serviceScope.launch {
                     val item = try { carBrowse.item(mediaId) } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e

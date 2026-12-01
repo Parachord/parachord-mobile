@@ -824,7 +824,8 @@ class CarBrowse(
             id = CarIds.listenAlong(f.id),
             title = f.displayName,
             subtitle = listOfNotNull(f.cachedTrackName, f.cachedTrackArtist).joinToString(" · ").ifEmpty { null },
-            artworkUrl = f.cachedTrackArtworkUrl ?: f.avatarUrl,
+            // Their avatar, else the avatar placeholder (carPlaceholderArt): the tile is the person.
+            artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
             album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
             group = CarGroups.ON_AIR,
         )
@@ -1231,8 +1232,11 @@ fun carForYouGroup(type: RecommendationType): String = when (type) {
  */
 enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE }
 
-/** [CarArt] for [item]: a Shuffle row (and Collection Radio) shuffles, any other action plays. Null for a folder. */
-fun carPlaceholderArt(item: CarItem): CarArt? = when (item.kind) {
+/**
+ * [CarArt] for [item]: a Shuffle row (and Collection Radio) shuffles, any other
+ * action plays, a person (an artist, an on-air friend) is the avatar. Null for a folder.
+ */
+fun carPlaceholderArt(item: CarItem): CarArt? = if (CarIds.listenAlongFriendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
     CarItemKind.FOLDER -> null
     CarItemKind.ACTION ->
         if (item.id == CarIds.COLLECTION_RADIO || item.id.contains("-shuffle:")) CarArt.SHUFFLE else CarArt.PLAY
