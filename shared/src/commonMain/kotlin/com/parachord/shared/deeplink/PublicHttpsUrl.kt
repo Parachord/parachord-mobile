@@ -133,6 +133,10 @@ internal fun isPrivateIpv4(host: String): Boolean {
         // Reject leading-zero non-canonical forms (`0177` octal would map
         // to 127 if we honored it; we just reject leading-zero non-empty).
         if (p.isEmpty()) return true
+        // A label that isn't a number makes this a hostname, not an address:
+        // `dn720803.ca.archive.org` has four labels too. A hex octet (`0x7f`)
+        // is an address some resolvers accept, so it's refused.
+        if (!p.all { it.isDigit() }) return p.startsWith("0x")
         if (p.length > 1 && p[0] == '0') return true
         val n = p.toIntOrNull() ?: return true
         if (n < 0 || n > 255) return true
