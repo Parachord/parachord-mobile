@@ -43,6 +43,15 @@ class LayoutRulesTest {
         assertEquals(4, LayoutRules.jumpBackInColumns(1180.0))
     }
 
+    @Test fun `an 800 wide car or tablet screen gets four discography columns and wide layout`() {
+        // 800 wide with 12dp gutters (776 available) and 10dp gaps -> 4 columns
+        assertEquals(4, LayoutRules.gridColumns(available = 800.0 - 24.0, gap = 10.0))
+        // 390 wide phone with 12dp gutters (366 available) and 10dp gaps -> 2 columns
+        assertEquals(2, LayoutRules.gridColumns(available = 390.0 - 24.0, gap = 10.0))
+        assertTrue(LayoutRules.isWide(800.0))
+        assertEquals(4, LayoutRules.jumpBackInColumns(800.0))
+    }
+
     @Test fun `halves sit side by side only when both fit three cards`() {
         assertFalse(LayoutRules.halvesSideBySide(820.0))
         assertTrue(LayoutRules.halvesSideBySide(1180.0))

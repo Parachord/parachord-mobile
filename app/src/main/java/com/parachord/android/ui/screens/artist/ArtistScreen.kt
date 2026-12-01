@@ -2,6 +2,7 @@ package com.parachord.android.ui.screens.artist
 
 import com.parachord.android.ui.components.artistHeroHeight
 import com.parachord.android.ui.components.adaptiveGridCells
+import com.parachord.android.ui.components.adaptiveGridColumns
 import com.parachord.android.ui.theme.FillAccent
 import com.parachord.android.ui.components.rememberPlayFromSource
 import com.parachord.android.ui.components.ResolveWhileVisible
@@ -437,6 +438,7 @@ private fun DiscographyTab(
 
     // Show shimmer skeletons while albums are still loading
     val showAlbumSkeletons = albums.isEmpty() && isLoading
+    val columns = adaptiveGridColumns(gutter = 12.dp, gap = 10.dp)
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         // Filter chips row (only show if we have more than one filter available)
@@ -462,17 +464,18 @@ private fun DiscographyTab(
 
         // Skeleton album cards while loading
         if (showAlbumSkeletons) {
+            val skeletonRows = maxOf(2, (6 + columns - 1) / columns)
             item {
                 Column(
                     modifier = Modifier.padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    repeat(3) {
+                    repeat(skeletonRows) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            repeat(2) {
+                            repeat(columns) {
                                 Box(modifier = Modifier.weight(1f)) {
                                     com.parachord.android.ui.components.CardSkeleton(width = null, lines = 1)
                                 }
@@ -489,7 +492,7 @@ private fun DiscographyTab(
                     modifier = Modifier.padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    filteredAlbums.chunked(2).forEach { rowAlbums ->
+                    filteredAlbums.chunked(columns).forEach { rowAlbums ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -541,8 +544,8 @@ private fun DiscographyTab(
                                     }
                                 }
                             }
-                            // Fill empty space if odd number
-                            if (rowAlbums.size == 1) {
+                            // Fill empty space on an incomplete final row so cards keep their width
+                            repeat(columns - rowAlbums.size) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
