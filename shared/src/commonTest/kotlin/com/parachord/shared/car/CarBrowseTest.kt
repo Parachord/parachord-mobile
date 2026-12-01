@@ -453,7 +453,7 @@ class CarBrowseTest {
         assertTrue(root.isBrowsable && !root.isPlayable)
         assertEquals(CarItemKind.FOLDER, b.item(CarIds.PLAYLISTS)!!.kind)
         assertEquals("Loved Songs", b.item(CarIds.LOVED)!!.title)
-        assertEquals("Everything in your library", b.item(CarIds.COLLECTION_RADIO)!!.subtitle)
+        assertEquals("Shuffle everything in your library", b.item(CarIds.COLLECTION_RADIO)!!.subtitle)
         val p = b.item("playlist:p1")!!
         assertEquals("Road", p.title)
         assertEquals("Jane", p.subtitle)

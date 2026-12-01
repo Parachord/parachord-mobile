@@ -97,7 +97,7 @@ class CarForYouTest {
         val items = CarBrowse(FakeSourceForYou(), FakeRecommendations(state)).children(CarIds.FOR_YOU)
 
         assertEquals("action:collection-radio", items[0].id)
-        assertEquals("Shuffle all songs", items[0].title)
+        assertEquals("Play Collection Radio", items[0].title)
         assertTrue(items[0].isPlayable && !items[0].isBrowsable)
 
         assertEquals(
@@ -159,12 +159,33 @@ class CarForYouTest {
     }
 
     @Test
-    fun `tiles are capped`() {
+    fun `albums take their own budget — and songs cannot crowd them out`() {
         val many = (0 until 40).map { album("a$it") }
+        val songs = (0 until 18).map { song("s$it") }
         val state = page(
+            section(RecommendationType.SONG, "Tracks", row("type:song", RecommendationType.SONG, songs)),
             section(RecommendationType.ALBUM, "Albums", row("type:album", RecommendationType.ALBUM, many)),
         )
-        assertEquals(CAR_FOR_YOU_CAP, carForYouTiles(state).size)
+        val tiles = carForYouTiles(state)
+        // The page lists its 18 songs before any album; the budget still shows albums.
+        assertEquals(CAR_FOR_YOU_ALBUM_TILES, tiles.count { it.item.type == RecommendationType.ALBUM })
+        assertEquals(CAR_FOR_YOU_SONG_TILES, tiles.count { it.item.type == RecommendationType.SONG })
+        assertEquals(RecommendationType.ALBUM, tiles.first().item.type)
+        assertTrue(tiles.size <= CAR_FOR_YOU_CAP)
+    }
+
+    @Test
+    fun `each type is capped by its own budget and the whole list by the cap`() {
+        val state = page(
+            section(RecommendationType.ARTIST, "Artists", row("type:artist", RecommendationType.ARTIST, (0 until 40).map { artistItem("x$it") })),
+            section(RecommendationType.PLAYLIST, "Playlists", row("type:playlist", RecommendationType.PLAYLIST, (0 until 40).map {
+                RecommendationItem(type = RecommendationType.PLAYLIST, id = "p$it", name = "List $it")
+            })),
+        )
+        val tiles = carForYouTiles(state)
+        assertEquals(CAR_FOR_YOU_ARTIST_TILES, tiles.count { it.item.type == RecommendationType.ARTIST })
+        assertEquals(CAR_FOR_YOU_PLAYLIST_TILES, tiles.count { it.item.type == RecommendationType.PLAYLIST })
+        assertTrue(tiles.size <= CAR_FOR_YOU_CAP)
     }
 
     @Test
@@ -256,5 +277,6 @@ class CarForYouTest {
     fun `an empty page still offers shuffle-all`() = runTest {
         val items = CarBrowse(FakeSourceForYou(), FakeRecommendations(page())).children(CarIds.FOR_YOU)
         assertEquals(listOf("action:collection-radio"), items.map { it.id })
+        assertEquals("Play Collection Radio", items[0].title)
     }
 }

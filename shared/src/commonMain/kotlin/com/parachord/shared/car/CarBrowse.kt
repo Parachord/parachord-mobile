@@ -28,6 +28,17 @@ const val CAR_ALBUMS_CAP = 200
 /** Max tiles the car's "For You" tab shows. */
 const val CAR_FOR_YOU_CAP = 20
 
+/**
+ * How For You spends those tiles: albums and artists first (a cover grid's job),
+ * then playlists, and only a couple of songs last. The page lists its whole
+ * Tracks row (18 items for one account) before any album, so a flat page-order
+ * cap spent every tile on songs and showed no album covers at all.
+ */
+const val CAR_FOR_YOU_ALBUM_TILES = 10
+const val CAR_FOR_YOU_ARTIST_TILES = 4
+const val CAR_FOR_YOU_PLAYLIST_TILES = 4
+const val CAR_FOR_YOU_SONG_TILES = 2
+
 /** Max artists in the car's "Artists" folder. */
 const val CAR_ARTISTS_CAP = 200
 
@@ -348,24 +359,58 @@ interface CarRecommendationSource {
 
     /** Plays [item] of [row] (whose items are [rowItems]); null when it can't. */
     suspend fun playItem(row: RecommendationRow, item: RecommendationItem, rowItems: List<RecommendationItem>): CatalogQueue?
+
+    /**
+     * A tile's cover: the item's own image, else one already looked up for it.
+     * Never starts a lookup — [cardShown] does that — so a browse can't wait on one.
+     */
+    suspend fun imageFor(item: RecommendationItem): String? = item.imageUrl
+
+    /**
+     * A tile came on screen: look its cover or photo up, the way the phone's page
+     * does for a card. Fire-and-forget — the browse never waits for a lookup — and
+     * the page carries the art the next time the car reads it. Album and artist
+     * recommendations from most providers arrive with none.
+     */
+    fun cardShown(item: RecommendationItem) = Unit
 }
 
 /**
- * The For You tiles for [page], in page order: every item of every row except
- * the Listeners row (people aren't tiles), one per `type:id`, capped at [cap].
+ * The For You tiles for [page], one per `type:id`, in a budgeted order rather
+ * than page order: albums ([CAR_FOR_YOU_ALBUM_TILES]), then artists, then
+ * playlists, then the last couple of songs — the Listeners row is never tiles
+ * (people aren't covers), and the whole list is capped at [cap].
+ *
+ * Within one type, page order is kept, so the best-ranked album is the first tile.
  */
 fun carForYouTiles(page: RecommendationPageState?, cap: Int = CAR_FOR_YOU_CAP): List<CarForYouEntry> {
     if (page == null) return emptyList()
     val seen = HashSet<String>()
-    val entries = ArrayList<CarForYouEntry>(cap)
+    val byType = LinkedHashMap<RecommendationType, MutableList<CarForYouEntry>>()
     for (section in page.sections) {
         for (row in section.rows) {
             if (row.listeners.isNotEmpty()) continue
             for (item in row.items) {
                 if (!seen.add("${item.type}:${item.id}")) continue
-                entries += CarForYouEntry(row, item)
-                if (entries.size >= cap) return entries
+                byType.getOrPut(item.type) { mutableListOf() } += CarForYouEntry(row, item)
             }
+        }
+    }
+    val budget = mapOf(
+        RecommendationType.ALBUM to CAR_FOR_YOU_ALBUM_TILES,
+        RecommendationType.ARTIST to CAR_FOR_YOU_ARTIST_TILES,
+        RecommendationType.PLAYLIST to CAR_FOR_YOU_PLAYLIST_TILES,
+        RecommendationType.SONG to CAR_FOR_YOU_SONG_TILES,
+    )
+    val entries = ArrayList<CarForYouEntry>(cap)
+    for (type in listOf(
+        RecommendationType.ALBUM, RecommendationType.ARTIST,
+        RecommendationType.PLAYLIST, RecommendationType.SONG,
+    )) {
+        val taken = byType[type].orEmpty().take(budget[type] ?: 0)
+        for (entry in taken) {
+            if (entries.size >= cap) return entries
+            entries += entry
         }
     }
     return entries
@@ -469,10 +514,43 @@ class CarBrowse(
      * For You's children: the shuffle-all tile first (it needs no network, so the
      * tab always has something to play on a cold car), then the page's items.
      */
-    private suspend fun forYouChildren(): List<CarItem> = buildList {
-        add(collectionRadio())
-        carForYouTiles(recommendations?.page()).forEach { entry ->
-            add(forYouTile(entry, CarIds.forYouItem(entry.item.type.name, entry.item.id)))
+    private suspend fun forYouChildren(): List<CarItem> {
+        val page = recommendations?.page()
+        val tiles = carForYouTiles(page)
+        // A tile's cover comes from the repository's lookup map (which the page's
+        // own items are never rewritten with), and each tile asks for its missing
+        // one as it is shown — the phone page's rule.
+        val arts = tiles.map { entry ->
+            val found = try {
+                recommendations?.imageFor(entry.item)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            found?.takeIf(String::isNotBlank) ?: entry.item.imageUrl?.takeIf(String::isNotBlank)
+        }
+        // Keep the type order, but put tiles that actually have a cover first inside
+        // their type: a grid of blank squares is what a coverless page would give.
+        val rank = listOf(
+            RecommendationType.ALBUM, RecommendationType.ARTIST,
+            RecommendationType.PLAYLIST, RecommendationType.SONG,
+        ).withIndex().associate { (index, type) -> type to index }
+        val order = tiles.indices.sortedWith(
+            compareBy({ rank[tiles[it].item.type] ?: rank.size }, { arts[it] == null }),
+        )
+        return buildList {
+            add(collectionRadio(arts.firstOrNull { it != null }))
+            order.forEach { index ->
+                recommendations?.cardShown(tiles[index].item)
+                add(
+                    forYouTile(
+                        tiles[index],
+                        CarIds.forYouItem(tiles[index].item.type.name, tiles[index].item.id),
+                        arts[index],
+                    ),
+                )
+            }
         }
     }
 
@@ -569,13 +647,13 @@ class CarBrowse(
         )
 
     /** One For You tile: a playable card carrying the service's cover. */
-    private fun forYouTile(entry: CarForYouEntry, id: String): CarItem {
+    private fun forYouTile(entry: CarForYouEntry, id: String, art: String? = null): CarItem {
         val item = entry.item
         return CarItem(
             id = id,
             title = item.name,
             subtitle = item.artist?.takeIf { it.isNotBlank() } ?: item.reason,
-            artworkUrl = item.imageUrl,
+            artworkUrl = art ?: item.imageUrl,
             album = if (item.type == RecommendationType.ALBUM) item.name else null,
             isBrowsable = false,
             isPlayable = true,
@@ -601,9 +679,16 @@ class CarBrowse(
     private fun lovedFolder() =
         CarItem(CarIds.LOVED, "Loved Songs", null, null, null, true, false, CarItemKind.FOLDER)
 
-    private fun collectionRadio() =
+    /**
+     * Play Collection Radio — desktop's name for it. Its cover is the first cover
+     * the library has, so the tile doesn't sit among album art as a blank square.
+     */
+    private fun collectionRadio(art: String? = null) =
         CarItem(
-            CarIds.COLLECTION_RADIO, "Shuffle all songs", "Everything in your library", null, null,
+            CarIds.COLLECTION_RADIO,
+            com.parachord.shared.home.HomeCopy.PLAY_COLLECTION_RADIO,
+            "Shuffle everything in your library",
+            art, null,
             false, true, CarItemKind.ACTION,
         )
 

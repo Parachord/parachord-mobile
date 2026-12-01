@@ -1071,6 +1071,8 @@ val androidModule = module {
                     com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
                 com.parachord.shared.car.RepositoryCarRecommendations(
                     pageSnapshot = { recommendationsRepository.page.value },
+                    onCardShown = { item -> recommendationsRepository.cardShown(item) },
+                    onImageFor = { item -> recommendationsRepository.images.imageFor(item) },
                     load = { recommendationsRepository.load(force = false) },
                     playQueue = { row, item, rowItems ->
                         when (

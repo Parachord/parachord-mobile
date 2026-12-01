@@ -2027,6 +2027,8 @@ class IosContainer private constructor() {
             // `recommendationItemPlay` the phone's Recommendations page uses.
             recommendations = com.parachord.shared.car.RepositoryCarRecommendations(
                 pageSnapshot = { recommendationsRepository.page.value },
+                onCardShown = { item -> recommendationsRepository.cardShown(item) },
+                onImageFor = { item -> recommendationsRepository.images.imageFor(item) },
                 load = { recommendationsRepository.load(force = false) },
                 playQueue = { row, item, rowItems ->
                     when (

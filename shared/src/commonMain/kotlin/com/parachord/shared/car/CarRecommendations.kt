@@ -31,6 +31,8 @@ class RepositoryCarRecommendations(
     private val pageSnapshot: () -> RecommendationPageState,
     private val load: suspend () -> Unit,
     private val playQueue: suspend (RecommendationRow, RecommendationItem, List<RecommendationItem>) -> CatalogQueue?,
+    private val onCardShown: suspend (RecommendationItem) -> Unit = {},
+    private val onImageFor: suspend (RecommendationItem) -> String? = { it.imageUrl },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) : CarRecommendationSource {
@@ -62,6 +64,20 @@ class RepositoryCarRecommendations(
         item: RecommendationItem,
         rowItems: List<RecommendationItem>,
     ): CatalogQueue? = playQueue(row, item, rowItems)
+
+    override suspend fun imageFor(item: RecommendationItem): String? = onImageFor(item)
+
+    override fun cardShown(item: RecommendationItem) {
+        scope.launch {
+            try {
+                onCardShown(item)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A cover that can't be found just leaves the tile as it is.
+            }
+        }
+    }
 
     companion object {
         /** How long a car waits before asking the providers again after an empty page. */
