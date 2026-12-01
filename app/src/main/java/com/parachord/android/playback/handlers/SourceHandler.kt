@@ -59,16 +59,24 @@ interface ExternalPlaybackHandler {
 }
 
 /**
- * An external handler playing through a service's embedded player in a hidden
- * WebView (SoundCloud's widget, Bandcamp's embed). The controller mirrors these
- * the same way and treats their refusals as failed sources.
+ * An external handler whose page takes a volume (a media element's `volume`):
+ * the embeds, and Apple Music's MusicKit JS page. The controller sets the
+ * resolver's dB offset as a gain.
  */
-interface EmbedPlaybackHandler : ExternalPlaybackHandler {
+interface PageVolumeHandler {
     /** Gain (0..1) for the next [play]: the resolver's dB offset, set by the controller. */
     var volumeFraction: Float
 
     /** Re-apply [fraction] to the playing page now (a changed offset); [volumeFraction] is for the next play. */
     suspend fun setVolume(fraction: Float) {}
+}
+
+/**
+ * An external handler playing through a service's embedded player in a hidden
+ * WebView (SoundCloud's widget, Bandcamp's embed). The controller mirrors these
+ * the same way and treats their refusals as failed sources.
+ */
+interface EmbedPlaybackHandler : ExternalPlaybackHandler, PageVolumeHandler {
 
     /** Length of the current track in ms, from the player; 0 when unknown. */
     fun getDuration(): Long

@@ -284,7 +284,6 @@ final class IosSpotifyConnect {
 
     // Spotify Connect device-resolution state (mirrors Android
     // SpotifyPlaybackHandler). Plumbing — not observable UI state.
-    @ObservationIgnored private var lastPlayDeviceId: String?
     @ObservationIgnored private var deviceVerified = false
     @ObservationIgnored private var lastResolvedLocalId: String?
     /// Whether `lastResolvedLocalId` is this phone's own Spotify device (not a
@@ -728,47 +727,12 @@ final class IosSpotifyConnect {
         case 200...204:
             lastAction = "Spotify playback started"
             isPlaying = true
-            lastPlayDeviceId = deviceId
-            await applyConnectVolume(client, deviceId: deviceId)
             return true
         case 403: lastAction = "Spotify Premium required"; return false
         case 429: lastAction = "Spotify rate-limited"; return false
         default:
             if status >= 0 { lastAction = "Spotify play failed (status \(status))" }
             return false
-        }
-    }
-
-    /// Set the Spotify Connect device's own volume after a successful start.
-    ///
-    /// Spotify plays on a Connect device whose volume is a SEPARATE gain that
-    /// multiplies with system volume. Parachord never set it on iOS, so it sat
-    /// wherever the Spotify app last left it — which is why Spotify sounded
-    /// quiet next to Apple Music no matter how far up the phone was turned,
-    /// and why turning the phone up could never fix it. Apple Music can't be
-    /// attenuated on iOS (no per-app volume), so raising Spotify to meet it is
-    /// the only lever.
-    ///
-    /// Fire-and-forget by contract: a volume failure must NEVER fail playback.
-    /// Spotify Free devices are `restricted` and 403 this endpoint, and the
-    /// music is already playing by the time we get here.
-    /// A changed offset, applied to the device now playing (fire-and-forget).
-    func reapplyConnectVolume() async {
-        guard let deviceId = lastPlayDeviceId else { return }
-        await applyConnectVolume(IosContainer.companion.shared.spotifyClient, deviceId: deviceId)
-    }
-
-    private func applyConnectVolume(_ client: SpotifyClient, deviceId: String) async {
-        // Advisory cooldown check. Volume is an interactive PUT and so bypasses
-        // RateLimitGate (CLAUDE.md), but poking a throttled account is what
-        // extends the abuse window — so skip rather than push through.
-        if client.rateLimitRemainingMs() > 0 { return }
-        let percent = IosVolumeOffsets.shared.percent(for: "spotify")
-        do {
-            _ = try await client.setVolume(volumePercent: Int32(percent), deviceId: deviceId)
-        } catch {
-            // Deliberately silent: not worth a user-visible error, and the
-            // track is playing regardless.
         }
     }
 
@@ -2539,11 +2503,9 @@ final class QueuePlaybackCoordinator {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard let self, !Task.isCancelled else { return }
             guard ResolverVolume.shared.reappliesLive(changedResolver: resolver, currentResolver: self.currentTrack?.resolver) else { return }
-            if resolver == "spotify" {
-                await self.spotify.reapplyConnectVolume()
-            } else {
-                self.player.applyVolume(for: resolver)
-            }
+            // Spotify plays at the phone's volume (its row is off), so only
+            // the app's own player takes an offset here.
+            self.player.applyVolume(for: resolver)
         }
     }
 

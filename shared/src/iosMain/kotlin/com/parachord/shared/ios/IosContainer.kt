@@ -1088,8 +1088,8 @@ class IosContainer private constructor() {
     suspend fun resolverVolumePercent(resolverId: String): Int =
         ResolverVolume.effectiveVolumePercent(100, resolverVolumeOffsetDb(resolverId))
 
-    /** Whether a slider should be offered at all — false for Apple Music
-     *  (system volume) and browser-playback resolvers. */
+    /** Whether a slider should be offered at all: false for Apple Music
+     *  (system volume), embedded pages, and Spotify (the phone's volume). */
     fun isResolverVolumeControllable(resolverId: String): Boolean =
         resolverVolumeControl(resolverId).controllable
 
@@ -1097,13 +1097,21 @@ class IosContainer private constructor() {
     fun resolverVolumeDisabledReason(resolverId: String): String? =
         resolverVolumeControl(resolverId).reason
 
+    /** The line under Spotify's row ("Spotify on this phone plays at your phone's volume."), else null. */
+    fun resolverVolumeDeviceTip(resolverId: String, pluginName: String): String? =
+        resolverVolumeControl(resolverId)
+            .takeIf { it.tipKind == ResolverVolume.TipKind.DEVICE }
+            ?.tip(pluginName)
+
     /** Decided by the plug-in's declared capabilities (shared rule); embed
      *  pages can't take a volume on iOS (WebKit ignores a media element's
-     *  `volume`), so `embedVolumeApplies` is false here. */
+     *  `volume`), so `embedVolumeApplies` is false here, and Apple Music's
+     *  native player has no volume (`webPlayerVolumeApplies` false). */
     private fun resolverVolumeControl(resolverId: String): ResolverVolume.VolumeControl =
         ResolverVolume.controllability(
             pluginManager.plugins.value.firstOrNull { it.id == resolverId }?.capabilities,
             embedVolumeApplies = false,
+            playsAtPhoneVolume = ResolverVolume.playsAtPhoneVolume(resolverId),
         )
 
     @Throws(Throwable::class)
