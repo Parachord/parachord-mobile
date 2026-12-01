@@ -2025,6 +2025,11 @@ class IosContainer private constructor() {
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
             artistTopSongs = { name -> artistTopSongsQueue(name) },
+            // Artist rows show the artist's photo, as the phone's artist cards do.
+            artistImage = { name -> metadataService.getArtistImage(name) },
+            artistAlbums = { name -> metadataService.getArtistAlbums(name) },
+            // For You's On air now: the saved friends' cached now-playing.
+            friends = { friendDao.getAllFriendsSync() },
             // Home's Jump back in and Made from your listening, at the top of For You.
             home = com.parachord.shared.car.RepositoryCarHome(
                 playlists = { playlistDao.getAllSync() },
@@ -2032,6 +2037,9 @@ class IosContainer private constructor() {
                 mixesSnapshot = { historyMixesRepository.mixes.value },
                 loadMixes = { historyMixesRepository.load() },
                 playing = { homePlayingContext.value },
+                freshDrops = { homeSources.freshDrops.first() },
+                criticalDarlings = { homeSources.criticalDarlings.first() },
+                loadFeeds = { homeSources.loadFeeds(force = false) },
                 queues = homeQueues,
             ),
             // For You, on the car: the same cached page and the same shared
@@ -2066,6 +2074,11 @@ class IosContainer private constructor() {
     @Throws(Throwable::class)
     suspend fun carChildren(parentId: String): List<com.parachord.shared.car.CarItem> =
         carBrowse.children(parentId)
+
+    /** The on-air friend a For You tile listens along with, or null for any other id. */
+    @Throws(Throwable::class)
+    suspend fun carListenAlongFriend(id: String): com.parachord.shared.model.Friend? =
+        carBrowse.listenAlongFriend(id)
 
     /** What tapping [id] plays, or null when there's nothing (an id gone stale). */
     @Throws(Throwable::class)

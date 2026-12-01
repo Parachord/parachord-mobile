@@ -16,6 +16,14 @@ import com.parachord.android.data.db.entity.TrackEntity
 const val KEY_IMMERSIVE_AUDIO = "androidx.car.app.mediaextensions.KEY_IMMERSIVE_AUDIO"
 private const val METADATA_VALUE_ATTRIBUTE_PRESENT = 1L
 
+/**
+ * The Car App Library's linked-media extra (`MetadataExtras.KEY_SUBTITLE_LINK_MEDIA_ID`):
+ * a browse id that Android Auto and Android Automotive open when the driver taps
+ * Now Playing's subtitle, the artist line. Spelled here, like [KEY_IMMERSIVE_AUDIO],
+ * since we don't ship that library.
+ */
+const val KEY_SUBTITLE_LINK_MEDIA_ID = "androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID"
+
 internal fun immersiveAudioExtras(): android.os.Bundle =
     android.os.Bundle().apply { putLong(KEY_IMMERSIVE_AUDIO, METADATA_VALUE_ATTRIBUTE_PRESENT) }
 
@@ -111,6 +119,8 @@ internal fun carLayoutExtras(
  */
 fun TrackEntity.toAutoMediaItem(
     immersive: Boolean = false,
+    /** The browse id the artist line opens ([com.parachord.shared.car.carArtistLink]); the playing item only. */
+    artistLink: String? = null,
     artworkData: ByteArray? = null,
     artworkUriMapper: (String) -> Uri? = { Uri.parse(it) },
 ): MediaItem {
@@ -128,7 +138,13 @@ fun TrackEntity.toAutoMediaItem(
     // AAOS's car-media-common (Templates Host + CarLauncher) reads the local
     // content:// artworkUri supplied by MediaArtworkProvider instead.
     artworkData?.let { builder.setArtworkData(it) }
-    if (immersive) builder.setExtras(immersiveAudioExtras())
+    if (immersive || artistLink != null) {
+        builder.setExtras(
+            (if (immersive) immersiveAudioExtras() else android.os.Bundle()).apply {
+                artistLink?.let { putString(KEY_SUBTITLE_LINK_MEDIA_ID, it) }
+            },
+        )
+    }
     return MediaItem.Builder()
         .setMediaId(id)
         .setUri(sourceUrl ?: "")

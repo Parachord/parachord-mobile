@@ -1539,10 +1539,12 @@ only draws it.
   sets the root list; on disconnect it calls `disconnected()`. The root is read
   from the database and doesn't wait for the bootstrap; a tap does.
 - **Lists** (`CarBrowseTemplates`). Rows come from `IosContainer.carChildren`
-  (`CarBrowse.children`). Each run of rows with one `CarItem.group` ("Top 10",
-  "Albums" on an artist page) is a `CPListSection` with that header, Android
-  Auto's group-title hint. A Play row (an album's Play, an artist's Play top 10)
-  shows a play symbol, a Shuffle row the shuffle one. A browsable row pushes its children; a playable row
+  (`CarBrowse.children`). Each run of rows with one `CarItem.group` ("Albums"
+  on an artist page) is a `CPListSection` with that header, Android
+  Auto's group-title hint. A row with no cover shows the symbol for the shared
+  `carPlaceholderArt` (music, artist, playlist, play, shuffle), so a Play row
+  (an album's Play, an artist's Play top 10 tracks) and a Shuffle row read as
+  buttons. A browsable row pushes its children; a playable row
   calls `carPlayRequest` (`CarBrowse.playRequest`), then
   `AppPlayback.shared.coordinator.setQueue(…, shuffle:)` with a context from
   `carPlaybackContext` (the playlist, "Loved Songs" or "Collection Radio", so

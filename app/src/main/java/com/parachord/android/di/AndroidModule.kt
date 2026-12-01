@@ -1068,6 +1068,11 @@ val androidModule = module {
                 com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
                     .artistTopSongs(name)
             },
+            // Artist rows show the artist's photo, as the phone's artist cards do.
+            artistImage = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistImage(name) },
+            artistAlbums = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistAlbums(name) },
+            // For You's On air now: the saved friends' cached now-playing.
+            friends = { get<com.parachord.shared.db.dao.FriendDao>().getAllFriendsSync() },
             // Home's Jump back in and Made from your listening, at the top of For You.
             home = run {
                 val trackDao: com.parachord.shared.db.dao.TrackDao = get()
@@ -1081,6 +1086,9 @@ val androidModule = module {
                     mixesSnapshot = { mixes.mixes.value },
                     loadMixes = { mixes.load() },
                     playing = { stateHolder.state.value.playbackContext },
+                    freshDrops = { get<com.parachord.shared.home.HomeSources>().freshDrops.first() },
+                    criticalDarlings = { get<com.parachord.shared.home.HomeSources>().criticalDarlings.first() },
+                    loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
                     queues = com.parachord.shared.home.HomeQueues(
                         lovedTracks = {
                             com.parachord.shared.repository.recentLoves(

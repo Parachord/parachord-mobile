@@ -137,6 +137,13 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
         // A CarPlay-only launch may still be loading the plugin host; nothing
         // resolves without it.
         await AppBootstrap.shared.start()
+        // An on-air friend in For You: listen along, as the phone's friend row does.
+        if let friend = try? await container.carListenAlongFriend(id: item.id) {
+            guard !Task.isCancelled, CarPlaySession.shared.isConnected else { return }
+            ListenAlongController.shared.start(friend)
+            showNowPlaying()
+            return
+        }
         let request: CarPlayRequest?
         do {
             request = try await container.carPlayRequest(id: item.id)

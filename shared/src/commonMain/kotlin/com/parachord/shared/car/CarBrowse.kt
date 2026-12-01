@@ -18,6 +18,8 @@ import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
 import com.parachord.shared.repository.LibraryRepository
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 
 /** "Playing from" types the car's own queues use (`PlaybackContext.type`). */
 const val ALBUM_CONTEXT = "album"
@@ -61,10 +63,18 @@ const val CAR_ARTIST_TRACKS_CAP = 200
  */
 const val CAR_TOP_TRACKS_WAIT_MS = 4_000L
 
+/** How many artist photos one browse looks up, and how long it waits for them. */
+const val CAR_ARTIST_PHOTOS = 40
+const val CAR_ARTIST_PHOTO_WAIT_MS = 2_000L
+
 /** Group titles inside a folder (Android's group-title hint, CarPlay's sections). */
 object CarGroups {
-    const val TOP_TEN = "Top 10"
     const val ALBUMS = "Albums"
+    const val FRESH_DROPS = "Fresh Drops"
+    const val CRITICAL_DARLINGS = "Critical Darlings"
+    const val TRACKS = "Tracks"
+    const val ON_AIR = "On air now"
+    const val ARTISTS = "Artists"
     const val IN_YOUR_LIBRARY = "In your library"
 }
 
@@ -84,15 +94,17 @@ object CarIds {
     private const val FOR_YOU_ITEM_PREFIX = "for-you:"
     private const val JUMP_PREFIX = "jump:"
     private const val MIX_PREFIX = "mix:"
+    private const val HOME_ALBUM_PREFIX = "home-album:"
+    private const val LISTEN_ALONG_PREFIX = "listen-along:"
     const val HOME_LOVES = "home:recent-loves"
     private const val ALBUM_PREFIX = "album:"
     private const val ALBUM_SHUFFLE_PREFIX = "album-shuffle:"
     private const val ALBUM_PLAY_PREFIX = "album-play:"
     private const val ALBUM_TRACK_PREFIX = "album-track:"
     private const val ARTIST_PREFIX = "artist:"
+    private const val ARTIST_NAMED_PREFIX = "artist-named:"
     private const val ARTIST_SHUFFLE_PREFIX = "artist-shuffle:"
     private const val ARTIST_TOP_PREFIX = "artist-top:"
-    private const val ARTIST_TOP_TRACK_PREFIX = "artist-top-track:"
     private const val ARTIST_TRACK_PREFIX = "artist-track:"
     private const val PLAYLIST_PREFIX = "playlist:"
     private const val PLAYLIST_SHUFFLE_PREFIX = "playlist-shuffle:"
@@ -119,6 +131,26 @@ object CarIds {
     fun jump(key: String) = "$JUMP_PREFIX$key"
     internal fun jumpKeyOrNull(id: String) = id.takeIf { it.startsWith(JUMP_PREFIX) }?.removePrefix(JUMP_PREFIX)
 
+    /**
+     * A Fresh Drops or Critical Darlings card, by its album and artist (the
+     * escaped artist first, so an album title holding ':' still parses).
+     */
+    fun homeAlbum(title: String, artist: String) = "$HOME_ALBUM_PREFIX${escapeIdPart(artist)}:${escapeIdPart(title)}"
+
+    /** (title, artist) from [homeAlbum]. */
+    fun parseHomeAlbum(id: String): Pair<String, String>? {
+        if (!id.startsWith(HOME_ALBUM_PREFIX)) return null
+        val rest = id.removePrefix(HOME_ALBUM_PREFIX)
+        val artist = rest.substringBefore(':', missingDelimiterValue = "").ifEmpty { return null }
+        val title = rest.substringAfter(':', missingDelimiterValue = "").ifEmpty { return null }
+        return unescapeIdPart(title) to unescapeIdPart(artist)
+    }
+
+    /** An on-air friend in For You: a tap starts listening along. */
+    fun listenAlong(friendId: String) = "$LISTEN_ALONG_PREFIX$friendId"
+    fun listenAlongFriendIdOrNull(id: String) =
+        id.takeIf { it.startsWith(LISTEN_ALONG_PREFIX) }?.removePrefix(LISTEN_ALONG_PREFIX)?.takeIf { it.isNotEmpty() }
+
     /** A history mix in Made from your listening, keyed by the mix's id. */
     fun mix(mixId: String) = "$MIX_PREFIX$mixId"
     internal fun mixIdOrNull(id: String) = id.takeIf { it.startsWith(MIX_PREFIX) }?.removePrefix(MIX_PREFIX)
@@ -140,6 +172,14 @@ object CarIds {
      */
     fun albumTrack(key: String, trackId: String) = "$ALBUM_TRACK_PREFIX${escapeIdPart(key)}:${escapeIdPart(trackId)}"
 
+    /**
+     * An artist's page by their name as written, for an artist who may not be
+     * in the library: Now Playing's artist line links here ([carArtistLink]).
+     */
+    fun artistNamed(name: String) = "$ARTIST_NAMED_PREFIX$name"
+    internal fun artistNamedOrNull(id: String) =
+        id.takeIf { it.startsWith(ARTIST_NAMED_PREFIX) }?.removePrefix(ARTIST_NAMED_PREFIX)?.takeIf { it.isNotBlank() }
+
     /** [key] is the artist's folded name ([CollectionLibrary.nameOf]). */
     fun artist(key: String) = "$ARTIST_PREFIX$key"
     fun artistShuffle(key: String) = "$ARTIST_SHUFFLE_PREFIX$key"
@@ -147,20 +187,6 @@ object CarIds {
     /** The artist page's Play top 10 row. */
     fun artistTop(key: String) = "$ARTIST_TOP_PREFIX$key"
 
-    /**
-     * One row of the artist page's Top 10: the artist key then the track's place
-     * in the list, so a tap plays the top 10 from that track.
-     */
-    fun artistTopTrack(key: String, index: Int) = "$ARTIST_TOP_TRACK_PREFIX$index:$key"
-
-    /** (artist key, index) from [artistTopTrack], or null for any other id. */
-    fun parseArtistTopTrack(id: String): Pair<String, Int>? {
-        if (!id.startsWith(ARTIST_TOP_TRACK_PREFIX)) return null
-        val rest = id.removePrefix(ARTIST_TOP_TRACK_PREFIX)
-        val index = rest.substringBefore(':').toIntOrNull() ?: return null
-        val key = rest.substringAfter(':', missingDelimiterValue = "").ifEmpty { return null }
-        return key to index
-    }
 
     /** A row inside an artist's track list; see [albumTrack]. */
     fun artistTrack(key: String, trackId: String) = "$ARTIST_TRACK_PREFIX${escapeIdPart(key)}:${escapeIdPart(trackId)}"
@@ -370,13 +396,6 @@ internal data class CarAlbumGroup(
 )
 
 /**
- * The Albums tab's order: the album most recently added to the library first
- * (the Collection's "Recently added"), then by title.
- */
-internal fun recentlyAddedFirst(groups: List<CarAlbumGroup>): List<CarAlbumGroup> =
-    groups.sortedWith(compareByDescending<CarAlbumGroup> { it.addedAt }.thenBy { it.title.lowercase() })
-
-/**
  * An artist page's albums: newest first by year, an album with no year last,
  * then by when it was added.
  */
@@ -531,6 +550,20 @@ class CarBrowse(
     private val artistTopSongs: (suspend (String) -> CatalogQueue?)? = null,
     /** Home's Jump back in and Made from your listening, shown at the top of For You. */
     private val home: CarHomeSource? = null,
+    /**
+     * An artist's photo (the phone's artist-photo chain, `MetadataService.getArtistImage`,
+     * which keeps its own cache). A browse waits at most [CAR_ARTIST_PHOTO_WAIT_MS]
+     * for them; an artist with none in time shows their first cover.
+     */
+    private val artistImage: (suspend (String) -> String?)? = null,
+    /**
+     * An artist's discography (the phone's artist page, `MetadataService.getArtistAlbums`).
+     * The artist page lists it newest first, waiting at most [CAR_TOP_TRACKS_WAIT_MS];
+     * with no answer it lists their albums in the library.
+     */
+    private val artistAlbums: (suspend (String) -> List<com.parachord.shared.metadata.AlbumSearchResult>)? = null,
+    /** The saved friends (their cached now-playing): For You's "On air now" row. */
+    private val friends: (suspend () -> List<com.parachord.shared.model.Friend>)? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) {
 
@@ -538,13 +571,14 @@ class CarBrowse(
         CarIds.playlistIdOrNull(parentId)?.let { return playlistChildren(it) }
         CarIds.albumKeyOrNull(parentId)?.let { return albumChildren(it) }
         CarIds.artistKeyOrNull(parentId)?.let { return artistChildren(it) }
+        CarIds.artistNamedOrNull(parentId)?.let { return artistChildren(CollectionLibrary.nameOf(it), it) }
         return when (parentId) {
             CarIds.ROOT -> listOfNotNull(
                 (recommendations ?: home)?.let { forYouFolder() }, albumsFolder(), artistsFolder(), playlistsFolder(),
             )
             CarIds.FOR_YOU -> forYouChildren()
-            CarIds.ALBUMS -> recentlyAddedFirst(carAlbumGroups(songs())).take(CAR_ALBUMS_CAP).map { albumItem(it) }
-            CarIds.ARTISTS -> carArtistGroups(songs()).take(CAR_ARTISTS_CAP).map { artistItem(it) }
+            CarIds.ALBUMS -> carAlbumGroups(songs()).take(CAR_ALBUMS_CAP).map { albumItem(it) }
+            CarIds.ARTISTS -> withArtistPhotos(carArtistGroups(songs()).take(CAR_ARTISTS_CAP).map { artistItem(it) })
             CarIds.PLAYLISTS -> buildList {
                 add(lovedFolder())
                 // Freshest first, as Home's playlist row: when the tracks last changed.
@@ -575,6 +609,13 @@ class CarBrowse(
         CarIds.artistKeyOrNull(id)?.let { key ->
             return carArtistGroups(songs()).firstOrNull { it.key == key }?.let { artistItem(it) }
         }
+        CarIds.artistNamedOrNull(id)?.let { name ->
+            val group = carArtistGroups(songs()).firstOrNull { it.key == CollectionLibrary.nameOf(name) }
+            return withArtistPhotos(listOf(CarItem(
+                id = id, title = group?.name ?: name, subtitle = null, artworkUrl = group?.artworkUrl, album = null,
+                isBrowsable = true, isPlayable = false, kind = CarItemKind.ARTIST,
+            ))).single()
+        }
         CarIds.lovedTrackIdOrNull(id)?.let { trackId ->
             return source.collectionTracks().firstOrNull { it.id == trackId }?.let { lovedItem(it) }
         }
@@ -599,6 +640,10 @@ class CarBrowse(
             val tile = homeRows()?.jump?.firstOrNull { com.parachord.shared.home.jumpTileKey(it) == key } ?: return null
             return homeRequest { source.playTile(tile) }
         }
+        CarIds.parseHomeAlbum(id)?.let { (title, artist) ->
+            val source = home ?: return null
+            return homeRequest { source.playAlbum(title, artist) }
+        }
         CarIds.mixIdOrNull(id)?.let { mixId ->
             val source = home ?: return null
             val mix = homeRows()?.mixes?.firstOrNull { it.id == mixId } ?: return null
@@ -611,7 +656,6 @@ class CarBrowse(
         CarIds.artistKeyOrNull(id)?.let { key -> return artistRequest(key, null) }
         CarIds.artistShuffleKeyOrNull(id)?.let { key -> return artistRequest(key, true) }
         CarIds.artistTopKeyOrNull(id)?.let { key -> return artistTopRequest(key, 0) }
-        CarIds.parseArtistTopTrack(id)?.let { (key, index) -> return artistTopRequest(key, index) }
         CarIds.parseArtistTrack(id)?.let { (key, trackId) -> return artistRequest(key, null, fromTrackId = trackId) }
         CarIds.lovedTrackIdOrNull(id)?.let { trackId ->
             // The same capped, ordered list the folder shows.
@@ -635,13 +679,15 @@ class CarBrowse(
             id == CarIds.HOME_LOVES ||
             CarIds.jumpKeyOrNull(id) != null ||
             CarIds.mixIdOrNull(id) != null ||
+            CarIds.parseHomeAlbum(id) != null ||
+            CarIds.listenAlongFriendIdOrNull(id) != null ||
             CarIds.albumKeyOrNull(id) != null ||
             CarIds.albumShuffleKeyOrNull(id) != null ||
             CarIds.albumPlayKeyOrNull(id) != null ||
             CarIds.artistTopKeyOrNull(id) != null ||
-            CarIds.parseArtistTopTrack(id) != null ||
             CarIds.parseAlbumTrack(id) != null ||
             CarIds.artistKeyOrNull(id) != null ||
+            CarIds.artistNamedOrNull(id) != null ||
             CarIds.artistShuffleKeyOrNull(id) != null ||
             CarIds.parseArtistTrack(id) != null ||
             CarIds.playlistIdOrNull(id) != null ||
@@ -680,7 +726,14 @@ class CarBrowse(
         )
         val rows = homeRows()
         return buildList {
-            add(collectionRadio(arts.firstOrNull { it != null }))
+            // In the Jump back in row, so it doesn't sit alone on a row of its own.
+            add(
+                // Always the purple shuffle tile, so it reads as the button it is.
+                collectionRadio(null).copy(
+                    title = HomeCopy.COLLECTION_RADIO,
+                    group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
+                ),
+            )
             if (rows != null) addAll(homeItems(rows))
             order.forEach { index ->
                 recommendations?.cardShown(tiles[index].item)
@@ -692,6 +745,11 @@ class CarBrowse(
                     ).copy(group = carForYouGroup(tiles[index].item.type)),
                 )
             }
+            if (rows != null) {
+                addAll(homeAlbumItems(rows.freshDrops, CarGroups.FRESH_DROPS))
+                addAll(homeAlbumItems(rows.criticalDarlings, CarGroups.CRITICAL_DARLINGS))
+            }
+            addAll(onAirFriendItems())
         }
     }
 
@@ -747,6 +805,47 @@ class CarBrowse(
                 ),
             )
         }
+    }
+
+    private suspend fun onAirFriends(): List<com.parachord.shared.model.Friend> {
+        val read = friends ?: return emptyList()
+        return try {
+            carOnAirFriends(read())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** On air now: each friend with what they're playing; a tap listens along. */
+    private suspend fun onAirFriendItems(): List<CarItem> = onAirFriends().map { f ->
+        CarItem(
+            id = CarIds.listenAlong(f.id),
+            title = f.displayName,
+            subtitle = listOfNotNull(f.cachedTrackName, f.cachedTrackArtist).joinToString(" · ").ifEmpty { null },
+            artworkUrl = f.cachedTrackArtworkUrl ?: f.avatarUrl,
+            album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+            group = CarGroups.ON_AIR,
+        )
+    }
+
+    /**
+     * The friend a For You tile listens along with, or null for any other id or
+     * a friend no longer on air. The platform starts its own Listen Along with
+     * them ([playRequest] has nothing to play for it).
+     */
+    suspend fun listenAlongFriend(id: String): com.parachord.shared.model.Friend? {
+        val friendId = CarIds.listenAlongFriendIdOrNull(id) ?: return null
+        return onAirFriends().firstOrNull { it.id == friendId }
+    }
+
+    private fun homeAlbumItems(cards: List<CarAlbumCard>, group: String): List<CarItem> = cards.map { card ->
+        CarItem(
+            id = CarIds.homeAlbum(card.title, card.artist), title = card.title, subtitle = card.subtitle,
+            artworkUrl = card.artworkUrl, album = card.title,
+            isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION, group = group,
+        )
     }
 
     /** A Home tap's queue as a car play; a queue that failed or is empty plays nothing. */
@@ -806,8 +905,8 @@ class CarBrowse(
         carArtistGroups(songs()).firstOrNull { it.key == key }?.tracks.orEmpty()
 
     /**
-     * The album page: Play, Shuffle, Go to the artist (when they have a page),
-     * then the tracks in album order.
+     * The album page: Go to the artist (when they have a page, with their photo),
+     * Play, Shuffle, then the tracks in album order.
      */
     private suspend fun albumChildren(key: String): List<CarItem> {
         val album = carAlbumGroups(songs()).firstOrNull { it.key == key } ?: return emptyList()
@@ -818,45 +917,53 @@ class CarBrowse(
             it.isNotEmpty() && com.parachord.shared.metadata.hasArtistPage(album.artist, null)
         }?.let { artistLinkItem(it, album.artist) }
         return buildList {
+            goToArtist?.let { add(it) }
             add(playRow(CarIds.albumPlay(key), "Play", countOf(album.tracks.size, "track")))
             add(rows.first())
-            goToArtist?.let { add(it) }
             addAll(rows.drop(1))
         }
     }
 
     /**
-     * The artist page: Play top 10, then their Top 10 (the catalog's, as the
-     * phone's artist menu plays), then their albums in the library, newest first.
-     * With no top tracks in time it lists their library tracks instead, after a
-     * Shuffle row.
+     * The artist page: Play top 10 tracks (the catalog's, as the phone's artist
+     * menu plays), then their albums in the library, newest first. With no top
+     * tracks in time it lists their library tracks instead, after a Shuffle row.
      */
-    private suspend fun artistChildren(key: String): List<CarItem> {
-        val artist = carArtistGroups(songs()).firstOrNull { it.key == key } ?: return emptyList()
-        val top = topTracks(artist.name)
-        val albums = newestReleasesFirst(
+    private suspend fun artistChildren(key: String, nameAsWritten: String? = null): List<CarItem> {
+        val group = carArtistGroups(songs()).firstOrNull { it.key == key }
+        // An artist not in the library (Now Playing's link) still has their top tracks.
+        val artist = group ?: nameAsWritten?.let { CarArtistGroup(key, it, null, emptyList()) } ?: return emptyList()
+        val (top, discography) = kotlinx.coroutines.coroutineScope {
+            val t = async { topTracks(artist.name) }
+            val d = async { discography(artist.name) }
+            t.await() to d.await()
+        }
+        val libraryAlbums = newestReleasesFirst(
             carAlbumGroups(songs()).filter { CollectionLibrary.nameOf(it.artist) == key },
         )
         return buildList {
             if (top.isNotEmpty()) {
-                add(playRow(CarIds.artistTop(key), "Play top 10", "Their most played, in order"))
-                top.forEachIndexed { index, track ->
-                    add(songItem(track, CarIds.artistTopTrack(key, index)).copy(group = CarGroups.TOP_TEN))
-                }
+                add(playRow(CarIds.artistTop(nameAsWritten ?: key), "Play top 10 tracks", "Their most played, in order"))
             } else {
                 trackChildren(CarIds.artist(key), artist.tracks, CAR_ARTIST_TRACKS_CAP).forEach { row ->
                     add(if (row.kind == CarItemKind.TRACK) row.copy(group = CarGroups.IN_YOUR_LIBRARY) else row)
                 }
             }
-            albums.forEach { album ->
-                add(
-                    albumItem(album).copy(
-                        subtitle = album.year?.toString() ?: album.artist,
-                        group = CarGroups.ALBUMS,
-                        itemLayout = CarItemLayout.GRID,
-                    ),
-                )
+            carArtistPageAlbums(discography, libraryAlbums).forEach { album ->
+                add(album.copy(group = CarGroups.ALBUMS, itemLayout = CarItemLayout.GRID))
             }
+        }
+    }
+
+    /** The artist's discography, or none when there's no catalog or it didn't answer in time. */
+    private suspend fun discography(name: String): List<com.parachord.shared.metadata.AlbumSearchResult> {
+        val lookup = artistAlbums ?: return emptyList()
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(CAR_TOP_TRACKS_WAIT_MS) { lookup(name) }.orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -872,12 +979,12 @@ class CarBrowse(
         }
     }
 
-    /** The top 10 from [index], named as the phone's artist menu names it. */
+    /** The top 10 from [index] (0 for Play top 10 tracks), named as the phone's artist menu names it. */
     private suspend fun artistTopRequest(key: String, index: Int): CarPlayRequest? {
-        val artist = carArtistGroups(songs()).firstOrNull { it.key == key } ?: return null
+        val name = carArtistGroups(songs()).firstOrNull { it.key == key }?.name ?: key
         val lookup = artistTopSongs ?: return null
         val queue = try {
-            lookup(artist.name)
+            lookup(name)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -963,7 +1070,41 @@ class CarBrowse(
     /** "Go to <artist>": opens the artist page. */
     private suspend fun artistLinkItem(key: String, name: String): CarItem? {
         val artist = carArtistGroups(songs()).firstOrNull { it.key == key } ?: return null
-        return artistItem(artist).copy(title = "Go to $name")
+        // Titled by the artist: a car heads the page it opens with the row's title.
+        return withArtistPhotos(listOf(artistItem(artist))).single().copy(title = name, subtitle = "Artist")
+    }
+
+    /**
+     * [items]' artist rows with their photos, the first [CAR_ARTIST_PHOTOS] looked
+     * up at once and waited for together at most [CAR_ARTIST_PHOTO_WAIT_MS]; the
+     * rest (and any that didn't answer) keep their cover. The lookup's own cache
+     * fills the rest in for the next browse.
+     */
+    internal suspend fun withArtistPhotos(items: List<CarItem>): List<CarItem> {
+        val lookup = artistImage ?: return items
+        val names = items.filter { it.kind == CarItemKind.ARTIST }.take(CAR_ARTIST_PHOTOS).map { it.title }.distinct()
+        if (names.isEmpty()) return items
+        val found = HashMap<String, String>()
+        kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) {
+            kotlinx.coroutines.coroutineScope {
+                names.map { name ->
+                    launch {
+                        val url = try {
+                            lookup(name)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        url?.takeIf { it.isNotBlank() }?.let { found[name] = it }
+                    }
+                }
+            }
+        }
+        return items.map { item ->
+            if (item.kind != CarItemKind.ARTIST) item
+            else found[item.title]?.let { item.copy(artworkUrl = it) } ?: item
+        }
     }
 
     private fun forYouFolder() =
@@ -1081,3 +1222,127 @@ fun carForYouGroup(type: RecommendationType): String = when (type) {
     RecommendationType.PLAYLIST -> "Playlists for you"
     RecommendationType.SONG -> "Tracks for you"
 }
+
+/**
+ * The art a car draws for an item that has no cover of its own, so nothing is
+ * a blank square, and so a Play or Shuffle row reads as a button. Android draws
+ * desktop's icon on a square (`ic_car_art_*`, served through
+ * `MediaArtworkProvider`); CarPlay uses the matching symbol.
+ */
+enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE }
+
+/** [CarArt] for [item]: a Shuffle row (and Collection Radio) shuffles, any other action plays. Null for a folder. */
+fun carPlaceholderArt(item: CarItem): CarArt? = when (item.kind) {
+    CarItemKind.FOLDER -> null
+    CarItemKind.ACTION ->
+        if (item.id == CarIds.COLLECTION_RADIO || item.id.contains("-shuffle:")) CarArt.SHUFFLE else CarArt.PLAY
+    CarItemKind.ARTIST -> CarArt.ARTIST
+    CarItemKind.PLAYLIST -> CarArt.PLAYLIST
+    CarItemKind.ALBUM, CarItemKind.TRACK, CarItemKind.RECOMMENDATION -> CarArt.MUSIC
+}
+
+/**
+ * Where Now Playing's artist line links in the car (Android Auto's subtitle
+ * link, CarPlay's album/artist button): the playing track's artist page, by the
+ * name as written. Null for a credit with no page ("Various Artists", blank).
+ */
+fun carArtistLink(artist: String?): String? {
+    val name = artist?.trim().orEmpty()
+    if (!com.parachord.shared.metadata.hasArtistPage(name, null)) return null
+    return CarIds.artistNamed(name)
+}
+
+/** How many of each kind a car search lists after its tracks. */
+const val CAR_SEARCH_ALBUMS = 6
+const val CAR_SEARCH_ARTISTS = 6
+
+/**
+ * A car search's albums and artists, after its tracks: an album plays (the
+ * catalog's tracks, as a Fresh Drops card does, [CarIds.homeAlbum]), an artist
+ * opens their car page ([CarIds.artistNamed]), each under its section. A credit
+ * with no artist page ("Various Artists") is left out.
+ */
+fun carSearchExtras(
+    albums: List<com.parachord.shared.metadata.AlbumSearchResult>,
+    artists: List<com.parachord.shared.metadata.ArtistInfo>,
+): List<CarItem> = buildList {
+    albums.take(CAR_SEARCH_ALBUMS).forEach { a ->
+        add(
+            CarItem(
+                id = CarIds.homeAlbum(a.title, a.artist), title = a.title, subtitle = a.artist,
+                artworkUrl = a.artworkUrl, album = a.title,
+                isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+                group = CarGroups.ALBUMS,
+            ),
+        )
+    }
+    artists.filter { com.parachord.shared.metadata.hasArtistPage(it.name, null) }.take(CAR_SEARCH_ARTISTS).forEach { a ->
+        add(
+            CarItem(
+                id = CarIds.artistNamed(a.name), title = a.name, subtitle = null,
+                artworkUrl = a.imageUrl, album = null,
+                isBrowsable = true, isPlayable = false, kind = CarItemKind.ARTIST,
+                group = CarGroups.ARTISTS,
+            ),
+        )
+    }
+}
+
+/** Most albums an artist page lists. */
+const val CAR_ARTIST_ALBUMS_CAP = 40
+
+/**
+ * An artist page's albums: their discography newest first (an album with no
+ * year last), one card per album ([CollectionLibrary.albumKey], so "X" and
+ * "X - EP" are one), then any album of theirs in the library the discography
+ * didn't list. An album in the library opens its page; any other plays (the
+ * catalog's tracks, [CarIds.homeAlbum]). The subtitle is the year.
+ */
+internal fun carArtistPageAlbums(
+    discography: List<com.parachord.shared.metadata.AlbumSearchResult>,
+    library: List<CarAlbumGroup>,
+): List<CarItem> {
+    val libraryByTitle = library.associateBy { CollectionLibrary.albumKey(it.title) }
+    val seen = HashSet<String>()
+    val out = ArrayList<CarItem>()
+    val ordered = discography.sortedWith(compareBy<com.parachord.shared.metadata.AlbumSearchResult> { it.year == null }.thenByDescending { it.year ?: 0 })
+    for (a in ordered) {
+        val k = CollectionLibrary.albumKey(a.title)
+        if (k.isEmpty() || !seen.add(k)) continue
+        val owned = libraryByTitle[k]
+        out += if (owned != null) {
+            CarItem(
+                id = CarIds.album(owned.key), title = owned.title, subtitle = (a.year ?: owned.year)?.toString() ?: owned.artist,
+                artworkUrl = owned.artworkUrl ?: a.artworkUrl, album = owned.title,
+                isBrowsable = true, isPlayable = false, kind = CarItemKind.ALBUM,
+            )
+        } else {
+            CarItem(
+                id = CarIds.homeAlbum(a.title, a.artist), title = a.title, subtitle = a.year?.toString() ?: a.artist,
+                artworkUrl = a.artworkUrl, album = a.title,
+                isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+            )
+        }
+    }
+    for (g in library) {
+        if (!seen.add(CollectionLibrary.albumKey(g.title))) continue
+        out += CarItem(
+            id = CarIds.album(g.key), title = g.title, subtitle = g.year?.toString() ?: g.artist,
+            artworkUrl = g.artworkUrl, album = g.title,
+            isBrowsable = true, isPlayable = false, kind = CarItemKind.ALBUM,
+        )
+    }
+    return out.take(CAR_ARTIST_ALBUMS_CAP)
+}
+
+/** Most on-air friends For You lists. */
+const val CAR_ON_AIR_CAP = 10
+
+/**
+ * The friends For You lists as on air: on air now ([com.parachord.shared.model.Friend.isOnAir]),
+ * not hiding their listening, with a track to show; most recent first.
+ */
+fun carOnAirFriends(friends: List<com.parachord.shared.model.Friend>): List<com.parachord.shared.model.Friend> =
+    friends.filter { it.isOnAir && !it.hidesListening && !it.cachedTrackName.isNullOrBlank() }
+        .sortedByDescending { it.cachedTrackTimestamp }
+        .take(CAR_ON_AIR_CAP)

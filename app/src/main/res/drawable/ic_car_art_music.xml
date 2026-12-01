@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Car placeholder art: drawn into a cover by MediaArtworkProvider when an item has none. Desktop's icon on a square. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FF2A2A2E" android:pathData="M0,0h24v24h-24z" />
+    <group android:scaleX="0.5" android:scaleY="0.5" android:translateX="6" android:translateY="6">
+        <path android:strokeColor="#FF9CA3AF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M9 18V5l12-2v13" />
+        <path android:strokeColor="#FF9CA3AF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z" />
+        <path android:strokeColor="#FF9CA3AF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z" />
+    </group>
+</vector>

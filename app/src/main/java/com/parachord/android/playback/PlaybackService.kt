@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -296,13 +297,21 @@ class PlaybackService : MediaLibraryService() {
                 CarNowPlayingButton.SOURCE -> {
                     val name = state.source?.let { com.parachord.shared.playback.resolverDisplayName(it) }
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                        .setCustomIconResId(R.drawable.ic_auto_source)
+                        // The playing service's logo (desktop's), else the arrows.
+                        .setCustomIconResId(sourceIconRes(state.source))
                         .setDisplayName(if (name != null) "Playing from $name" else "Next source")
                         .setSessionCommand(nextSourceCommand)
                         .build()
                 }
             }
         }
+
+    @android.annotation.SuppressLint("DiscouragedApi")
+    private fun sourceIconRes(resolver: String?): Int {
+        val id = resolver?.takeIf { r -> r.all { it.isLetterOrDigit() } }
+            ?.let { resources.getIdentifier("ic_auto_source_$it", "drawable", packageName) } ?: 0
+        return if (id != 0) id else R.drawable.ic_auto_source
+    }
 
     /**
      * Play the track from its next source (shared [com.parachord.shared.car.carNextSource]),
@@ -943,6 +952,12 @@ class PlaybackService : MediaLibraryService() {
                         Log.d(TAG, "Search: starting tap at index $idx of ${tracks.size} cached results")
                         playbackController.playQueue(tracks, startIndex = idx)
                     }
+                    carBrowse.listenAlongFriend(mediaId) != null -> {
+                        // An on-air friend: listen along, as the phone's friend row does.
+                        val friend = carBrowse.listenAlongFriend(mediaId) ?: return
+                        Log.d(TAG, "Browse: listening along with ${friend.displayName}")
+                        listenAlongManager.start(friend)
+                    }
                     else -> {
                         val request = carBrowse.playRequest(mediaId)
                         if (request == null) {
@@ -979,6 +994,10 @@ class PlaybackService : MediaLibraryService() {
         @Volatile
         private var searchResultsCache: List<com.parachord.shared.metadata.TrackSearchResult> = emptyList()
 
+        /** The search's albums and artists, after its tracks (shared [com.parachord.shared.car.carSearchExtras]). */
+        @Volatile
+        private var searchExtrasCache: List<CarItem> = emptyList()
+
         /** Guards writes to [searchResultsCache] across the search callbacks. */
         private val searchMutex = kotlinx.coroutines.sync.Mutex()
 
@@ -1005,13 +1024,32 @@ class PlaybackService : MediaLibraryService() {
                     // Fetch wider than we'll surface (40) so ranking has room
                     // to pull the strongest matches forward; we serve the top
                     // 20 after scoring.
-                    val raw = metadataService.searchTracks(query, limit = 40)
-                    val ranked = rankSearchResults(query, raw).take(20)
-                    searchMutex.withLock { searchResultsCache = ranked }
-                    ranked.size
+                    val (raw, extras) = kotlinx.coroutines.coroutineScope {
+                        val tracks = async { metadataService.searchTracks(query, limit = 40) }
+                        val albums = async {
+                            runCatching { metadataService.searchAlbums(query, limit = 10) }.getOrDefault(emptyList())
+                        }
+                        val artists = async {
+                            runCatching { metadataService.searchArtists(query, limit = 10) }.getOrDefault(emptyList())
+                        }
+                        tracks.await() to com.parachord.shared.car.carSearchExtras(
+                            com.parachord.shared.metadata.SearchRanking.rankAlbums(query, albums.await()),
+                            com.parachord.shared.metadata.SearchRanking.rankArtists(query, artists.await()),
+                        )
+                    }
+                    val ranked = rankSearchResults(query, raw).take(10)
+                    searchMutex.withLock {
+                        searchResultsCache = ranked
+                        searchExtrasCache = extras
+                    }
+                    ranked.size + extras.size
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.e(TAG, "Auto search failed for query='$query'", e)
-                    searchMutex.withLock { searchResultsCache = emptyList() }
+                    searchMutex.withLock {
+                        searchResultsCache = emptyList()
+                        searchExtrasCache = emptyList()
+                    }
                     0
                 }
                 try {
@@ -1045,18 +1083,16 @@ class PlaybackService : MediaLibraryService() {
             val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
             serviceScope.launch {
                 try {
-                    val cached = searchMutex.withLock { searchResultsCache.toList() }
+                    val (tracks, extras) = searchMutex.withLock { searchResultsCache.toList() to searchExtrasCache.toList() }
+                    val all: List<MediaItem> = tracks.mapIndexed { i, r -> searchResultToMediaItem(i, r) } +
+                        extras.map { carItemToMediaItem(it) }
                     val start = page * pageSize
-                    if (start >= cached.size) {
+                    if (start >= all.size) {
                         future.set(LibraryResult.ofItemList(ImmutableList.of(), params))
                         return@launch
                     }
-                    val end = minOf(start + pageSize, cached.size)
-                    val items = ImmutableList.copyOf(
-                        cached.subList(start, end).mapIndexed { offset, r ->
-                            searchResultToMediaItem(start + offset, r)
-                        }
-                    )
+                    val end = minOf(start + pageSize, all.size)
+                    val items = ImmutableList.copyOf(all.subList(start, end))
                     future.set(LibraryResult.ofItemList(items, params))
                 } catch (e: Exception) {
                     Log.e(TAG, "onGetSearchResult failed", e)
@@ -1085,7 +1121,12 @@ class PlaybackService : MediaLibraryService() {
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                .apply { autoArtworkUri(r.artworkUrl)?.let { setArtworkUri(it) } }
+                .apply {
+                    (autoArtworkUri(r.artworkUrl)
+                        ?: MediaArtworkProvider.uriFor(packageName, MediaArtworkProvider.placeholderUrl("ic_car_art_music")))
+                        ?.let { setArtworkUri(it) }
+                }
+                .setExtras(com.parachord.android.playback.carLayoutExtras(com.parachord.shared.car.CarItemLayout.LIST, com.parachord.shared.car.CarGroups.TRACKS))
                 .build()
             val mediaId = "$SEARCH_TRACK_PREFIX$index"
             browseTileMetadata[mediaId] = r.title to r.artist
@@ -1166,6 +1207,14 @@ class PlaybackService : MediaLibraryService() {
          * now-playing card shows the real title/artist on dispatch (Auto sends
          * back a bare mediaId).
          */
+        private fun carArtDrawable(art: com.parachord.shared.car.CarArt): String = when (art) {
+            com.parachord.shared.car.CarArt.MUSIC -> "ic_car_art_music"
+            com.parachord.shared.car.CarArt.ARTIST -> "ic_car_art_artist"
+            com.parachord.shared.car.CarArt.PLAYLIST -> "ic_car_art_playlist"
+            com.parachord.shared.car.CarArt.PLAY -> "ic_car_art_play"
+            com.parachord.shared.car.CarArt.SHUFFLE -> "ic_car_art_shuffle"
+        }
+
         private fun carItemToMediaItem(item: CarItem): MediaItem {
             val builder = MediaMetadata.Builder().setTitle(item.title)
             item.subtitle?.let { builder.setSubtitle(it) }
@@ -1203,6 +1252,14 @@ class PlaybackService : MediaLibraryService() {
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                     autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
                     browseTileMetadata[item.id] = item.title to item.subtitle
+                }
+            }
+            // No cover of its own: desktop's icon on a square, so nothing is a
+            // blank tile and a Play or Shuffle row reads as a button.
+            if (item.artworkUrl.isNullOrBlank()) {
+                com.parachord.shared.car.carPlaceholderArt(item)?.let { art ->
+                    MediaArtworkProvider.uriFor(packageName, MediaArtworkProvider.placeholderUrl(carArtDrawable(art)))
+                        ?.let { builder.setArtworkUri(it) }
                 }
             }
             // How the car should draw this folder's children (grids for albums
@@ -2360,6 +2417,7 @@ class PlaybackService : MediaLibraryService() {
                     val data = currentArtworkData?.takeIf { it.first == t.artworkUrl && i == 0 }?.second
                     t.toAutoMediaItem(
                         immersive = i == 0 && immersive,
+                        artistLink = if (i == 0) com.parachord.shared.car.carArtistLink(t.artist) else null,
                         artworkData = data,
                         artworkUriMapper = artworkUriMapper,
                     )

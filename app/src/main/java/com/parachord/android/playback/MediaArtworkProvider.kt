@@ -95,6 +95,35 @@ class MediaArtworkProvider : ContentProvider() {
 
     companion object {
         private const val TAG = "MediaArtworkProvider"
+
+        /**
+         * `parachord-art:<drawable>`: one of the app's own `ic_car_art_*`
+         * drawables, drawn to a bitmap, for a car item with no cover (shared
+         * `carPlaceholderArt`). Only names with that prefix are drawn.
+         */
+        const val PLACEHOLDER_SCHEME = "parachord-art"
+        private const val PLACEHOLDER_PREFIX = "ic_car_art_"
+        private const val PLACEHOLDER_DIM = 256
+
+        /** The `parachord-art:` URL for drawable [name] (an `ic_car_art_*`). */
+        fun placeholderUrl(name: String): String = "$PLACEHOLDER_SCHEME:$name"
+
+        private fun renderPlaceholder(context: Context, name: String?): ByteArray? {
+            if (name == null || !name.startsWith(PLACEHOLDER_PREFIX) || !name.all { it.isLetterOrDigit() || it == '_' }) return null
+            @android.annotation.SuppressLint("DiscouragedApi")
+            val id = context.resources.getIdentifier(name, "drawable", context.packageName)
+            if (id == 0) return null
+            val drawable = androidx.core.content.ContextCompat.getDrawable(context, id) ?: return null
+            val bitmap = android.graphics.Bitmap.createBitmap(PLACEHOLDER_DIM, PLACEHOLDER_DIM, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            drawable.setBounds(0, 0, PLACEHOLDER_DIM, PLACEHOLDER_DIM)
+            drawable.draw(canvas)
+            return java.io.ByteArrayOutputStream().use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                bitmap.recycle()
+                out.toByteArray()
+            }
+        }
         private const val AUTHORITY_SUFFIX = ".artwork"
         private const val CACHE_SUBDIR = "car_artwork"
         private const val MAX_REGISTRY_ENTRIES = 1_000
@@ -168,7 +197,7 @@ class MediaArtworkProvider : ContentProvider() {
             val parsed = Uri.parse(url)
             if (isOwnUri(packageName, parsed)) return parsed
             val scheme = parsed.scheme?.lowercase() ?: return null
-            if (scheme != "https" && scheme != "content" && scheme != "file") return null
+            if (scheme != "https" && scheme != "content" && scheme != "file" && scheme != PLACEHOLDER_SCHEME) return null
             val key = keyForUrl(url)
             synchronized(registryLock) {
                 registry[key] = url
@@ -285,6 +314,7 @@ class MediaArtworkProvider : ContentProvider() {
                 "https" -> fetchHttps(url)
                 "content" -> readAllowedContentUri(context, uri)
                 "file" -> readLocalAppFile(context, uri)
+                PLACEHOLDER_SCHEME -> renderPlaceholder(context, uri.schemeSpecificPart)
                 else -> null
             }
         }

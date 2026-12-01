@@ -28,7 +28,13 @@ data class CarHomeRows(
     val jump: List<JumpTile>,
     val loves: List<Track>,
     val mixes: List<HistoryMix>,
+    /** Home's Fresh Drops and Critical Darlings halves, as album cards. */
+    val freshDrops: List<CarAlbumCard> = emptyList(),
+    val criticalDarlings: List<CarAlbumCard> = emptyList(),
 )
+
+/** An album card the car plays through the shared album lookup (Home's half cards). */
+data class CarAlbumCard(val title: String, val artist: String, val artworkUrl: String?, val subtitle: String?)
 
 /** What the car's For You reads and plays from Home. Both apps wire [RepositoryCarHome]. */
 interface CarHomeSource {
@@ -41,6 +47,9 @@ interface CarHomeSource {
     suspend fun playMix(mix: HistoryMix): HomeQueue
 
     suspend fun playLoves(): HomeQueue
+
+    /** An album card: the album's tracks through the catalog (Home's half-card tap). */
+    suspend fun playAlbum(title: String, artist: String): HomeQueue
 }
 
 /**
@@ -61,11 +70,16 @@ class RepositoryCarHome(
     /** What's playing now, so Jump back in leaves it out. */
     private val playing: () -> PlaybackContext?,
     private val queues: HomeQueues,
+    /** Home's feeds as they stand now (the shared `HomeSources`); a cold car asks for a plain load. */
+    private val freshDrops: suspend () -> com.parachord.shared.home.HomeFeed<com.parachord.shared.repository.FreshDrop> = { com.parachord.shared.home.HomeFeed() },
+    private val criticalDarlings: suspend () -> com.parachord.shared.home.HomeFeed<com.parachord.shared.repository.CriticsPickAlbum> = { com.parachord.shared.home.HomeFeed() },
+    private val loadFeeds: suspend () -> Unit = {},
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) : CarHomeSource {
 
     private var lastAskMs: Long? = null
+    private var lastFeedsAskMs: Long? = null
 
     override suspend fun rows(): CarHomeRows {
         val mixes = mixesSnapshot()
@@ -84,14 +98,40 @@ class RepositoryCarHome(
                 }
             }
         }
+        val fresh = freshDrops()
+        val critical = criticalDarlings()
+        val lastFeeds = lastFeedsAskMs
+        if ((fresh.items.isEmpty() || critical.items.isEmpty()) && !fresh.loading && !critical.loading &&
+            (lastFeeds == null || nowMs() - lastFeeds >= RepositoryCarRecommendations.RETRY_WINDOW_MS)
+        ) {
+            lastFeedsAskMs = nowMs()
+            scope.launch {
+                try {
+                    loadFeeds()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The rows show without the feeds.
+                }
+            }
+        }
         val loves = recentLoves(collectionTracks(), HOME_RECENT_LOVES)
         val jump = jumpBackInTiles(playlists(), loves, mixes.flat, ActiveContexts(playing = playing()), nowMs())
-        return CarHomeRows(jump, loves, mixes.flat)
+        return CarHomeRows(
+            jump, loves, mixes.flat,
+            freshDrops = fresh.items.take(HOME_ROW_CARDS).map {
+                CarAlbumCard(it.title, it.artist, it.albumArt, it.artist)
+            },
+            criticalDarlings = critical.items.take(HOME_ROW_CARDS).map {
+                CarAlbumCard(it.title, it.artist, it.albumArt, it.artist)
+            },
+        )
     }
 
     override suspend fun playTile(tile: JumpTile) = queues.tile(tile)
     override suspend fun playMix(mix: HistoryMix) = queues.mix(mix)
     override suspend fun playLoves() = queues.loves()
+    override suspend fun playAlbum(title: String, artist: String) = queues.album(title, artist)
 }
 
 /** How many mix cards Made from your listening shows beside Recent Loves. */

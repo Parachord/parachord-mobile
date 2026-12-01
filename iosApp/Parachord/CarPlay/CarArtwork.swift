@@ -114,14 +114,14 @@ enum CarArtwork {
         case CarIds.shared.LOVED: name = "heart.fill"
         case CarIds.shared.COLLECTION_RADIO: name = "shuffle"
         default:
-            switch item.kind {
-            case .album: name = "square.stack"
+            // The shared rule (Android draws the same choice as desktop's icons).
+            switch CarBrowseKt.carPlaceholderArt(item: item) {
+            case .shuffle: name = "shuffle"
+            case .play: name = "play.fill"
             case .artist: name = "person.fill"
             case .playlist: name = "music.note.list"
-            // A Shuffle row, else a Play row (an album's Play, an artist's Play top 10).
-            case .action: name = item.id.contains("-shuffle:") ? "shuffle" : "play.fill"
-            case .folder: name = "folder"
-            default: name = "music.note"
+            case .music: name = "music.note"
+            default: name = "folder"
             }
         }
         return UIImage(systemName: name)
