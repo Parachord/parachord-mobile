@@ -1657,15 +1657,6 @@ private fun PluginConfigSheet(
                         onSave = { values -> onSavePluginConfig(plugin.id, values) },
                         onTestConnection = { onTestPluginConnection(plugin.id) },
                     )
-                    // A plug-in's own loves (#861 step 2, Subsonic's stars): the same rows as
-                    // Last.fm's and ListenBrainz's.
-                    LovedTrackRows(
-                        serviceId = plugin.id,
-                        rows = loveRows[plugin.id],
-                        onPushToggle = onLovePushToggle,
-                        onSend = onLoveSend,
-                        onImport = onLoveImport,
-                    )
                 } else when (plugin.id) {
                     "spotify" -> SpotifyConfig(
                         isConnected = isConnected,
@@ -1805,6 +1796,21 @@ private fun PluginConfigSheet(
                         title = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
                         enabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "${plugin.name} is enabled" },
                         disabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "Enable ${plugin.name}" },
+                    )
+                }
+                // A plug-in's own loves (#861: Subsonic's stars, Apple Music's
+                // favourites, Plex's likes): the same rows as Last.fm's and
+                // ListenBrainz's, which draw theirs inside their own sections. For
+                // every love provider, with or without settings fields: Plex signs
+                // in with its own PIN flow and declares none (iOS's sheet draws
+                // them the same way, for any id in its love rows).
+                if (plugin.id != "lastfm" && plugin.id != "listenbrainz") {
+                    LovedTrackRows(
+                        serviceId = plugin.id,
+                        rows = loveRows[plugin.id],
+                        onPushToggle = onLovePushToggle,
+                        onSend = onLoveSend,
+                        onImport = onLoveImport,
                     )
                 }
             }
@@ -3800,11 +3806,16 @@ private fun GeneralTab(
                 Spacer(modifier = Modifier.height(8.dp))
             }
             items(volumeRows, key = { "vol-${it.id}" }) { (id, name, capabilities) ->
-                // Apple Music is listed but DISABLED, as on desktop and iOS:
-                // MusicKit's `music.volume` is inert on Android WebView (DRM
-                // audio bypasses the JS pipeline), so a working slider is
-                // impossible. Hiding the row would be worse.
-                val control = ResolverVolume.controllability(capabilities, embedVolumeApplies = true)
+                // Android's Apple Music plays in a web page whose <audio>
+                // element takes a volume (MusicKit's own `music.volume`
+                // doesn't), so its row works here. Spotify plays at the
+                // phone's volume, so its row reads "Phone volume".
+                val control = ResolverVolume.controllability(
+                    capabilities,
+                    embedVolumeApplies = true,
+                    webPlayerVolumeApplies = true,
+                    playsAtPhoneVolume = ResolverVolume.playsAtPhoneVolume(id),
+                )
                 val controllable = control.controllable
                 val reason = control.reason
                 val offset = resolverVolumeOffsets[id] ?: 0
@@ -3834,6 +3845,15 @@ private fun GeneralTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.width(72.dp),
                         textAlign = TextAlign.End,
+                    )
+                }
+                // Why a device's row is off: nothing in the app can change it.
+                if (control.tipKind == ResolverVolume.TipKind.DEVICE) {
+                    Text(
+                        text = control.tip(name) ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                     )
                 }
             }

@@ -1806,6 +1806,19 @@ them, and their results arrive through the pending notices. Root `CLAUDE.md` →
 "Loved tracks: push, Send and import through love providers". A plug-in's
 `needs: serviceId` looks for the track's source in the server's library
 (`librarySources`; the resolver cache lives in Swift), else the plug-in's search.
+The Collection's Sync picker (a confirmation dialog, which holds no switches)
+lists each love provider without library sync as a button, "Last.fm loves · On",
+that flips its push or opens its settings while it can't push
+(`IosContainer.loveSyncMenuRows`); ListenBrainz's "Configure what syncs" sheet
+has the "Loved tracks" switch (`loveSyncSheetRow`, `ProviderSyncConfigSheet`).
+Apple Music's favourites (step 4) are its plug-in's loves through the `musicKit`
+host bridge: `IosJsRuntime`'s `musickit-bridge` block calls the Swift
+`NativeBridge.appleMusicMusicKit` (in `JsPolyfills.installNativeBridge`), which
+forwards to `IosContainer.appleMusicMusicKit` (the shared `MusicKitBridgeCalls`,
+reading the Music User Token from the Keychain) and resumes
+`window.__amMusicKitCallbacks[callbackId]` with the JSON answer. Its rows show in
+Apple Music's sheet and its "Loved tracks" switch in Apple Music's "Configure
+what syncs" sheet, like ListenBrainz's.
 
 ## Local files are the library, not loves (#705)
 
@@ -2010,4 +2023,4 @@ NSHTTPURLResponse`.
 
 ## Volume Normalization (Settings → General)
 
-The per-plug-in loudness trim sits on the General tab after the Playback section, with desktop's title and words. A row is enabled by `IosContainer.isResolverVolumeControllable` (shared `ResolverVolume.controllability` over the plug-in's capabilities, `embedVolumeApplies = false`): embedded pages (SoundCloud's widget, Bandcamp's embed) are off as "System vol" because WebKit ignores a media element's `volume` on iOS. A slider move posts `IosVolumeOffsets.changed`; `QueuePlaybackCoordinator` applies it live (AVPlayer gain, Spotify Connect volume) after 250 ms of quiet.
+The per-plug-in loudness trim sits on the General tab after the Playback section, with desktop's title and words. A row is enabled by `IosContainer.isResolverVolumeControllable` (shared `ResolverVolume.controllability` over the plug-in's capabilities, `embedVolumeApplies = false`): embedded pages (SoundCloud's widget, Bandcamp's embed) are off as "System vol" because WebKit ignores a media element's `volume` on iOS, Apple Music is off as "System vol" (`ApplicationMusicPlayer` has no volume), and Spotify is off as "Phone volume" (`ResolverVolume.playsAtPhoneVolume`: Spotify plays in its own app on the phone, which refuses a Connect volume), with `resolverVolumeDeviceTip`'s line under it. A slider move posts `IosVolumeOffsets.changed`; `QueuePlaybackCoordinator` applies it live (AVPlayer gain) after 250 ms of quiet. No Spotify Connect volume is sent.

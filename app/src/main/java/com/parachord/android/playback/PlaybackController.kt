@@ -2173,7 +2173,7 @@ class PlaybackController constructor(
                 // gap, Android can kill the process between songs.
                 sendExternalPlaybackStart(routedTrack)
 
-                (action.handler as? EmbedPlaybackHandler)?.volumeFraction =
+                (action.handler as? com.parachord.android.playback.handlers.PageVolumeHandler)?.volumeFraction =
                     resolverVolumeFraction(routedTrack.resolver)
 
                 try {
@@ -2332,7 +2332,12 @@ class PlaybackController constructor(
                         it.volumeFraction = fraction
                         it.setVolume(fraction)
                     }
-                    if (current == "spotify") router.getSpotifyHandler().reapplyConnectVolume()
+                    if (current == "applemusic") {
+                        router.getAppleMusicHandler().let {
+                            it.volumeFraction = fraction
+                            it.setVolume(fraction)
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

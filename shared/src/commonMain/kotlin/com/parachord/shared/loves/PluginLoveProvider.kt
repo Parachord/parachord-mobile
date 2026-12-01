@@ -5,6 +5,7 @@ import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.plugin.PluginUserConfig
 import com.parachord.shared.resolver.ResolverScoring.Companion.MIN_CONFIDENCE_THRESHOLD
 import com.parachord.shared.resolver.ResolvedSource
+import com.parachord.shared.resolver.SourceReselection
 import com.parachord.shared.resolver.selectBestMatch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -87,12 +88,16 @@ class PluginLoveProvider(
 
     /**
      * The track on this plug-in's service: a source the app already verified
-     * (not a miss, at or above the confidence floor), else the plug-in's search,
+     * (not a miss, at or above the confidence floor), or a service id the track
+     * carries ([SourceReselection.storedIdSources]), else the plug-in's search,
      * picked by [selectBestMatch] (null when nothing is the track). A search that
      * fails throws, so the push retries later.
      */
     internal suspend fun findLoveSource(track: Track): JsonObject? {
-        calls.knownSources(track)
+        // The verified sources first, then the service ids the track carries (a
+        // synced or saved row's Apple Music catalog id), so a heart on a saved
+        // track needs no search.
+        (calls.knownSources(track) + SourceReselection.storedIdSources(track, spotifyConnected = true, appleMusicConnected = true))
             .firstOrNull { it.resolver == id && !it.noMatch && (it.confidence ?: 1.0) >= MIN_CONFIDENCE_THRESHOLD }
             ?.let { return sourceJson(it) }
         if (track.artist.isBlank() || track.title.isBlank()) return null
@@ -113,6 +118,12 @@ class PluginLoveProvider(
         val fields = LinkedHashMap<String, JsonElement>()
         source.pluginFields?.forEach { (k, v) -> fields[k] = JsonPrimitive(v) }
         source.pluginTrackId?.let { fields.getOrPut("${id}Id") { JsonPrimitive(it) } }
+        // A native source's service ids, under the names the plug-ins read
+        // (applemusic.axe's loveTrack reads `appleMusicId`).
+        source.appleMusicId?.let { fields.getOrPut("appleMusicId") { JsonPrimitive(it) } }
+        source.spotifyId?.let { fields.getOrPut("spotifyId") { JsonPrimitive(it) } }
+        source.spotifyUri?.let { fields.getOrPut("spotifyUri") { JsonPrimitive(it) } }
+        source.soundcloudId?.let { fields.getOrPut("soundcloudId") { JsonPrimitive(it) } }
         if (source.url.isNotEmpty()) fields.getOrPut("url") { JsonPrimitive(source.url) }
         return JsonObject(fields)
     }

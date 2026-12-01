@@ -138,11 +138,14 @@ fun drmPlainStreamFallbackAllowed(outcome: PluginDrmOutcome, started: Boolean, h
 }
 
 /**
- * The track the host hands `getStreamUrl` (desktop's `sourceToPlay`): the
- * track's names, its length in seconds, the plugin's own id under
- * `<resolverId>Id` (Subsonic's `subsonicId`) and the `sources` map whose
- * record for [resolverId] is the plugin's own result ([ResolvedSource.pluginFields]:
- * Amazon reads `sources.amazonmusic.amazonAsin`). Never carries a stream URL.
+ * The track the host hands `getStreamUrl` (desktop's `sourceToPlay`, the
+ * plugin's own result record): the plugin's result fields
+ * ([ResolvedSource.pluginFields]; Plex reads `plexPartKey` and `plexServerId`),
+ * then the track's names, its length in seconds and the plugin's own id under
+ * `<resolverId>Id` (Subsonic's `subsonicId`), which win over a field of the
+ * same name, and the `sources` map whose record for [resolverId] holds the
+ * same fields (Amazon reads `sources.amazonmusic.amazonAsin`). Never carries
+ * a stream URL.
  */
 fun pluginStreamTrackJson(
     trackId: String,
@@ -154,6 +157,10 @@ fun pluginStreamTrackJson(
     pluginTrackId: String?,
     source: ResolvedSource?,
 ): JsonObject = buildJsonObject {
+    // The plugin's own result fields at the top, as desktop hands over the
+    // source record itself (Plex reads `track.plexPartKey`). The host's own
+    // keys below replace any of the same name.
+    source?.pluginFields?.forEach { (k, v) -> put(k, v) }
     put("id", trackId)
     put("title", title)
     put("artist", artist)

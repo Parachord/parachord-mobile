@@ -306,8 +306,11 @@ class AndroidResolverRuntime constructor(
             // A Widevine plugin (Amazon Music) plays from the result's own
             // fields (`amazonAsin`): keep them, and the result, which carries
             // no URL, under a non-secret placeholder named by its `id`.
+            // A plugin played through `getStreamUrl` (Plex's `plexPartKey`,
+            // `plexServerId`) reads them back the same way.
             val widevine = pluginManager.widevinePlugin(resolverId) != null
-            val pluginFields = if (widevine) com.parachord.shared.resolver.pluginResultFields(resultJson) else null
+            val streamPlugin = widevine || pluginManager.html5StreamPlugin(resolverId) != null
+            val pluginFields = if (streamPlugin) com.parachord.shared.resolver.pluginResultFields(resultJson) else null
             // Plugins don't all return a top-level `url`: ID-based resolvers
             // (Apple Music, Spotify) carry a catalog id they route by, and
             // Bandcamp carries only `bandcampUrl` (its `<resolverId>Url`).

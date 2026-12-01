@@ -139,4 +139,37 @@ class PluginLoveProviderTest {
         assertEquals(listOf("lastfm", "subsonic"), service.providers.map { it.id })
         assertTrue(service.providers.first() === builtIn)
     }
+
+    private val favorite = LoveDescriptor("Favorite", LoveNeeds.SERVICE_ID, canImport = false)
+
+    private fun appleMusic(calls: PluginLoveCalls) =
+        PluginLoveProvider("applemusic", "Apple Music", favorite, hasLovedPage = false, hasIsSignedIn = true, calls = calls)
+
+    @Test fun `a native Apple Music source goes to the plugin as appleMusicId`() = runTest {
+        val calls = FakeCalls(known = listOf(ResolvedSource(url = "https://music.apple.com/x", sourceType = "applemusic", resolver = "applemusic", appleMusicId = "907242702", confidence = 0.95)))
+        assertEquals(LoveResult.Loved("song-1"), appleMusic(calls).loveTrack(track))
+        val source = calls.loved.single()["sources"]!!.jsonObject["applemusic"]!!.jsonObject
+        assertEquals("907242702", (source["appleMusicId"] as JsonPrimitive).content)
+        assertEquals(emptyList(), calls.searched)
+    }
+
+    @Test fun `the catalog id a saved track carries needs no search`() = runTest {
+        val calls = FakeCalls()
+        appleMusic(calls).loveTrack(track.copy(appleMusicId = "1440"))
+        val source = calls.loved.single()["sources"]!!.jsonObject["applemusic"]!!.jsonObject
+        assertEquals("1440", (source["appleMusicId"] as JsonPrimitive).content)
+        assertEquals(emptyList(), calls.searched)
+    }
+
+    @Test fun `a library id is no stored source and the plugin search decides`() = runTest {
+        val calls = FakeCalls(searchAnswer = "[]")
+        assertEquals(LoveResult.NoMatch, appleMusic(calls).loveTrack(track.copy(appleMusicId = "i.7PJNN4mfXlD68R")))
+        assertEquals(listOf("Wire Map Ref"), calls.searched)
+    }
+
+    @Test fun `Apple Music reads the sign in its plugin reports and never imports`() = runTest {
+        assertEquals(false, appleMusic(FakeCalls(signedIn = false)).rowState().signedIn)
+        assertEquals(true, appleMusic(FakeCalls(signedIn = true)).rowState().signedIn)
+        assertEquals(false, appleMusic(FakeCalls()).loves.canImport)
+    }
 }

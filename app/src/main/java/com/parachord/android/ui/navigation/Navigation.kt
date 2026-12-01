@@ -269,6 +269,7 @@ fun ParachordNavHost(
                 onOpenSyncSettings = {
                     navController.navigate(Routes.settings(null, com.parachord.shared.settings.SettingsTab.SYNC))
                 },
+                onOpenPluginSettings = { pluginId -> navController.navigate(Routes.settings(pluginId)) },
             )
         }
         composable(Routes.PLAYLISTS) {

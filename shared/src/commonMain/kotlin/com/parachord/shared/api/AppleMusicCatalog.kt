@@ -4,6 +4,10 @@ import com.parachord.shared.platform.Log
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -115,6 +119,64 @@ class AppleMusicCatalog(
         return outcome
     }
 
+    /**
+     * Whether the account is signed in for the plug-in's `musicKit` host bridge
+     * (desktop's `isSignedIn`): a Music User Token ([userToken]) and a developer
+     * token.
+     */
+    suspend fun isSignedIn(userToken: String?): Boolean =
+        !userToken.isNullOrBlank() && !developerToken().isNullOrBlank()
+
+    /**
+     * Favourite one catalog song: a personal rating of 1 with
+     * `PUT /v1/me/ratings/songs/{id}` (desktop's `favoriteSong`,
+     * `lib/apple-music-api.js`; Apple's "Favorite" in the Music app). For
+     * `applemusic.axe`'s `loveTrack` through the `musicKit` host bridge. Never a
+     * dislike, never a removal. Narrow on purpose: this one account call.
+     *
+     * A library id ("i.…") or anything that isn't a catalog id is refused
+     * without asking ([FavoriteSongResult.NoMatch] `not-catalog`); a song Apple
+     * doesn't have (404) is `not-found`. No sign-in, no developer token or a
+     * 401 / 403 is [FavoriteSongResult.NotReady]; anything else, a rate limit
+     * included, is [FavoriteSongResult.Failed], so the love push retries it.
+     * Desktop also re-checks the user token once on a refusal; the phones have
+     * one token of record, so a refusal is final here.
+     */
+    suspend fun favoriteSong(catalogId: String, userToken: String?): FavoriteSongResult {
+        if (!isFavoritableSongId(catalogId)) return FavoriteSongResult.NoMatch("not-catalog")
+        val token = developerToken()?.takeIf { it.isNotBlank() }
+            ?: return FavoriteSongResult.NotReady("no-developer-token")
+        val mut = userToken?.takeIf { it.isNotBlank() }
+            ?: return FavoriteSongResult.NotReady("not-signed-in")
+        val url = "https://api.music.apple.com/v1/me/ratings/songs/$catalogId"
+        val outcome = limiter.runThrottled {
+            try {
+                val resp = httpClient.put(url) {
+                    header("Authorization", "Bearer $token")
+                    header("Music-User-Token", mut)
+                    contentType(ContentType.Application.Json)
+                    setBody(FAVORITE_BODY)
+                }
+                when (val status = resp.status.value) {
+                    in 200..299 -> FavoriteSongResult.Ok
+                    404 -> FavoriteSongResult.NoMatch("not-found")
+                    401, 403 -> FavoriteSongResult.NotReady("token-refused")
+                    else -> FavoriteSongResult.Failed(status)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                FavoriteSongResult.Failed(0)
+            }
+        } ?: return FavoriteSongResult.Failed(429) // cooling down
+        when {
+            outcome is FavoriteSongResult.Ok -> limiter.reportSuccess()
+            outcome is FavoriteSongResult.Failed && outcome.status == 429 -> limiter.reportRateLimit()
+        }
+        if (outcome is FavoriteSongResult.Failed) Log.w(TAG, "Favorite failed: ${outcome.status}")
+        return outcome
+    }
+
     private suspend fun fetchOnce(url: String, token: String): Attempt = try {
         val resp = httpClient.get(url) { header("Authorization", "Bearer $token") }
         val status = resp.status.value
@@ -192,3 +254,36 @@ sealed interface PersonalRecommendationsResult {
 }
 
 private val JSON_NUMBER = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?""")
+
+/** Apple's rating body for a favourite: a like (1), never a dislike. */
+private const val FAVORITE_BODY = """{"type":"rating","attributes":{"value":1}}"""
+
+/** A catalog song id: digits only (desktop's `isCatalogSongId`; a library "i.…" id can't be favourited). */
+fun isFavoritableSongId(id: String?): Boolean = !id.isNullOrEmpty() && id.all { it in '0'..'9' }
+
+/** [AppleMusicCatalog.favoriteSong]'s answer. */
+sealed interface FavoriteSongResult {
+    data object Ok : FavoriteSongResult
+
+    /** A song it can't take: `not-catalog` or `not-found`. The love push reads it as no match. */
+    data class NoMatch(val reason: String) : FavoriteSongResult
+
+    /** Not ready: `no-developer-token`, `not-signed-in` or `token-refused`. */
+    data class NotReady(val code: String) : FavoriteSongResult
+
+    /** Any other failure ([status] 0 when the request itself failed). */
+    data class Failed(val status: Int) : FavoriteSongResult
+
+    /**
+     * What both hosts hand the `musicKit` bridge: `{"ok":true}`,
+     * `{"ok":false,"reason":"…"}`, `{"notReady":"…"}` or `{"failed":N}`. The
+     * bridge resolves the first two and rejects the others, so a failure throws
+     * in the plug-in and the push retries.
+     */
+    fun toJsEnvelope(): String = when (this) {
+        Ok -> """{"ok":true}"""
+        is NoMatch -> """{"ok":false,"reason":"$reason"}"""
+        is NotReady -> """{"notReady":"$code"}"""
+        is Failed -> """{"failed":$status}"""
+    }
+}

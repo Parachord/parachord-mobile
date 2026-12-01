@@ -1088,8 +1088,8 @@ class IosContainer private constructor() {
     suspend fun resolverVolumePercent(resolverId: String): Int =
         ResolverVolume.effectiveVolumePercent(100, resolverVolumeOffsetDb(resolverId))
 
-    /** Whether a slider should be offered at all — false for Apple Music
-     *  (system volume) and browser-playback resolvers. */
+    /** Whether a slider should be offered at all: false for Apple Music
+     *  (system volume), embedded pages, and Spotify (the phone's volume). */
     fun isResolverVolumeControllable(resolverId: String): Boolean =
         resolverVolumeControl(resolverId).controllable
 
@@ -1097,13 +1097,21 @@ class IosContainer private constructor() {
     fun resolverVolumeDisabledReason(resolverId: String): String? =
         resolverVolumeControl(resolverId).reason
 
+    /** The line under Spotify's row ("Spotify on this phone plays at your phone's volume."), else null. */
+    fun resolverVolumeDeviceTip(resolverId: String, pluginName: String): String? =
+        resolverVolumeControl(resolverId)
+            .takeIf { it.tipKind == ResolverVolume.TipKind.DEVICE }
+            ?.tip(pluginName)
+
     /** Decided by the plug-in's declared capabilities (shared rule); embed
      *  pages can't take a volume on iOS (WebKit ignores a media element's
-     *  `volume`), so `embedVolumeApplies` is false here. */
+     *  `volume`), so `embedVolumeApplies` is false here, and Apple Music's
+     *  native player has no volume (`webPlayerVolumeApplies` false). */
     private fun resolverVolumeControl(resolverId: String): ResolverVolume.VolumeControl =
         ResolverVolume.controllability(
             pluginManager.plugins.value.firstOrNull { it.id == resolverId }?.capabilities,
             embedVolumeApplies = false,
+            playsAtPhoneVolume = ResolverVolume.playsAtPhoneVolume(resolverId),
         )
 
     @Throws(Throwable::class)
@@ -3397,6 +3405,26 @@ class IosContainer private constructor() {
             })
         }
 
+    /**
+     * Loves in sync (#861 step 3): every love provider's push switch, as the Sync
+     * picker and a sync sheet show it (shared `loveSyncRow`). Read when they open.
+     */
+    @Throws(Throwable::class)
+    suspend fun loveSyncRows(): List<com.parachord.shared.loves.LoveSyncRow> {
+        val enabled = settingsStore.getLovePushEnabled()
+        return lovesService.providers.map { p -> com.parachord.shared.loves.loveSyncRow(p, p.rowState(), enabled[p.id] == true) }
+    }
+
+    /** The Sync picker's loves-only rows (shared `loveSyncMenuRows`). */
+    @Throws(Throwable::class)
+    suspend fun loveSyncMenuRows(): List<com.parachord.shared.loves.LoveSyncRow> =
+        com.parachord.shared.loves.loveSyncMenuRows(loveSyncRows())
+
+    /** The "Loved tracks" switch of [providerId]'s sync sheet, null when it has none. */
+    @Throws(Throwable::class)
+    suspend fun loveSyncSheetRow(providerId: String): com.parachord.shared.loves.LoveSyncRow? =
+        com.parachord.shared.loves.loveSyncSheetRow(loveSyncRows(), providerId)
+
     @Throws(Throwable::class)
     suspend fun setLovePushEnabled(service: String, enabled: Boolean) =
         settingsStore.setLovePushEnabled(service, enabled)
@@ -3692,8 +3720,9 @@ class IosContainer private constructor() {
             PluginFileAccess(), pluginJsRuntime, appVersion = appVersionString(), platform = "ios",
             // Each needs its JS object in BOOTSTRAP_JS (window.__parachordBridge_<name>).
             // No `widevine`: iOS has no Widevine, and amazonmusic.axe only
-            // declares it optional.
-            hostBridges = setOf("webSession"),
+            // declares it optional. `musicKit` is applemusic.axe's optional
+            // bridge: its sign-in and favourites (its loves).
+            hostBridges = setOf("webSession", "musicKit"),
         ).apply {
             // soundcloud.axe searches, resolves and looks up URLs only with the
             // sign-in token in its config (desktop's getResolverConfig).
@@ -4820,6 +4849,21 @@ class IosContainer private constructor() {
         Log.w("IosContainer", "appleMusicPersonalRecommendations failed: ${e.message}")
         """{"failed":0}"""
     }
+
+    /**
+     * The `musicKit` host bridge (`IosJsRuntime`'s `musickit-bridge` block):
+     * the Swift `NativeBridge.appleMusicMusicKit` forwards each call here and
+     * hands the returned JSON to `window.__amMusicKitCallbacks[callbackId]`.
+     * The Music User Token is read here and never reaches JavaScript. Android
+     * parity: `NativeBridge.appleMusicMusicKit`.
+     */
+    @Throws(Throwable::class)
+    suspend fun appleMusicMusicKit(method: String, arg: String): String =
+        com.parachord.shared.plugin.MusicKitBridgeCalls.answer(method, arg, appleMusicCatalog, settingsStore.getAppleMusicUserToken())
+
+    /** Whether [callbackId] is one the `musicKit` bridge made. */
+    fun isMusicKitCallbackId(callbackId: String): Boolean =
+        com.parachord.shared.plugin.MusicKitBridgeCalls.isCallbackId(callbackId)
 
     private val MBID_REGEX =
         Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")

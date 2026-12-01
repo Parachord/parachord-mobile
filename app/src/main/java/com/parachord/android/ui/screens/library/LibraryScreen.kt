@@ -119,6 +119,9 @@ import com.parachord.android.ui.screens.sync.ProviderSyncConfigSheet
 import com.parachord.android.ui.screens.sync.SyncViewModel
 import com.parachord.android.ui.screens.sync.providerDisplayNameFor
 import com.parachord.shared.sync.CollectionSyncChoice
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.Switch
 import com.parachord.shared.sync.CollectionSyncCopy
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -130,6 +133,8 @@ fun CollectionScreen(
     onNavigateToAlbum: (albumTitle: String, artistName: String) -> Unit = { _, _ -> },
     /** Settings on its Sync tab: the picker's way out when no service is connected. */
     onOpenSyncSettings: () -> Unit = {},
+    /** A plug-in's settings sheet: a loves row in the Sync picker opens it (#861). */
+    onOpenPluginSettings: (String) -> Unit = {},
     initialTab: Int = 0,
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = koinViewModel(),
@@ -164,6 +169,7 @@ fun CollectionScreen(
     var configEnables by remember { mutableStateOf(false) }
     val syncViewModel: SyncViewModel = koinViewModel()
     val syncChoices by syncViewModel.collectionSyncChoices.collectAsStateWithLifecycle()
+    val loveSyncRows by syncViewModel.loveSyncRows.collectAsStateWithLifecycle()
     val contextMenuState = rememberTrackContextMenuState()
     val allPlaylists by viewModel.playlists.collectAsStateWithLifecycle()
     val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
@@ -175,6 +181,12 @@ fun CollectionScreen(
     if (showSyncProviderPicker) {
         SyncProviderPickerSheet(
             choices = syncChoices.orEmpty(),
+            loveRows = com.parachord.shared.loves.loveSyncMenuRows(loveSyncRows),
+            onLoveToggle = { row, on ->
+                if (row.signedIn) syncViewModel.setLovePush(row.id, on)
+                else { showSyncProviderPicker = false; onOpenPluginSettings(row.id) }
+            },
+            onLoveOpen = { row -> showSyncProviderPicker = false; onOpenPluginSettings(row.id) },
             onDismiss = { showSyncProviderPicker = false },
             onOpenSettings = {
                 showSyncProviderPicker = false
@@ -823,6 +835,9 @@ private fun FriendHexFallback(name: String) {
 @Composable
 private fun SyncProviderPickerSheet(
     choices: List<CollectionSyncChoice>,
+    loveRows: List<com.parachord.shared.loves.LoveSyncRow>,
+    onLoveToggle: (com.parachord.shared.loves.LoveSyncRow, Boolean) -> Unit,
+    onLoveOpen: (com.parachord.shared.loves.LoveSyncRow) -> Unit,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
     onPick: (CollectionSyncChoice) -> Unit,
@@ -861,8 +876,51 @@ private fun SyncProviderPickerSheet(
                     ProviderPickerRow(choice = choice, onClick = { onPick(choice) })
                 }
             }
+            // Loves-only rows (#861 step 3, desktop's Sync menu): each love provider with
+            // no library sync, its switch the plug-in's "Push loves to X"; the row opens
+            // its settings. Signed out or not set up, it reads off and opens them instead.
+            if (loveRows.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+                loveRows.forEach { row -> LoveSyncPickerRow(row, onToggle = { onLoveToggle(row, it) }, onOpen = { onLoveOpen(row) }) }
+            }
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun LoveSyncPickerRow(
+    row: com.parachord.shared.loves.LoveSyncRow,
+    onToggle: (Boolean) -> Unit,
+    onOpen: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .hapticClickable(onClick = onOpen)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(serviceColor(row.id)),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(row.menuLabel, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        row.trailing?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+        }
+        Switch(
+            checked = row.checked,
+            onCheckedChange = onToggle,
+            modifier = Modifier.semantics { contentDescription = row.toggleLabel },
+        )
     }
 }
 

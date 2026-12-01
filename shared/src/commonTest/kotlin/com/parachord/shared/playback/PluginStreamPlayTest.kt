@@ -98,4 +98,23 @@ class PluginStreamPlayTest {
         assertFalse(subsonic.containsKey("album"))
         assertFalse(subsonic.containsKey("duration"))
     }
+
+    @Test
+    fun `the plugin's own fields sit at the top of the track — as desktop hands over its result record`() {
+        val source = ResolvedSource(
+            url = "plex:track:plex-abc-3365", sourceType = "plex", resolver = "plex",
+            pluginFields = mapOf(
+                "id" to "plex-abc-3365", "title" to "Happy Me (plugin)",
+                "plexPartKey" to "/library/parts/9/file.flac", "plexServerId" to "abc",
+            ),
+        )
+        val json = pluginStreamTrackJson("plex-abc-3365", "Happy Me", "Biohio", "Kindergarten", null, "plex", null, source)
+        assertEquals("/library/parts/9/file.flac", json.getValue("plexPartKey").jsonPrimitive.content)
+        assertEquals("abc", json.getValue("plexServerId").jsonPrimitive.content)
+        // The host's own keys win over a field of the same name.
+        assertEquals("Happy Me", json.getValue("title").jsonPrimitive.content)
+        assertEquals("plex-abc-3365", json.getValue("id").jsonPrimitive.content)
+        val record = json.getValue("sources").jsonObject.getValue("plex").jsonObject
+        assertEquals("abc", record.getValue("plexServerId").jsonPrimitive.content)
+    }
 }
