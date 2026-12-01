@@ -4209,6 +4209,26 @@ enum JsPolyfills {
             }
         }
 
+        // The `musicKit` host bridge (IosJsRuntime's `musickit-bridge` block):
+        // applemusic.axe's sign-in check and favourites (its loves), answered
+        // by the shared MusicKitBridgeCalls with the Music User Token, which
+        // stays out of JS. Resumes `window.__amMusicKitCallbacks[callbackId]`.
+        // Android parity: NativeBridge.appleMusicMusicKit.
+        let appleMusicMusicKit: @convention(block) (String, String, String) -> Void = { callbackId, method, arg in
+            guard IosContainer.companion.shared.isMusicKitCallbackId(callbackId: callbackId) else {
+                NSLog("appleMusicMusicKit: refused a malformed callback id")
+                return
+            }
+            Task {
+                let answer = (try? await IosContainer.companion.shared.appleMusicMusicKit(method: method, arg: arg)) ?? "{\"failed\":0}"
+                await MainActor.run {
+                    let callbacks = context.objectForKeyedSubscript("__amMusicKitCallbacks")
+                    let callback = callbacks?.objectForKeyedSubscript(callbackId)
+                    if let callback, !callback.isUndefined { callback.call(withArguments: [answer]) }
+                }
+            }
+        }
+
         // Timers (`setTimeout` in IosJsRuntime's bootstrap): JavaScriptCore has
         // none, and listenbrainz.axe waits between retries with one (its
         // getRecommendations, #606). Fires `window.__timerFire(id)` on the
@@ -4223,6 +4243,7 @@ enum JsPolyfills {
         bridge.setObject(resolveMbidForLove, forKeyedSubscript: "resolveMbidForLove" as NSString)
         bridge.setObject(appleMusicCatalogGet, forKeyedSubscript: "appleMusicCatalogGet" as NSString)
         bridge.setObject(appleMusicPersonalRecommendations, forKeyedSubscript: "appleMusicPersonalRecommendations" as NSString)
+        bridge.setObject(appleMusicMusicKit, forKeyedSubscript: "appleMusicMusicKit" as NSString)
         bridge.setObject(setTimeout, forKeyedSubscript: "setTimeout" as NSString)
         // The plug-in host contract's `openExternal` (desktop parachord#1561):
         // an https link, opened in the browser. The resolver-loader admits

@@ -1485,8 +1485,10 @@ val androidModule = module {
             appVersion = com.parachord.android.BuildConfig.VERSION_NAME, platform = "android",
             // Each needs its JS object in bootstrap.html (window.__parachordBridge_<name>).
             // `widevine` is amazonmusic.axe's optional bridge; it only calls
-            // its stop() from cleanup (see bootstrap.html).
-            hostBridges = setOf("webSession", "widevine"),
+            // its stop() from cleanup (see bootstrap.html). `musicKit` is
+            // applemusic.axe's optional bridge: its sign-in and favourites
+            // (its loves), the shared MusicKitBridgeCalls.
+            hostBridges = setOf("webSession", "widevine", "musicKit"),
         ).apply {
             // soundcloud.axe's URL / playlist lookups need the sign-in token;
             // lastfm.axe and listenbrainz.axe read the username for

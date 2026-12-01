@@ -307,6 +307,32 @@ class NativeBridge(
         }
     }
 
+    /**
+     * The `musicKit` host bridge (bootstrap.html's `musickit-bridge` block):
+     * applemusic.axe's sign-in check and favourites, answered by the shared
+     * `MusicKitBridgeCalls` with the Music User Token, which never enters JS.
+     * Delivers the JSON to `window.__amMusicKitCallbacks[callbackId]`.
+     */
+    @JavascriptInterface
+    fun appleMusicMusicKit(callbackId: String, method: String, arg: String) {
+        if (!com.parachord.shared.plugin.MusicKitBridgeCalls.isCallbackId(callbackId)) {
+            Log.w(TAG, "appleMusicMusicKit: refused a malformed callback id")
+            return
+        }
+        scope.launch {
+            val answer = com.parachord.shared.plugin.MusicKitBridgeCalls.answer(
+                method, arg, appleMusicCatalog, settingsStore.getAppleMusicUserToken(),
+            )
+            // The answer is JSON, so it goes in as a JS expression.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                webView?.evaluateJavascript(
+                    "window.__amMusicKitCallbacks && window.__amMusicKitCallbacks['$callbackId'] && window.__amMusicKitCallbacks['$callbackId']($answer)",
+                    null,
+                )
+            }
+        }
+    }
+
     // ── webSession host bridge ───────────────────────────────────────
 
     /** The shared plumbing behind [webSessionCall] / [webSessionDecide]. */

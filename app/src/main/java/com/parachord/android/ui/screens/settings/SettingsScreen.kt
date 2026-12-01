@@ -1687,16 +1687,27 @@ private fun PluginConfigSheet(
                         onDisconnect = onSoundCloudDisconnect,
                         onClearCredentials = onSoundCloudClearCredentials,
                     )
-                    "applemusic" -> AppleMusicConfig(
-                        hasToken = appleMusicHasToken,
-                        configured = appleMusicConfigured,
-                        authorized = appleMusicAuthorized,
-                        connecting = appleMusicConnecting,
-                        onSaveToken = onAppleMusicSaveToken,
-                        onSaveStorefront = onAppleMusicSaveStorefront,
-                        onConnect = onAppleMusicAuthorize,
-                        onDisconnect = onAppleMusicDisconnect,
-                    )
+                    "applemusic" -> {
+                        AppleMusicConfig(
+                            hasToken = appleMusicHasToken,
+                            configured = appleMusicConfigured,
+                            authorized = appleMusicAuthorized,
+                            connecting = appleMusicConnecting,
+                            onSaveToken = onAppleMusicSaveToken,
+                            onSaveStorefront = onAppleMusicSaveStorefront,
+                            onConnect = onAppleMusicAuthorize,
+                            onDisconnect = onAppleMusicDisconnect,
+                        )
+                        // Apple Music's favourites (#861 step 4): its plug-in's loves,
+                        // through the musicKit host bridge.
+                        LovedTrackRows(
+                            serviceId = plugin.id,
+                            rows = loveRows[plugin.id],
+                            onPushToggle = onLovePushToggle,
+                            onSend = onLoveSend,
+                            onImport = onLoveImport,
+                        )
+                    }
                     "local-files", "localfiles" -> LocalFilesConfig(
                         scanProgress = scanProgress,
                         onScanLocalFiles = onScanLocalFiles,

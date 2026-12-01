@@ -593,7 +593,9 @@ fun loveAccountChanges(settingsStore: SettingsStore): Flow<Any?> = combine(
     settingsStore.getLastFmUsernameFlow(),
     settingsStore.getListenBrainzTokenFlow(),
     settingsStore.getListenBrainzUsernameFlow(),
-) { a, b, c, d -> listOf(a != null, b, c != null, d) }
+    // Apple Music's favourites read the app's sign-in (the musicKit bridge).
+    settingsStore.getAppleMusicUserTokenFlow(),
+) { a, b, c, d, e -> listOf(a != null, b, c != null, d, e != null) }
 
 /**
  * The three Settings rows of every provider, as they change: its account, its push

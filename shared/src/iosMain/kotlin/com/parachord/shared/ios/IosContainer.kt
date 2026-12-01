@@ -3712,8 +3712,9 @@ class IosContainer private constructor() {
             PluginFileAccess(), pluginJsRuntime, appVersion = appVersionString(), platform = "ios",
             // Each needs its JS object in BOOTSTRAP_JS (window.__parachordBridge_<name>).
             // No `widevine`: iOS has no Widevine, and amazonmusic.axe only
-            // declares it optional.
-            hostBridges = setOf("webSession"),
+            // declares it optional. `musicKit` is applemusic.axe's optional
+            // bridge: its sign-in and favourites (its loves).
+            hostBridges = setOf("webSession", "musicKit"),
         ).apply {
             // soundcloud.axe searches, resolves and looks up URLs only with the
             // sign-in token in its config (desktop's getResolverConfig).
@@ -4884,6 +4885,21 @@ class IosContainer private constructor() {
         Log.w("IosContainer", "appleMusicPersonalRecommendations failed: ${e.message}")
         """{"failed":0}"""
     }
+
+    /**
+     * The `musicKit` host bridge (`IosJsRuntime`'s `musickit-bridge` block):
+     * the Swift `NativeBridge.appleMusicMusicKit` forwards each call here and
+     * hands the returned JSON to `window.__amMusicKitCallbacks[callbackId]`.
+     * The Music User Token is read here and never reaches JavaScript. Android
+     * parity: `NativeBridge.appleMusicMusicKit`.
+     */
+    @Throws(Throwable::class)
+    suspend fun appleMusicMusicKit(method: String, arg: String): String =
+        com.parachord.shared.plugin.MusicKitBridgeCalls.answer(method, arg, appleMusicCatalog, settingsStore.getAppleMusicUserToken())
+
+    /** Whether [callbackId] is one the `musicKit` bridge made. */
+    fun isMusicKitCallbackId(callbackId: String): Boolean =
+        com.parachord.shared.plugin.MusicKitBridgeCalls.isCallbackId(callbackId)
 
     private val MBID_REGEX =
         Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")

@@ -237,6 +237,53 @@
     };
     // </web-session-bridge>
 
+    // <musickit-bridge>
+    // ── musicKit host bridge ─────────────────────────────────────────
+    // `this.hostBridge('musicKit')` for applemusic.axe (its
+    // optionalHostBridges): desktop's window.__parachordMusicKit, narrow on
+    // purpose. isSignedIn() resolves a boolean; favoriteSong(catalogId)
+    // resolves { ok: true } or { ok: false, reason } and rejects a failure
+    // (notReady set when not signed in or refused), so the love push retries.
+    // The shared MusicKitBridgeCalls answers through NativeBridge, which holds
+    // the Music User Token. Identical in Android's bootstrap.html and iOS's
+    // IosJsRuntime; a unit test keeps the two copies in step.
+    window.__amMusicKitCallbacks = {};
+    var __amMusicKitIdCounter = 0;
+    function __amMusicKitCall(method, arg) {
+        return new Promise(function (resolve, reject) {
+            var callbackId = 'amk_' + (++__amMusicKitIdCounter);
+            window.__amMusicKitCallbacks[callbackId] = function (res) {
+                delete window.__amMusicKitCallbacks[callbackId];
+                if (typeof res === 'string') {
+                    try { res = JSON.parse(res); } catch (e) { res = { failed: 0 }; }
+                }
+                res = res || { failed: 0 };
+                if (method === 'isSignedIn' && res.signedIn !== undefined) { resolve(!!res.signedIn); return; }
+                if (res.ok === true) { resolve({ ok: true }); return; }
+                if (res.ok === false) { resolve({ ok: false, reason: String(res.reason || 'no-match') }); return; }
+                if (res.notReady) {
+                    var err = new Error('Apple Music not ready: ' + res.notReady);
+                    err.notReady = true;
+                    err.code = res.notReady;
+                    reject(err);
+                    return;
+                }
+                reject(new Error('Apple Music favorite failed: HTTP ' + (res.failed || 0)));
+            };
+            try {
+                NativeBridge.appleMusicMusicKit(callbackId, method, String(arg || ''));
+            } catch (e) {
+                delete window.__amMusicKitCallbacks[callbackId];
+                reject(e);
+            }
+        });
+    }
+    window.__parachordBridge_musicKit = {
+        isSignedIn: function () { return __amMusicKitCall('isSignedIn', ''); },
+        favoriteSong: function (catalogId) { return __amMusicKitCall('favoriteSong', String(catalogId)); },
+    };
+    // </musickit-bridge>
+
     // <plugin-drm>
     // ── The plugin-supplied DRM path (Widevine on Android, FairPlay on iOS) ──
     // desktop docs/architecture/plugins.md "The plugin-supplied Widevine
