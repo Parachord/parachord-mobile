@@ -206,4 +206,38 @@ class PlaybackQualityTest {
         // The FLAC rungs sit above every opus rung: adaptive can't climb back into them.
         assertEquals(325595L, cfg.maxBandwidth)
     }
+
+    @Test
+    fun `ec plus 3 Dolby Digital Plus JOC maps to ec3 and plays when spatial is on`() {
+        assertEquals(CodecFamilies.EC3, CodecFamilies.of("ec+3"))
+        assertEquals(CodecFamilies.EC3, CodecFamilies.of("EC+3"))
+        assertEquals(CodecFamilies.EC3, CodecFamilies.of("ec+3.02"))
+        assertFalse(PlaybackQuality.variantPlayable(v("a", "ec+3", 770_000, ch = 6), spatialAllowed = false))
+        assertTrue(PlaybackQuality.variantPlayable(v("a", "ec+3", 770_000, ch = 6), spatialAllowed = true))
+        assertFalse(
+            PlaybackQuality.variantPlayable(
+                v("a", "ec+3", 770_000, ch = 6),
+                spatialAllowed = true,
+                blockedFamilies = setOf(CodecFamilies.EC3),
+            ),
+        )
+
+        val amazonAtmosManifest = listOf(
+            v("0/0", "opus", 53_000),
+            v("0/3", "flac", 1_084_000, 44100),
+            v("0/4", "flac", 1_921_000, 48000),
+            v("2/0", "ec+3", 386_000, ch = 6),
+            v("2/1", "ec+3", 450_000, ch = 6),
+            v("2/2", "ec+3", 770_000, ch = 6),
+            v("3/0", "ac-4.02.02.00", 260_000),
+        )
+        assertEquals(
+            PlaybackQualityConfig(adaptive = false, variantId = "2/2", variantBandwidth = 770_000, codecFamily = CodecFamilies.EC3),
+            PlaybackQuality.config(amazonAtmosManifest, PlaybackQualityTier.MAX, adaptive = true, spatial = true),
+        )
+        assertEquals(
+            "0/4",
+            PlaybackQuality.selectVariant(amazonAtmosManifest, PlaybackQualityTier.MAX, spatial = false)!!.id,
+        )
+    }
 }

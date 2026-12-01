@@ -134,6 +134,15 @@ class CalArt {
 }
 
 /**
+ * True when the host negotiated Car App API 8+ (CAL 1.8 media templates:
+ * `SectionedItemTemplate`, `GridSection`, `MediaPlaybackTemplate`, and
+ * `MediaPlaybackManager`). Production AAOS hosts that currently cap 3P media
+ * apps at API 6–7 fall back to API 1–6 templates (`ListTemplate`,
+ * `GridTemplate`, `PaneTemplate`) inside `TabTemplate` (API 6).
+ */
+internal fun CarContext.supportsCal18MediaTemplates(): Boolean = carAppApiLevel >= 8
+
+/**
  * CAL's [androidx.car.app.model.Row.Builder.setImage] throws on null, and a
  * row's art isn't cached yet when the row first renders — set the image only
  * when there is one; the screen invalidates when the load lands.

@@ -161,6 +161,29 @@
     }
 
     /**
+     * Apple Music's volume offset as a gain (0..1). MusicKit's own
+     * music.volume does nothing in an Android WebView; the page's media
+     * element's volume does. Each element that starts playing gets it too,
+     * in case MusicKit makes a new one or resets it for a track.
+     * Returns JSON: { success: bool, volume: number }
+     */
+    var pcVolume = 1;
+    function applyPcVolume() {
+        var els = document.querySelectorAll('audio, video');
+        for (var i = 0; i < els.length; i++) {
+            if (els[i].volume !== pcVolume) els[i].volume = pcVolume;
+        }
+    }
+    document.addEventListener('play', applyPcVolume, true);
+    document.addEventListener('loadedmetadata', applyPcVolume, true);
+    function setVolume(v) {
+        var n = Number(v);
+        pcVolume = isFinite(n) ? Math.max(0, Math.min(1, n)) : 1;
+        applyPcVolume();
+        return JSON.stringify({ success: true, volume: pcVolume });
+    }
+
+    /**
      * Play a song by Apple Music catalog ID.
      * Returns JSON: { success: bool, error?: string }
      */

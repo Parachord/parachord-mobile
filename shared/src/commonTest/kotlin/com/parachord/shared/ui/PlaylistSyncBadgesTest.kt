@@ -3,28 +3,12 @@ package com.parachord.shared.ui
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class PlaylistSyncBadgesTest {
     @Test
-    fun `badges follow the fixed order — then others by id`() {
-        val ids = PlaylistSyncBadges.of(listOf("tidal", "listenbrainz", "spotify", "applemusic", "spotify")).map { it.providerId }
+    fun `services follow the fixed order — then others by id`() {
+        val ids = PlaylistSyncBadges.sorted(listOf("tidal", "listenbrainz", "spotify", "applemusic", "spotify"))
         assertEquals(listOf("spotify", "applemusic", "listenbrainz", "tidal"), ids)
-    }
-
-    @Test
-    fun `labels are the plugin names and notes say where it syncs`() {
-        val badge = PlaylistSyncBadges.of(listOf("applemusic")).single()
-        assertEquals("Apple Music", badge.label)
-        assertTrue(badge.colored)
-        assertEquals("Syncs to Apple Music", badge.note)
-    }
-
-    @Test
-    fun `a local-only playlist's badges are uncoloured and only linked`() {
-        val badge = PlaylistSyncBadges.of(listOf("spotify"), localOnly = true).single()
-        assertEquals(false, badge.colored)
-        assertEquals("Linked to Spotify, but kept local only", badge.note)
     }
 
     @Test

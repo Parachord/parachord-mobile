@@ -52,11 +52,17 @@ class AppleMusicCatalogResolver(
     /** One log per process for the not-connected skip; it runs for every row of every list. */
     @Volatile private var loggedNotConnected = false
 
+    /**
+     * @param targetAlbum the album asked for, which breaks a tie between catalog
+     *   songs that share artist and title exactly (a studio cut and a live
+     *   album's copy, desktop parachord#1258 step 1 / mobile #719).
+     */
     suspend fun lookup(
         query: String,
         targetTitle: String?,
         targetArtist: String?,
         targetIsrc: String? = null,
+        targetAlbum: String? = null,
     ): AppleMusicCatalogLookup {
         if (settingsStore.getAppleMusicUserToken().isNullOrBlank()) {
             if (!loggedNotConnected) {
@@ -69,7 +75,7 @@ class AppleMusicCatalogResolver(
         val storefront = storefrontOrDefault(settingsStore.getAppleMusicStorefront())
         val path = "/v1/catalog/$storefront/search?types=songs&limit=$SEARCH_LIMIT&term=${term.encodeURLParameter()}"
         val body = catalog.get(path) ?: return AppleMusicCatalogLookup.Unavailable
-        val source = pickCatalogSong(body, targetTitle, targetArtist, targetIsrc)
+        val source = pickCatalogSong(body, targetTitle, targetArtist, targetIsrc, targetAlbum)
             ?: return AppleMusicCatalogLookup.NoMatch
         Log.d(TAG, "Apple Music (catalog) matched '${source.matchedTitle}' by ${source.matchedArtist}")
         return AppleMusicCatalogLookup.Found(source)
@@ -135,13 +141,15 @@ class AppleMusicCatalogResolver(
          * The source for the best song in a catalog search response, or null
          * when it has none. With both target names the shared matcher picks
          * (falling back to the first hit, which the re-score then floors if
-         * wrong); otherwise the first hit.
+         * wrong); otherwise the first hit. [targetAlbum] breaks a tie between
+         * songs that share artist and title exactly.
          */
         fun pickCatalogSong(
             body: String,
             targetTitle: String?,
             targetArtist: String?,
             targetIsrc: String?,
+            targetAlbum: String? = null,
         ): ResolvedSource? {
             val songs = runCatching {
                 json.parseToJsonElement(body).jsonObject["results"]?.jsonObject
@@ -158,6 +166,8 @@ class AppleMusicCatalogResolver(
                     { attr(it, "artistName") },
                     targetIsrc = targetIsrc,
                     isrcOf = { attr(it, "isrc") },
+                    targetAlbum = targetAlbum,
+                    albumOf = { attr(it, "albumName") },
                 ) ?: songs.first()
             } else {
                 songs.first()

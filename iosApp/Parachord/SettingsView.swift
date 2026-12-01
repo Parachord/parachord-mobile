@@ -120,10 +120,10 @@ final class SettingsViewModel {
     var lastFmBusy = false
     /// Last.fm's and ListenBrainz's status lines (#718, shared `ScrobblerStatus`); nil while each works.
     var scrobblerStatus = IosScrobblerStatus(lastFmLine: nil, lastFmOffersSignIn: false, listenBrainzLine: nil)
-    /// Loved-tracks push (#125, shared `LovesPushService`): services whose
-    /// toggle is on, and the backfill's progress (one run at a time, any service).
-    var lovePushEnabled: Set<String> = []
-    var loveBackfill = IosLoveBackfill(service: "", running: false, done: false, pushed: 0, skipped: 0, failed: 0, total: 0)
+    /// Loved tracks (#861, shared `LovesService`): each love provider's rows.
+    var loveRows: [String: IosLoveRows] = [:]
+    /// The question an import asks before it also loves on other services.
+    var loveImportQuestion: (service: String, start: IosLoveImportStart)?
     /// SoundCloud sign-in token present. Finding SoundCloud tracks needs it:
     /// `soundcloud.axe` returns nothing without `config.token`.
     var soundCloudConnected = false
@@ -391,8 +391,9 @@ final class SettingsViewModel {
             self?.libreFmConnected = (v as? Bool) ?? ((v as? KotlinBoolean)?.boolValue ?? false) })
         subs.append(watcher.watch(flow: container.getLastFmConnectedFlow()) { [weak self] v in
             self?.lastFmConnected = (v as? Bool) ?? ((v as? KotlinBoolean)?.boolValue ?? false) })
-        subs.append(container.watchLovePushEnabled { [weak self] ids in self?.lovePushEnabled = Set(ids) })
-        subs.append(container.watchLoveBackfill { [weak self] state in self?.loveBackfill = state })
+        subs.append(container.watchLoveRows { [weak self] rows in
+            self?.loveRows = Dictionary(uniqueKeysWithValues: rows.map { ($0.service, $0) })
+        })
         subs.append(container.watchScrobblerStatus { [weak self] status in self?.scrobblerStatus = status })
         subs.append(watcher.watch(flow: container.getSoundCloudConnectedFlow()) { [weak self] v in
             self?.soundCloudConnected = (v as? Bool) ?? ((v as? KotlinBoolean)?.boolValue ?? false)
@@ -702,11 +703,21 @@ final class SettingsViewModel {
     func setTheme(_ m: String) { themeMode = m; Task { try? await store.setThemeMode(mode: m) } }
     func setScrobbling(_ b: Bool) { scrobblingEnabled = b; Task { try? await store.setScrobblingEnabled(enabled: b) } }
     func setLovePush(_ service: String, _ on: Bool) {
-        if on { lovePushEnabled.insert(service) } else { lovePushEnabled.remove(service) }
         Task { try? await container.setLovePushEnabled(service: service, enabled: on) }
     }
-    func runLoveBackfill(_ service: String) { container.runLoveBackfill(service: service) }
-    func dismissLoveBackfill() { container.dismissLoveBackfill() }
+    func sendLoves(_ service: String) { container.sendLoves(service: service) }
+    /// Import: starts, asks the cross-service question, or posts why it can't start.
+    func importLoves(_ service: String) {
+        Task { @MainActor in
+            guard let start = try? await container.importLoves(service: service) else { return }
+            if start.questionMessage != nil { loveImportQuestion = (service, start) }
+        }
+    }
+    func answerLoveImport(_ confirmed: Bool) {
+        guard let q = loveImportQuestion else { return }
+        loveImportQuestion = nil
+        container.answerLoveImport(service: q.service, confirmed: confirmed)
+    }
     func setPersistQueue(_ b: Bool) { persistQueue = b; Task { try? await store.setPersistQueue(enabled: b) } }
 
     // ── Spotify OAuth (BYO Client ID) ─────────────────────────────────
@@ -1276,6 +1287,11 @@ private struct PluginConfigSheet: View {
                     statusAccountSection(sheet)
                     serviceSection
                     enableSections(sheet, active: active)
+                    // Loved tracks for a plug-in that signs in (Plex's likes, Apple
+                    // Music's favourites): after its switches, as in the other branch.
+                    if let rows = model.loveRows[service.id] {
+                        lovedTracksSection(rows)
+                    }
                 } else {
                     enableSections(sheet, active: active)
                     statusAccountSection(sheet)
@@ -1293,10 +1309,10 @@ private struct PluginConfigSheet: View {
                         }
                     }
 
-                    // Loved-tracks push (#125, Android `LovePushControls`): Last.fm and
-                    // ListenBrainz only (Libre.fm has no love endpoint).
-                    if ["lastfm", "listenbrainz"].contains(service.id) && model.isConnected(service.id) {
-                        lovePushSection
+                    // Loved tracks (#861, Android `LovedTrackRows`): every love provider.
+                    // Import needs only a username, so the rows show signed out too.
+                    if let rows = model.loveRows[service.id] {
+                        lovedTracksSection(rows)
                     }
 
                     serviceSection
@@ -1369,37 +1385,54 @@ private struct PluginConfigSheet: View {
         }
     }
 
-    /// Android `LovePushControls`: the live toggle plus a one-time backfill of
-    /// the whole collection. A running backfill (either service) disables the
-    /// other service's button; a finished one shows its tally until dismissed.
-    @ViewBuilder private var lovePushSection: some View {
-        let label = service.name
-        let state = model.loveBackfill
-        let thisRunning = state.running && state.service == service.id
-        let thisDone = state.done && state.service == service.id
-        let otherRunning = state.running && state.service != service.id
+    /// Android `LovedTrackRows` (shared `loveRowsView`, desktop's `LovedTracks`):
+    /// Import, "Push loves to X" (locked until signed in) and "Send N loved tracks
+    /// to X" (signed in, with something unsent). Runs keep going when the sheet
+    /// closes; their results arrive as notices.
+    @ViewBuilder private func lovedTracksSection(_ rows: IosLoveRows) -> some View {
         Section {
-            Toggle("Push loved tracks to \(label)", isOn: Binding(
-                get: { model.lovePushEnabled.contains(service.id) },
-                set: { model.setLovePush(service.id, $0) }))
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Backfill loved tracks")
-                    Text(thisRunning ? "Pushing… \(state.pushed + state.skipped + state.failed) / \(state.total)"
-                         : thisDone ? "Pushed \(state.pushed), skipped \(state.skipped), failed \(state.failed)."
-                         : "One-time push of every track in your collection. Tracks already pushed are skipped.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                if thisDone {
-                    Button("Dismiss") { model.dismissLoveBackfill() }
-                } else {
-                    Button(thisRunning ? "Running…" : "Backfill") { model.runLoveBackfill(service.id) }
-                        .disabled(thisRunning || otherRunning)
+            if rows.importShown {
+                loveRow(rows.importLabel, rows.importHint) {
+                    Button { model.importLoves(service.id) } label: {
+                        if rows.importBusy { ProgressView() } else { Text(rows.importButton) }
+                    }
+                    .disabled(!rows.importEnabled)
                 }
             }
-        } footer: {
-            Text("When you add a track to your collection, send it as a love to \(label).")
+            loveRow(rows.pushLabel, rows.pushHint) {
+                Toggle("", isOn: Binding(get: { rows.pushChecked }, set: { model.setLovePush(service.id, $0) }))
+                    .labelsHidden()
+                    .disabled(!rows.pushEnabled)
+            }
+            if rows.sendShown {
+                loveRow(rows.sendLabel, rows.sendHint) {
+                    Button { model.sendLoves(service.id) } label: {
+                        if rows.sendBusy { ProgressView() } else { Text(rows.sendButton) }
+                    }
+                    .disabled(rows.sendBusy)
+                }
+            }
+        }
+        .alert(
+            model.loveImportQuestion?.start.questionTitle ?? "",
+            isPresented: Binding(
+                get: { model.loveImportQuestion?.service == service.id },
+                set: { if !$0 && model.loveImportQuestion != nil { model.answerLoveImport(false) } }),
+            actions: {
+                Button(model.loveImportQuestion?.start.questionButton ?? "Import") { model.answerLoveImport(true) }
+                Button("Cancel", role: .cancel) { model.answerLoveImport(false) }
+            },
+            message: { Text(model.loveImportQuestion?.start.questionMessage ?? "") })
+    }
+
+    private func loveRow<Control: View>(_ label: String, _ hint: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                Text(hint).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            control()
         }
     }
 
@@ -1746,7 +1779,8 @@ private struct GeneralTab: View {
     /// per-app volume and `ApplicationMusicPlayer` follows the system, so a
     /// working slider is impossible — showing one would be a placebo. Hiding
     /// the row entirely would be worse: users would wonder why the loudest
-    /// source is missing from the loudness control.
+    /// source is missing from the loudness control. Spotify reads "Phone volume"
+    /// (shared `ResolverVolume.playsAtPhoneVolume`), with the reason under it.
     @ViewBuilder private var volumeNormalizationSection: some View {
         label("Volume Normalization")
         Text("Balance loudness between different sources")
@@ -1760,6 +1794,7 @@ private struct GeneralTab: View {
                 if let svc = model.resolverService(id) {
                     let controllable = IosContainer.companion.shared.isResolverVolumeControllable(resolverId: id)
                     let reason = IosContainer.companion.shared.resolverVolumeDisabledReason(resolverId: id)
+                    let deviceTip = IosContainer.companion.shared.resolverVolumeDeviceTip(resolverId: id, pluginName: svc.name)
                     HStack(spacing: 12) {
                         Text(svc.name)
                             .font(.system(size: 13, weight: .medium))
@@ -1780,8 +1815,14 @@ private struct GeneralTab: View {
                             .foregroundStyle(PC.fg3)
                             .frame(width: 62, alignment: .trailing)
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 10)
+                    .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, deviceTip == nil ? 10 : 2)
                     .opacity(controllable ? 1 : 0.5)
+                    if let deviceTip {
+                        Text(deviceTip)
+                            .font(.system(size: 12)).foregroundStyle(PC.fg3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20).padding(.bottom, 10)
+                    }
                     if i < model.resolverOrder.count - 1 { Divider().padding(.leading, 20) }
                 }
             }

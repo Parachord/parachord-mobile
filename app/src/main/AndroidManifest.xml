@@ -66,10 +66,13 @@
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config">
 
-        <!-- The CAL media templates host reads the min car API level and tintable attribution icon from here. -->
+        <!-- The CAL media templates host reads the min car API level and tintable attribution icon from here.
+             API 6 is the floor for TabTemplate and what production AAOS hosts currently negotiate
+             for 3P media apps (hostMaxApiLevel defaults to 6); CAL screens automatically upgrade
+             to API 8 SectionedItemTemplate / MediaPlaybackTemplate when the host negotiates >= 8. -->
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
-            android:value="8" />
+            android:value="6" />
         <meta-data
             android:name="androidx.car.app.TintableAttributionIcon"
             android:resource="@drawable/ic_notification" />

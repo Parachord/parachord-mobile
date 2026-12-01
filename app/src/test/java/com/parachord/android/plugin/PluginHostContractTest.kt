@@ -34,6 +34,13 @@ class PluginHostContractTest {
     }
 
     @Test
+    fun `both apps supply the same musicKit bridge`() {
+        assertEquals(block(bootstrapHtml, "musickit-bridge"), block(iosRuntime, "musickit-bridge"))
+        assertTrue(block(iosRuntime, "musickit-bridge").contains("window.__parachordBridge_musicKit = {"))
+        assertTrue(block(iosRuntime, "musickit-bridge").contains("NativeBridge.appleMusicMusicKit(callbackId, method, String(arg || ''));"))
+    }
+
+    @Test
     fun `both apps carry the same plugin DRM bridge`() {
         assertEquals(block(bootstrapHtml, "plugin-drm"), block(iosRuntime, "plugin-drm"))
         assertTrue(block(iosRuntime, "plugin-drm").contains("accept === 'hls-fairplay'"))
@@ -51,6 +58,19 @@ class PluginHostContractTest {
         assertEquals(supplierBlock(bootstrapHtml), supplierBlock(iosRuntime))
         assertTrue(bootstrapHtml.readText().contains("new ResolverLoader({ host: window.__parachordHostSupplier })"))
         assertTrue(iosRuntime.readText().contains("new ResolverLoader({ host: window.__parachordHostSupplier })"))
+    }
+
+    @Test
+    fun `the supplier saves a plugin's settings through NativeBridge`() {
+        val supplier = supplierBlock(bootstrapHtml)
+        assertTrue(supplier.contains("saveConfig: function (pluginId, patch) {"))
+        assertTrue(supplier.contains("NativeBridge.saveConfig(id, String(pluginId), JSON.stringify(patch));"))
+        assertTrue(supplier.contains("window.__pcSaveConfigCallbacks"))
+        // desktop parachord#1728: the loader checks the patch and calls the supplier.
+        val js = loader.readText()
+        assertTrue(js.contains("static checkConfigPatch(patch)"))
+        assertTrue(js.contains("static mergeConfigPatch(stored, patch)"))
+        assertTrue(js.contains("const saved = await supplier.saveConfig(id, copy);"))
     }
 
     @Test

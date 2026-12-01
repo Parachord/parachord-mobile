@@ -415,12 +415,20 @@ class PluginLibrariesTest {
         )!!
     }
 
+    /**
+     * A 50,000-row library's cache file stays under 40 MB: 800 characters a row.
+     * Measured on 2,000 rows and held per row, since the file grows by the row:
+     * building and round-tripping the full 50,000 (a 38-million-character string,
+     * decoded and compared) ran the test JVM out of memory in the full run.
+     */
     @Test
-    fun `a 50000-row cache file stays within its size budget`() {
-        val entry = LibraryCacheEntry((0 until 50_000).map { realisticRow(it) }, "k", base, base)
+    fun `a library cache file stays within its size budget per row`() {
+        val rows = 2_000
+        val entry = LibraryCacheEntry((0 until rows).map { realisticRow(it) }, "k", base, base)
         val text = PluginLibraries.cacheJson.encodeToString(LibraryCacheEntry.serializer(), entry)
-        println("plugin library cache: 50000 rows = ${text.length} chars (${text.length / 50_000} per row)")
-        assertTrue(text.length < 40_000_000, "cache file is ${text.length} chars")
+        val perRow = text.length / rows
+        println("plugin library cache: $rows rows = ${text.length} chars ($perRow per row, ~${perRow * 50_000L} at 50000)")
+        assertTrue(perRow * 50_000L < 40_000_000, "a row takes $perRow chars")
         // It reads back as it was.
         assertEquals(entry, PluginLibraries.cacheJson.decodeFromString(LibraryCacheEntry.serializer(), text))
     }

@@ -25,6 +25,7 @@ import com.parachord.shared.recommendations.RecommendationRow
 import com.parachord.shared.recommendations.RecommendationType
 import com.parachord.shared.recommendations.WeeklyInfo
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -350,6 +351,51 @@ class CarCalUnitTest {
         val appInfo = pm.getApplicationInfo(app.packageName, PackageManager.GET_META_DATA)
         val attrIconRes = appInfo.metaData?.getInt("androidx.car.app.TintableAttributionIcon", 0) ?: 0
         assertTrue("TintableAttributionIcon must reference a drawable resource", attrIconRes != 0)
+        val minCarApi = appInfo.metaData?.getInt("androidx.car.app.minCarApiLevel", 0) ?: 0
+        assertEquals(
+            "minCarApiLevel must be 6 so production AAOS hosts capping 3P apps at API 6 accept the service",
+            6,
+            minCarApi,
+        )
+    }
+
+    @Test fun `supportsCal18MediaTemplates gates CAL 1_8 APIs to API 8+`() {
+        val ctx6 = mockk<androidx.car.app.CarContext> { every { carAppApiLevel } returns 6 }
+        val ctx7 = mockk<androidx.car.app.CarContext> { every { carAppApiLevel } returns 7 }
+        val ctx8 = mockk<androidx.car.app.CarContext> { every { carAppApiLevel } returns 8 }
+        assertFalse(ctx6.supportsCal18MediaTemplates())
+        assertFalse(ctx7.supportsCal18MediaTemplates())
+        assertTrue(ctx8.supportsCal18MediaTemplates())
+    }
+
+    @Test fun `CalPlaybackBridge transport controls and heart act on currentTrack`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bridgeScope = TestScope(dispatcher)
+        val controller = mockk<PlaybackController>(relaxed = true)
+        val stateHolder = PlaybackStateHolder()
+        val track = Track(id = "t1", title = "Song", artist = "Band", inCollection = false)
+        stateHolder.update { copy(currentTrack = track) }
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        every { libraryRepository.isTrackInCollection("Song", "Band") } returns kotlinx.coroutines.flow.flowOf(false)
+
+        val bridge = makeBridge(
+            bridgeScope,
+            controller = controller,
+            stateHolder = stateHolder,
+            libraryRepository = libraryRepository,
+        )
+
+        bridge.togglePlayPause()
+        bridge.skipNext()
+        bridge.skipPrevious()
+        bridge.toggleLove()
+        bridgeScope.advanceUntilIdle()
+        advanceUntilIdle()
+
+        verify(exactly = 1) { controller.togglePlayPause() }
+        verify(exactly = 1) { controller.skipNext() }
+        verify(exactly = 1) { controller.skipPrevious() }
+        coVerify(exactly = 1) { libraryRepository.addToCollection(track) }
     }
 
     @Test fun `ACTION_APPLICATION_PREFERENCES resolves to exported parked-only ParachordActivity`() {

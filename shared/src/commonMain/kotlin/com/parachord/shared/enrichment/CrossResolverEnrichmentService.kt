@@ -34,7 +34,7 @@ import kotlinx.coroutines.delay
  *
  *  1. If the track lacks `recordingMbid`, kick the [MbidEnrichmentService]
  *     synchronously and re-read.
- *  2. Run [resolveByTitleArtist] to find streaming-service matches.
+ *  2. Run [resolveTrack] to find streaming-service matches.
  *  3. Persist any new IDs to the track row (additive — never overwrites
  *     an existing populated ID).
  *  4. If MBID is now present AND we have >=1 streaming ID, submit to
@@ -44,16 +44,21 @@ import kotlinx.coroutines.delay
  *     elapses).
  *
  * Lives in shared/commonMain so iOS inherits. Generic over the resolver:
- * takes a `(title, artist) -> ResolvedSources` lambda so the service
+ * takes a `(title, artist, album) -> ResolvedSources` lambda so the service
  * itself doesn't depend on `:app`-only `ResolverManager`. The Android
  * Koin binding closes over `ResolverManager.resolveWithHints` and applies
  * the per-source confidence gate at 0.95.
+ *
+ * The album rides along: a local file's row knows which album the file is on,
+ * and a service's results for one song can hold a studio cut and a live album's
+ * copy of it with the same artist and title (mobile #719), so without it the
+ * enrichment could write the live cut's id onto the studio file.
  */
 class CrossResolverEnrichmentService(
     private val trackDao: TrackDao,
     private val mbidEnrichmentService: MbidEnrichmentService,
     private val achordionClient: AchordionClient,
-    private val resolveByTitleArtist: suspend (title: String, artist: String) -> ResolvedSources,
+    private val resolveTrack: suspend (title: String, artist: String, album: String?) -> ResolvedSources,
 ) {
     /** Bundle of IDs that the resolver cascade can return. Any can be null. */
     data class ResolvedSources(
@@ -72,7 +77,7 @@ class CrossResolverEnrichmentService(
             const val MIN_CONFIDENCE: Double = 0.95
 
             /**
-             * The IDs to keep from one resolve (both platforms' `resolveByTitleArtist`):
+             * The IDs to keep from one resolve (both platforms' `resolveTrack`):
              * per service, its most confident source at [MIN_CONFIDENCE] or above, and
              * the ISRC from those sources (#216, desktop precedence #217).
              */
@@ -159,7 +164,7 @@ class CrossResolverEnrichmentService(
 
             // 2. Resolve streaming-service matches.
             val resolved = try {
-                resolveByTitleArtist(track.title, track.artist)
+                resolveTrack(track.title, track.artist, track.album)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -86,6 +86,7 @@ import org.koin.dsl.bind
 import org.koin.dsl.module
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -601,11 +602,36 @@ val androidModule = module {
         setOf(get<LastFmScrobbler>(), get<ListenBrainzScrobbler>(), get<LibreFmScrobbler>())
     }
 
-    // Loves push (issue #125) — orchestrates per-service loveTrack
-    // dispatch + idempotency cache for both single-track (live toggle)
-    // and bulk backfill paths. Explicit binding: the class has a defaulted
-    // constructor parameter, which singleOf would try to resolve (#37).
-    single { LovesPushService(get(), get()) }
+    // Loves (#861): the push, its retry queue, Send and the loved-tracks import,
+    // through the love providers. Explicit binding: defaulted constructor
+    // parameters, which singleOf would try to resolve (#37). The library
+    // lambdas reach LibraryRepository lazily (it depends on this service).
+    single {
+        val settings: com.parachord.shared.settings.SettingsStore = get()
+        val trackDao: com.parachord.shared.db.dao.TrackDao = get()
+        val musicBrainz: com.parachord.shared.api.MusicBrainzClient = get()
+        val notices: com.parachord.shared.ui.PendingNotices = get()
+        val koin = getKoin()
+        val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        // A plug-in's own loves (#861 step 2): `needs: serviceId` first looks for the
+        // track's source on that service in the resolver cache (and a server's library).
+        val pluginCalls = com.parachord.shared.loves.pluginLoveCalls(pluginManager, get()) { track ->
+            koin.get<com.parachord.android.resolver.TrackResolverCache>().getSources(track.title, track.artist).orEmpty()
+        }
+        com.parachord.shared.loves.LovesService(
+            builtIn = listOf(
+                com.parachord.shared.loves.LastFmLoveProvider(settings, get(), get()),
+                com.parachord.shared.loves.ListenBrainzLoveProvider(settings, get(), get(), musicBrainz),
+            ),
+            pluginProviders = com.parachord.shared.loves.pluginLoveProviders(pluginManager, pluginCalls),
+            settingsStore = settings,
+            tombstones = get(),
+            lovedTracks = { com.parachord.shared.repository.lovedTracks(trackDao.getAll().first()) },
+            insertImported = { rows -> koin.get<com.parachord.shared.repository.LibraryRepository>().addImportedLoves(rows) },
+            lookupRecordingTitle = { mbid -> musicBrainz.lookupRecordingTitle(mbid) },
+            notify = { message -> notices.post(message) },
+        ).also { it.start() }
+    }
 
     // ── Metadata ─────────────────────────────────────────────────────
 
@@ -902,11 +928,12 @@ val androidModule = module {
             trackDao = get(),
             mbidEnrichmentService = get(),
             achordionClient = get(),
-            resolveByTitleArtist = { title, artist ->
+            resolveTrack = { title, artist, album ->
                 val sources = resolverManager.resolveWithHints(
                     query = "$artist - $title",
                     targetTitle = title,
                     targetArtist = artist,
+                    album = album,
                 )
                 com.parachord.shared.enrichment.CrossResolverEnrichmentService.ResolvedSources.fromSources(sources)
             },
@@ -924,7 +951,7 @@ val androidModule = module {
     // the shared-side signature isn't tightly coupled to MbidEnrichmentService.
     single {
         val mbidEnrichment: com.parachord.android.data.metadata.MbidEnrichmentService = get()
-        val lovesPush: com.parachord.android.playback.LovesPushService = get()
+        val loves: com.parachord.shared.loves.LovesService = get()
         com.parachord.shared.repository.LibraryRepository(
             trackDao = get(),
             albumDao = get(),
@@ -946,11 +973,11 @@ val androidModule = module {
                     }
                 )
             },
-            // Issue #125 — fire love push when the user adds a track to
-            // their collection AND has the per-service toggle enabled.
-            // LovesPushService is fire-and-forget internally; this lambda
-            // returns immediately.
-            pushLovedTrack = { track -> lovesPush.pushLoved(track) },
+            // A heart pushes its love to each service whose push is on (#125 / #861);
+            // a removal tombstones it for the loved-tracks import.
+            pushLovedTrack = { track -> loves.pushLoved(track) },
+            lovedTrackRemoved = { track -> loves.onLoveRemoved(track) },
+            lovedTrackAdded = { track -> loves.onLoveAdded(track) },
             tombstones = get(),
             kv = get(),
         )
@@ -1415,7 +1442,24 @@ val androidModule = module {
         )
         com.parachord.shared.websession.WebSessionBridge(mapOf(config.id to host))
     }
-    singleOf(::JsBridge)
+    single {
+        JsBridge(
+            get(), get(), get(), get(), get(), get(), get(),
+            // this.host.saveConfig (desktop parachord#1728); taken when a plugin
+            // saves, so the saver's PluginManager (which needs this bridge) isn't
+            // built here.
+            saveConfig = { pluginId, patchJson -> get<com.parachord.shared.plugin.PluginConfigSaver>().save(pluginId, patchJson) },
+        )
+    }
+    // A plugin saving its own settings: store the merge, write it into the
+    // running plugin, then read its library again in full (#872).
+    single {
+        com.parachord.shared.plugin.PluginConfigSaver(
+            userConfig = get(),
+            pluginManager = { get<com.parachord.shared.plugin.PluginManager>() },
+            afterSave = { pluginId -> get<com.parachord.shared.library.PluginLibraries>().configChanged(pluginId) },
+        )
+    }
     single { PluginFileAccess(androidContext()) }
     // The status-capable plugins' replies and the one "not playing" list (#707).
     single {
@@ -1442,8 +1486,10 @@ val androidModule = module {
             appVersion = com.parachord.android.BuildConfig.VERSION_NAME, platform = "android",
             // Each needs its JS object in bootstrap.html (window.__parachordBridge_<name>).
             // `widevine` is amazonmusic.axe's optional bridge; it only calls
-            // its stop() from cleanup (see bootstrap.html).
-            hostBridges = setOf("webSession", "widevine"),
+            // its stop() from cleanup (see bootstrap.html). `musicKit` is
+            // applemusic.axe's optional bridge: its sign-in and favourites
+            // (its loves), the shared MusicKitBridgeCalls.
+            hostBridges = setOf("webSession", "widevine", "musicKit"),
         ).apply {
             // soundcloud.axe's URL / playlist lookups need the sign-in token;
             // lastfm.axe and listenbrainz.axe read the username for

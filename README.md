@@ -137,7 +137,7 @@ Apple Music's API can't delete or rename playlists or remove tracks from them, s
 - **On Tour**: a teal dot next to the artist name when they're playing near you. The radius is configurable.
 - **Friends**: see what your Last.fm and ListenBrainz contacts have been playing, and **Listen Along** with them.
 - **Spinoff**: start a radio of similar tracks from whatever is playing, without touching your queue. When Last.fm has few similar tracks for a song, the radio fills up with the top songs of similar artists.
-- **A server's library in the Collection**: a Subsonic or Navidrome plug-in shows your server's tracks, albums and artists in the Collection beside your local files (shown, never saved to your collection; a switch in the plug-in's sheet turns it off), and its sheet lists the server's playlists to import, kept updated or as a snapshot. A kept-updated playlist whose source is gone becomes a snapshot and keeps its tracks.
+- **A server's library in the Collection**: a Subsonic or Navidrome plug-in shows your server's tracks, albums and artists in the Collection beside your local files (shown, never saved to your collection; a switch in the plug-in's sheet turns it off), and its sheet lists the server's playlists to import, kept updated or as a snapshot. Its stars work as loves: a heart can star the song on your server, earlier loves can be sent, and your starred songs can be imported into the Collection. A kept-updated playlist whose source is gone becomes a snapshot and keeps its tracks.
 - **Android Auto and CarPlay**: browse your playlists, loved songs and Collection Radio from the car, with Now Playing buttons for the heart and Spinoff and (CarPlay) Up Next. Both draw one shared browse tree. After three tracks in a row that can't play, playback stops and asks you to open Parachord on the phone, instead of running silently to the end of the queue.
 - **Concerts**: Ticketmaster and SeatGeek search, filtered by location.
 
@@ -147,7 +147,7 @@ Apple Music's API can't delete or rename playlists or remove tracks from them, s
 - **Providers**: ChatGPT, Claude and Gemini. Ollama works as an `.axe` plugin on desktop but is disabled on mobile, because it needs a local server.
 
 ### Scrobbling
-- **ListenBrainz**, **Last.fm** and **Libre.fm**, plus optional pushing of loved tracks to ListenBrainz and Last.fm.
+- **ListenBrainz**, **Last.fm** and **Libre.fm**, plus optional pushing of loved tracks to ListenBrainz and Last.fm, sending earlier ones, and importing your loves from either into the Collection.
 - **A listen that doesn't go through is kept.** If a service is down, signed out or turns Parachord's key down (Last.fm refuses keys without Pro from 1 Dec 2026), the listen is queued and sent later (up to 500 listens, 14 days, 10 tries), and Parachord says so once instead of failing silently.
 - **MBID enrichment.** Tracks get MusicBrainz identifiers in the background from ListenBrainz's MBID Mapper. If the mapper is down, the lookup falls back to ListenBrainz's acr-lookup service, or to MusicBrainz by ISRC. Scrobbles include `recording_mbid`, `artist_mbids` and `release_mbid`.
 

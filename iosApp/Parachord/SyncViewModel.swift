@@ -32,6 +32,9 @@ final class SyncViewModel {
     private var syncWatcher: Cancellable?
     private var progressWatcher: Cancellable?
 
+    /// `status` when turning Apple Music on couldn't get its sign-in.
+    static let appleMusicAuthFailed = "Apple Music authorization failed"
+
     var anyOn: Bool { spotifyOn || listenBrainzOn || appleMusicOn }
 
     func enabled(_ id: String) -> Bool {
@@ -127,7 +130,7 @@ final class SyncViewModel {
                 let ok = await ensureAppleMusicMut()
                 appleMusicBusy = false
                 if ok { pendingEnable = "applemusic" }
-                else { status = "Apple Music authorization failed" }
+                else { status = SyncViewModel.appleMusicAuthFailed }
             }
         } else {
             pendingEnable = id
@@ -215,7 +218,7 @@ final class SyncViewModel {
                 } else {
                     appleMusicBusy = false
                     appleMusicOn = false
-                    status = "Apple Music authorization failed"
+                    status = SyncViewModel.appleMusicAuthFailed
                     return
                 }
             }

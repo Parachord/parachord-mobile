@@ -276,7 +276,7 @@ private fun FriendRecentTab(
     recentTracks: Resource<List<RecentTrack>>,
     hiddenMessage: String? = null,
     onPlayTrack: (Int) -> Unit,
-    onTrackVisible: (title: String, artist: String) -> Job? = { _, _ -> null },
+    onTrackVisible: (title: String, artist: String, album: String?) -> Job? = { _, _, _ -> null },
     onRetry: () -> Unit = {},
     service: String? = null,
     trackResolvers: Map<String, List<String>> = emptyMap(),
@@ -298,7 +298,7 @@ private fun FriendRecentTab(
                     items(recentTracks.data.size) { index ->
                         val track = recentTracks.data[index]
                         val key = "${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"
-                        ResolveWhileVisible(key) { onTrackVisible(track.title, track.artist) }
+                        ResolveWhileVisible(key) { onTrackVisible(track.title, track.artist, track.album) }
                         RecentTrackRow(
                             track = track,
                             resolvers = trackResolvers[key],
@@ -346,7 +346,7 @@ private fun FriendTopSongsTab(
     selectedPeriod: String,
     onPeriodChanged: (String) -> Unit,
     onPlayTrack: (Int) -> Unit,
-    onTrackVisible: (title: String, artist: String) -> Job? = { _, _ -> null },
+    onTrackVisible: (title: String, artist: String, album: String?) -> Job? = { _, _, _ -> null },
     service: String? = null,
     onRetry: () -> Unit = {},
     trackResolvers: Map<String, List<String>> = emptyMap(),
@@ -370,7 +370,7 @@ private fun FriendTopSongsTab(
                         items(tracks.data.size) { index ->
                             val track = tracks.data[index]
                             val key = "${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"
-                            ResolveWhileVisible(key) { onTrackVisible(track.title, track.artist) }
+                            ResolveWhileVisible(key) { onTrackVisible(track.title, track.artist, track.album) }
                             TrackRow(
                                 title = track.title,
                                 artist = "${track.artist}  •  ${playCountLabel(track.playCount)}",

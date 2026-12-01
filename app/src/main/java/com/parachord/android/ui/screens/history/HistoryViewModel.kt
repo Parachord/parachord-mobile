@@ -169,7 +169,7 @@ class HistoryViewModel constructor(
                 val query = "${track.artist} - ${track.title}"
                 Log.d(TAG, "Playing top track: '$query'")
 
-                val entity = resolveTrack(track.title, track.artist, track.artworkUrl)
+                val entity = resolveTrack(track.title, track.artist, track.artworkUrl, track.album)
                 if (entity == null) {
                     Log.w(TAG, "No playable source for '$query'")
                     return@launch
@@ -182,7 +182,7 @@ class HistoryViewModel constructor(
                 val remaining = tracks.subList(index + 1, tracks.size)
                 if (remaining.isNotEmpty()) {
                     val entities = remaining.mapNotNull { t ->
-                        resolveTrack(t.title, t.artist, t.artworkUrl)
+                        resolveTrack(t.title, t.artist, t.artworkUrl, t.album)
                     }
                     if (entities.isNotEmpty()) {
                         val context = PlaybackContext(type = "history", name = "Top Songs")
@@ -253,7 +253,9 @@ class HistoryViewModel constructor(
     ): TrackEntity? {
         val key = trackKey(title, artist)
         val sources = _trackSources.value[key]
-            ?: resolverManager.resolveWithHints(query = "$artist - $title", targetTitle = title, targetArtist = artist)
+            ?: resolverManager.resolveWithHints(
+                query = "$artist - $title", targetTitle = title, targetArtist = artist, album = album,
+            )
         val best = resolverScoring.selectBest(sources) ?: return null
 
         return TrackEntity(
@@ -276,11 +278,11 @@ class HistoryViewModel constructor(
      * (#181); see ResolveWhileVisible. The shared cache answers from memory when
      * it can, retries resolvers that couldn't answer, or resolves afresh (#566).
      */
-    fun resolveVisible(title: String, artist: String): Job = viewModelScope.launch {
+    fun resolveVisible(title: String, artist: String, album: String? = null): Job = viewModelScope.launch {
         val key = trackKey(title, artist)
         if (_trackSources.value.containsKey(key)) return@launch
         try {
-            val sources = trackResolverCache.resolveTrackForRow(title, artist)
+            val sources = trackResolverCache.resolveTrackForRow(title, artist, album = album)
             if (sources.isNotEmpty()) {
                 _trackSources.value = _trackSources.value + (key to sources)
             }

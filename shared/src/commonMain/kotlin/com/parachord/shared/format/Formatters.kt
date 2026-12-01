@@ -58,6 +58,13 @@ fun countOf(n: Int, singular: String, plural: String? = null): String {
     return "${if (n < 0) "-" else ""}$grouped $word"
 }
 
+/** "A", "A and B", "A, B and C" (desktop's `andList`). */
+fun andList(names: List<String>, conjunction: String = "and"): String = when (names.size) {
+    0 -> ""
+    1 -> names[0]
+    else -> names.dropLast(1).joinToString(", ") + " $conjunction " + names.last()
+}
+
 /** "1 play", "1234 plays": the full number, as desktop and iOS show it (#593). */
 fun playCountLabel(count: Int): String = if (count == 1) "1 play" else "$count plays"
 

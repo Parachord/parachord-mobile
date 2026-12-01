@@ -13,6 +13,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -313,6 +314,28 @@ class ListenBrainzClient(
             }
             return response.status.value
         }
+    }
+
+    /**
+     * One page of [username]'s loves (`get-feedback`, score 1, with metadata), raw, for
+     * the loved-tracks import (#861; `parseListenbrainzFeedbackPage` reads it). Public,
+     * so the import needs only the username. Throws on a failed request; a 404 says
+     * "User not found", which the walk doesn't retry.
+     */
+    suspend fun getLovedFeedback(username: String, offset: Int, count: Int = 100): kotlinx.serialization.json.JsonElement {
+        val response = executeWithRetry {
+            httpClient.get("$BASE_URL/1/feedback/user/${username.encodeURLPathPart()}/get-feedback") {
+                parameter("score", 1)
+                parameter("count", count)
+                parameter("offset", offset)
+                parameter("metadata", true)
+            }
+        }
+        if (response.status.value == 404) throw ListenBrainzHttpException(404, "User not found")
+        if (!response.status.isSuccess()) {
+            throw ListenBrainzHttpException(response.status.value, "ListenBrainz answered ${response.status.value}")
+        }
+        return json.parseToJsonElement(response.bodyAsText())
     }
 
     suspend fun submitRecordingFeedback(

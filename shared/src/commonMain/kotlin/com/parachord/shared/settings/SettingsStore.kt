@@ -147,6 +147,8 @@ class SettingsStore(
          *  key before moving on, so resume picks up where it left off).
          *  Mirrors desktop's `love_pushed_keys`. */
         const val LOVE_PUSHED_KEYS = "love_pushed_keys"
+        /** The loved-tracks import's cursor per service (#861). Desktop's key. */
+        const val LOVE_IMPORT_CURSOR = "love_import_cursor"
         /** Home's getting-started state, JSON `{active, played, skipped}` (desktop `home_getting_started`). */
         const val HOME_GETTING_STARTED = "home_getting_started"
         /** Dismissed "Finish setting up" item ids, CSV (desktop `home_setup_dismissed`). */
@@ -805,6 +807,9 @@ class SettingsStore(
     suspend fun getAppleMusicUserToken(): String? =
         secureStore.get("apple_music_user_token")?.ifBlank { null }
 
+    /** The Music User Token as it changes (the love rows follow an Apple Music sign-in). */
+    fun getAppleMusicUserTokenFlow(): Flow<String?> = secureStore.observe("apple_music_user_token")
+
     @Throws(Throwable::class)
     suspend fun setAppleMusicUserToken(token: String) {
         secureStore.set("apple_music_user_token", token)
@@ -1208,6 +1213,18 @@ class SettingsStore(
         if (providerId == "spotify") kv.setString(SYNC_SELECTED_PLAYLIST_IDS, csv)
     }
 
+    override suspend fun getSuppressedPlaylists(): Map<String, Set<String>> =
+        com.parachord.shared.sync.PlaylistSuppression.decode(
+            kv.getStringOrNull(com.parachord.shared.sync.PlaylistSuppression.STORE_KEY),
+        )
+
+    override suspend fun setSuppressedPlaylists(suppressed: Map<String, Set<String>>) {
+        kv.setString(
+            com.parachord.shared.sync.PlaylistSuppression.STORE_KEY,
+            com.parachord.shared.sync.PlaylistSuppression.encode(suppressed),
+        )
+    }
+
     override suspend fun getPlaylistChannels(localPlaylistId: String): Set<String>? {
         ensureMigrated()
         val raw = kv.getStringOrNull(playlistChannelsKey(localPlaylistId)) ?: return null
@@ -1551,36 +1568,85 @@ class SettingsStore(
      * service caches in-memory after the first read.
      */
     @Throws(Throwable::class)
-    suspend fun getLovePushedKeys(): Map<String, Map<String, Long>> {
+    suspend fun getLovePushedKeys(): Map<String, Map<String, com.parachord.shared.loves.LoveMark>> {
         ensureMigrated()
-        val raw = kv.getStringOrNull(LOVE_PUSHED_KEYS) ?: return emptyMap()
-        if (raw.isBlank()) return emptyMap()
+        return parseLoveMarks(kv.getStringOrNull(LOVE_PUSHED_KEYS))
+    }
+
+    /** The push marks as they change (the Settings rows' unsent count). */
+    fun getLovePushedKeysFlow(): Flow<Map<String, Map<String, com.parachord.shared.loves.LoveMark>>> =
+        migratedFlow().flatMapConcat { kv.observeString(LOVE_PUSHED_KEYS, default = "").map { parseLoveMarks(it) } }
+
+    private fun parseLoveMarks(raw: String?): Map<String, Map<String, com.parachord.shared.loves.LoveMark>> {
+        if (raw.isNullOrBlank()) return emptyMap()
         return try {
             val element = kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject
-            element.mapValues { (_, inner) ->
-                inner.jsonObject.mapValues { (_, ts) ->
-                    ts.jsonPrimitive.long
-                }
-            }
+            element.mapNotNull { (trackId, inner) ->
+                val marks = (inner as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (service, value) ->
+                    com.parachord.shared.loves.loveMarkOf(value)?.let { service to it }
+                }?.toMap().orEmpty()
+                if (marks.isEmpty()) null else trackId to marks
+            }.toMap()
         } catch (_: Exception) {
             emptyMap()
         }
     }
 
-    /** Persist the idempotency map. Called per-track after each successful push. */
+    /**
+     * Persist the idempotency map. A mark is a timestamp, or `{ at, mbid }` when the
+     * push stored a recording MBID (desktop's shape, #861).
+     */
     @Throws(Throwable::class)
-    suspend fun setLovePushedKeys(map: Map<String, Map<String, Long>>) {
+    suspend fun setLovePushedKeys(map: Map<String, Map<String, com.parachord.shared.loves.LoveMark>>) {
         ensureMigrated()
         val obj = kotlinx.serialization.json.buildJsonObject {
             for ((trackId, services) in map) {
                 putJsonObject(trackId) {
-                    for ((service, ts) in services) {
-                        put(service, ts)
+                    for ((service, mark) in services) {
+                        put(service, com.parachord.shared.loves.loveMarkJson(mark))
                     }
                 }
             }
         }
         kv.setString(LOVE_PUSHED_KEYS, obj.toString())
+    }
+
+    /**
+     * The loved-tracks import's cursor per service (#861, desktop's `love_import_cursor`):
+     * the newest loved-at time (seconds) a complete import has read.
+     */
+    @Throws(Throwable::class)
+    suspend fun getLoveImportCursors(): Map<String, Long> {
+        ensureMigrated()
+        val raw = kv.getStringOrNull(LOVE_IMPORT_CURSOR) ?: return emptyMap()
+        return try {
+            kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject.mapNotNull { (k, v) ->
+                (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()?.let { k to it }
+            }.toMap()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun getLoveImportCursorsFlow(): Flow<Map<String, Long>> = migratedFlow().flatMapConcat {
+        kv.observeString(LOVE_IMPORT_CURSOR, default = "").map { raw ->
+            try {
+                if (raw.isBlank()) emptyMap()
+                else kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject.mapNotNull { (k, v) ->
+                    (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()?.let { k to it }
+                }.toMap()
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setLoveImportCursor(service: String, cursor: Long) {
+        val next = getLoveImportCursors() + (service to cursor)
+        kv.setString(LOVE_IMPORT_CURSOR, kotlinx.serialization.json.buildJsonObject {
+            for ((k, v) in next) put(k, v)
+        }.toString())
     }
 
     /** The saved getting-started state, or null when none is saved or it can't be read. */

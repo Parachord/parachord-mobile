@@ -77,9 +77,6 @@ interface ResolverRuntime {
      * this for ids returned by [ResolverGating.axeResolverIds] (minus excludes).
      *
      * [album] is forwarded to the plugin's `resolve(artist, title, album, …)`.
-     * iOS passes it through (its `.axe` resolvers use it for disambiguation);
-     * Android's impl passes `null` (parity with its pre-#210 `resolveViaPlugin`,
-     * which always passed `null`) — each platform preserves its prior behavior.
      */
     suspend fun resolveAxe(
         resolverId: String,
@@ -88,4 +85,24 @@ interface ResolverRuntime {
         targetArtist: String?,
         album: String?,
     ): ResolvedSource?
+
+    /**
+     * [resolveAxe] with the target's album and recording identity ([MatchTarget]),
+     * which a plug-in answering its service's results as a **list** needs: the app
+     * ranks that list itself ([pickResolveAnswer] → [selectBestMatch]), and the
+     * album breaks a tie between recordings that share artist and title exactly
+     * while an exact ISRC or recording MBID wins before any name comparison
+     * (mobile #719, desktop parachord#1258 step 1). The coordinator always calls
+     * this overload; the default drops the identity and delegates, so a runtime
+     * or fake that doesn't pick needs no change.
+     */
+    suspend fun resolveAxe(
+        resolverId: String,
+        query: String,
+        targetTitle: String?,
+        targetArtist: String?,
+        album: String?,
+        targetIsrc: String?,
+        targetMbid: String?,
+    ): ResolvedSource? = resolveAxe(resolverId, query, targetTitle, targetArtist, album)
 }

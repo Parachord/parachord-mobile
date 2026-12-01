@@ -36,6 +36,11 @@ class TrackTombstoneService(private val store: TombstoneStore) {
         TrackTombstones.filterRemoteByTombstones(store, items, providerId, currentTimeMillis(), externalIdOf)
     }
 
+    /** Every tombstone as it stands (the loved-tracks import reads it, #861). Throws when the store can't be read. */
+    suspend fun snapshot(): Map<String, Map<String, Tombstone>> = mutex.withLock {
+        store.read().mapValues { (_, bucket) -> bucket.toMap() }
+    }
+
     /** Sweep entries older than TTL. Call once per app launch. Returns count pruned. */
     suspend fun prune(ttlMs: Long = TrackTombstones.TTL_MS): Int = mutex.withLock {
         TrackTombstones.pruneExpired(store, ttlMs, currentTimeMillis())

@@ -2173,7 +2173,7 @@ class PlaybackController constructor(
                 // gap, Android can kill the process between songs.
                 sendExternalPlaybackStart(routedTrack)
 
-                (action.handler as? EmbedPlaybackHandler)?.volumeFraction =
+                (action.handler as? com.parachord.android.playback.handlers.PageVolumeHandler)?.volumeFraction =
                     resolverVolumeFraction(routedTrack.resolver)
 
                 try {
@@ -2332,7 +2332,12 @@ class PlaybackController constructor(
                         it.volumeFraction = fraction
                         it.setVolume(fraction)
                     }
-                    if (current == "spotify") router.getSpotifyHandler().reapplyConnectVolume()
+                    if (current == "applemusic") {
+                        router.getAppleMusicHandler().let {
+                            it.volumeFraction = fraction
+                            it.setVolume(fraction)
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -3202,6 +3207,7 @@ class PlaybackController constructor(
             appleMusicId = track.appleMusicId,
             soundcloudId = track.soundcloudId,
             recordingMbid = track.recordingMbid,
+            album = track.album,
         )
         resolverScoring.selectBest(sources) != null
     }
@@ -3890,6 +3896,9 @@ class PlaybackController constructor(
                     targetTitle = track.title,
                     targetArtist = track.artist,
                     excludeResolvers = setOf(excluded),
+                    // The album breaks a tie between recordings that share artist
+                    // and title (#719); the identity decides first (#402).
+                    album = track.album,
                     targetIsrc = track.isrc,
                     targetMbid = track.recordingMbid,
                 )
@@ -4692,6 +4701,9 @@ class PlaybackController constructor(
                     "${track.title} ${track.artist}",
                     targetTitle = track.title,
                     targetArtist = track.artist,
+                    // The album breaks a tie between recordings that share artist
+                    // and title (#719); the identity decides first (#402).
+                    album = track.album,
                     targetIsrc = track.isrc,
                     targetMbid = track.recordingMbid,
                 )
@@ -4702,12 +4714,18 @@ class PlaybackController constructor(
                     Log.d(TAG, "Play fill: nothing new for '${track.title}'" +
                         if (report.failed.isNotEmpty()) " (couldn't answer: ${report.failed})" else "")
                     if (current == null && report.sources.isNotEmpty()) {
-                        trackResolverCache.putSources(track.title, track.artist, report.sources, report.failed)
+                        trackResolverCache.putSources(
+                            track.title, track.artist, report.sources, report.failed,
+                            album = track.album, isrc = track.isrc, mbid = track.recordingMbid,
+                        )
                     }
                     return@launch
                 }
                 Log.d(TAG, "Play fill: '${track.title}' → ${merged.map { it.resolver }}")
-                trackResolverCache.putSources(track.title, track.artist, merged, report.failed)
+                trackResolverCache.putSources(
+                    track.title, track.artist, merged, report.failed,
+                    album = track.album, isrc = track.isrc, mbid = track.recordingMbid,
+                )
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Play fill failed for '${track.title}': ${e.message}")
@@ -4728,7 +4746,9 @@ class PlaybackController constructor(
                 query,
                 targetTitle = track.title,
                 targetArtist = track.artist,
-                // Recording identity → exact-ID matches score 1.0 (#402).
+                // The album breaks a tie between recordings that share artist
+                // and title (#719); the identity decides first (#402).
+                album = track.album,
                 targetIsrc = track.isrc,
                 targetMbid = track.recordingMbid,
             )
@@ -4741,7 +4761,10 @@ class PlaybackController constructor(
 
             // Cache the results so reselectBestSource works for queue tracks too;
             // resolvers that couldn't answer are asked again later (#566).
-            trackResolverCache.putSources(track.title, track.artist, sources, report.failed)
+            trackResolverCache.putSources(
+                track.title, track.artist, sources, report.failed,
+                album = track.album, isrc = track.isrc, mbid = track.recordingMbid,
+            )
 
             val best = resolverScoring.selectBest(sources)
                 ?: return OnTheFlyResolve(track, resolversCouldNotAnswer = report.failed.isNotEmpty())

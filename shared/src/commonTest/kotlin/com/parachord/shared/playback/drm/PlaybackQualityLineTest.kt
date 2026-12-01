@@ -167,6 +167,11 @@ class PlaybackQualityLineTest {
     @Test
     fun `only a Dolby Atmos label is immersive`() {
         assertTrue(isImmersiveQuality(qualityLabel(CodecFamilies.EC3, isSpatial = false)))
+        assertEquals(
+            DOLBY_ATMOS_LABEL,
+            qualityLabel(codecFamilyOf("ec+3", "audio/eac3-joc"), isSpatial = true),
+        )
+        assertTrue(isImmersiveQuality(qualityLabel(codecFamilyOf("ec+3", null), isSpatial = false)))
         assertEquals(false, isImmersiveQuality(qualityLabel(CodecFamilies.FLAC, isSpatial = false)))
         assertEquals(false, isImmersiveQuality(null))
     }

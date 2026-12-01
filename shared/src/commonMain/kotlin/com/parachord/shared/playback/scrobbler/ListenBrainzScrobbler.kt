@@ -7,10 +7,6 @@ import com.parachord.shared.platform.Log
 import com.parachord.shared.settings.SettingsStore
 import kotlin.coroutines.cancellation.CancellationException
 
-/** 36-char MusicBrainz Identifier shape — required by LB feedback API. */
-private val LB_MBID_PATTERN =
-    Regex("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$", RegexOption.IGNORE_CASE)
-
 /**
  * ListenBrainz scrobbler — submits listens + loves through the shared Ktor
  * [ListenBrainzClient] (#193, KMP). Mirrors the desktop's listenbrainz-scrobbler.js.
@@ -94,35 +90,4 @@ class ListenBrainzScrobbler(
         }
     }
 
-    /**
-     * Push a love (feedback score=1) to ListenBrainz. Issue #125 — opt-in
-     * cross-service love sync. One-way (no unlove). Requires a 36-char-UUID
-     * `track.recordingMbid`; falls through to the MBID Mapper when the row
-     * lacks one. Silent skip on no resolution (caller leaves the idempotency
-     * key untouched). Throws on hard API failure.
-     */
-    override suspend fun loveTrack(track: Track) {
-        val token = settingsStore.getListenBrainzToken()
-            ?: throw IllegalStateException("ListenBrainz not authenticated (no token)")
-
-        val mbid = track.recordingMbid?.takeIf { LB_MBID_PATTERN.matches(it) }
-            ?: try {
-                mbidEnrichment.getRecordingMbid(track.artist, track.title, track.isrc)
-                    ?.takeIf { LB_MBID_PATTERN.matches(it) }
-            } catch (e: Exception) {
-                Log.w(TAG, "MBID mapper lookup failed for '${track.artist} - ${track.title}': ${e.message}")
-                null
-            }
-
-        if (mbid == null) {
-            Log.d(TAG, "Skipping LB love for '${track.artist} - ${track.title}': no MBID resolvable")
-            return
-        }
-
-        val ok = listenBrainzClient.submitRecordingFeedback(mbid, score = 1, token = token)
-        if (!ok) {
-            throw RuntimeException("ListenBrainz feedback API rejected love for $mbid")
-        }
-        Log.d(TAG, "Loved on ListenBrainz: ${track.artist} — ${track.title} ($mbid)")
-    }
 }

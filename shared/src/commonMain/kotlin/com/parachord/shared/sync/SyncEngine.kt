@@ -1488,6 +1488,9 @@ class SyncEngine constructor(
     ): NwayShadowEntry? {
         val localId = baseline.localPlaylistId
         val playlist = playlistDao.getById(localId) ?: return null
+        // Kept local only (#898): nothing is sent, so no copy is reconciled. The
+        // baseline stays as it was, so Resume picks up from there.
+        if (playlist.localOnly) return null
         val mirrors = getPlaylistMirrors(localId)
         if (mirrors.isEmpty()) return null
         val storedTokens = syncPlaylistNwayDao.selectForLocal(localId).associateBy { it.providerId }
@@ -2553,7 +2556,11 @@ class SyncEngine constructor(
         // override is authoritative for a given playlist; otherwise the allowlist
         // (empty = import all) applies.
         val spotifyAllow = settingsStore.getPullPlaylists(SpotifySyncProvider.PROVIDER_ID)
+        // A remote whose playlist was deleted here is never pulled again (#894),
+        // whatever the override or the allowlist says.
+        val suppressedSpotify = settingsStore.getSuppressedPlaylists()
         val selectedRemote = remotePlaylists.filter {
+            if (PlaylistSuppression.isSuppressed(suppressedSpotify, providerId, it.spotifyId)) return@filter false
             val override = settingsStore.getPlaylistChannels("spotify-${it.spotifyId}")
             if (override != null) SpotifySyncProvider.PROVIDER_ID in override
             else spotifyAllow.isEmpty() || it.spotifyId in spotifyAllow
@@ -2980,7 +2987,10 @@ class SyncEngine constructor(
         // playlist is NOT auto-deleted here — the picker's keep/remove prompt
         // handles deselection explicitly (detach to keep, delete to remove).
         val pullAllow = settingsStore.getPullPlaylists(providerId)
+        val suppressed = settingsStore.getSuppressedPlaylists()
         suspend fun pullable(remote: SyncedPlaylist): Boolean {
+            // A remote whose playlist was deleted here is never pulled again (#894).
+            if (PlaylistSuppression.isSuppressed(suppressed, providerId, remote.spotifyId)) return false
             val override = settingsStore.getPlaylistChannels("$providerId-${remote.spotifyId}")
             return if (override != null) providerId in override
             else pullAllow.isEmpty() || remote.spotifyId in pullAllow
@@ -3383,12 +3393,18 @@ class SyncEngine constructor(
         // ListenBrainz still defaults to a NONE selection, so a fresh install with no
         // LB links never pushes to LB (candidates empty → whole push short-circuits).
         val allPlaylists = playlistDao.getAllSync()
+        // Kept local only (#898, desktop's push loops): the links stay, nothing is sent.
         val candidates = allPlaylists.filter {
-            it.name.isNotBlank() && shouldPushToProvider(it, providerId)
+            it.name.isNotBlank() && !it.localOnly && shouldPushToProvider(it, providerId)
         }
 
         val remoteById = remotePlaylists.associateBy { it.spotifyId }
-        val ownedRemoteByName = remotePlaylists.filter { it.isOwned }
+        // A suppressed remote belongs to a playlist deleted here (#894): a
+        // same-named playlist makes its own copy rather than taking it over
+        // (desktop's create gateway, parachord#1721).
+        val suppressedHere = settingsStore.getSuppressedPlaylists()
+        val ownedRemoteByName = remotePlaylists
+            .filter { it.isOwned && !PlaylistSuppression.isSuppressed(suppressedHere, providerId, it.spotifyId) }
             .groupBy { it.entity.name.trim().lowercase() }
 
         // Pre-fetch each candidate's link once: reused by the mass-floor pre-pass
@@ -4016,6 +4032,8 @@ class SyncEngine constructor(
         // two exceptions: CancellationException (KMP cancellation rule) and
         // AppleMusicReauthRequiredException (a 401 reauth must surface to the
         // higher-level handler — a transient 400 must not).
+        // Kept local only (#898, desktop's push loops): the links stay, nothing is sent.
+        if (playlist.localOnly) return
         // Already held this sync for unmatched tracks (#807): don't search again.
         if (hydrationBudgetMutex.withLock { "${playlist.id}|${provider.id}" in heldPushes }) return
         try {
@@ -4299,16 +4317,49 @@ class SyncEngine constructor(
                 result = result,
             ))
         }
+        // Keep every remote the playlist had from coming back (#894, desktop
+        // parachord#1721): whether or not the person deleted it on a service,
+        // a kept remote would otherwise be imported again as a new playlist on
+        // the next pull. Read before the rows below are dropped.
+        suppressRemotesOf(playlist.id)
         // Local cleanup — drop every link, sync source, and the pull source so
-        // the next sync can't re-link or re-import the deleted playlist. (Kept
-        // remotes may still re-import on a later pull — playlist tombstones are
-        // out of scope; matches desktop.)
+        // the next sync can't re-link the deleted playlist.
         syncPlaylistLinkDao.deleteForLocal(playlist.id)
         syncSourceDao.getByItem(playlist.id, "playlist").forEach {
             syncSourceDao.deleteByKey(playlist.id, "playlist", it.providerId)
         }
         syncPlaylistSourceDao.deleteForLocal(playlist.id)
         return attempts
+    }
+
+    /**
+     * Suppress every remote [localPlaylistId] has ([PlaylistSuppression]): its
+     * pull source, the remote its id names, its push links and its sync
+     * sources. Each provider's pull allowlist loses those ids too, while
+     * another stays (desktop's `unselectTargets`; an emptied allowlist would
+     * mean "import all" here).
+     */
+    private suspend fun suppressRemotesOf(localPlaylistId: String) {
+        val source = syncPlaylistSourceDao.selectForLocal(localPlaylistId)
+            ?.let { RemotePlaylistRef(it.providerId, it.externalId) }
+        val implied = impliedPlaylistProvider(localPlaylistId)?.let { provider ->
+            impliedPlaylistExternalId(localPlaylistId)?.let { RemotePlaylistRef(provider, it) }
+        }
+        val links = syncPlaylistLinkDao.selectForLocal(localPlaylistId)
+            .map { RemotePlaylistRef(it.providerId, it.externalId) }
+        val sources = syncSourceDao.getByItem(localPlaylistId, "playlist")
+            .mapNotNull { row -> row.externalId?.let { RemotePlaylistRef(row.providerId, it) } }
+        val targets = PlaylistSuppression.stopSyncingTargets(source, implied, links, sources)
+        if (targets.isEmpty()) return
+        settingsStore.setSuppressedPlaylists(
+            PlaylistSuppression.suppress(settingsStore.getSuppressedPlaylists(), targets),
+        )
+        for ((providerId, refs) in targets.groupBy { it.providerId }) {
+            val allow = settingsStore.getPullPlaylists(providerId)
+            val trimmed = PlaylistSuppression.allowlistAfterDelete(allow, refs.map { it.externalId })
+            if (trimmed != allow) settingsStore.setPullPlaylists(providerId, trimmed)
+        }
+        Log.d(TAG, "Deleted playlist $localPlaylistId: kept ${targets.size} remote(s) from importing again")
     }
 
     /**

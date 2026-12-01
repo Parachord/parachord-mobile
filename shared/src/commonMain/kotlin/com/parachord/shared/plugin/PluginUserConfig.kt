@@ -5,6 +5,9 @@ import com.parachord.shared.store.SecureTokenStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -21,6 +24,13 @@ import kotlinx.serialization.json.put
  *   never the credential-bearing ones;
  * - `password` fields → [SecureTokenStore] (Keystore / Keychain), one key per
  *   secret, never in plain prefs or backups.
+ *
+ * - what the plugin saved itself through `this.host.saveConfig`
+ *   ([savePatch], desktop parachord#1728: Plex's sign-in token and its
+ *   libraries) → [SecureTokenStore] as one JSON object under
+ *   `plugin_saved_config_<id>`, since it can hold a token. A patch key that
+ *   names a declared field goes to that field's store instead, so a value
+ *   lives in one place.
  *
  * The plugin's own `isConfigured` decides readiness — this class never
  * second-guesses a plugin's rules.
@@ -39,6 +49,9 @@ class PluginUserConfig(
 
         /** SecureTokenStore key for one plugin secret. */
         fun secretKey(pluginId: String, field: String): String = "plugin_secret_${pluginId}_$field"
+
+        /** SecureTokenStore key for the settings a plugin saved itself ([savePatch]). */
+        fun savedKey(pluginId: String): String = "plugin_saved_config_$pluginId"
 
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -108,14 +121,62 @@ class PluginUserConfig(
      * "password": … }` for Subsonic — omitting unset fields.
      */
     suspend fun configJson(pluginId: String): String = buildJsonObject {
+        for ((key, value) in savedValues(pluginId)) put(key, value)
         for (field in fields(pluginId)) {
             value(pluginId, field).takeIf { it.isNotEmpty() }?.let { put(field.key, it) }
         }
     }.toString()
 
     /**
+     * `this.host.saveConfig(patch)` (desktop parachord#1728): merge [patch]
+     * into what's stored for the plugin by desktop's rule
+     * ([mergeConfigPatch]: a key replaces, null removes), read fresh, and
+     * answer the stored settings' JSON. Only a loaded plugin with generic
+     * settings may save: the apps' own sheets keep the others' settings.
+     * The patch's values are never logged.
+     */
+    suspend fun savePatch(pluginId: String, patch: JsonObject): String = saveMutex.withLock {
+        if (!usesGenericSettings(pluginId) || plugins().none { it.id == pluginId }) {
+            throw PluginConfigSaveException("This app can\u2019t save that plug-in\u2019s settings")
+        }
+        val fields = fields(pluginId).associateBy { it.key }
+        val texts = textValues(pluginId).toMutableMap()
+        val rest = LinkedHashMap<String, JsonElement>()
+        for ((key, value) in patch) {
+            val field = fields[key]
+            val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+            when {
+                field == null || (value !is JsonNull && text == null) -> rest[key] = value
+                field.type == "password" ->
+                    if (text.isNullOrEmpty()) secureStore.remove(secretKey(pluginId, key)) else secureStore.set(secretKey(pluginId, key), text)
+                text.isNullOrBlank() -> texts.remove(key)
+                else -> texts[key] = text
+            }
+        }
+        kv.setString(TEXT_KEY_PREFIX + pluginId, buildJsonObject { texts.forEach { (k, v) -> put(k, v) } }.toString())
+        val saved = mergeConfigPatch(savedValues(pluginId), JsonObject(rest))
+        if (saved.isEmpty()) secureStore.remove(savedKey(pluginId)) else secureStore.set(savedKey(pluginId), saved.toString())
+        configCacheMutex.withLock {
+            configCache = null
+            configGeneration++
+        }
+        onConfigSaved(pluginId)
+        configJson(pluginId)
+    }
+
+    private val saveMutex = Mutex()
+
+    /** What the plugin saved itself ([savePatch]); empty when nothing or unreadable. */
+    private fun savedValues(pluginId: String): JsonObject = try {
+        secureStore.get(savedKey(pluginId))?.let { json.parseToJsonElement(it) as? JsonObject } ?: JsonObject(emptyMap())
+    } catch (_: Exception) {
+        JsonObject(emptyMap())
+    }
+
+    /**
      * Configs for every loaded plugin edited through the generic editor
-     * ([usesGenericSettings]) with configurable fields, for the resolver
+     * ([usesGenericSettings]) with configurable fields or settings it saved
+     * itself ([savePatch]), for the resolver
      * config provider (merged field by field after the per-service configs,
      * [mergeResolverConfigs], so a plugin's own fields win and its unset ones
      * leave the per-service values in place). Cached — the provider runs before every plugin
@@ -123,7 +184,9 @@ class PluginUserConfig(
      * field — and the cache drops on [save] or a plugin-set change.
      */
     suspend fun pluginConfigs(): Map<String, String> {
-        val plugins = plugins().filter { it.configFields.isNotEmpty() && usesGenericSettings(it.id) }
+        val plugins = plugins().filter {
+            usesGenericSettings(it.id) && (it.configFields.isNotEmpty() || secureStore.contains(savedKey(it.id)))
+        }
         val fingerprint = plugins.joinToString(";") { p -> p.id + ":" + p.configFields.joinToString(",") { it.key } }
         val generationAtBuild: Long
         configCacheMutex.withLock {

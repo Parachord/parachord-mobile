@@ -61,6 +61,7 @@ import com.parachord.shared.playback.scrobbler.ListenBrainzScrobbler
 import com.parachord.shared.platform.Log
 import com.parachord.shared.platform.randomUUID
 import kotlinx.coroutines.flow.first
+import com.parachord.shared.loves.rowsFlow
 import com.parachord.shared.playback.scrobbler.ScrobbleManager
 import com.parachord.shared.playback.scrobbler.ScrobblePluginDispatch
 import com.parachord.shared.playback.scrobbler.ScrobbleState
@@ -302,14 +303,33 @@ data class IosPluginField(val key: String, val secret: Boolean, val label: Strin
 /** A Test connection result: [ok] and the line to show. */
 data class IosConnectionTest(val ok: Boolean, val message: String)
 
-data class IosLoveBackfill(
-    val service: String = "",
-    val running: Boolean = false,
-    val done: Boolean = false,
-    val pushed: Int = 0,
-    val skipped: Int = 0,
-    val failed: Int = 0,
-    val total: Int = 0,
+/** A love provider's Settings rows (#861, shared `loveRowsView`), flattened for Swift. */
+data class IosLoveRows(
+    val service: String,
+    val importShown: Boolean,
+    val importLabel: String,
+    val importHint: String,
+    val importButton: String,
+    val importEnabled: Boolean,
+    val importBusy: Boolean,
+    val pushLabel: String,
+    val pushHint: String,
+    val pushChecked: Boolean,
+    val pushEnabled: Boolean,
+    val sendShown: Boolean,
+    val sendLabel: String,
+    val sendHint: String,
+    val sendBusy: Boolean,
+    val sendButton: String,
+)
+
+/** What tapping Import does first: [question] non-null asks it (title, message, button), else [notice] says why not. */
+data class IosLoveImportStart(
+    val start: Boolean,
+    val questionTitle: String?,
+    val questionMessage: String?,
+    val questionButton: String?,
+    val notice: String?,
 )
 
 /** Flat share-URL result for the iOS share sheet (#222). */
@@ -559,9 +579,12 @@ class IosContainer private constructor() {
             syncEngine, syncPlaylistLinkDao, syncPlaylistSourceDao,
             mbidEnrichTrack = { trackId, artist, title -> mbidEnrichmentService.enrichInBackground(trackId, artist, title) },
             mbidEnrichBatch = { tracks -> tracks.forEach { mbidEnrichmentService.enrichInBackground(it.id, it.artist, it.title) } },
-            // Loved-tracks push (#125), as on Android: a user's collection add
-            // sends a love to each service whose toggle is on.
-            pushLovedTrack = { track -> lovesPushService.pushLoved(track) },
+            // Loves (#125 / #861), as on Android: a user's collection add sends a
+            // love to each service whose push is on.
+            pushLovedTrack = { track -> lovesService.pushLoved(track) },
+            // A removal tombstones the love for the import (#861).
+            lovedTrackRemoved = { track -> lovesService.onLoveRemoved(track) },
+            lovedTrackAdded = { track -> lovesService.onLoveAdded(track) },
             tombstones = tombstoneService,
             kv = kvStore,
         )
@@ -1065,8 +1088,8 @@ class IosContainer private constructor() {
     suspend fun resolverVolumePercent(resolverId: String): Int =
         ResolverVolume.effectiveVolumePercent(100, resolverVolumeOffsetDb(resolverId))
 
-    /** Whether a slider should be offered at all — false for Apple Music
-     *  (system volume) and browser-playback resolvers. */
+    /** Whether a slider should be offered at all: false for Apple Music
+     *  (system volume), embedded pages, and Spotify (the phone's volume). */
     fun isResolverVolumeControllable(resolverId: String): Boolean =
         resolverVolumeControl(resolverId).controllable
 
@@ -1074,13 +1097,21 @@ class IosContainer private constructor() {
     fun resolverVolumeDisabledReason(resolverId: String): String? =
         resolverVolumeControl(resolverId).reason
 
+    /** The line under Spotify's row ("Spotify on this phone plays at your phone's volume."), else null. */
+    fun resolverVolumeDeviceTip(resolverId: String, pluginName: String): String? =
+        resolverVolumeControl(resolverId)
+            .takeIf { it.tipKind == ResolverVolume.TipKind.DEVICE }
+            ?.tip(pluginName)
+
     /** Decided by the plug-in's declared capabilities (shared rule); embed
      *  pages can't take a volume on iOS (WebKit ignores a media element's
-     *  `volume`), so `embedVolumeApplies` is false here. */
+     *  `volume`), so `embedVolumeApplies` is false here, and Apple Music's
+     *  native player has no volume (`webPlayerVolumeApplies` false). */
     private fun resolverVolumeControl(resolverId: String): ResolverVolume.VolumeControl =
         ResolverVolume.controllability(
             pluginManager.plugins.value.firstOrNull { it.id == resolverId }?.capabilities,
             embedVolumeApplies = false,
+            playsAtPhoneVolume = ResolverVolume.playsAtPhoneVolume(resolverId),
         )
 
     @Throws(Throwable::class)
@@ -3327,55 +3358,101 @@ class IosContainer private constructor() {
     fun getLastFmConnectedFlow(): Flow<Boolean> =
         settingsStore.getLastFmSessionKeyFlow().map { it != null }
 
-    // ── Loved-tracks push to Last.fm / ListenBrainz (#125, shared with Android) ──
-    /** One instance: its backfill progress is what the Settings sheets show. */
-    val lovesPushService: com.parachord.shared.playback.LovesPushService by lazy {
-        com.parachord.shared.playback.LovesPushService(scrobblers, settingsStore)
+    // ── Loved tracks (#861): Import, Push and Send through the love providers, as on Android ──
+    /** One instance: its runs' progress is what the Settings sheets show. */
+    val lovesService: com.parachord.shared.loves.LovesService by lazy {
+        com.parachord.shared.loves.LovesService(
+            builtIn = listOf(
+                com.parachord.shared.loves.LastFmLoveProvider(settingsStore, lastFmClient, appConfig),
+                com.parachord.shared.loves.ListenBrainzLoveProvider(
+                    settingsStore, listenBrainzClient, mbidEnrichmentService, musicBrainzClient,
+                ),
+            ),
+            // A plug-in's own loves (#861 step 2). The resolver cache lives in Swift, so
+            // a server's library is the source iOS knows here; else the plug-in's search.
+            pluginProviders = com.parachord.shared.loves.pluginLoveProviders(
+                pluginManager,
+                com.parachord.shared.loves.pluginLoveCalls(pluginManager, pluginUserConfig) { track ->
+                    librarySources(track.artist, track.title)
+                },
+            ),
+            settingsStore = settingsStore,
+            tombstones = tombstoneService,
+            lovedTracks = { com.parachord.shared.repository.lovedTracks(trackDao.getAll().first()) },
+            insertImported = { rows -> libraryRepository.addImportedLoves(rows) },
+            lookupRecordingTitle = { mbid -> musicBrainzClient.lookupRecordingTitle(mbid) },
+            notify = { message -> pendingNotices.post(message) },
+        ).also { it.start() }
     }
 
-    /** The services ("lastfm", "listenbrainz") whose love-push toggle is on. */
-    fun watchLovePushEnabled(onEach: (List<String>) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(settingsStore.getLovePushEnabledFlow()) { value ->
+    /** Each love provider's Settings rows, as they change. */
+    fun watchLoveRows(onEach: (List<IosLoveRows>) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(
+            lovesService.rowsFlow(
+                settingsStore,
+                trackDao.getAll().map { com.parachord.shared.repository.lovedTracks(it) },
+                combine(com.parachord.shared.loves.loveAccountChanges(settingsStore), pluginManager.plugins) { a, p -> a to p },
+            ),
+        ) { value ->
             @Suppress("UNCHECKED_CAST")
-            val map = value as? Map<String, Boolean> ?: emptyMap()
-            onEach(map.filterValues { it }.keys.sorted())
+            val map = value as? Map<String, com.parachord.shared.loves.LoveRowsView> ?: emptyMap()
+            onEach(map.map { (id, r) ->
+                IosLoveRows(
+                    id, r.importShown, r.importLabel, r.importHint, r.importButton, r.importEnabled, r.importBusy,
+                    r.pushLabel, r.pushHint, r.pushChecked, r.pushEnabled,
+                    r.sendShown, r.sendLabel, r.sendHint, r.sendBusy, com.parachord.shared.loves.LoveCopy.SEND_BUTTON,
+                )
+            })
         }
+
+    /**
+     * Loves in sync (#861 step 3): every love provider's push switch, as the Sync
+     * picker and a sync sheet show it (shared `loveSyncRow`). Read when they open.
+     */
+    @Throws(Throwable::class)
+    suspend fun loveSyncRows(): List<com.parachord.shared.loves.LoveSyncRow> {
+        val enabled = settingsStore.getLovePushEnabled()
+        return lovesService.providers.map { p -> com.parachord.shared.loves.loveSyncRow(p, p.rowState(), enabled[p.id] == true) }
+    }
+
+    /** The Sync picker's loves-only rows (shared `loveSyncMenuRows`). */
+    @Throws(Throwable::class)
+    suspend fun loveSyncMenuRows(): List<com.parachord.shared.loves.LoveSyncRow> =
+        com.parachord.shared.loves.loveSyncMenuRows(loveSyncRows())
+
+    /** The "Loved tracks" switch of [providerId]'s sync sheet, null when it has none. */
+    @Throws(Throwable::class)
+    suspend fun loveSyncSheetRow(providerId: String): com.parachord.shared.loves.LoveSyncRow? =
+        com.parachord.shared.loves.loveSyncSheetRow(loveSyncRows(), providerId)
 
     @Throws(Throwable::class)
     suspend fun setLovePushEnabled(service: String, enabled: Boolean) =
         settingsStore.setLovePushEnabled(service, enabled)
 
-    /** Backfill progress, flattened for Swift. */
-    fun watchLoveBackfill(onEach: (IosLoveBackfill) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(lovesPushService.backfillState) { value ->
-            onEach(
-                when (value) {
-                    is com.parachord.shared.playback.LovesPushService.BackfillState.Running ->
-                        IosLoveBackfill(value.service, running = true, done = false,
-                            pushed = value.pushed, skipped = value.skipped, failed = value.failed, total = value.total)
-                    is com.parachord.shared.playback.LovesPushService.BackfillState.Done ->
-                        IosLoveBackfill(value.service, running = false, done = true,
-                            pushed = value.pushed, skipped = value.skipped, failed = value.failed, total = 0)
-                    else -> IosLoveBackfill()
-                },
-            )
-        }
+    /** "Send N loved tracks to X". Runs on the loves service, so leaving the sheet doesn't stop it. */
+    fun sendLoves(service: String) = lovesService.startSend(service)
 
-    /** Pushes every collection track to [service] (Android `SettingsViewModel.runLoveBackfill`).
-     *  Runs on the app scope so leaving the sheet doesn't stop it. */
-    fun runLoveBackfill(service: String) {
-        appScope.launch {
-            try {
-                val tracks = libraryRepository.getAllTracks().first()
-                lovesPushService.runBackfill(service, tracks)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                com.parachord.shared.platform.Log.w("IosContainer", "Love backfill for $service failed: ${e.message}")
+    /**
+     * Tap on Import (Android `SettingsViewModel.importLoves`): starts at once, or returns
+     * the question to ask first, or the reason it can't start.
+     */
+    @Throws(Throwable::class)
+    suspend fun importLoves(service: String): IosLoveImportStart =
+        when (val start = lovesService.prepareImport(service)) {
+            is com.parachord.shared.loves.LoveImportStart.Confirm ->
+                IosLoveImportStart(false, start.title, start.message, start.button, null)
+            is com.parachord.shared.loves.LoveImportStart.Blocked -> IosLoveImportStart(false, null, null, null, start.message)
+            com.parachord.shared.loves.LoveImportStart.Ready -> {
+                lovesService.startImport(service)
+                IosLoveImportStart(true, null, null, null, null)
             }
+            com.parachord.shared.loves.LoveImportStart.NotAvailable -> IosLoveImportStart(false, null, null, null, null)
         }
-    }
 
-    fun dismissLoveBackfill() = lovesPushService.resetBackfillState()
+    /** The answer to [importLoves]'s question. */
+    fun answerLoveImport(service: String, confirmed: Boolean) {
+        if (confirmed) lovesService.startImport(service, crossConfirmed = true) else lovesService.cancelImport(service)
+    }
 
     // ── SoundCloud (OAuth 2.1 + PKCE; the user's own app, else Parachord's) ──
     /** Token exchange + refresh, shared with Android (plain client: no auth plugins). */
@@ -3591,6 +3668,35 @@ class IosContainer private constructor() {
         )
     }
 
+    /**
+     * A plugin saving its own settings (`this.host.saveConfig`, desktop
+     * parachord#1728): store the merge, write it into the running plugin, keep
+     * `active_resolvers` in step with its configured answer (as a field-editor
+     * save does, #670) and read its library again in full (#872).
+     */
+    val pluginConfigSaver: com.parachord.shared.plugin.PluginConfigSaver by lazy {
+        com.parachord.shared.plugin.PluginConfigSaver(
+            userConfig = pluginUserConfig,
+            pluginManager = { pluginManager },
+            afterSave = { id ->
+                pluginManager.isPluginConfiguredOrNull(id)?.let { applyPluginConfiguredToActive(id, it) }
+                pluginLibraries.configChanged(id)
+            },
+        )
+    }
+
+    private val pluginConfigJs: com.parachord.shared.plugin.PluginConfigJsCalls by lazy {
+        com.parachord.shared.plugin.PluginConfigJsCalls(
+            scope = appScope,
+            evaluate = { script -> withContext(Dispatchers.Main) { pluginJsRuntime.evaluate(script) } },
+            save = { id, patchJson -> pluginConfigSaver.save(id, patchJson) },
+        )
+    }
+
+    /** `NativeBridge.saveConfig` (the supplier's `saveConfig`); false for a malformed callback id. Nothing in the patch is logged. */
+    fun pluginSaveConfig(callbackId: String, pluginId: String, patchJson: String): Boolean =
+        pluginConfigJs.call(callbackId, pluginId, patchJson)
+
     /** `NativeBridge.webSessionCall` (the bootstrap's `__wsCall`); false for a malformed callback id. */
     fun webSessionCall(callbackId: String, method: String, argsJson: String): Boolean =
         webSessionJs.call(callbackId, method, argsJson)
@@ -3614,8 +3720,9 @@ class IosContainer private constructor() {
             PluginFileAccess(), pluginJsRuntime, appVersion = appVersionString(), platform = "ios",
             // Each needs its JS object in BOOTSTRAP_JS (window.__parachordBridge_<name>).
             // No `widevine`: iOS has no Widevine, and amazonmusic.axe only
-            // declares it optional.
-            hostBridges = setOf("webSession"),
+            // declares it optional. `musicKit` is applemusic.axe's optional
+            // bridge: its sign-in and favourites (its loves).
+            hostBridges = setOf("webSession", "musicKit"),
         ).apply {
             // soundcloud.axe searches, resolves and looks up URLs only with the
             // sign-in token in its config (desktop's getResolverConfig).
@@ -3930,6 +4037,8 @@ class IosContainer private constructor() {
         if (configured != null) applyPluginConfiguredToActive(id, configured)
         // Another server (#872): its library is read again in full.
         pluginLibraries.configChanged(id)
+        // Its love rows follow whether it's set up (#861).
+        lovesService.refreshRows()
         return configured
     }
 
@@ -4047,50 +4156,6 @@ class IosContainer private constructor() {
         // The status-capable plugins' plan limits decide what plays (#707).
         refreshPluginStatus(null)
         return pluginManager.plugins.value.map { it.id }
-    }
-
-    /**
-     * Resolve a track through a specific `.axe` resolver, awaiting the
-     * async result properly. Returns the raw JSON result string, or null
-     * for no-match.
-     *
-     * The shared `PluginManager.resolve` uses an `(async () => …)()` IIFE
-     * and reads its return synchronously — which yields `[object Promise]`
-     * on any runtime (the async hasn't settled yet; CLAUDE.md mistake
-     * #27). The resolver-loader exposes `window.__lastPluginResult` for
-     * exactly this: kick off the async work storing its outcome there,
-     * then poll. Polling with `delay()` yields the main run loop so the
-     * fetch callbacks (URLSession → MainActor → `__fetchCallbacks` → JS
-     * Promise) can fire and settle the resolve.
-     */
-    @Throws(Throwable::class)
-    suspend fun pluginResolveAsync(resolverId: String, artist: String, title: String): String? {
-        pluginManager.ensureInitialized()
-        val a = artist.replace("\\", "\\\\").replace("'", "\\'")
-        val t = title.replace("\\", "\\\\").replace("'", "\\'")
-        pluginJsRuntime.evaluate(
-            """
-            window.__lastPluginResult = 'pending';
-            (async () => {
-                try {
-                    var r = window.__resolverLoader.getResolver('$resolverId');
-                    if (!r || !r.resolve) { window.__lastPluginResult = 'null'; return; }
-                    var result = await r.resolve('$a', '$t', null, r.config || {});
-                    window.__lastPluginResult = result ? JSON.stringify(result) : 'null';
-                } catch (e) {
-                    window.__lastPluginResult = 'error: ' + ((e && e.message) ? e.message : String(e));
-                }
-            })();
-            """.trimIndent()
-        )
-        repeat(50) {
-            kotlinx.coroutines.delay(100)
-            val r = pluginJsRuntime.evaluate("window.__lastPluginResult")
-            if (r != null && r != "pending") {
-                return if (r == "null") null else r
-            }
-        }
-        return null
     }
 
     /** Full plugin metadata for the Settings UI (id/name/version/type/icon/color/capabilities). */
@@ -4587,9 +4652,9 @@ class IosContainer private constructor() {
             trackDao = trackDao,
             mbidEnrichmentService = mbidEnrichmentService,
             achordionClient = achordionClient,
-            resolveByTitleArtist = { title, artist ->
+            resolveTrack = { title, artist, album ->
                 com.parachord.shared.enrichment.CrossResolverEnrichmentService.ResolvedSources.fromSources(
-                    resolveSources(artist, title, null),
+                    resolveSources(artist, title, album),
                 )
             },
         )
@@ -4784,6 +4849,21 @@ class IosContainer private constructor() {
         Log.w("IosContainer", "appleMusicPersonalRecommendations failed: ${e.message}")
         """{"failed":0}"""
     }
+
+    /**
+     * The `musicKit` host bridge (`IosJsRuntime`'s `musickit-bridge` block):
+     * the Swift `NativeBridge.appleMusicMusicKit` forwards each call here and
+     * hands the returned JSON to `window.__amMusicKitCallbacks[callbackId]`.
+     * The Music User Token is read here and never reaches JavaScript. Android
+     * parity: `NativeBridge.appleMusicMusicKit`.
+     */
+    @Throws(Throwable::class)
+    suspend fun appleMusicMusicKit(method: String, arg: String): String =
+        com.parachord.shared.plugin.MusicKitBridgeCalls.answer(method, arg, appleMusicCatalog, settingsStore.getAppleMusicUserToken())
+
+    /** Whether [callbackId] is one the `musicKit` bridge made. */
+    fun isMusicKitCallbackId(callbackId: String): Boolean =
+        com.parachord.shared.plugin.MusicKitBridgeCalls.isCallbackId(callbackId)
 
     private val MBID_REGEX =
         Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -5054,10 +5134,9 @@ class IosContainer private constructor() {
     @Throws(Throwable::class)
     suspend fun getPlaylistOrigin(id: String): IosPlaylistOrigin {
         val pull = libraryRepository.getPlaylistPullProvider(id)
-        val label = com.parachord.shared.playlist.PlaylistOrigin.label(id, playlistDao.getById(id)?.sourceUrl, pull)
         val push = com.parachord.shared.playlist.PlaylistOrigin.pushMirrors(libraryRepository.getPlaylistMirrors(id), pull)
         return IosPlaylistOrigin(
-            sourceLine = label?.let { com.parachord.shared.playlist.PlaylistOrigin.sourceLine(it) },
+            sourceLine = com.parachord.shared.playlist.PlaylistOrigin.pageLine(id, playlistDao.getById(id)?.sourceUrl, pull),
             pushMirrors = push.map { (provider, externalId) -> IosPlaylistMirrorLink(provider, externalId) },
         )
     }
@@ -5113,6 +5192,27 @@ class IosContainer private constructor() {
     suspend fun setPlaylistMirrorOnly(localId: String, mirrorOnly: Boolean) {
         playlistSyncChannelManager.setMirrorOnly(localId, mirrorOnly)
         appScope.launch(Dispatchers.Default) { runCatching { syncEngine.syncAll() } }
+    }
+
+    /** The playlist page's sync line (#898, shared `PlaylistSyncLine`), or nil when there's nothing to show. */
+    @Throws(Throwable::class)
+    suspend fun playlistSyncLine(localId: String): IosSyncLine? =
+        playlistSyncChannelManager.syncLine(localId)?.let(::IosSyncLine)
+
+    /** Keep local only, or resume syncing (#898); returns the line to show (desktop's toast). */
+    @Throws(Throwable::class)
+    suspend fun setPlaylistLocalOnly(localId: String, localOnly: Boolean): String {
+        playlistSyncChannelManager.setLocalOnly(localId, localOnly)
+        return com.parachord.shared.playlist.PlaylistSyncLine.localOnlyMessage(localOnly)
+    }
+
+    /** The sync line's "Sync to X": turn the channel on (the next sync makes the copy) and say so. */
+    @Throws(Throwable::class)
+    suspend fun startPlaylistSync(localId: String, providerId: String): String {
+        setPlaylistChannel(localId, providerId, enabled = true)
+        return com.parachord.shared.playlist.PlaylistSyncLine.startMessage(
+            com.parachord.shared.playback.resolverDisplayName(providerId),
+        )
     }
 
     /**
@@ -5606,6 +5706,69 @@ data class IosPlaylistOrigin(
  *  playlist currently syncs with it; [available] = the playlist CAN sync with it
  *  (it's the source, or a valid push target) — a non-available channel can't be
  *  toggled on. */
+/**
+ * The playlist page's sync line (#898) for Swift: the shared
+ * [com.parachord.shared.playlist.SyncLineModel] with its words and menus
+ * already worked out, so Swift only draws it.
+ */
+class IosSyncLine(private val model: com.parachord.shared.playlist.SyncLineModel) {
+    private val nameOf: (String) -> String = { com.parachord.shared.playback.resolverDisplayName(it) }
+    val twoWay: Boolean get() = model.twoWay
+    val paused: Boolean get() = model.paused
+    val summary: String get() = com.parachord.shared.playlist.PlaylistSyncLine.summary(model, nameOf)
+    /** The source, or null for a playlist made here (Parachord's icon first). */
+    val source: IosSyncLineParty? get() = model.source?.let(::party)
+    val mirrors: List<IosSyncLineParty> get() = model.mirrors.map(::party)
+    val hereLabel: String get() = com.parachord.shared.playlist.PlaylistSyncLine.HERE_LABEL
+    val rowMenuLabel: String get() = com.parachord.shared.playlist.PlaylistSyncLine.ROW_MENU_LABEL
+    fun rowMenu(): IosSyncLineMenu = menu(com.parachord.shared.playlist.PlaylistSyncLine.rowMenu(model, nameOf))
+
+    private fun party(p: com.parachord.shared.playlist.SyncLineParty) = IosSyncLineParty(
+        providerId = p.id,
+        name = nameOf(p.id),
+        hasProblem = p.problem != null,
+        label = com.parachord.shared.playlist.PlaylistSyncLine.partyDescription(p, nameOf),
+        menu = menu(com.parachord.shared.playlist.PlaylistSyncLine.partyMenu(p, nameOf)),
+    )
+
+    private fun menu(m: com.parachord.shared.playlist.SyncLineMenu) = IosSyncLineMenu(
+        heading = m.heading,
+        items = m.items.mapIndexed { i, it ->
+            IosSyncLineItem(
+                key = "$i:${it.action.name}:${it.providerId ?: ""}",
+                label = it.label,
+                actionId = it.action.name,
+                providerId = it.providerId,
+                enabled = it.enabled,
+                separatorBefore = it.separatorBefore,
+                url = it.url,
+            )
+        },
+    )
+}
+
+data class IosSyncLineParty(
+    val providerId: String,
+    val name: String,
+    val hasProblem: Boolean,
+    /** The icon's accessibility label (desktop's tooltip). */
+    val label: String,
+    val menu: IosSyncLineMenu,
+)
+
+data class IosSyncLineMenu(val heading: String, val items: List<IosSyncLineItem>)
+
+/** [actionId] is a `SyncLineAction` name: OPEN_PLUGIN, STOP, START, TOGGLE_LOCAL_ONLY, OPEN_PAGE, NONE. */
+data class IosSyncLineItem(
+    val key: String,
+    val label: String,
+    val actionId: String,
+    val providerId: String?,
+    val enabled: Boolean,
+    val separatorBefore: Boolean,
+    val url: String?,
+)
+
 data class IosSyncChannel(
     val providerId: String,
     val displayName: String,
@@ -5884,6 +6047,7 @@ class IosPlaylistLinkPage(private val page: com.parachord.shared.playlist.Playli
     val line: String get() = page.line
     val keptUpdated: Boolean get() = page.on
     val hint: String get() = page.description
+    val menuHeading: String get() = page.menuHeading
     fun buttonLabel(busy: Boolean): String = page.buttonLabel(busy)
     fun menu(busy: Boolean): List<IosAutoUpdateItem> = page.menu(busy).map {
         IosAutoUpdateItem(

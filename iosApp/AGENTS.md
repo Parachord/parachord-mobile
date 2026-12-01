@@ -415,7 +415,9 @@ The runtime split: **Kotlin owns lifecycle, Swift owns polyfills.**
 - **The plug-in host (`this.host`) comes from `BOOTSTRAP_JS`'s `plugin-host-supplier`
   block**, the same text as Android's `bootstrap.html` (a test compares them):
   `IosJsRuntime` builds the loader with `new ResolverLoader({ host: window.__parachordHostSupplier })`,
-  and `openExternal` is a Swift callable on `NativeBridge` (`JsPolyfills`). Root
+  and `openExternal` and `saveConfig` are Swift callables on `NativeBridge` (`JsPolyfills`).
+  `saveConfig` forwards to `IosContainer.pluginSaveConfig`, the shared
+  `PluginConfigJsCalls` / `PluginConfigSaver` (#905): Plex keeps its sign-in that way. Root
   `CLAUDE.md` → "The plug-in host contract".
 - Storage polyfill enforces the same allowlist as Android
   (`parachord.*` / `plugin.*` key prefixes only).
@@ -534,6 +536,8 @@ plugin that threw, timed out or wasn't loaded yet, #873) waits 2, 4, 8 … 60 mi
 `ResolverRetry`). The full resolve reports both (`resolveSourcesReport` →
 `ResolveReport.missed` / `.failed`), and `resolveSingleResolver` throws for a
 resolver that couldn't answer, so Swift catches it rather than reading a nil.
+
+While a row's lookups run, the cache keeps how many services they're asking (`looking`, #922): a full resolve the shared `TrackRowRules.servicesAsked`, a single-resolver merge one, a played local track's fill the full count, each cleared when its task ends. `PCTrackRow` reads `lookingCount` and, once it shows icons, draws up to three grey squares after them (`TrackRowRules.lookingSquares`), one VoiceOver element, "Finding more sources…". It's never stored with the sources.
 
 When Library / Search / other list screens land, wire them the same way
 (`.onAppear { resolve(req, order: index) }`); don't bulk-submit and don't
@@ -1790,6 +1794,34 @@ adds only the web view:
   Sign in, Sign in opens the sheet on Amazon's page, and closing it answers
   "Could not sign in to Amazon Music".
 
+## Loved tracks: Import, Push and Send (#861)
+
+Every love provider's sheet (Last.fm, ListenBrainz, and a plug-in with its own
+loves such as Subsonic's stars) draws `lovedTracksSection`: the shared
+`loveRowsView` rows from `IosContainer.watchLoveRows` (Import loved tracks,
+Push loves to X, Send N loved tracks to X), shown signed out too, since Import
+needs only a username. Import calls `IosContainer.importLoves`, which starts the
+run, or returns the shared question to ask first (an alert; the answer goes to
+`answerLoveImport`), or posts why it can't start. Runs live on the shared
+`LovesService` (`IosContainer.lovesService`), so closing Settings doesn't stop
+them, and their results arrive through the pending notices. Root `CLAUDE.md` →
+"Loved tracks: push, Send and import through love providers". A plug-in's
+`needs: serviceId` looks for the track's source in the server's library
+(`librarySources`; the resolver cache lives in Swift), else the plug-in's search.
+The Collection's Sync picker (a confirmation dialog, which holds no switches)
+lists each love provider without library sync as a button, "Last.fm loves · On",
+that flips its push or opens its settings while it can't push
+(`IosContainer.loveSyncMenuRows`); ListenBrainz's "Configure what syncs" sheet
+has the "Loved tracks" switch (`loveSyncSheetRow`, `ProviderSyncConfigSheet`).
+Apple Music's favourites (step 4) are its plug-in's loves through the `musicKit`
+host bridge: `IosJsRuntime`'s `musickit-bridge` block calls the Swift
+`NativeBridge.appleMusicMusicKit` (in `JsPolyfills.installNativeBridge`), which
+forwards to `IosContainer.appleMusicMusicKit` (the shared `MusicKitBridgeCalls`,
+reading the Music User Token from the Keychain) and resumes
+`window.__amMusicKitCallbacks[callbackId]` with the JSON answer. Its rows show in
+Apple Music's sheet and its "Loved tracks" switch in Apple Music's "Configure
+what syncs" sheet, like ListenBrainz's.
+
 ## Local files are the library, not loves (#705)
 
 The Music-library scan (`MediaLibraryScanner.swift` → `IosContainer.addLocalTracks`)
@@ -1797,7 +1829,7 @@ and imported files (`addImportedFiles`) save through the shared
 `LibraryRepository.addScannedLocalTracks`, so a file is listed in the
 Collection's songs but isn't a love until the user hearts it (`tracks.inCollection`;
 the column and a one-time cleanup run in `DriverFactory`'s `addColumnIfMissing`).
-Home's Recent Loves use the shared `recentLoves` (undated loves last); the love-push Backfill and
+Home's Recent Loves use the shared `recentLoves` (undated loves last); loves Send and Import and
 CarPlay's Loved Songs leave unloved files out. Removing a heart from a file keeps
 its row. Root `CLAUDE.md` → "Local files are the library, not loves".
 
@@ -1917,6 +1949,10 @@ The shared `PluginLibraries` (root `CLAUDE.md` → "A music server's library is 
 
 A kept-updated link import whose source is gone becomes a snapshot and says so (root `CLAUDE.md` → "A source that's gone makes it a snapshot"). The rule is the shared `PlaylistLinkUpdater.markGone`; `IosResolverRuntime.lookupPlaylist` reads the plug-in's `not-found` through the shared `pluginPlaylistLookupAnswer` (the poll script is the shared `pluginPlaylistLookupScript`), and `HostedXspfService` passes a 404 or 410 to it. The message waits in the shared `PendingNotices` (a background task often finds it; saved in KvStore under `pending_notices`, so it outlives the process) until `RootView` is active with no other notice up, then shows as the coordinator's notice (`IosContainer.watchPendingNotices` / `takePendingNotice`, `PendingNoticeModel`).
 
+## The playlist page's sync line (#898)
+
+`SavedPlaylistDetailView` draws `PlaylistSyncLineView` under the source line, in place of the old service badges (root `CLAUDE.md` → "The playlist page's sync line"). Everything it shows comes from the shared `PlaylistSyncLine` through `IosContainer.playlistSyncLine` (`IosSyncLine`: the source, the mirrors, two-way, paused, the summary, each icon's and the row's menu as `IosSyncLineMenu` / `IosSyncLineItem`); Swift draws it and acts on an item's `actionId` (the shared `SyncLineAction` names). Each icon and the chevron are a SwiftUI `Menu` with the shared heading as its section; the icons wrap through `PCSyncLineFlow` and the chevron stays on the first line. "Stop syncing to X…" asks keep or delete on the page (the Sync sheet's same choice, `disablePlaylistChannel`, with Apple Music's heads-up), "Sync to X" calls `startPlaylistSync`, Keep local only `setPlaylistLocalOnly`, a source's or signed-out mirror's item opens its plug-in sheet through `pcOpenPluginSettings`, and "Open in X" opens the copy's page. `SavedPlaylistModel` reloads the line when the playlist row changes and when the Sync sheet closes.
+
 ## Playlist duplicates banner
 
 `SavedPlaylistDetailView` shows a banner under the top bar (not while editing) when `SavedPlaylistModel.duplicateCount` > 0; it's recounted whenever the playlist or its tracks change, through `IosContainer.playlistDuplicateCount` (shared `PlaylistDuplicates`), never in Swift. The confirm alert and the "Removed N duplicate tracks" note use `PlaylistDuplicateCopy`; the removal is `IosContainer.removePlaylistDuplicates`. See CLAUDE.md → "Playlist duplicates — the banner".
@@ -1989,4 +2025,4 @@ NSHTTPURLResponse`.
 
 ## Volume Normalization (Settings → General)
 
-The per-plug-in loudness trim sits on the General tab after the Playback section, with desktop's title and words. A row is enabled by `IosContainer.isResolverVolumeControllable` (shared `ResolverVolume.controllability` over the plug-in's capabilities, `embedVolumeApplies = false`): embedded pages (SoundCloud's widget, Bandcamp's embed) are off as "System vol" because WebKit ignores a media element's `volume` on iOS. A slider move posts `IosVolumeOffsets.changed`; `QueuePlaybackCoordinator` applies it live (AVPlayer gain, Spotify Connect volume) after 250 ms of quiet.
+The per-plug-in loudness trim sits on the General tab after the Playback section, with desktop's title and words. A row is enabled by `IosContainer.isResolverVolumeControllable` (shared `ResolverVolume.controllability` over the plug-in's capabilities, `embedVolumeApplies = false`): embedded pages (SoundCloud's widget, Bandcamp's embed) are off as "System vol" because WebKit ignores a media element's `volume` on iOS, Apple Music is off as "System vol" (`ApplicationMusicPlayer` has no volume), and Spotify is off as "Phone volume" (`ResolverVolume.playsAtPhoneVolume`: Spotify plays in its own app on the phone, which refuses a Connect volume), with `resolverVolumeDeviceTip`'s line under it. A slider move posts `IosVolumeOffsets.changed`; `QueuePlaybackCoordinator` applies it live (AVPlayer gain) after 250 ms of quiet. No Spotify Connect volume is sent.

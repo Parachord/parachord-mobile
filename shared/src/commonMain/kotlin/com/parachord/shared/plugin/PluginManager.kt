@@ -118,6 +118,16 @@ class PluginManager constructor(
          * presence, like [hasDrmPair].
          */
         val hasStreamUrl: Boolean = false,
+        /** The manifest's `loves` field, validated (#861, desktop's `loveDescriptor`); null when it isn't one. */
+        val loves: com.parachord.shared.loves.LoveDescriptor? = null,
+        /** The plugin implements `loveTrack(track, config)`. */
+        val hasLoveTrack: Boolean = false,
+        /** The plugin implements `getLovedPage(args, config)`. */
+        val hasLovedPage: Boolean = false,
+        /** The plugin implements `isSignedIn(config)`. */
+        val hasIsSignedIn: Boolean = false,
+        /** `requires.optionalHostBridges`: bridges the plugin uses when the host supplies them. */
+        val optionalHostBridges: List<String> = emptyList(),
     )
 
     /** One `settings.configurable` field of a plugin manifest, rendered by the settings screen. */
@@ -216,6 +226,16 @@ class PluginManager constructor(
             Log.d(TAG, "Plugins reloaded: ${_plugins.value.size} plugins")
         }
         applyResolverConfigs()
+    }
+
+    /**
+     * Write the host's config into the running plugins now, after a plugin
+     * saved its own settings (`this.host.saveConfig`, [PluginConfigSaver]), so
+     * its next `getConfig()` sees them; [appliedConfigs] follows, so the next
+     * apply doesn't count the change again.
+     */
+    suspend fun reapplyResolverConfigs() {
+        if (initialized) applyResolverConfigs()
     }
 
     /**
@@ -495,6 +515,12 @@ class PluginManager constructor(
      * Android) as soon as the plugin awaits a real fetch, so every plugin
      * resolve that searched came back empty.
      *
+     * The answer is one track or, as plug-ins switch (desktop parachord#1258
+     * step 2), the service's results as an **unfiltered list**. The runtimes
+     * hand it to [com.parachord.shared.resolver.pickResolveAnswer], which checks
+     * a single track as a one-item list and ranks a list with the shared matcher
+     * (mobile #719). So no caller may read this as one object.
+     *
      * Throws when the plugin threw or didn't answer in time (#566), or when it
      * couldn't be asked: the JS runtime isn't ready or the plugin isn't loaded
      * ([PluginUnavailableException], #873). That's a resolver that couldn't
@@ -747,6 +773,75 @@ class PluginManager constructor(
             attempts = LIBRARY_POLL_ATTEMPTS,
             throwOnFailure = true,
         ) ?: throw IllegalStateException("Plugin returned no playlists")
+    }
+
+    // ── A plug-in's own loves (#861 step 2, desktop's pluginLoveProvider) ──
+
+    /**
+     * Loaded plugins that are love providers of their own: a valid `loves` field
+     * and `loveTrack`. One that lists an optional host bridge this app doesn't
+     * supply is left out (Apple Music's `musicKit`): its love methods would only
+     * fail here, and its rows would read as signed out.
+     */
+    fun lovePlugins(): List<PluginInfo> = plugins.value.filter { p ->
+        p.loves != null && p.hasLoveTrack && p.optionalHostBridges.all { it in hostBridges }
+    }
+
+    /** The plugin's own `isSignedIn(config)`. Throws when it threw or didn't answer. */
+    suspend fun pluginIsSignedIn(resolverId: String): Boolean {
+        ensureInitialized()
+        val raw = pollAsync(
+            "lsi",
+            "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
+                "if (!r || !r.isSignedIn) throw new Error('not available'); " +
+                "return { signedIn: !!(await r.isSignedIn(r.config || {})) }; })()",
+            attempts = LOOKUP_POLL_ATTEMPTS,
+            throwOnFailure = true,
+        ) ?: return false
+        return raw.contains("\"signedIn\":true")
+    }
+
+    /**
+     * The plugin's `loveTrack(track, config)` for [trackJson] (the track with its
+     * source on that service in `sources[id]`): the answer's JSON (`{ ok, ref? }`
+     * or `{ ok: false, reason }`). Throws when the plugin threw or didn't answer.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    suspend fun pluginLoveTrack(resolverId: String, trackJson: String): String {
+        ensureInitialized()
+        val b64 = Base64.encode(trackJson.encodeToByteArray())
+        return pollAsync(
+            "lvt",
+            "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
+                "if (!r || !r.loveTrack) throw new Error('loves not available'); " +
+                "return await r.loveTrack(JSON.parse(atob('$b64')), r.config || {}); })()",
+            attempts = LOOKUP_POLL_ATTEMPTS,
+            throwOnFailure = true,
+        ) ?: "null"
+    }
+
+    /**
+     * One page of the plugin's `getLovedPage({ cursor, account }, config)`: the
+     * answer's JSON. [cursorJson] is the last page's `next` as JSON text, null first. Throws when the read failed, never an empty page.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    suspend fun pluginLovedPage(resolverId: String, cursorJson: String?, account: String): String {
+        ensureInitialized()
+        val cursor = cursorJson?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
+            ?: kotlinx.serialization.json.JsonNull
+        val args = Json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.JsonObject(mapOf("cursor" to cursor, "account" to JsonPrimitive(account))),
+        )
+        val b64 = Base64.encode(args.encodeToByteArray())
+        return pollAsync(
+            "lvp",
+            "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
+                "if (!r || !r.getLovedPage) throw new Error('loves not available'); " +
+                "return await r.getLovedPage(JSON.parse(atob('$b64')), r.config || {}); })()",
+            attempts = LIBRARY_POLL_ATTEMPTS,
+            throwOnFailure = true,
+        ) ?: throw IllegalStateException("Plugin returned no loved page")
     }
 
     /** Loaded plugins that declare `capabilities.similarUsers`, as (id, name). */
@@ -1262,6 +1357,11 @@ class PluginManager constructor(
                     it.containsKey("getPlaybackManifest") && it.containsKey("relayLicense")
                 } == true,
                 hasStreamUrl = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("getStreamUrl") == true,
+                loves = com.parachord.shared.loves.loveDescriptor(axe.loves),
+                hasLoveTrack = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("loveTrack") == true,
+                hasLovedPage = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("getLovedPage") == true,
+                hasIsSignedIn = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("isSignedIn") == true,
+                optionalHostBridges = PluginCompat.optionalHostBridges(axe.requires).orEmpty(),
             )
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse .axe manifest: ${e.message}", e)
@@ -1322,6 +1422,8 @@ class PluginManager constructor(
         val requires: JsonElement? = null,
         /** The plugin's methods; only their names are read here. */
         val implementation: JsonElement? = null,
+        /** The top-level `loves` field (#861). */
+        val loves: JsonElement? = null,
     )
 
     @Serializable

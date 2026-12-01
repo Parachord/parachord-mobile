@@ -59,13 +59,6 @@ interface Scrobbler {
      */
     suspend fun submitScrobble(track: Track, timestamp: Long, durationMs: Long? = null)
 
-    /**
-     * Push a love/feedback for the track. Default no-op — only services that
-     * support it (Last.fm `track.love`, ListenBrainz `recording-feedback`)
-     * override. Throws on hard failure so the caller can decide whether to
-     * persist the idempotency key.
-     */
-    suspend fun loveTrack(track: Track) {}
 }
 
 /** Maps a failed Last.fm-protocol scrobble to a [ScrobbleSubmitException] (#718). */

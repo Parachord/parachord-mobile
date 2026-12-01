@@ -756,6 +756,7 @@ class MusicKitWebBridge constructor(
         actualArtist = null
         actualAlbum = null
         actualArtworkUrl = null
+        evaluate("setVolume(${pendingVolume.coerceIn(0f, 1f)})")
         val outcome = evaluateBounded("play(atob('${b64(songId)}'))", PLAY_TIMEOUT_MS)
         if (outcome is EvalOutcome.TimedOut) {
             // setQueue({startPlaying: true}) settles only once audio starts.
@@ -774,9 +775,21 @@ class MusicKitWebBridge constructor(
         return parseSuccessResponse(result)
     }
 
-    // Note: MusicKit v3 music.volume has no effect on Android WebView —
-    // DRM audio goes through MediaDrm/MediaCodec, bypassing the JS audio pipeline.
-    // Volume normalization is handled on the Spotify side instead.
+    /**
+     * The gain the next [play] starts at (Apple Music's dB offset). MusicKit's
+     * own `music.volume` does nothing on Android WebView, but the page's
+     * `<audio>` element's `volume` does (checked on a Pixel 9a), so the page's
+     * `setVolume` sets the element and re-applies it to any element that
+     * starts playing.
+     */
+    @Volatile var pendingVolume: Float = 1f
+
+    /** Set the playing page's volume now (a changed offset); also the next play's. */
+    suspend fun setVolume(fraction: Float) {
+        pendingVolume = fraction
+        if (!awaitPlayer()) return
+        evaluate("setVolume(${fraction.coerceIn(0f, 1f)})")
+    }
 
     /** Pause playback. */
     suspend fun pause() {

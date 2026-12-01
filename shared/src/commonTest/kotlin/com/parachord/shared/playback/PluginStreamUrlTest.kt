@@ -65,4 +65,12 @@ class PluginStreamUrlTest {
             PluginStreamUrl.redact("https://b.s3.example/k?X-Amz-Credential=c&X-Amz-Signature=s&X-Amz-Security-Token=t"),
         )
     }
+
+    @Test
+    fun `redact covers Plex's token — and every name the shared redaction knows`() {
+        assertEquals(
+            "https://1-2-3-4.abc.plex.direct:8443/library/parts/1/file.mp3?X-Plex-Token=***",
+            PluginStreamUrl.redact("https://1-2-3-4.abc.plex.direct:8443/library/parts/1/file.mp3?X-Plex-Token=sekrit"),
+        )
+    }
 }

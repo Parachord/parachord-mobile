@@ -250,6 +250,56 @@ class MusicBrainzClient(
         return guardedGet<MbIsrcLookupResponse>("$BASE_URL/isrc/$normalized") {}.recordings.firstOrNull()?.id
     }
 
+    /**
+     * A recording's names by its MBID, for the loved-tracks import (#861, desktop's
+     * `lookupRecordingTitle`): ListenBrainz feedback with no metadata carries only the
+     * MBID. The artist keeps its join phrases ("Simon & Garfunkel"), the first
+     * release is the album, and a merged MBID answers with the recording it moved to.
+     * [RecordingTitleLookup.Missing] for a 404 or 400 or a recording with no names,
+     * [RecordingTitleLookup.Transient] when MusicBrainz couldn't be reached. Never throws
+     * (except cancellation).
+     */
+    suspend fun lookupRecordingTitle(mbid: String): RecordingTitleLookup {
+        if (!Regex("^[a-fA-F0-9-]{36}$").matches(mbid)) return RecordingTitleLookup.Missing
+        return try {
+            gate.withPermit(
+                isRateLimited = isMbRateLimited,
+                exceptionFactory = { MusicBrainzRateLimitedException(it) },
+            ) {
+                val response: HttpResponse = httpClient.get("$BASE_URL/recording/$mbid") {
+                    parameter("inc", "artist-credits+releases")
+                    parameter("fmt", "json")
+                }
+                gate.handleResponse(
+                    response,
+                    isRateLimited = isMbRateLimited,
+                    exceptionFactory = { MusicBrainzRateLimitedException(it) },
+                )
+                val status = response.status.value
+                when {
+                    status == 404 || status == 400 -> RecordingTitleLookup.Missing
+                    status !in 200..299 -> RecordingTitleLookup.Transient
+                    else -> {
+                        val rec = response.body<MbRecording>()
+                        val title = rec.title.trim()
+                        val artist = rec.artistCredit.joinToString("") { it.name + it.joinphrase }.trim()
+                        if (title.isEmpty() || artist.isEmpty()) RecordingTitleLookup.Missing
+                        else RecordingTitleLookup.Found(
+                            artist = artist,
+                            title = title,
+                            album = rec.releases.firstOrNull()?.title?.trim().orEmpty(),
+                            mbid = rec.id.takeIf { Regex("^[a-fA-F0-9-]{36}$").matches(it) } ?: mbid,
+                        )
+                    }
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RecordingTitleLookup.Transient
+        }
+    }
+
     suspend fun getRelease(
         releaseId: String,
         inc: String = "recordings+artist-credits",
@@ -341,6 +391,13 @@ data class MbRecordingSearchResponse(
     val recordings: List<MbRecording> = emptyList(),
 )
 
+/** What [MusicBrainzClient.lookupRecordingTitle] found. */
+sealed class RecordingTitleLookup {
+    data class Found(val artist: String, val title: String, val album: String, val mbid: String) : RecordingTitleLookup()
+    data object Missing : RecordingTitleLookup()
+    data object Transient : RecordingTitleLookup()
+}
+
 @Serializable
 data class MbRecording(
     val id: String,
@@ -359,6 +416,8 @@ data class MbRecording(
 data class MbArtistCredit(
     /** Defaults to "" so one credit without a name doesn't fail decoding a whole search. */
     val name: String = "",
+    /** What joins this credit to the next ("&", " feat. "). */
+    val joinphrase: String = "",
     val artist: MbArtistRef? = null,
 )
 

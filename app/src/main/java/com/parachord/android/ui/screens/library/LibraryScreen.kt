@@ -93,6 +93,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
+import com.parachord.android.ui.theme.FillAccent
+import com.parachord.android.ui.theme.serviceColor
 import org.koin.androidx.compose.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
@@ -113,7 +115,14 @@ import com.parachord.android.ui.components.TrackContextMenuHost
 import com.parachord.android.ui.components.TrackRow
 import com.parachord.android.ui.components.rememberTrackContextMenuState
 import com.parachord.android.ui.screens.friends.FriendsViewModel
-import com.parachord.android.ui.screens.sync.SyncSetupSheet
+import com.parachord.android.ui.screens.sync.ProviderSyncConfigSheet
+import com.parachord.android.ui.screens.sync.SyncViewModel
+import com.parachord.android.ui.screens.sync.providerDisplayNameFor
+import com.parachord.shared.sync.CollectionSyncChoice
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.Switch
+import com.parachord.shared.sync.CollectionSyncCopy
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -122,6 +131,10 @@ fun CollectionScreen(
     onNavigateToFriend: (String) -> Unit = {},
     onNavigateToArtist: (String) -> Unit = {},
     onNavigateToAlbum: (albumTitle: String, artistName: String) -> Unit = { _, _ -> },
+    /** Settings on its Sync tab: the picker's way out when no service is connected. */
+    onOpenSyncSettings: () -> Unit = {},
+    /** A plug-in's settings sheet: a loves row in the Sync picker opens it (#861). */
+    onOpenPluginSettings: (String) -> Unit = {},
     initialTab: Int = 0,
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = koinViewModel(),
@@ -148,17 +161,15 @@ fun CollectionScreen(
     val friendSort by viewModel.friendSort.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
 
-    var showSyncSheet by remember { mutableStateOf(false) }
-    /** Which provider's wizard to open. Set when the user picks from the
-     *  provider menu below. Default Spotify for back-compat with the
-     *  previous single-provider entry. */
-    var syncSheetProviderId by remember { mutableStateOf("spotify") }
-    /** When true, render a small bottom sheet that lets the user pick
-     *  which provider's sync wizard to open. The library top-bar sync
-     *  icon now opens this picker instead of going straight into Spotify
-     *  — otherwise users with both Spotify + AM connected can't reach
-     *  the AM wizard from the Collection screen. */
+    /** The Sync picker (header icon, empty tabs' "Sync now"): which service. */
     var showSyncProviderPicker by remember { mutableStateOf(false) }
+    /** The service whose "Configure what syncs" sheet is open, the one Settings › Sync uses. */
+    var configSyncProviderId by remember { mutableStateOf<String?>(null) }
+    /** True when that sheet opened for a service that doesn't sync yet: Done turns it on. */
+    var configEnables by remember { mutableStateOf(false) }
+    val syncViewModel: SyncViewModel = koinViewModel()
+    val syncChoices by syncViewModel.collectionSyncChoices.collectAsStateWithLifecycle()
+    val loveSyncRows by syncViewModel.loveSyncRows.collectAsStateWithLifecycle()
     val contextMenuState = rememberTrackContextMenuState()
     val allPlaylists by viewModel.playlists.collectAsStateWithLifecycle()
     val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
@@ -167,22 +178,47 @@ fun CollectionScreen(
     val resolvingKeys by viewModel.resolvingKeys.collectAsStateWithLifecycle()
     val listenBrainzConnected by viewModel.listenBrainzConnected.collectAsStateWithLifecycle()
 
-    if (showSyncSheet) {
-        SyncSetupSheet(
-            onDismiss = { showSyncSheet = false },
-            providerId = syncSheetProviderId,
+    if (showSyncProviderPicker) {
+        SyncProviderPickerSheet(
+            choices = syncChoices.orEmpty(),
+            loveRows = com.parachord.shared.loves.loveSyncMenuRows(loveSyncRows),
+            onLoveToggle = { row, on ->
+                if (row.signedIn) syncViewModel.setLovePush(row.id, on)
+                else { showSyncProviderPicker = false; onOpenPluginSettings(row.id) }
+            },
+            onLoveOpen = { row -> showSyncProviderPicker = false; onOpenPluginSettings(row.id) },
+            onDismiss = { showSyncProviderPicker = false },
+            onOpenSettings = {
+                showSyncProviderPicker = false
+                onOpenSyncSettings()
+            },
+            onPick = { choice ->
+                showSyncProviderPicker = false
+                configEnables = !choice.syncing
+                configSyncProviderId = choice.providerId
+            },
         )
     }
 
-    if (showSyncProviderPicker) {
-        SyncProviderPickerSheet(
-            onDismiss = { showSyncProviderPicker = false },
-            showListenBrainz = listenBrainzConnected,
-            onPick = { providerId ->
-                syncSheetProviderId = providerId
-                showSyncProviderPicker = false
-                showSyncSheet = true
+    configSyncProviderId?.let { pid ->
+        val syncContext = androidx.compose.ui.platform.LocalContext.current
+        ProviderSyncConfigSheet(
+            providerId = pid,
+            onDone = if (configEnables) {
+                {
+                    syncViewModel.enableProviderFromConfig(pid)
+                    android.widget.Toast.makeText(
+                        syncContext,
+                        CollectionSyncCopy.startedSyncing(providerDisplayNameFor(pid)),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } else null,
+            onDismiss = {
+                configSyncProviderId = null
+                configEnables = false
             },
+            viewModel = syncViewModel,
         )
     }
 
@@ -474,7 +510,6 @@ fun CollectionScreen(
 
 private val OnAirGreen = Color(0xFF22C55E)
 private val LastFmRed = Color(0xFFD51007)
-private val ListenBrainzOrange = Color(0xFFE8702A)
 private val MiniPlaybarBgLight = Color(0xF21F2937)
 private val MiniPlaybarBgDark = Color(0xF2262626)
 
@@ -791,22 +826,21 @@ private fun FriendHexFallback(name: String) {
 
 
 /**
- * Small bottom sheet asking which provider's sync wizard to open.
- * Shown when the library top-bar sync icon (or any Collection
- * empty-state "Sync now" button) is tapped. Lists every provider
- * we have UI affordances for; the wizard itself handles the case
- * where the chosen provider isn't authorized yet.
- *
- * Replaces the old behavior where the same button always opened the
- * Spotify wizard — users with both Spotify + AM connected couldn't
- * reach the AM wizard from the Collection screen otherwise.
+ * The Collection's Sync picker (header icon, empty tabs' "Sync now"): one row
+ * per connected sync service (shared [com.parachord.shared.sync.collectionSyncChoices]),
+ * each opening that service's "Configure what syncs" sheet. With nothing
+ * connected it points to Settings › Sync.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SyncProviderPickerSheet(
+    choices: List<CollectionSyncChoice>,
+    loveRows: List<com.parachord.shared.loves.LoveSyncRow>,
+    onLoveToggle: (com.parachord.shared.loves.LoveSyncRow, Boolean) -> Unit,
+    onLoveOpen: (com.parachord.shared.loves.LoveSyncRow) -> Unit,
     onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
-    showListenBrainz: Boolean = false,
+    onOpenSettings: () -> Unit,
+    onPick: (CollectionSyncChoice) -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -819,38 +853,37 @@ private fun SyncProviderPickerSheet(
                 .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
             Text(
-                "Choose a sync provider",
-                style = MaterialTheme.typography.headlineSmall,
+                CollectionSyncCopy.TITLE,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Pick which library you want to configure. You can change " +
-                    "what's synced (songs, albums, artists, playlists) on the " +
-                    "next screen.",
+                if (choices.isEmpty()) CollectionSyncCopy.NONE_CONNECTED else CollectionSyncCopy.MESSAGE,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(20.dp))
-
-            ProviderPickerRow(
-                label = "Spotify",
-                accent = Color(0xFF1DB954),
-                onClick = { onPick("spotify") },
-            )
-            Spacer(Modifier.height(8.dp))
-            ProviderPickerRow(
-                label = "Apple Music",
-                accent = Color(0xFFFA243C),
-                onClick = { onPick("applemusic") },
-            )
-            if (showListenBrainz) {
+            Spacer(Modifier.height(16.dp))
+            if (choices.isEmpty()) {
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = FillAccent, contentColor = Color.White),
+                ) { Text(CollectionSyncCopy.OPEN_SETTINGS) }
+            } else {
+                choices.forEach { choice ->
+                    ProviderPickerRow(choice = choice, onClick = { onPick(choice) })
+                }
+            }
+            // Loves-only rows (#861 step 3, desktop's Sync menu): each love provider with
+            // no library sync, its switch the plug-in's "Push loves to X"; the row opens
+            // its settings. Signed out or not set up, it reads off and opens them instead.
+            if (loveRows.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                ProviderPickerRow(
-                    label = "ListenBrainz",
-                    accent = ListenBrainzOrange,
-                    onClick = { onPick("listenbrainz") },
-                )
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+                loveRows.forEach { row -> LoveSyncPickerRow(row, onToggle = { onLoveToggle(row, it) }, onOpen = { onLoveOpen(row) }) }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -858,20 +891,67 @@ private fun SyncProviderPickerSheet(
 }
 
 @Composable
+private fun LoveSyncPickerRow(
+    row: com.parachord.shared.loves.LoveSyncRow,
+    onToggle: (Boolean) -> Unit,
+    onOpen: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .hapticClickable(onClick = onOpen)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(serviceColor(row.id)),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(row.menuLabel, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        row.trailing?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+        }
+        Switch(
+            checked = row.checked,
+            onCheckedChange = onToggle,
+            modifier = Modifier.semantics { contentDescription = row.toggleLabel },
+        )
+    }
+}
+
+@Composable
 private fun ProviderPickerRow(
-    label: String,
-    accent: Color,
+    choice: CollectionSyncChoice,
     onClick: () -> Unit,
 ) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = accent),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .hapticClickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Configure $label sync…")
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(serviceColor(choice.providerId)),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(choice.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(
+                choice.hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

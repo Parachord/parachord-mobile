@@ -168,6 +168,16 @@ interface SyncSettingsProvider {
     suspend fun setPullPlaylists(providerId: String, externalIds: Set<String>)
 
     /**
+     * The remote playlists kept from importing because the playlist they
+     * belonged to was deleted here ([PlaylistSuppression], #894), per provider.
+     * Every pull skips them before the channel override and the allowlist.
+     */
+    suspend fun getSuppressedPlaylists(): Map<String, Set<String>> = emptyMap()
+
+    /** Persist the suppressed set (see [getSuppressedPlaylists]). */
+    suspend fun setSuppressedPlaylists(suppressed: Map<String, Set<String>>) {}
+
+    /**
      * Per-playlist channel override: the exact set of providers a single
      * playlist syncs with, set via the playlist's Sync menu. `null` = no
      * override (fall back to the per-provider push selection / pull allowlist).

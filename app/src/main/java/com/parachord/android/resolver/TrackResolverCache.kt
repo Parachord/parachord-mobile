@@ -244,8 +244,18 @@ class TrackResolverCache constructor(
         kotlinx.coroutines.withTimeoutOrNull(3_000) { loaded.await() }
     }
 
-    /** What to ask again for a track whose resolvers failed. */
-    private class RetryRequest(val title: String, val artist: String, val isrc: String?, val mbid: String?)
+    /**
+     * What to ask again for a track whose resolvers failed. The album and the
+     * recording identity ride along so a retry picks among a resolver's results
+     * exactly as the first ask did (#402, and the album's tie-break, #719).
+     */
+    private class RetryRequest(
+        val title: String,
+        val artist: String,
+        val isrc: String?,
+        val mbid: String?,
+        val album: String? = null,
+    )
 
     /**
      * Resolvers that couldn't answer for a track, and when to ask them again
@@ -333,7 +343,10 @@ class TrackResolverCache constructor(
                 scope.launch {
                     try {
                         backgroundSemaphore.withPermit {
-                            retryFailed(key, request.title, request.artist, request.isrc, request.mbid, existing, pending.failed)
+                            retryFailed(
+                                key, request.title, request.artist, request.isrc,
+                                request.mbid, existing, pending.failed, request.album,
+                            )
                         }
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
@@ -405,18 +418,20 @@ class TrackResolverCache constructor(
         mbid: String?,
         existing: List<ResolvedSource>,
         resolvers: Set<String>,
+        album: String? = null,
     ): List<ResolvedSource> {
         Log.d(TAG, "Asking again for '$title' by $artist: $resolvers")
-        val report = resolverManager.resolveReport(
+        val report = whileLooking(key, resolvers.size) { resolverManager.resolveReport(
             query = "$title $artist",
             targetTitle = title,
             targetArtist = artist,
+            album = album,
             onlyResolvers = resolvers,
             targetIsrc = isrc,
             targetMbid = mbid,
-        )
+        ) }
         val merged = ResolverRetry.merge(existing, report)
-        store(key, merged, report.failed, RetryRequest(title, artist, isrc, mbid))
+        store(key, merged, report.failed, RetryRequest(title, artist, isrc, mbid, album))
         return merged
     }
 
@@ -436,13 +451,14 @@ class TrackResolverCache constructor(
         soundcloudId: String? = null,
         isrc: String? = null,
         recordingMbid: String? = null,
+        album: String? = null,
     ): List<ResolvedSource> {
         awaitLoaded()
         _trackSources.value[trackKey(title, artist)]?.let { cached ->
             if (dueRetry(trackKey(title, artist)) == null) return withLibrary(trackKey(title, artist), cached)
         }
         return prioritySemaphore.withPermit {
-            resolveTrack(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid)
+            resolveTrack(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid, album)
         }
     }
 
@@ -462,9 +478,10 @@ class TrackResolverCache constructor(
         soundcloudId: String? = null,
         isrc: String? = null,
         recordingMbid: String? = null,
+        album: String? = null,
     ): List<ResolvedSource> = withLibrary(
         trackKey(title, artist),
-        resolveTrackOnly(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid),
+        resolveTrackOnly(title, artist, spotifyId, appleMusicId, soundcloudId, isrc, recordingMbid, album),
     )
 
     /** [sources] with the library sources for [key] laid over them. */
@@ -479,6 +496,7 @@ class TrackResolverCache constructor(
         soundcloudId: String?,
         isrc: String?,
         recordingMbid: String?,
+        album: String? = null,
     ): List<ResolvedSource> {
         awaitLoaded()
         val key = trackKey(title, artist)
@@ -487,23 +505,26 @@ class TrackResolverCache constructor(
             val due = dueRetry(key) ?: return existing
             if (!synchronized(inFlight) { inFlight.add(key) }) return existing
             return try {
-                retryFailed(key, title, artist, isrc, recordingMbid, existing, due)
+                retryFailed(key, title, artist, isrc, recordingMbid, existing, due, album)
             } finally {
                 synchronized(inFlight) { inFlight.remove(key) }
             }
         }
-        val report = resolverManager.resolveWithHintsReport(
-            query = "$title $artist",
-            spotifyId = spotifyId,
-            appleMusicId = appleMusicId,
-            soundcloudId = soundcloudId,
-            targetTitle = title,
-            targetArtist = artist,
-            targetIsrc = isrc,
-            targetMbid = recordingMbid,
-        )
+        val report = whileLooking(key, servicesAskedCount.value) {
+            resolverManager.resolveWithHintsReport(
+                query = "$title $artist",
+                spotifyId = spotifyId,
+                appleMusicId = appleMusicId,
+                soundcloudId = soundcloudId,
+                targetTitle = title,
+                targetArtist = artist,
+                album = album,
+                targetIsrc = isrc,
+                targetMbid = recordingMbid,
+            )
+        }
         if (report.sources.isNotEmpty() || report.failed.isNotEmpty()) {
-            store(key, report.sources, report.failed, RetryRequest(title, artist, isrc, recordingMbid))
+            store(key, report.sources, report.failed, RetryRequest(title, artist, isrc, recordingMbid, album))
         }
         return report.sources
     }
@@ -542,6 +563,17 @@ class TrackResolverCache constructor(
             // Only the entries a store changed are recomputed; a settings change recomputes all.
             badgeMap.derive(sources, BadgeSettings(resolverOrder, active, disabled.toList(), off))
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** How many services a full lookup asks (shared [com.parachord.shared.ui.TrackRowRules.servicesAsked]). */
+    private val servicesAskedCount: StateFlow<Int> =
+        combine(
+            settingsStore.getResolverOrderFlow(),
+            settingsStore.getActiveResolversFlow(),
+            settingsStore.getDisabledPluginsFlow(),
+            notPlaying,
+        ) { order, active, disabled, off ->
+            com.parachord.shared.ui.TrackRowRules.servicesAsked(order, active, disabled.toList(), off)
+        }.stateIn(scope, SharingStarted.Eagerly, 0)
 
     /** Resolver badge names per track key ("title|artist"), leftmost first ([trackBadges]). */
     val trackResolvers: StateFlow<Map<String, List<String>>> =
@@ -613,6 +645,51 @@ class TrackResolverCache constructor(
         _inFlightKeys.value = synchronized(inFlight) { inFlight.toSet() }
     }
 
+    // ── "Looking": services still being asked, per track key (#922) ──
+    // Desktop's `lookingSources` (parachord#1704): how many services a row's
+    // lookups are still asking, so a row that already shows a match can say
+    // more may come (TrackRowRules.lookingSquares). A map of its own, never
+    // stored with the sources, so it can't be saved into a track.
+
+    private val looking = HashMap<String, Int>()
+    private var lookingPublish: Job? = null
+    private val _lookingSources = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** Services still being asked per track key ("title|artist"), published at most every 100 ms. */
+    val lookingSources: StateFlow<Map<String, Int>> = _lookingSources.asStateFlow()
+
+    private fun markLooking(key: String, delta: Int) {
+        synchronized(looking) {
+            val n = (looking[key] ?: 0) + delta
+            if (n <= 0) looking.remove(key) else looking[key] = n
+            if (lookingPublish?.isActive == true) return
+            // Batched, as desktop's 100 ms: a list scrolling past hundreds of
+            // rows mustn't redraw for each one.
+            lookingPublish = scope.launch {
+                kotlinx.coroutines.delay(100)
+                _lookingSources.value = synchronized(looking) {
+                    lookingPublish = null
+                    looking.toMap()
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs [work] with [key] marked as asking [count] services, cleared in a
+     * `finally`, so a failure or a cancelled row never leaves it looking.
+     * Desktop's `whileLooking`.
+     */
+    private suspend fun <T> whileLooking(key: String, count: Int, work: suspend () -> T): T {
+        if (count <= 0) return work()
+        markLooking(key, count)
+        try {
+            return work()
+        } finally {
+            markLooking(key, -count)
+        }
+    }
+
     /**
      * Submit tracks for background resolution with concurrent workers.
      *
@@ -668,23 +745,30 @@ class TrackResolverCache constructor(
                 try {
                     sem.withPermit {
                         val sources = if (existing != null && retry != null) {
-                            retryFailed(key, track.title, track.artist, track.isrc, track.recordingMbid, existing, retry)
-                        } else {
-                            val report = resolverManager.resolveWithHintsReport(
-                                query = "${track.title} ${track.artist}",
-                                spotifyId = track.spotifyId,
-                                appleMusicId = track.appleMusicId,
-                                soundcloudId = track.soundcloudId,
-                                targetTitle = track.title,
-                                targetArtist = track.artist,
-                                // Recording identity → exact-ID matches score 1.0 (#402).
-                                targetIsrc = track.isrc,
-                                targetMbid = track.recordingMbid,
+                            retryFailed(
+                                key, track.title, track.artist, track.isrc,
+                                track.recordingMbid, existing, retry, track.album,
                             )
+                        } else {
+                            val report = whileLooking(key, servicesAskedCount.value) {
+                                resolverManager.resolveWithHintsReport(
+                                    query = "${track.title} ${track.artist}",
+                                    spotifyId = track.spotifyId,
+                                    appleMusicId = track.appleMusicId,
+                                    soundcloudId = track.soundcloudId,
+                                    targetTitle = track.title,
+                                    targetArtist = track.artist,
+                                    // The album breaks a tie between recordings that share
+                                    // artist and title (#719); the identity decides first (#402).
+                                    album = track.album,
+                                    targetIsrc = track.isrc,
+                                    targetMbid = track.recordingMbid,
+                                )
+                            }
                             if (report.sources.isNotEmpty() || report.failed.isNotEmpty()) {
                                 store(
                                     key, report.sources, report.failed,
-                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid),
+                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid, track.album),
                                 )
                             }
                             report.sources
@@ -734,23 +818,30 @@ class TrackResolverCache constructor(
                 try {
                     sem.withPermit {
                         val sources = if (existing != null && retry != null) {
-                            retryFailed(key, track.title, track.artist, track.isrc, track.recordingMbid, existing, retry)
-                        } else {
-                            val report = resolverManager.resolveWithHintsReport(
-                                query = "${track.title} ${track.artist}",
-                                spotifyId = track.spotifyId,
-                                appleMusicId = track.appleMusicId,
-                                soundcloudId = track.soundcloudId,
-                                targetTitle = track.title,
-                                targetArtist = track.artist,
-                                // Recording identity → exact-ID matches score 1.0 (#402).
-                                targetIsrc = track.isrc,
-                                targetMbid = track.recordingMbid,
+                            retryFailed(
+                                key, track.title, track.artist, track.isrc,
+                                track.recordingMbid, existing, retry, track.album,
                             )
+                        } else {
+                            val report = whileLooking(key, servicesAskedCount.value) {
+                                resolverManager.resolveWithHintsReport(
+                                    query = "${track.title} ${track.artist}",
+                                    spotifyId = track.spotifyId,
+                                    appleMusicId = track.appleMusicId,
+                                    soundcloudId = track.soundcloudId,
+                                    targetTitle = track.title,
+                                    targetArtist = track.artist,
+                                    // The album breaks a tie between recordings that share
+                                    // artist and title (#719); the identity decides first (#402).
+                                    album = track.album,
+                                    targetIsrc = track.isrc,
+                                    targetMbid = track.recordingMbid,
+                                )
+                            }
                             if (report.sources.isNotEmpty() || report.failed.isNotEmpty()) {
                                 store(
                                     key, report.sources, report.failed,
-                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid),
+                                    RetryRequest(track.title, track.artist, track.isrc, track.recordingMbid, track.album),
                                 )
                             }
                             report.sources
@@ -849,9 +940,17 @@ class TrackResolverCache constructor(
         artist: String,
         sources: List<ResolvedSource>,
         failed: Set<String>? = null,
+        /**
+         * What a retry of the resolvers that failed needs to pick among their
+         * results exactly as this resolve did: the album's tie-break (#719) and
+         * the recording identity (#402).
+         */
+        album: String? = null,
+        isrc: String? = null,
+        mbid: String? = null,
     ) {
         if (sources.isEmpty()) return
-        store(trackKey(title, artist), sources, failed, RetryRequest(title, artist, null, null))
+        store(trackKey(title, artist), sources, failed, RetryRequest(title, artist, isrc, mbid, album))
     }
 
     /** Get cached resolvers for a track, or null if not yet resolved. */
@@ -956,6 +1055,8 @@ data class PlaylistTrackInfo(
     /** Recording identity for the identity tier of scoreConfidence (#402). */
     val isrc: String? = null,
     val recordingMbid: String? = null,
+    /** The album asked for: it breaks a tie between recordings that share artist and title (#719). */
+    val album: String? = null,
 )
 
 /** A playlist row as the resolver cache takes it. */
@@ -967,6 +1068,7 @@ fun com.parachord.shared.model.PlaylistTrack.toTrackInfo() = PlaylistTrackInfo(
     soundcloudId = trackSoundcloudId,
     isrc = trackIsrc,
     recordingMbid = trackRecordingMbid,
+    album = trackAlbum,
     playlistId = playlistId,
     position = position,
 )

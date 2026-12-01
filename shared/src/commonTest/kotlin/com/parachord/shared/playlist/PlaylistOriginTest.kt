@@ -38,4 +38,11 @@ class PlaylistOriginTest {
         assertEquals(mapOf("applemusic" to "b"), PlaylistOrigin.pushMirrors(mirrors, "spotify"))
         assertEquals(mirrors, PlaylistOrigin.pushMirrors(mirrors, null))
     }
+
+    @Test fun `the page line is left out when the sync line shows the source`() {
+        assertNull(PlaylistOrigin.pageLine("spotify-37i9", null, "spotify"))
+        assertEquals("Source: A playlist link", PlaylistOrigin.pageLine("hosted-xspf-1", "https://x.test/a.xspf", null))
+        assertEquals("Source: SoundCloud", PlaylistOrigin.pageLine("soundcloud-import-link-abc", null, null))
+        assertNull(PlaylistOrigin.pageLine("local-1", null, null))
+    }
 }

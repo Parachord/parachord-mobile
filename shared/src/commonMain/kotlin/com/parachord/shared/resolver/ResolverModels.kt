@@ -194,6 +194,23 @@ private fun artistsMatch(a: String?, b: String?): Boolean {
 }
 
 /**
+ * Is this the *same* credit, however the joiner spells it? Both sides list the
+ * same names: "Erykah Badu and The Alchemist" is "Erykah Badu, The Alchemist",
+ * while "Erykah Badu" alone is not (it shares a name, which is containment's
+ * business, not identity's). [selectBestMatch]'s exact tier uses this where it
+ * would otherwise compare normalized strings, so a credit joined differently is
+ * still the same artist's track and beats a solo or partial credit ranked above
+ * it. Port of desktop's `sameArtistCredit` (`sync-providers/confidence-scoring.js`,
+ * exported there for the same reason — parachord#1258 step 1 review).
+ */
+fun sameArtistCredit(a: String?, b: String?): Boolean {
+    val namesA = creditedNames(a)
+    val namesB = creditedNames(b)
+    return namesA.isNotEmpty() && namesB.isNotEmpty() &&
+        namesA.containsAll(namesB) && namesB.containsAll(namesA)
+}
+
+/**
  * Containment, or the same title once a trailing credit comes off both sides. The
  * second check is equality on purpose: containment would let "Hello (feat. A)"
  * reach "Hello Goodbye". Port of desktop's `_titlesMatch`.
@@ -215,12 +232,25 @@ private fun titlesMatch(a: String?, b: String?): Boolean {
  * rather than 0.50. Returns null when nothing matches; callers decide whether
  * to fall back to the raw first result.
  *
+ * **The album breaks a tie, never a gate** ([targetAlbum], desktop parachord#1258
+ * step 1 / mobile #719). Two recordings of one song can share artist AND title
+ * exactly — a studio cut and a live album's copy of it, neither tagged "(Live)"
+ * — and both score 0.95, so the floor can't catch it and the plug-in's order
+ * decided: Katatonia's "Leaders" played live from *Live Consternation* while
+ * *The Great Cold Distance* sat on the same server. So every name tier ranks a
+ * hit by its album ([albumOf], folded with [normalizeAlbumTitle]): the album
+ * asked for first, a hit naming no album second (a plug-in that omits it
+ * neither wins nor loses), one naming another album last — **never refused**, so
+ * a library that tags "Great Cold Distance" for "The Great Cold Distance"
+ * still resolves. Identity (MBID, ISRC) is untouched: identity beats album.
+ *
  * Mirrors the desktop's `applemusic.axe` `matchFromResults`, but uses the
  * bidirectional validate gate (not desktop's one-directional `includes`) so a
  * target carrying extra words (e.g. "THE Tallest Man on Earth" vs the catalog's
  * "Tallest Man on Earth") still matches instead of falling through to a weaker
  * first result. Generic over the result type via field selectors so every
- * resolver tier (MusicKit, iTunes, AM catalog JSON) can share one matcher.
+ * resolver tier (MusicKit, iTunes, AM catalog JSON, an `.axe` answer's list) can
+ * share one matcher.
  */
 fun <T> selectBestMatch(
     results: List<T>,
@@ -238,10 +268,28 @@ fun <T> selectBestMatch(
     targetIsrc: String? = null,
     mbidOf: (T) -> String? = { null },
     isrcOf: (T) -> String? = { null },
+    /**
+     * The album asked for, which breaks a tie between hits whose names match
+     * exactly (see the KDoc above), and how to read a hit's own album. **Pass
+     * both**: either alone is no tie-break — no target album, or no album to
+     * read — so the results' own order stands.
+     */
+    targetAlbum: String? = null,
+    albumOf: (T) -> String? = { null },
 ): T? {
-    // Tier 1: exact MBID. Desktop compares with `===`, i.e. case-sensitively.
+    // Tier 1: exact recording MBID, trimmed + lower-cased on both sides, as
+    // desktop's `pickTrackMatch` compares it: a service that upper-cases its tag
+    // (or a caller that does) is still the same recording. An empty value on
+    // either side is no id. [scoreConfidence] compares case-insensitively but
+    // does NOT trim — desktop has the same asymmetry, so a padded MBID is picked
+    // here and then scored by name; trim on both sides there first if that
+    // matters.
     if (!targetMbid.isNullOrEmpty()) {
-        results.firstOrNull { mbidOf(it) == targetMbid }?.let { return it }
+        val wanted = targetMbid.trim().lowercase()
+        results.firstOrNull {
+            val found = mbidOf(it)?.trim()?.lowercase()
+            !found.isNullOrEmpty() && found == wanted
+        }?.let { return it }
     }
     // Tier 2: exact ISRC, trimmed + upper-cased on both sides (desktop has no
     // shape check here; a value only ever equals another real ISRC anyway).
@@ -252,28 +300,79 @@ fun <T> selectBestMatch(
     val nt = normalizeStr(targetTitle)
     val na = normalizeStr(targetArtist)
     if (nt.isEmpty() || na.isEmpty()) return null
+    val targetAlbumKey = targetAlbum?.let { normalizeAlbumTitle(it) }.orEmpty()
+    // The album ranking, in the order a hit is preferred: agreeing, no album
+    // named, another album. Each tier below walks that order, so the album only
+    // ever decides between hits the names already tied, and the results' own
+    // order breaks what is left. Folded once per hit, since every tier reads it.
+    val ranked = results.map { it to albumRank(it, targetAlbumKey, albumOf) }
     // Tier 3: exact normalized title and artist. A trailing remaster label on
     // the result ("- 2016 Remaster", "(Remastered 2009)") doesn't count
     // against it unless the request names one too: services label remastered
     // studio tracks, while a live album or an outtakes set often carries the
     // bare title, so a raw comparison picked those editions.
     val targetLabelled = hasRemasterLabel(targetTitle)
-    results.firstOrNull {
-        val title = if (targetLabelled) titleOf(it) else withoutRemasterLabel(titleOf(it))
-        normalizeStr(title) == nt && normalizeStr(artistOf(it)) == na
-    }?.let { return it }
+    // The artist half is the same *credit*, however the joiner spells it: a
+    // request for "Erykah Badu and The Alchemist" is the joint row, not the solo
+    // "Erykah Badu" row that containment accepts and that ranked above it.
+    fun sameCredit(result: T): Boolean {
+        val artist = artistOf(result)
+        return normalizeStr(artist) == na || sameArtistCredit(artist, targetArtist)
+    }
+    fun exactName(result: T): Boolean {
+        val title = if (targetLabelled) titleOf(result) else withoutRemasterLabel(titleOf(result))
+        return normalizeStr(title) == nt && sameCredit(result)
+    }
+    for (rank in ALBUM_RANK_ORDER) {
+        ranked.firstOrNull { (r, k) -> k == rank && exactName(r) }?.let { return it.first }
+    }
     // Tier 4: a name match that isn't another version (a live cut, remix or
     // cover the target doesn't name). Tier 5: any name match, so
     // "Song - Remastered"-style catalog titles and variant-only results still
-    // resolve (desktop parachord#1115).
-    val namesMatch: (T) -> Boolean = {
-        titlesMatch(targetTitle, titleOf(it)) && artistsMatch(targetArtist, artistOf(it))
+    // resolve (desktop parachord#1115). The album breaks a tie in both, in the
+    // same order as tier 3.
+    fun namesMatch(result: T): Boolean =
+        titlesMatch(targetTitle, titleOf(result)) && artistsMatch(targetArtist, artistOf(result))
+    for (rank in ALBUM_RANK_ORDER) {
+        ranked.firstOrNull { (r, k) ->
+            k == rank && namesMatch(r) && !isOtherVersion(titleOf(r), artistOf(r), targetTitle, targetArtist)
+        }?.let { return it.first }
     }
-    results.firstOrNull {
-        namesMatch(it) && !isOtherVersion(titleOf(it), artistOf(it), targetTitle, targetArtist)
-    }?.let { return it }
-    return results.firstOrNull(namesMatch)
+    for (rank in ALBUM_RANK_ORDER) {
+        ranked.firstOrNull { (r, k) -> k == rank && namesMatch(r) }?.let { return it.first }
+    }
+    return null
 }
+
+/** [albumRank]'s three ranks, from a hit and the target's already-folded album. */
+private fun <T> albumRank(result: T, normalizedTargetAlbum: String, albumOf: (T) -> String?): Int {
+    if (normalizedTargetAlbum.isEmpty()) return NO_ALBUM_OPINION
+    val found = normalizeAlbumTitle(albumOf(result))
+    return when {
+        // A hit that names no album has no opinion, like a request that names none.
+        found.isEmpty() -> NO_ALBUM_OPINION
+        // A near-equal album ranks WITH the equal one: a library tags "Great Cold
+        // Distance" where the request says "The Great Cold Distance", and without
+        // this the correctly tagged copy would rank below an UNTAGGED copy of the
+        // same recording — the one case a bare "no album" must not win.
+        withoutArticle(found) == withoutArticle(normalizedTargetAlbum) -> ALBUM_AGREES
+        else -> ALBUM_DISAGREES
+    }
+}
+
+/** An already-folded album title without a leading "the", desktop's `withoutArticle`. */
+private fun withoutArticle(foldedTitle: String): String = foldedTitle.removePrefix("the")
+
+/** A hit naming the album asked for (folded): preferred over every other tier of album agreement. */
+private const val ALBUM_AGREES = 0
+
+/** A hit naming no album, or a request naming none: neither wins nor loses. */
+private const val NO_ALBUM_OPINION = 1
+
+/** A hit naming another album: still playable, just after the ones that agree. */
+private const val ALBUM_DISAGREES = 2
+
+private val ALBUM_RANK_ORDER = ALBUM_AGREES..ALBUM_DISAGREES
 
 /**
  * A trailing remaster label on a title: "- 2016 Remaster", "- Remastered 2009",
@@ -301,6 +400,11 @@ data class MatchTarget(
     val artist: String? = null,
     val isrc: String? = null,
     val mbid: String? = null,
+    /**
+     * The album asked for, which breaks a tie between recordings that share
+     * artist and title exactly (desktop parachord#1258 step 1, mobile #719).
+     */
+    val album: String? = null,
 )
 
 /**

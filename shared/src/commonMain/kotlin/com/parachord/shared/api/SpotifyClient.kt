@@ -261,7 +261,9 @@ class SpotifyClient(
      * Filters to tracks that are actually playable in the user's market
      * (`market=from_token` sets `is_playable`). With a [target], picks among
      * them with [selectBestMatch], so the studio track wins over a live cut,
-     * remix or cover ranked above it (desktop parachord#1115 / #1122);
+     * remix or cover ranked above it (desktop parachord#1115 / #1122), and the
+     * album asked for breaks a tie between recordings that share artist and
+     * title exactly (parachord#1258 step 1 / mobile #719);
      * otherwise, or when nothing matches, returns the first playable track.
      * Null if none is playable. `confidence` defaults to 0.9 — overridden by
      * `scoreConfidence()` in the resolver pipeline.
@@ -278,6 +280,10 @@ class SpotifyClient(
                 artistOf = { it.artistName },
                 targetIsrc = t.isrc,
                 isrcOf = { it.externalIds?.isrc },
+                // The album asked for breaks a tie between two recordings that
+                // share artist and title (desktop parachord#1258 step 1).
+                targetAlbum = t.album,
+                albumOf = { it.album?.name },
             )
         } ?: playable.firstOrNull() ?: return null
         val albumArt = track.album?.images?.firstOrNull()?.url

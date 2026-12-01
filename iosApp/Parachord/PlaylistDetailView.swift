@@ -928,6 +928,8 @@ final class SavedPlaylistModel {
 
     /// The services it pushes to (not the one it's pulled from), and its "Source: X" line.
     var mirrors: [IosPlaylistMirrorLink] = []
+    /// Where it syncs (#898, shared `PlaylistSyncLine`); nil with no source and no mirror.
+    var syncLine: IosSyncLine?
     var sourceLine: String?
     /// Later copies of a song the playlist holds, when the duplicates banner
     /// shows (shared `PlaylistDuplicates`); 0 hides it.
@@ -948,6 +950,7 @@ final class SavedPlaylistModel {
                 self?.playlist = p
                 self?.recountDuplicates()
                 self?.loadLinkPage()
+                self?.loadSyncLine()
             }
         }
         if tSub == nil {
@@ -968,6 +971,40 @@ final class SavedPlaylistModel {
             mirrors = origin?.pushMirrors ?? []
             sourceLine = origin?.sourceLine
         }
+    }
+
+    func loadSyncLine() {
+        Task { syncLine = try? await container.playlistSyncLine(localId: playlistId) }
+    }
+
+    private func say(_ message: String) {
+        AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: message, showInCar: false, seconds: 4)
+    }
+
+    /// The sync line's Keep local only / Resume syncing.
+    func setLocalOnly(_ on: Bool) {
+        Task {
+            if let message = try? await container.setPlaylistLocalOnly(localId: playlistId, localOnly: on) { say(message) }
+            loadSyncLine()
+        }
+    }
+
+    /// The sync line's "Sync to X": the next sync makes the copy.
+    func startSync(_ providerId: String) {
+        Task {
+            if let message = try? await container.startPlaylistSync(localId: playlistId, providerId: providerId) { say(message) }
+            loadSyncLine()
+        }
+    }
+
+    /// Stop syncing to a mirror (asked first by the page). Returns the service
+    /// that can't delete it, for the heads-up, when deleting was asked for.
+    func stopSync(_ providerId: String, deleteRemote: Bool) async -> String? {
+        let unsupported = (try? await container.disablePlaylistChannel(
+            localId: playlistId, providerId: providerId, deleteRemote: deleteRemote)) ?? nil
+        loadMirrors()
+        loadSyncLine()
+        return unsupported
     }
 
     func rename(_ newName: String) {
@@ -1021,6 +1058,11 @@ struct SavedPlaylistDetailView: View {
     // Overflow (⋯) menu + its actions — Share via Achordion, Sync channels (#274).
     @State private var showMenu = false
     @State private var showSync = false
+    /// The sync line's Stop syncing to X…, waiting for keep or delete.
+    @State private var pendingStop: IosSyncLineParty?
+    @State private var stopNote: String?
+    @Environment(\.pcOpenPluginSettings) private var openPluginSettings
+    @Environment(\.openURL) private var openURL
     @State private var shareFlow = PlaylistShareFlow()
     @State private var showRemoveDuplicates = false
     @Environment(QueuePlaybackCoordinator.self) private var coordinator
@@ -1067,11 +1109,13 @@ struct SavedPlaylistDetailView: View {
             Button("Delete Playlist", role: .destructive) { showDelete = true }
         }
         .playlistShareFlow(shareFlow)
+        .modifier(SyncLineStopDialogs(pending: $pendingStop, note: $stopNote, playlistName: model.name, onStop: stop))
         .sheet(isPresented: $showSync) {
             if let p = model.playlist {
                 PlaylistSyncChannelsSheet(playlist: p) {
                     showSync = false
                     model.loadMirrors()   // refresh chips after channel edits
+                    model.loadSyncLine()
                 }
                 .presentationDetents([.medium])
             }
@@ -1128,16 +1172,18 @@ struct SavedPlaylistDetailView: View {
                 Text(link.line).font(.system(size: 13)).foregroundStyle(PC.fg2)
                     .multilineTextAlignment(.center)
                 Menu {
-                    ForEach(link.menu(busy: model.linkBusy), id: \.actionId) { item in
-                        if item.isSwitch {
-                            Toggle(item.label, isOn: Binding(
-                                get: { item.switchOn },
-                                set: { _ in model.performLinkAction(item) }
-                            ))
-                            .disabled(!item.enabled)
-                        } else {
-                            Button(item.label) { model.performLinkAction(item) }
+                    Section(link.menuHeading) {
+                        ForEach(link.menu(busy: model.linkBusy), id: \.actionId) { item in
+                            if item.isSwitch {
+                                Toggle(item.label, isOn: Binding(
+                                    get: { item.switchOn },
+                                    set: { _ in model.performLinkAction(item) }
+                                ))
                                 .disabled(!item.enabled)
+                            } else {
+                                Button(item.label) { model.performLinkAction(item) }
+                                    .disabled(!item.enabled)
+                            }
                         }
                     }
                 } label: {
@@ -1153,23 +1199,12 @@ struct SavedPlaylistDetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(link.hint)
             }
-            // A badge per service it pushes to; each opens the playlist there.
-            if !model.mirrors.isEmpty {
-                let urls = Dictionary(model.mirrors.map { ($0.providerId, $0.externalId) }, uniquingKeysWith: { a, _ in a })
-                HStack(spacing: 6) {
-                    ForEach(PlaylistSyncBadges.shared.of(providerIds: Array(urls.keys), localOnly: model.playlist?.localOnly ?? false), id: \.providerId) { badge in
-                        let pcBadge = PCBadge(text: badge.label,
-                                              color: badge.colored ? ResolverColor.solid(badge.providerId) : nil,
-                                              description: badge.note)
-                        if let id = urls[badge.providerId],
-                           let page = PlaylistSyncBadges.shared.pageUrl(providerId: badge.providerId, externalId: id),
-                           let url = URL(string: page) {
-                            Link(destination: url) { pcBadge }
-                        } else {
-                            pcBadge
-                        }
-                    }
-                }
+            // Where it syncs (#898, desktop's sync line): the source, then its
+            // mirrors, joined by arrows; a menu for each service and for the row.
+            // It replaced the badges.
+            if let line = model.syncLine {
+                PlaylistSyncLineView(line: line) { item in handleSyncLine(item, line: line) }
+                    .padding(.horizontal, 24)
             }
             HStack(spacing: 10) {
                 Button { coordinator.setQueue(model.entities, startIndex: 0, context: ctx) } label: {
@@ -1261,6 +1296,35 @@ struct SavedPlaylistDetailView: View {
         .listStyle(.plain)
         .environment(\.editMode, .constant(.active))
     }
+
+    /// What a sync line menu item does (the shared `SyncLineAction`).
+    private func handleSyncLine(_ item: IosSyncLineItem, line: IosSyncLine) {
+        switch item.actionId {
+        case "OPEN_PLUGIN":
+            if let id = item.providerId { openPluginSettings(id) }
+        case "STOP":
+            if let id = item.providerId {
+                pendingStop = (line.mirrors.first { $0.providerId == id })
+            }
+        case "START":
+            if let id = item.providerId { model.startSync(id) }
+        case "TOGGLE_LOCAL_ONLY":
+            model.setLocalOnly(!line.paused)
+        case "OPEN_PAGE":
+            if let u = item.url, let url = URL(string: u) { openURL(url) }
+        default:
+            break
+        }
+    }
+
+    private func stop(_ party: IosSyncLineParty, _ deleteRemote: Bool) {
+        pendingStop = nil
+        Task {
+            if let u = await model.stopSync(party.providerId, deleteRemote: deleteRemote) {
+                stopNote = "\(u) doesn’t allow deletion via its API — remove “\(model.name)” manually in the \(u) app."
+            }
+        }
+    }
 }
 
 // MARK: - Sharing a playlist
@@ -1326,5 +1390,175 @@ extension View {
                 Button(flow.prompt?.promptConfirm ?? "") { flow.makePublic() }
                 Button("Cancel", role: .cancel) { flow.prompt = nil }
             } message: { Text(flow.prompt?.promptMessage ?? "") }
+    }
+}
+
+
+/// The playlist page's sync line (#898, desktop's `PlaylistSyncLine`): where a
+/// playlist comes from and where it goes, one row of service icons joined by
+/// arrows (→ one-way, ⇄ between every pair under N-way sync), a line under it,
+/// and a menu for each icon and for the row (the chevron). Everything it shows
+/// comes from the shared `PlaylistSyncLine` through `IosSyncLine`; this only
+/// draws it and hands each chosen item back.
+struct PlaylistSyncLineView: View {
+    let line: IosSyncLine
+    let onSelect: (IosSyncLineItem) -> Void
+    /// Desktop's tile: 20 pt icons.
+    private let tile: CGFloat = 20
+
+    var body: some View {
+        // Centred under the page's title and source line: the bordered row hugs
+        // its icons and chevron, and the summary is centred under it.
+        VStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .top, spacing: 4) {
+                PCSyncLineFlow(spacing: 4) {
+                    if let source = line.source { party(source) } else { here }
+                    if line.twoWay {
+                        ForEach(line.mirrors, id: \.providerId) { m in arrow; party(m) }
+                    } else {
+                        arrow
+                        if line.mirrors.isEmpty {
+                            here
+                        } else {
+                            ForEach(line.mirrors, id: \.providerId) { m in party(m) }
+                        }
+                    }
+                }
+                .frame(minHeight: 24)
+                menu(line.rowMenu()) {
+                    PCIcon(icon: .chevrondown, size: 16, tint: PC.fg2)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(line.rowMenuLabel)
+            }
+            .padding(4)
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(PC.border))
+            if !line.summary.isEmpty {
+                Text(line.summary).font(.system(size: 12)).foregroundStyle(PC.fg2)
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    private var dim: Double { line.paused ? 0.5 : 1 }
+
+    private var arrow: some View {
+        PCIcon(icon: line.twoWay ? .arrowleftright : .arrowright, size: 14, tint: PC.fg3)
+            .frame(width: 14, height: tile)
+            .accessibilityHidden(true)
+    }
+
+    private var here: some View {
+        Image("AppLogo").resizable().scaledToFit()
+            .frame(width: tile, height: tile)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .opacity(dim)
+            .accessibilityLabel(line.hereLabel)
+    }
+
+    private func party(_ p: IosSyncLineParty) -> some View {
+        menu(p.menu) {
+            ResolverIconSquare(resolver: p.providerId, size: tile)
+                .overlay(alignment: .topTrailing) {
+                    if p.hasProblem {
+                        Circle().fill(PC.warning)
+                            .frame(width: 5, height: 5)
+                            .padding(2)
+                            .background(Circle().fill(PC.bgPrimary))
+                            .offset(x: 3, y: -3)
+                    }
+                }
+                .opacity(dim)
+        }
+        .accessibilityLabel("\(p.name): \(p.label)")
+    }
+
+    /// A menu with the shared heading and items (a disabled item only informs).
+    private func menu<L: View>(_ m: IosSyncLineMenu, @ViewBuilder label: () -> L) -> some View {
+        Menu {
+            Section(m.heading) {
+                ForEach(m.items, id: \.key) { item in
+                    if item.separatorBefore { Divider() }
+                    Button(item.label) { onSelect(item) }.disabled(!item.enabled)
+                }
+            }
+        } label: { label() }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Lays its children out left to right, wrapping onto a new line when they
+/// don't fit (four or more services in a narrow column), each line centred
+/// vertically on its tallest child.
+struct PCSyncLineFlow: Layout {
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(rows.count - 1, 0))
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for i in row.indices {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: .unspecified)
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = [Row()]
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            let extra = rows[rows.count - 1].indices.isEmpty ? size.width : size.width + spacing
+            if rows[rows.count - 1].width + extra > width, !rows[rows.count - 1].indices.isEmpty {
+                rows.append(Row())
+            }
+            let gap = rows[rows.count - 1].indices.isEmpty ? 0 : spacing
+            rows[rows.count - 1].indices.append(i)
+            rows[rows.count - 1].width += gap + size.width
+            rows[rows.count - 1].height = max(rows[rows.count - 1].height, size.height)
+        }
+        return rows
+    }
+}
+
+
+/// The sync line's Stop syncing (#898): keep the copy on the service and just
+/// stop, or delete it there too, then Apple Music's heads-up when it can't delete.
+private struct SyncLineStopDialogs: ViewModifier {
+    @Binding var pending: IosSyncLineParty?
+    @Binding var note: String?
+    let playlistName: String
+    let onStop: (IosSyncLineParty, Bool) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                "Stop syncing to \(pending?.name ?? "")?",
+                isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let party = pending {
+                    Button("Stop syncing") { onStop(party, false) }
+                    Button("Delete from \(party.name) too", role: .destructive) { onStop(party, true) }
+                }
+                Button("Cancel", role: .cancel) { pending = nil }
+            } message: {
+                Text("Keep “\(playlistName)” on \(pending?.name ?? "") and just stop syncing it, or delete it from \(pending?.name ?? "") too?")
+            }
+            .alert("Heads up", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {
+                Button("OK") { note = nil }
+            } message: { Text(note ?? "") }
     }
 }

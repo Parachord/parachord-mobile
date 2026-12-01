@@ -628,7 +628,7 @@ class IosJsRuntime : JsRuntime {
                 // The plug-in host contract (desktop parachord#1561, docs/architecture/
                 // plugins.md "The plug-in host contract"): the resolver-loader builds each
                 // plugin a frozen `this.host` from this supplier. The core every plugin gets
-                // (platform, appVersion, getConfig, openExternal), plus `bridges`, the host
+                // (platform, appVersion, getConfig, saveConfig, openExternal), plus `bridges`, the host
                 // bridges this app has. A bridge is listed in __parachordHostBridges and
                 // added to `bridges` (name -> () => object) before plugins load; a plugin
                 // whose `requires.hostBridges` this app lacks is never loaded
@@ -643,6 +643,27 @@ class IosJsRuntime : JsRuntime {
                     getConfig: function (pluginId) {
                         var r = window.__resolverLoader && window.__resolverLoader.getResolver(pluginId);
                         return (r && r.config) || {};
+                    },
+                    // Saves the plugin's own settings (desktop parachord#1728): the loader has
+                    // checked the patch (ResolverLoader.checkConfigPatch); the host merges it
+                    // into what's stored for the plugin (the shared PluginConfigSaver), writes
+                    // the result into the running plugin and answers the saved settings.
+                    saveConfig: function (pluginId, patch) {
+                        var calls = window.__pcSaveConfigCallbacks = window.__pcSaveConfigCallbacks || {};
+                        window.__pcSaveConfigSeq = (window.__pcSaveConfigSeq || 0) + 1;
+                        var id = 'sc' + window.__pcSaveConfigSeq + '_' + Date.now();
+                        return new Promise(function (resolve, reject) {
+                            calls[id] = function (ok, value) {
+                                delete calls[id];
+                                if (ok) resolve(value); else reject(new Error(String(value)));
+                            };
+                            try {
+                                NativeBridge.saveConfig(id, String(pluginId), JSON.stringify(patch));
+                            } catch (e) {
+                                delete calls[id];
+                                reject(e);
+                            }
+                        });
                     },
                     // The loader admits https links only before this runs.
                     openExternal: function (url) {
@@ -713,6 +734,53 @@ class IosJsRuntime : JsRuntime {
                     },
                 };
                 // </web-session-bridge>
+
+                // <musickit-bridge>
+                // ── musicKit host bridge ─────────────────────────────────────────
+                // `this.hostBridge('musicKit')` for applemusic.axe (its
+                // optionalHostBridges): desktop's window.__parachordMusicKit, narrow on
+                // purpose. isSignedIn() resolves a boolean; favoriteSong(catalogId)
+                // resolves { ok: true } or { ok: false, reason } and rejects a failure
+                // (notReady set when not signed in or refused), so the love push retries.
+                // The shared MusicKitBridgeCalls answers through NativeBridge, which holds
+                // the Music User Token. Identical in Android's bootstrap.html and iOS's
+                // IosJsRuntime; a unit test keeps the two copies in step.
+                window.__amMusicKitCallbacks = {};
+                var __amMusicKitIdCounter = 0;
+                function __amMusicKitCall(method, arg) {
+                    return new Promise(function (resolve, reject) {
+                        var callbackId = 'amk_' + (++__amMusicKitIdCounter);
+                        window.__amMusicKitCallbacks[callbackId] = function (res) {
+                            delete window.__amMusicKitCallbacks[callbackId];
+                            if (typeof res === 'string') {
+                                try { res = JSON.parse(res); } catch (e) { res = { failed: 0 }; }
+                            }
+                            res = res || { failed: 0 };
+                            if (method === 'isSignedIn' && res.signedIn !== undefined) { resolve(!!res.signedIn); return; }
+                            if (res.ok === true) { resolve({ ok: true }); return; }
+                            if (res.ok === false) { resolve({ ok: false, reason: String(res.reason || 'no-match') }); return; }
+                            if (res.notReady) {
+                                var err = new Error('Apple Music not ready: ' + res.notReady);
+                                err.notReady = true;
+                                err.code = res.notReady;
+                                reject(err);
+                                return;
+                            }
+                            reject(new Error('Apple Music favorite failed: HTTP ' + (res.failed || 0)));
+                        };
+                        try {
+                            NativeBridge.appleMusicMusicKit(callbackId, method, String(arg || ''));
+                        } catch (e) {
+                            delete window.__amMusicKitCallbacks[callbackId];
+                            reject(e);
+                        }
+                    });
+                }
+                window.__parachordBridge_musicKit = {
+                    isSignedIn: function () { return __amMusicKitCall('isSignedIn', ''); },
+                    favoriteSong: function (catalogId) { return __amMusicKitCall('favoriteSong', String(catalogId)); },
+                };
+                // </musickit-bridge>
 
                 // <plugin-drm>
                 // ── The plugin-supplied DRM path (Widevine on Android, FairPlay on iOS) ──

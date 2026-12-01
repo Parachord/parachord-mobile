@@ -11,8 +11,8 @@ package com.parachord.shared.playback.drm
  * ≤ 200 kbps, high ≤ 500 kbps, max = the best available. With adaptive
  * playback the player starts at the tier's rung and roams at or below it;
  * locked plays exactly the tier's rung. Spatial (Dolby Atmos, E-AC-3 JOC) is
- * a separate opt-in, never a tier: `ec-3` is admitted only when the user
- * prefers Atmos mixes, AC-4 and MPEG-H never (desktop's rule: no decoder).
+ * a separate opt-in, never a tier: `ec-3` / `ec+3` is admitted only when the
+ * user prefers Atmos mixes, AC-4 and MPEG-H never (desktop's rule: no decoder).
  *
  * Stored in `playback_quality` / `playback_abr` / `playback_spatial`
  * ([com.parachord.shared.settings.SettingsStore]), desktop's keys and defaults.
@@ -100,14 +100,14 @@ object CodecFamilies {
     /** Stereo / lossless families: always candidates (the decoder permitting). */
     val PLAYABLE: Set<String> = setOf(FLAC, OPUS, AAC)
 
-    /** The family of a codec string (`mp4a.40.2` → `aac`, `ec-3` → `ec3`); null for none. */
+    /** The family of a codec string (`mp4a.40.2` → `aac`, `ec-3` / `ec+3` → `ec3`); null for none. */
     fun of(codec: String?): String? {
         val c = codec?.lowercase().orEmpty()
         return when {
             c.startsWith("flac") -> FLAC
             c.startsWith("opus") -> OPUS
             c.startsWith("mp4a") || c.startsWith("aac") -> AAC
-            c.startsWith("ec-3") -> EC3
+            c.startsWith("ec-3") || c.startsWith("ec+3") -> EC3
             c.startsWith("ac-4") -> AC4
             c.startsWith("mha") || c.startsWith("mhm") -> MPEGH
             c.isEmpty() -> null
