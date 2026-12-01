@@ -27,8 +27,21 @@ private class FakeSource(
         Track(id = "t-${row.playlistId}-${row.position}", title = row.trackTitle, artist = row.trackArtist)
 }
 
-private fun pl(id: String, name: String = id, updatedAt: Long = 0, owner: String? = null, art: String? = null) =
-    Playlist(id = id, name = name, updatedAt = updatedAt, ownerName = owner, artworkUrl = art)
+private fun pl(
+    id: String,
+    name: String = id,
+    updatedAt: Long = 0,
+    owner: String? = null,
+    art: String? = null,
+    tracksChangedAt: Long? = null,
+    lastChangeAdded: Int = 0,
+) = Playlist(
+    id = id, name = name, updatedAt = updatedAt, ownerName = owner, artworkUrl = art,
+    tracksChangedAt = tracksChangedAt, lastChangeAdded = lastChangeAdded,
+)
+
+private const val NOW = 1_800_000_000_000L
+private const val HOUR = 3_600_000L
 
 private fun row(pid: String, pos: Int) =
     PlaylistTrack(playlistId = pid, position = pos, trackTitle = "T$pos", trackArtist = "A$pos", trackAlbum = "Al$pos")
@@ -51,16 +64,20 @@ class CarBrowseTest {
     }
 
     @Test
-    fun `playlists are newest-updated first with owner subtitle`() = runTest {
+    fun `playlists are freshest first — by when their tracks changed — with Home's line`() = runTest {
         val src = FakeSource(playlists = listOf(
-            pl("old", updatedAt = 1, art = "file:/x"),
-            pl("new", updatedAt = 9, owner = "Jane", art = "http://a"),
+            // A sync stamps updatedAt on every pull; it never orders the list.
+            pl("old", updatedAt = NOW, art = "file:/x", tracksChangedAt = NOW - 30 * 24 * HOUR),
+            pl("new", updatedAt = 1, owner = "Jane", art = "http://a", tracksChangedAt = NOW - 2 * HOUR, lastChangeAdded = 3),
+            pl("undated", owner = "Bob"),
         ))
         // The tab leads with Loved Songs, then the playlists.
-        val items = CarBrowse(src).children(CarIds.PLAYLISTS).drop(1)
-        assertEquals(listOf("playlist:new", "playlist:old"), items.map { it.id })
-        assertEquals("Jane", items[0].subtitle)
-        assertEquals("Parachord", items[1].subtitle)
+        val items = CarBrowse(src, nowMs = { NOW }).children(CarIds.PLAYLISTS).drop(1)
+        assertEquals(listOf("playlist:new", "playlist:old", "playlist:undated"), items.map { it.id })
+        assertEquals("Δ 3 · Refreshed 2h ago", items[0].subtitle)
+        assertEquals("Refreshed 1mo ago", items[1].subtitle)
+        // No date at all: who made it, never "Refreshed 56y ago".
+        assertEquals("Bob", items[2].subtitle)
         assertEquals("file:/x", items[1].artworkUrl)
         assertTrue(items.all { it.kind == CarItemKind.PLAYLIST && it.isBrowsable && !it.isPlayable })
     }
@@ -183,13 +200,13 @@ class CarBrowseTest {
     }
 
     @Test
-    fun `albums group the library's songs — one card per album — ordered by title`() = runTest {
+    fun `albums group the library's songs — one card per album — recently added first`() = runTest {
         val src = FakeSource(
             library = listOf(
-                Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy", artworkUrl = "http://art/dummy"),
-                Track(id = "2", title = "Mysterons", artist = "Portishead", album = "Dummy"),
-                Track(id = "3", title = "Glory Box", artist = "Portishead", album = "Dummy"),
-                Track(id = "4", title = "Teardrop", artist = "Massive Attack", album = "Mezzanine"),
+                Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy", artworkUrl = "http://art/dummy", addedAt = 5),
+                Track(id = "2", title = "Mysterons", artist = "Portishead", album = "Dummy", addedAt = 9),
+                Track(id = "3", title = "Glory Box", artist = "Portishead", album = "Dummy", addedAt = 1),
+                Track(id = "4", title = "Teardrop", artist = "Massive Attack", album = "Mezzanine", addedAt = 7),
             ),
         )
         val b = CarBrowse(src)
@@ -198,12 +215,18 @@ class CarBrowseTest {
         assertEquals(listOf("Portishead", "Massive Attack"), items.map { it.subtitle })
         assertEquals("http://art/dummy", items[0].artworkUrl)
         assertTrue(items.all { it.isBrowsable && !it.isPlayable })
-        // Opening the album: Shuffle + its three songs.
+        // Opening the album: Play, Shuffle, Go to the artist, then its three songs.
         val children = b.children(items[0].id)
-        assertEquals(4, children.size)
-        assertEquals("Shuffle", children[0].title)
+        assertEquals(listOf("Play", "Shuffle", "Go to Portishead"), children.take(3).map { it.title })
         assertEquals("3 tracks", children[0].subtitle)
-        assertTrue(children.drop(1).all { it.kind == CarItemKind.TRACK })
+        assertEquals("artist:portishead", children[2].id)
+        assertTrue(children[2].isBrowsable)
+        assertEquals(3, children.drop(3).size)
+        assertTrue(children.drop(3).all { it.kind == CarItemKind.TRACK })
+        // Play is the album from its first track, unshuffled.
+        val play = b.playRequest(children[0].id)!!
+        assertEquals(0, play.startIndex)
+        assertEquals(false, play.shuffle)
     }
 
     @Test
@@ -336,7 +359,7 @@ class CarBrowseTest {
         )
         val b = CarBrowse(src)
         val album = b.children(CarIds.ALBUMS).first { it.title == "Dummy" }
-        val rows = b.children(album.id).drop(1) // past Shuffle
+        val rows = b.children(album.id).filter { it.kind == CarItemKind.TRACK }
         assertEquals(3, rows.size)
         val req = b.playRequest(rows[1].id)!!
         assertEquals(listOf("1", "2", "3"), req.tracks.map { it.id })
@@ -354,7 +377,8 @@ class CarBrowseTest {
         )
         val b = CarBrowse(src)
         val artist = b.children(CarIds.ARTISTS).single()
-        val rows = b.children(artist.id).drop(1)
+        // No catalog: the library's tracks, after Shuffle, then the albums.
+        val rows = b.children(artist.id).filter { it.kind == CarItemKind.TRACK }
         // Album order, not the merge order.
         assertEquals(listOf("Mysterons", "Roads"), rows.map { it.title })
         val req = b.playRequest(rows[1].id)!!
@@ -457,7 +481,7 @@ class CarBrowseTest {
         assertEquals("Shuffle everything in your library", b.item(CarIds.COLLECTION_RADIO)!!.subtitle)
         val p = b.item("playlist:p1")!!
         assertEquals("Road", p.title)
-        assertEquals("Jane", p.subtitle)
+        assertEquals("Jane", p.subtitle) // undated: who made it
         val t = b.item("loved-track:a")!!
         assertEquals("Title a", t.title)
         assertEquals("Album a", t.album)
@@ -485,5 +509,62 @@ class CarBrowseTest {
         assertFalse(b.isBrowseTreeId("search-track:1"))
         assertFalse(b.isBrowseTreeId("something"))
         assertFalse(b.isBrowseTreeId("playlist-track:x:y"))
+    }
+}
+
+class CarArtistPageTest {
+    private val library = listOf(
+        Track(id = "1", title = "Old Friends", artist = "Pinegrove", album = "Cardinal", year = 2016, trackNumber = 1),
+        Track(id = "2", title = "Intrepid", artist = "Pinegrove", album = "Skylight", year = 2018, trackNumber = 1),
+        Track(id = "3", title = "Need 2", artist = "Pinegrove", album = "Everything So Far", trackNumber = 1),
+        Track(id = "4", title = "Teardrop", artist = "Massive Attack", album = "Mezzanine", year = 1998),
+    )
+    private val top = (1..10).map { Track(id = "top$it", title = "Top $it", artist = "Pinegrove") }
+
+    private fun browse(answer: (suspend (String) -> com.parachord.shared.playback.CatalogQueue?)?) =
+        CarBrowse(FakeSource(library = library), artistTopSongs = answer)
+
+    @Test
+    fun `an artist page is Play top 10 — the Top 10 — then their albums newest first`() = runTest {
+        val b = browse { name ->
+            com.parachord.shared.playback.CatalogQueue(top, com.parachord.shared.playback.CatalogQueues.artistContext(name))
+        }
+        val rows = b.children(CarIds.artist("pinegrove"))
+        assertEquals("Play top 10", rows[0].title)
+        assertTrue(rows[0].isPlayable)
+        val topRows = rows.filter { it.group == CarGroups.TOP_TEN }
+        assertEquals(top.map { it.title }, topRows.map { it.title })
+        val albums = rows.filter { it.group == CarGroups.ALBUMS }
+        // Newest first; an album with no year last. Massive Attack's isn't theirs.
+        assertEquals(listOf("Skylight", "Cardinal", "Everything So Far"), albums.map { it.title })
+        assertEquals(listOf("2018", "2016", "Pinegrove"), albums.map { it.subtitle })
+        assertTrue(albums.all { it.itemLayout == CarItemLayout.GRID && it.isBrowsable })
+        // A top track plays the top 10 from it; Play plays from the first.
+        val fromFourth = b.playRequest(topRows[3].id)!!
+        assertEquals(top.map { it.id }, fromFourth.tracks.map { it.id })
+        assertEquals(3, fromFourth.startIndex)
+        assertEquals("artist", fromFourth.context?.type)
+        assertEquals(0, b.playRequest(rows[0].id)!!.startIndex)
+    }
+
+    @Test
+    fun `with no top tracks the page lists their library tracks after Shuffle`() = runTest {
+        for (b in listOf(browse(null), browse { null }, browse { throw IllegalStateException("offline") })) {
+            val rows = b.children(CarIds.artist("pinegrove"))
+            assertEquals("Shuffle", rows[0].title)
+            assertEquals(
+                listOf("Old Friends", "Need 2", "Intrepid"),
+                rows.filter { it.group == CarGroups.IN_YOUR_LIBRARY }.map { it.title },
+            )
+            assertEquals(3, rows.count { it.group == CarGroups.ALBUMS })
+            assertNull(b.playRequest(CarIds.artistTop("pinegrove")))
+        }
+    }
+
+    @Test
+    fun `top track ids round-trip — and only for their own kind`() {
+        assertEquals("a:b" to 7, CarIds.parseArtistTopTrack(CarIds.artistTopTrack("a:b", 7)))
+        assertNull(CarIds.parseArtistTopTrack(CarIds.artistTrack("a", "t")))
+        assertNull(CarIds.parseArtistTopTrack("artist-top:x"))
     }
 }

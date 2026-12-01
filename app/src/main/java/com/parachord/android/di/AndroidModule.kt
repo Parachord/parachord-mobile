@@ -1063,6 +1063,11 @@ val androidModule = module {
     single {
         com.parachord.shared.car.CarBrowse(
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
+            // The artist page's Top 10: the phone's artist menu's own list.
+            artistTopSongs = { name ->
+                com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
+                    .artistTopSongs(name)
+            },
             // For You, on the car: the phone Recommendations page's own cached
             // snapshot, played through the same shared `recommendationItemPlay`.
             recommendations = run {

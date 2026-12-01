@@ -1159,7 +1159,7 @@ class PlaybackService : MediaLibraryService() {
             }
             // How the car should draw this folder's children (grids for albums
             // and artists), carried as the standard browse content-style hint.
-            val layoutExtras = com.parachord.android.playback.carLayoutExtras(item.layout)
+            val layoutExtras = com.parachord.android.playback.carLayoutExtras(item.layout, item.group, item.itemLayout)
             if (!layoutExtras.isEmpty) builder.setExtras(layoutExtras)
             val md = builder
                 .setIsBrowsable(item.isBrowsable)

@@ -2023,6 +2023,8 @@ class IosContainer private constructor() {
     val carBrowse: com.parachord.shared.car.CarBrowse by lazy {
         com.parachord.shared.car.CarBrowse(
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
+            // The artist page's Top 10: the phone's artist menu's own list.
+            artistTopSongs = { name -> artistTopSongsQueue(name) },
             // For You, on the car: the same cached page and the same shared
             // `recommendationItemPlay` the phone's Recommendations page uses.
             recommendations = com.parachord.shared.car.RepositoryCarRecommendations(

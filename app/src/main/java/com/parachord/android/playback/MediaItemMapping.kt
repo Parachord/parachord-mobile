@@ -50,10 +50,47 @@ internal fun carLayoutHints(layout: com.parachord.shared.car.CarItemLayout): Map
     )
 }
 
+/**
+ * Per-item hints: the section an item sits under (`CONTENT_STYLE_GROUP_TITLE_HINT`,
+ * Media Center and Android Auto draw a header for each run of one title) and how
+ * this one item is drawn (`CONTENT_STYLE_SINGLE_ITEM_HINT`), so an artist page can
+ * list its tracks and show its albums as covers.
+ */
+private const val KEY_CONTENT_STYLE_GROUP_TITLE_HINT = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"
+private const val KEY_CONTENT_STYLE_SINGLE_ITEM_HINT = "android.media.browse.CONTENT_STYLE_SINGLE_ITEM_HINT"
+private const val CONTENT_STYLE_LIST_ITEM_HINT_VALUE = 1
+
+internal fun carItemHints(
+    group: String?,
+    itemLayout: com.parachord.shared.car.CarItemLayout?,
+): Map<String, Any> = buildMap {
+    group?.takeIf { it.isNotBlank() }?.let { put(KEY_CONTENT_STYLE_GROUP_TITLE_HINT, it) }
+    itemLayout?.let {
+        put(
+            KEY_CONTENT_STYLE_SINGLE_ITEM_HINT,
+            when (it) {
+                com.parachord.shared.car.CarItemLayout.LIST -> CONTENT_STYLE_LIST_ITEM_HINT_VALUE
+                com.parachord.shared.car.CarItemLayout.GRID -> CONTENT_STYLE_GRID_ITEM_HINT_VALUE
+                com.parachord.shared.car.CarItemLayout.ICON_GRID -> CONTENT_STYLE_CATEGORY_GRID_ITEM_HINT_VALUE
+            },
+        )
+    }
+}
+
 /** [carLayoutHints] as the extras a `MediaItem` carries to the car. */
-internal fun carLayoutExtras(layout: com.parachord.shared.car.CarItemLayout): android.os.Bundle =
+internal fun carLayoutExtras(
+    layout: com.parachord.shared.car.CarItemLayout,
+    group: String? = null,
+    itemLayout: com.parachord.shared.car.CarItemLayout? = null,
+): android.os.Bundle =
     android.os.Bundle().apply {
         carLayoutHints(layout).forEach { (key, value) -> putInt(key, value) }
+        carItemHints(group, itemLayout).forEach { (key, value) ->
+            when (value) {
+                is Int -> putInt(key, value)
+                is String -> putString(key, value)
+            }
+        }
     }
 
 /**
