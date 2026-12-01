@@ -184,6 +184,7 @@ internal fun BackupTab() {
                 detail = BackupCopy.PASSPHRASE_OPEN_DETAIL,
                 confirmLabel = BackupCopy.PASSPHRASE_OPEN_BUTTON,
                 confirmMismatch = false,
+                error = request.error,
                 onDismiss = { viewModel.cancelPassphrase() },
                 onConfirm = { viewModel.openBackup(it) },
             )
@@ -193,6 +194,7 @@ internal fun BackupTab() {
                 detail = BackupCopy.PASSPHRASE_DETAIL,
                 confirmLabel = BackupCopy.PASSPHRASE_CONTINUE,
                 confirmMismatch = true,
+                error = null,
                 onDismiss = { viewModel.cancelPassphrase() },
                 onConfirm = { viewModel.buildBackup(it) },
             )
@@ -235,6 +237,8 @@ private fun PassphraseDialog(
     detail: String,
     confirmLabel: String,
     confirmMismatch: Boolean,
+    /** Why the previous attempt was refused, if this sheet is a retry. */
+    error: String?,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -252,6 +256,13 @@ private fun PassphraseDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(detail, style = MaterialTheme.typography.bodySmall)
+                if (error != null) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },

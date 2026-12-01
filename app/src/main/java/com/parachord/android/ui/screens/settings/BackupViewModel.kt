@@ -64,7 +64,12 @@ class BackupViewModel(
     private val _awaitingPassphrase = MutableStateFlow<PassphraseRequest?>(null)
     val awaitingPassphrase: StateFlow<PassphraseRequest?> = _awaitingPassphrase.asStateFlow()
 
-    data class PassphraseRequest(val forRestore: Boolean, val restoreUri: Uri? = null)
+    data class PassphraseRequest(
+        val forRestore: Boolean,
+        val restoreUri: Uri? = null,
+        /** Why the last attempt was refused; shown in the sheet, or it's a silent retry. */
+        val error: String? = null,
+    )
 
     private var exportBytes: ByteArray? = null
     private var importBytes: ByteArray? = null
@@ -187,9 +192,13 @@ class BackupViewModel(
                 _state.update { it.copy(busy = false, progress = null) }
             } catch (e: BackupPassphraseException) {
                 // Keep the file: the sheet reopens on it rather than making the
-                // person pick it again.
-                _state.update { it.copy(busy = false, progress = null, error = BackupCopy.WRONG_PASSPHRASE) }
-                _awaitingPassphrase.value = PassphraseRequest(forRestore = true)
+                // person pick it again — and carries the reason, since the sheet
+                // covers the tab the error would otherwise show on.
+                _state.update { it.copy(busy = false, progress = null) }
+                _awaitingPassphrase.value = PassphraseRequest(
+                    forRestore = true,
+                    error = BackupCopy.WRONG_PASSPHRASE,
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "opening the backup failed", e)
                 importBytes = null

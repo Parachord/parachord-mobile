@@ -165,6 +165,9 @@ struct BackupTab: View {
 struct BackupPassphrasePrompt: Identifiable {
     let id = UUID()
     let forRestore: Bool
+    /// Why the last attempt was refused, when this sheet is a retry. Shown in
+    /// the sheet: it covers the tab the error would otherwise appear on.
+    var error: String = ""
 }
 
 @MainActor @Observable
@@ -310,9 +313,12 @@ final class BackupModel {
             } else {
                 error = summary.error.isEmpty ? BackupCopy.shared.UNREADABLE : summary.error
                 // A wrong passphrase keeps the file: ask again rather than
-                // making the person pick it a second time.
+                // making the person pick it a second time, and say why.
                 if summary.retryPassphrase {
-                    passphrasePrompt = BackupPassphrasePrompt(forRestore: true)
+                    passphrasePrompt = BackupPassphrasePrompt(
+                        forRestore: true,
+                        error: summary.error,
+                    )
                 } else {
                     discardImport()
                 }
@@ -417,6 +423,11 @@ struct BackupPassphraseSheet: View {
                     }
                 } footer: {
                     Text(isBackup ? BackupCopy.shared.PASSPHRASE_DETAIL : BackupCopy.shared.PASSPHRASE_OPEN_DETAIL)
+                }
+                if !prompt.error.isEmpty {
+                    Section {
+                        Text(prompt.error).font(.system(size: 13)).foregroundStyle(PC.error)
+                    }
                 }
                 if tooShort || mismatch {
                     Section {
