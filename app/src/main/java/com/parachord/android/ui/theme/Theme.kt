@@ -126,12 +126,14 @@ val LocalNotPlaying = staticCompositionLocalOf { emptyList<String>() }
 /**
  * What every track row reads from the resolver cache (#760), by
  * `trackKey(title, artist)`: the badges a resolved track has (an empty list
- * means it resolved and nothing can play: the row is dimmed) and the length a
- * source knows. Held as `State`s so a cache change recomposes only the rows.
+ * means it resolved and nothing can play: the row is dimmed), the length a
+ * source knows and how many services it's still asking. Held as `State`s so a cache change recomposes only the rows.
  */
 class TrackRowCache(
     val resolvers: androidx.compose.runtime.State<Map<String, List<String>>>,
     val sourceDurations: androidx.compose.runtime.State<Map<String, Long>>,
+    /** Services still being asked per track key (#922): the row's "still looking" squares. */
+    val looking: androidx.compose.runtime.State<Map<String, Int>>? = null,
 )
 
 val LocalTrackRowCache = staticCompositionLocalOf<TrackRowCache?> { null }

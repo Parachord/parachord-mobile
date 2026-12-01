@@ -307,8 +307,9 @@ fun ParachordApp() {
     val resolverCache = org.koin.compose.koinInject<com.parachord.android.resolver.TrackResolverCache>()
     val rowResolvers = resolverCache.trackResolvers.collectAsStateWithLifecycle()
     val rowDurations = resolverCache.trackSourceDurations.collectAsStateWithLifecycle()
-    val trackRowCache = androidx.compose.runtime.remember(rowResolvers, rowDurations) {
-        com.parachord.android.ui.theme.TrackRowCache(rowResolvers, rowDurations)
+    val rowLooking = resolverCache.lookingSources.collectAsStateWithLifecycle()
+    val trackRowCache = androidx.compose.runtime.remember(rowResolvers, rowDurations, rowLooking) {
+        com.parachord.android.ui.theme.TrackRowCache(rowResolvers, rowDurations, rowLooking)
     }
 
     ParachordTheme(darkTheme = darkTheme) {

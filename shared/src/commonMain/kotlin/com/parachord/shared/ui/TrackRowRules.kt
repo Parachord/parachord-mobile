@@ -114,6 +114,42 @@ object TrackRowRules {
      */
     fun sourceColumnWidth(playableServices: Int): Int =
         minOf(SOURCE_COLUMN_MAX, maxOf(2, playableServices) * (SOURCE_ICON + SOURCE_ICON_GAP) - SOURCE_ICON_GAP)
+
+    /**
+     * The most grey squares a row draws after its icons while other services
+     * are still being asked (desktop's `LOOKING_MAX`, parachord#1704): the
+     * column's room. The column still clips.
+     */
+    const val LOOKING_MAX = 3
+
+    /**
+     * How many "still looking" squares a row draws after its icons: one per
+     * service still being asked ([looking], from the resolver cache's looking
+     * map), at most [LOOKING_MAX], and only on a row that already shows icons
+     * ([showsIcons]). A row with nothing yet keeps its two-square shimmer
+     * instead. Desktop's `TrackSources`.
+     */
+    fun lookingSquares(looking: Int, showsIcons: Boolean): Int =
+        if (!showsIcons || looking <= 0) 0 else minOf(looking, LOOKING_MAX)
+
+    /**
+     * How many services a full lookup asks: the user's playback services in
+     * their [order], those in [active] when it lists any, less the ones
+     * [disabled] or [notPlaying]. Desktop's `enabledResolvers.length`; the
+     * count a resolver cache marks a track "looking" with while it asks them.
+     */
+    fun servicesAsked(
+        order: List<String>,
+        active: Collection<String>,
+        disabled: Collection<String>,
+        notPlaying: Collection<String>,
+    ): Int = order.count { (active.isEmpty() || it in active) && it !in disabled && it !in notPlaying }
+
+    /** A row with nothing yet, for screen readers. */
+    const val FINDING_SOURCES = "Finding sources\u2026"
+
+    /** A row that shows a match and is still asking other services, for screen readers. */
+    const val FINDING_MORE_SOURCES = "Finding more sources\u2026"
 }
 
 /** See [TrackRowRules.state]. */

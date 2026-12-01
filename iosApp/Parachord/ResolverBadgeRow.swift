@@ -164,6 +164,7 @@ struct PCTrackRow: View {
                 Text(cell).font(.system(size: 11)).foregroundStyle(cellAccent ? PC.accent : PC.fg3).lineLimit(1)
             }
             PCTrackRowSources(sources: state == .playable ? sources : nil, resolving: resolving,
+                              looking: cache.lookingCount(artist: artist, title: title, album: album),
                               onPlaySource: onPlaySource)
             if showDuration { PCTrackRowDuration(label: length) }
         }
@@ -192,6 +193,8 @@ struct PCTrackRow: View {
 struct PCTrackRowSources: View {
     let sources: [ResolvedSource]?
     var resolving = false
+    /// Services still being asked (#922): a grey square each after the icons, at most three.
+    var looking = 0
     var size = CGFloat(TrackRowRules.shared.SOURCE_ICON)
     var onPlaySource: ((String) -> Void)? = nil
 
@@ -199,12 +202,24 @@ struct PCTrackRowSources: View {
         HStack(spacing: CGFloat(TrackRowRules.shared.SOURCE_ICON_GAP)) {
             if let sources, !sources.isEmpty {
                 ResolverBadgeRow(sources: sources, size: size, onTap: onPlaySource)
+                // Desktop's "still looking" placeholders (parachord#1704).
+                let squares = Int(TrackRowRules.shared.lookingSquares(looking: Int32(looking), showsIcons: true))
+                if squares > 0 { shimmer(squares, label: TrackRowRules.shared.FINDING_MORE_SOURCES) }
             } else if resolving {
-                ForEach(0..<2, id: \.self) { _ in PCSkeletonBox(width: size, height: size, radius: 4) }
+                shimmer(2, label: TrackRowRules.shared.FINDING_SOURCES)
             }
         }
         .frame(width: ResolverPrefs.shared.sourceColumnWidth, alignment: .trailing)
         .clipped()
+    }
+
+    /// [count] skeleton squares in the icon's size and gap, read out as one element.
+    private func shimmer(_ count: Int, label: String) -> some View {
+        HStack(spacing: CGFloat(TrackRowRules.shared.SOURCE_ICON_GAP)) {
+            ForEach(0..<count, id: \.self) { _ in PCSkeletonBox(width: size, height: size, radius: 4) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }
 
