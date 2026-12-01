@@ -1260,13 +1260,16 @@ class PlaybackService : MediaLibraryService() {
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
             }
-            // No cover of its own: desktop's icon on a square, so nothing is a
-            // blank tile and a Play or Shuffle row reads as a button.
-            if (item.artworkUrl.isNullOrBlank()) {
-                com.parachord.shared.car.carPlaceholderArt(item)?.let { art ->
-                    MediaArtworkProvider.uriFor(packageName, MediaArtworkProvider.placeholderUrl(carArtDrawable(art)))
-                        ?.let { builder.setArtworkUri(it) }
-                }
+            // No cover we can serve (none, or a URL the provider won't take):
+            // desktop's icon on a square, so nothing is a blank tile and a Play
+            // or Shuffle row reads as a button. A cover that fails to load
+            // falls back to the same placeholder inside the provider.
+            val placeholder = com.parachord.shared.car.carPlaceholderArt(item)?.let { carArtDrawable(it) }
+            if (builder.build().artworkUri == null && placeholder != null) {
+                MediaArtworkProvider.uriFor(packageName, MediaArtworkProvider.placeholderUrl(placeholder))
+                    ?.let { builder.setArtworkUri(it) }
+            } else if (placeholder != null) {
+                item.artworkUrl?.let { MediaArtworkProvider.setFallback(it, placeholder) }
             }
             // How the car should draw this folder's children (grids for albums
             // and artists), carried as the standard browse content-style hint.

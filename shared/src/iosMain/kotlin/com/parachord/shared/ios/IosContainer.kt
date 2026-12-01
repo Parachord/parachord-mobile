@@ -2048,6 +2048,8 @@ class IosContainer private constructor() {
                 pageSnapshot = { recommendationsRepository.page.value },
                 onCardShown = { item -> recommendationsRepository.cardShown(item) },
                 onImageFor = { item -> recommendationsRepository.images.imageFor(item) },
+                // Weekly cards come without a cover: their mosaic's first, as the phone draws.
+                weeklyCovers = weeklyCoverLoader,
                 load = { recommendationsRepository.load(force = false) },
                 playQueue = { row, item, rowItems ->
                     when (

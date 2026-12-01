@@ -732,8 +732,7 @@ class CarOnAirFriendsTest {
         assertEquals("newer", carOnAirFriends(list).first().id)
         val items = b.children(CarIds.FOR_YOU).filter { it.group == CarGroups.ON_AIR }
         assertEquals(listOf("NEWER", "KUTX"), items.map { it.title })
-        assertEquals("Spin Our Wheels", items[0].subtitle)
-        assertEquals("Artist newer", items[0].description)
+        assertEquals("Spin Our Wheels · Artist newer", items[0].subtitle)
         assertEquals("kutx", b.listenAlongFriend(items[1].id)?.id)
         assertNull(b.listenAlongFriend(CarIds.listenAlong("old")))
         assertNull(b.playRequest(items[0].id))

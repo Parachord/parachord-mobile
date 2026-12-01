@@ -102,8 +102,26 @@ class MediaArtworkProvider : ContentProvider() {
          * `carPlaceholderArt`). Only names with that prefix are drawn.
          */
         const val PLACEHOLDER_SCHEME = "parachord-art"
+
+        /**
+         * Rides on every artwork URI. A car keeps its own failure for a URI it
+         * couldn't load, so after a fix that lets covers load (four-label hosts,
+         * #928) the old URIs stayed blank: raising this gives every cover a new
+         * URI. The provider reads only the path ([extractValidKey]).
+         */
+        private const val URI_VERSION = 2
         private const val PLACEHOLDER_PREFIX = "ic_car_art_"
         private const val PLACEHOLDER_DIM = 256
+
+        /** Per registered URL key: the placeholder drawn when that cover can't be fetched. */
+        private val fallbacks = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        /** Draw [placeholder] (an `ic_car_art_*`) for [url] if its cover can't be fetched. */
+        fun setFallback(url: String, placeholder: String) {
+            if (url.isBlank() || !placeholder.startsWith(PLACEHOLDER_PREFIX)) return
+            if (fallbacks.size > MAX_REGISTRY_ENTRIES) fallbacks.clear()
+            fallbacks[keyForUrl(url)] = placeholder
+        }
 
         /** The `parachord-art:` URL for drawable [name] (an `ic_car_art_*`). */
         fun placeholderUrl(name: String): String = "$PLACEHOLDER_SCHEME:$name"
@@ -202,7 +220,7 @@ class MediaArtworkProvider : ContentProvider() {
             synchronized(registryLock) {
                 registry[key] = url
             }
-            return Uri.parse("content://${authority(packageName)}/$key")
+            return Uri.parse("content://${authority(packageName)}/$key?v=$URI_VERSION")
         }
 
         /**
@@ -277,6 +295,30 @@ class MediaArtworkProvider : ContentProvider() {
                 return cacheFile
             }
             val url = synchronized(registryLock) { registry[key] } ?: return null
+            return fetchAndCache(context, dir, cacheFile, key, url) ?: fallbackFile(context, dir, key)
+        }
+
+        /**
+         * The placeholder for [key] when its cover couldn't be fetched, so the
+         * car shows the item's icon rather than an empty square. Cached under its
+         * own name, never as [key]'s cover, so the cover is tried again next time.
+         */
+        private fun fallbackFile(context: Context, dir: File, key: String): File? {
+            val name = fallbacks[key] ?: return null
+            val file = File(dir, "placeholder_$name.jpg")
+            if (file.exists() && file.length() > 0L) return file
+            val png = renderPlaceholder(context, name) ?: return null
+            val jpeg = transcodeToBoundedJpeg(png, MAX_ARTWORK_DIM, JPEG_QUALITY) ?: return null
+            return try {
+                val tmp = File(dir, "${file.name}.tmp.${System.nanoTime()}")
+                FileOutputStream(tmp).use { it.write(jpeg) }
+                if (tmp.renameTo(file)) file else { tmp.delete(); null }
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        private fun fetchAndCache(context: Context, dir: File, cacheFile: File, key: String, url: String): File? {
             synchronized(lockForKey(key)) {
                 try {
                     if (cacheFile.exists() && cacheFile.length() > 0L) {

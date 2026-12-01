@@ -828,8 +828,9 @@ class CarBrowse(
         CarItem(
             id = CarIds.listenAlong(f.id),
             title = f.displayName,
-            subtitle = f.cachedTrackName?.takeIf { it.isNotBlank() },
-            description = f.cachedTrackArtist?.takeIf { it.isNotBlank() },
+            // A car's grid tile draws two lines: their name, then the track and its artist.
+            subtitle = listOfNotNull(f.cachedTrackName, f.cachedTrackArtist)
+                .filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null },
             // Their avatar, else the avatar placeholder (carPlaceholderArt): the tile is the person.
             artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
             album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
