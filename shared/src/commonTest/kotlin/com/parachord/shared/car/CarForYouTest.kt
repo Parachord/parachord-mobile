@@ -100,7 +100,10 @@ class CarForYouTest {
         assertEquals("Shuffle all songs", items[0].title)
         assertTrue(items[0].isPlayable && !items[0].isBrowsable)
 
-        assertEquals(listOf("for-you:0", "for-you:1", "for-you:2"), items.drop(1).map { it.id })
+        assertEquals(
+            listOf("for-you:ALBUM:a", "for-you:ALBUM:b", "for-you:ARTIST:x"),
+            items.drop(1).map { it.id },
+        )
         assertEquals(listOf("Album a", "Album b", "Artist x"), items.drop(1).map { it.title })
         assertEquals("Artist a", items[1].subtitle)
         assertEquals("http://art/a", items[1].artworkUrl)
@@ -183,17 +186,52 @@ class CarForYouTest {
     }
 
     @Test
-    fun `a cold process rebuilds the snapshot from the page — and plays nothing when there is none`() = runTest {
+    fun `a cold process finds the tile from the page — and plays nothing when there is none`() = runTest {
         val state = page(
             section(RecommendationType.ALBUM, "Albums", row("type:album", RecommendationType.ALBUM, listOf(album("a")))),
         )
         val cold = CarBrowse(FakeSourceForYou(), FakeRecommendations(state))
         // No children() call first: the id arrives on its own, as Media Center does.
-        assertEquals("Album a", cold.item(CarIds.forYouItem(0))!!.title)
+        assertEquals("Album a", cold.item(CarIds.forYouItem("ALBUM", "a"))!!.title)
 
         val empty = CarBrowse(FakeSourceForYou(), FakeRecommendations(null, queue = null))
-        assertNull(empty.playRequest(CarIds.forYouItem(0)))
-        assertNull(empty.item(CarIds.forYouItem(3)))
+        assertNull(empty.playRequest(CarIds.forYouItem("ALBUM", "a")))
+        assertNull(empty.item(CarIds.forYouItem("ALBUM", "gone")))
+    }
+
+    @Test
+    fun `a tile rendered before the page reloaded still plays its own item — issue found on the car`() = runTest {
+        val first = page(
+            section(
+                RecommendationType.ALBUM, "Albums",
+                row("type:album", RecommendationType.ALBUM, listOf(album("a"), album("b"))),
+            ),
+        )
+        val source = FakeRecommendations(first)
+        val browse = CarBrowse(FakeSourceForYou(), source)
+        val rendered = browse.children(CarIds.FOR_YOU).drop(1)
+
+        // The page reloads behind the grid, in a different order (the car's own
+        // first browse asks for one): positional ids would now play another album.
+        source.state = page(
+            section(
+                RecommendationType.ALBUM, "Albums",
+                row("type:album", RecommendationType.ALBUM, listOf(album("b"), album("a"))),
+            ),
+        )
+
+        browse.playRequest(rendered[1].id)
+        assertEquals("type:album" to "b", source.asked)
+    }
+
+    @Test
+    fun `tile ids round-trip and only For You tiles parse`() {
+        assertEquals("ALBUM" to "a", CarIds.forYouItemKeyOrNull(CarIds.forYouItem("ALBUM", "a")))
+        // A page item id may carry a colon of its own.
+        assertEquals("PLAYLIST" to "listenbrainz:week-1", CarIds.forYouItemKeyOrNull(CarIds.forYouItem("PLAYLIST", "listenbrainz:week-1")))
+        assertNull(CarIds.forYouItemKeyOrNull(CarIds.album("a:b")))
+        assertNull(CarIds.forYouItemKeyOrNull("for-you:ALBUM"))
+        assertNull(CarIds.forYouItemKeyOrNull("for-you::a"))
     }
 
     @Test
@@ -211,7 +249,7 @@ class CarForYouTest {
         }
         val browse = CarBrowse(FakeSourceForYou(), throwing)
         browse.children(CarIds.FOR_YOU)
-        assertNull(browse.playRequest(CarIds.forYouItem(0)))
+        assertNull(browse.playRequest(CarIds.forYouItem("ALBUM", "a")))
     }
 
     @Test

@@ -67,14 +67,22 @@ object CarIds {
     fun albumShuffle(key: String) = "$ALBUM_SHUFFLE_PREFIX$key"
 
     /**
-     * A tile in the car's For You tab. The index is into the page snapshot the
-     * tile list was built from; [CarBrowse] keeps that snapshot, and rebuilds it
-     * when a tap arrives with none (a cold process).
+     * A tile in the car's For You tab, keyed by **what it is** — its type and the
+     * page's own item id — never by its position. The page reloads behind a
+     * rendered grid (the car's first browse asks for one), so a positional id
+     * played whatever had moved into that slot: tapping "Doberman" played the
+     * album that was now first.
      */
-    fun forYouItem(index: Int) = "$FOR_YOU_ITEM_PREFIX$index"
+    fun forYouItem(type: String, itemId: String) = "$FOR_YOU_ITEM_PREFIX$type:$itemId"
 
-    internal fun forYouItemIndexOrNull(id: String): Int? =
-        id.takeIf { it.startsWith(FOR_YOU_ITEM_PREFIX) }?.removePrefix(FOR_YOU_ITEM_PREFIX)?.toIntOrNull()
+    /** (type token, item id) from [forYouItem]; the item id may itself contain ':'. */
+    internal fun forYouItemKeyOrNull(id: String): Pair<String, String>? {
+        if (!id.startsWith(FOR_YOU_ITEM_PREFIX)) return null
+        val rest = id.removePrefix(FOR_YOU_ITEM_PREFIX)
+        val type = rest.substringBefore(':', missingDelimiterValue = "").ifEmpty { return null }
+        val itemId = rest.substringAfter(':', missingDelimiterValue = "").ifEmpty { return null }
+        return type to itemId
+    }
 
     /**
      * A row inside an album's track list. Index first (like [playlistTrack]) so a
@@ -399,8 +407,8 @@ class CarBrowse(
             CarIds.LOVED -> return lovedFolder()
             CarIds.COLLECTION_RADIO -> return collectionRadio()
         }
-        CarIds.forYouItemIndexOrNull(id)?.let { index ->
-            return forYouEntry(index)?.let { entry -> forYouTile(entry, id) }
+        CarIds.forYouItemKeyOrNull(id)?.let {
+            return forYouEntry(id)?.let { entry -> forYouTile(entry, id) }
         }
         CarIds.albumKeyOrNull(id)?.let { key ->
             return carAlbumGroups(songs()).firstOrNull { it.key == key }?.let { albumItem(it) }
@@ -422,7 +430,7 @@ class CarBrowse(
             val all = source.collectionRadioTracks()
             return if (all.isEmpty()) null else CarPlayRequest(all, 0, true)
         }
-        CarIds.forYouItemIndexOrNull(id)?.let { index -> return forYouRequest(index) }
+        CarIds.forYouItemKeyOrNull(id)?.let { return forYouRequest(id) }
         CarIds.albumKeyOrNull(id)?.let { key -> return groupRequest(albumTracks(key), null) }
         CarIds.albumShuffleKeyOrNull(id)?.let { key -> return groupRequest(albumTracks(key), true) }
         CarIds.parseAlbumTrack(id)?.let { (key, index) -> return groupRequest(albumTracks(key), null, index) }
@@ -445,7 +453,7 @@ class CarBrowse(
 
     fun isBrowseTreeId(id: String): Boolean =
         id == CarIds.COLLECTION_RADIO ||
-            CarIds.forYouItemIndexOrNull(id) != null ||
+            CarIds.forYouItemKeyOrNull(id) != null ||
             CarIds.albumKeyOrNull(id) != null ||
             CarIds.albumShuffleKeyOrNull(id) != null ||
             CarIds.parseAlbumTrack(id) != null ||
@@ -457,30 +465,26 @@ class CarBrowse(
             CarIds.parsePlaylistTrack(id) != null ||
             CarIds.lovedTrackIdOrNull(id) != null
 
-    /** The For You snapshot the current tile ids index into. */
-    private var forYou: List<CarForYouEntry> = emptyList()
-
     /**
      * For You's children: the shuffle-all tile first (it needs no network, so the
      * tab always has something to play on a cold car), then the page's items.
      */
-    private suspend fun forYouChildren(): List<CarItem> {
-        val page = recommendations?.page()
-        forYou = carForYouTiles(page)
-        return buildList {
-            add(collectionRadio())
-            forYou.forEachIndexed { index, entry -> add(forYouTile(entry, CarIds.forYouItem(index))) }
+    private suspend fun forYouChildren(): List<CarItem> = buildList {
+        add(collectionRadio())
+        carForYouTiles(recommendations?.page()).forEach { entry ->
+            add(forYouTile(entry, CarIds.forYouItem(entry.item.type.name, entry.item.id)))
         }
     }
 
-    /** The snapshot, rebuilt when a tile id arrives with none (a cold process). */
-    private suspend fun forYouEntry(index: Int): CarForYouEntry? {
-        if (forYou.isEmpty()) forYou = carForYouTiles(recommendations?.page())
-        return forYou.getOrNull(index)
+    /** The tile with this id, found in the page as it stands now. */
+    private suspend fun forYouEntry(id: String): CarForYouEntry? {
+        val (type, itemId) = CarIds.forYouItemKeyOrNull(id) ?: return null
+        return carForYouTiles(recommendations?.page())
+            .firstOrNull { it.item.type.name == type && it.item.id == itemId }
     }
 
-    private suspend fun forYouRequest(index: Int): CarPlayRequest? {
-        val entry = forYouEntry(index) ?: return null
+    private suspend fun forYouRequest(id: String): CarPlayRequest? {
+        val entry = forYouEntry(id) ?: return null
         val source = recommendations ?: return null
         val queue = try {
             source.playItem(entry.row, entry.item, entry.row.items)
