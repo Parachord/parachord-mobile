@@ -93,9 +93,10 @@ import kotlinx.coroutines.launch
 
 /**
  * Concrete main Activity for the full Parachord UI. The manifest keeps the
- * phone launcher `<activity-alias>` named `.ui.MainActivity` pointing here so
- * existing phone home-screen shortcuts survive updates while `CarLauncherMode`
- * can disable that alias on AAOS without disabling this Activity.
+ * launcher `<activity-alias>` named `.ui.MainActivity` pointing here so existing
+ * home-screen shortcuts survive updates. On a car this is the app's icon, and
+ * the only thing it may be used for there is setup, settings and sign-in while
+ * parked (no `distractionOptimized`, so AAOS blocks starting it while driving).
  */
 class ParachordActivity : ComponentActivity() {
 

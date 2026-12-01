@@ -842,9 +842,7 @@ class PlaybackService : MediaLibraryService() {
             serviceScope.launch {
                 try {
                     val tiles = carBrowse.children(parentId).map { carItemToMediaItem(it) }
-                    val isPlaylistTracklist = parentId != CarIds.ROOT &&
-                        parentId != CarIds.PLAYLISTS && parentId != CarIds.LOVED
-                    val shown = if (isPlaylistTracklist) pageOf(tiles, page, pageSize) else tiles
+                    val shown = if (CarIds.isPaged(parentId)) pageOf(tiles, page, pageSize) else tiles
                     grantArtworkUriPermissions(shown, browserPackage)
                     future.set(LibraryResult.ofItemList(ImmutableList.copyOf(shown), params))
                 } catch (e: Exception) {
