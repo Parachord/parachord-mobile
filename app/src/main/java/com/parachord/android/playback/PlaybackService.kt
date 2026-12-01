@@ -1084,8 +1084,11 @@ class PlaybackService : MediaLibraryService() {
             serviceScope.launch {
                 try {
                     val (tracks, extras) = searchMutex.withLock { searchResultsCache.toList() to searchExtrasCache.toList() }
-                    val all: List<MediaItem> = tracks.mapIndexed { i, r -> searchResultToMediaItem(i, r) } +
-                        extras.map { carItemToMediaItem(it) }
+                    // Artists first, then tracks, then albums.
+                    val all: List<MediaItem> =
+                        extras.filter { it.group == com.parachord.shared.car.CarGroups.ARTISTS }.map { carItemToMediaItem(it) } +
+                            tracks.mapIndexed { i, r -> searchResultToMediaItem(i, r) } +
+                            extras.filter { it.group != com.parachord.shared.car.CarGroups.ARTISTS }.map { carItemToMediaItem(it) }
                     val start = page * pageSize
                     if (start >= all.size) {
                         future.set(LibraryResult.ofItemList(ImmutableList.of(), params))
