@@ -1523,7 +1523,8 @@ rules change; with it false every path is the phone's.
 ## The CarPlay screens (`iosApp/Parachord/CarPlay/`)
 
 CarPlay shows the same library as Android Auto: one root list ("Parachord")
-with Playlists, Loved Songs and Collection Radio. The rows, their order and
+with For You, Albums, Artists and Playlists (Loved Songs first in Playlists),
+and the same album and artist pages. The rows, their order and
 caps, and what a tap plays all come from the shared `CarBrowse`
 (`shared/.../car/CarBrowse.kt`), which Android Auto renders too. The Swift side
 only draws it.
@@ -1537,7 +1538,10 @@ only draws it.
   sets the root list; on disconnect it calls `disconnected()`. The root is read
   from the database and doesn't wait for the bootstrap; a tap does.
 - **Lists** (`CarBrowseTemplates`). Rows come from `IosContainer.carChildren`
-  (`CarBrowse.children`). A browsable row pushes its children; a playable row
+  (`CarBrowse.children`). Each run of rows with one `CarItem.group` ("Top 10",
+  "Albums" on an artist page) is a `CPListSection` with that header, Android
+  Auto's group-title hint. A Play row (an album's Play, an artist's Play top 10)
+  shows a play symbol, a Shuffle row the shuffle one. A browsable row pushes its children; a playable row
   calls `carPlayRequest` (`CarBrowse.playRequest`), then
   `AppPlayback.shared.coordinator.setQueue(…, shuffle:)` with a context from
   `carPlaybackContext` (the playlist, "Loved Songs" or "Collection Radio", so
@@ -1565,6 +1569,11 @@ only draws it.
     before the collection has answered. A heart tapped on the phone updates the
     car (`watchTrackInCollection`). Images are drawn at
     `CPNowPlayingButtonMaximumImageSize` (20×20 pt in the simulator) as templates.
+  - **Source** (the shared `SOURCE` button, shown when the deck has two or more
+    sources, `availableResolvers`): a "Play from" list of them in the user's
+    order, the playing one marked; a tap calls `switchResolver` and pops back.
+    Android Auto's button steps to the next source instead, since its custom
+    actions can't open a list.
   - **Up Next** (`isUpNextButtonEnabled`): a list of the queue (title, artist,
     artwork through `CarArtwork`), refreshed while it's open; a tap calls
     `playFromQueue` and returns to Now Playing. During a spinoff or Listen Along

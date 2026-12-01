@@ -101,6 +101,10 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
         let notice: QueuePlaybackCoordinator.Notice?
         let queue: [Track]
         let suspended: Bool
+        /// The resolvers that can play the track, in the user's order (the
+        /// phone's deck, shared `switchableSources`), and the one playing.
+        let sources: [String]
+        let source: String?
     }
 
     /// Read what the car shows, and read it again on the next change.
@@ -115,7 +119,9 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
                 spinoffLoading: SpinoffController.shared.loading,
                 notice: c.notice,
                 queue: listeningAlong ? ListenAlongController.shared.suspendedQueue : c.upNext,
-                suspended: listeningAlong || c.spinoffMode
+                suspended: listeningAlong || c.spinoffMode,
+                sources: c.availableResolvers(),
+                source: c.currentTrack?.resolver
             )
         } onChange: {
             Task { @MainActor [weak self] in self?.observe() }
@@ -134,7 +140,9 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
             spinoffLoading: SpinoffController.shared.loading,
             notice: c.notice,
             queue: listeningAlong ? ListenAlongController.shared.suspendedQueue : c.upNext,
-            suspended: listeningAlong || c.spinoffMode
+            suspended: listeningAlong || c.spinoffMode,
+            sources: c.availableResolvers(),
+            source: c.currentTrack?.resolver
         )
     }
 
@@ -168,7 +176,8 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
             loved: heart.map { KotlinBoolean(value: $0) },
             spinoffMode: state.spinoffMode,
             spinoffAvailable: state.spinoffAvailable.map { KotlinBoolean(value: $0) },
-            spinoffLoading: state.spinoffLoading
+            spinoffLoading: state.spinoffLoading,
+            switchableSources: Int32(state.sources.count)
         )
         guard buttons != shownButtons else { return }
         shownButtons = buttons
@@ -177,6 +186,12 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
             case .love, .unlove:
                 return CPNowPlayingImageButton(image: button == .unlove ? Self.heartFilled : Self.heart) { [weak self] _ in
                     MainActor.assumeIsolated { self?.toggleLove() }
+                }
+            case .source:
+                // CarPlay can open a list, so this is the phone's picker, not
+                // Android Auto's step to the next source.
+                return CPNowPlayingImageButton(image: Self.sourceImage) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.showSources() }
                 }
             default:
                 return CPNowPlayingImageButton(image: button == .endSpinoff ? Self.spinoffActive : Self.spinoff) { _ in
@@ -201,6 +216,42 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
             if loved { try? await container.removeTrackFromCollection(track: track) }
             else { try? await container.addTrackToCollection(track: track) }
         }
+    }
+
+    // MARK: Sources
+
+    /// Desktop's ArrowLeftRight shape, as Android Auto's Source button.
+    private static let sourceImage: UIImage = {
+        let size = CPNowPlayingButtonMaximumImageSize
+        let config = UIImage.SymbolConfiguration(pointSize: min(size.width, size.height) * 0.8)
+        return (UIImage(systemName: "arrow.left.arrow.right", withConfiguration: config) ?? UIImage())
+            .withRenderingMode(.alwaysTemplate)
+    }()
+
+    /// "Play from": every source that can play the track, the playing one
+    /// marked; a tap switches to it, as the phone's deck does (a pick that
+    /// can't start keeps the playback and says so).
+    private func showSources() {
+        guard let ic = interfaceController, let state = currentState, state.sources.count > 1 else { return }
+        let rows: [CPListItem] = state.sources.map { resolver in
+            let row = CPListItem(text: PlaybackMessagesKt.resolverDisplayName(resolver: resolver), detailText: nil)
+            if resolver == state.source {
+                row.isPlaying = true
+                row.playingIndicatorLocation = .trailing
+            }
+            row.handler = { [weak self, weak ic] _, completion in
+                MainActor.assumeIsolated {
+                    if resolver != self?.coordinator?.currentTrack?.resolver {
+                        self?.coordinator?.switchResolver(resolver)
+                    }
+                    ic?.popTemplate(animated: true, completion: nil)
+                }
+                completion()
+            }
+            return row
+        }
+        let list = CPListTemplate(title: "Play from", sections: [CPListSection(items: rows)])
+        ic.pushTemplate(list, animated: true, completion: nil)
     }
 
     // MARK: Up Next

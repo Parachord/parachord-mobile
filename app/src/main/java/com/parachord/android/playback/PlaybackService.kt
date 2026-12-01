@@ -100,6 +100,8 @@ class PlaybackService : MediaLibraryService() {
     private val libraryRepository: com.parachord.shared.repository.LibraryRepository by inject()
     private val metadataService: com.parachord.shared.metadata.MetadataService by inject()
     private val trackResolverCache: com.parachord.android.resolver.TrackResolverCache by inject()
+    private val settingsStore: com.parachord.shared.settings.SettingsStore by inject()
+    private val pluginStatusStore: com.parachord.shared.plugin.PluginStatusStore by inject()
     private val listenAlongManager: ListenAlongManager by inject()
     private val pluginDrmSessions: com.parachord.android.playback.drm.PluginDrmSessions by inject()
     private val pluginDrmJs: com.parachord.android.playback.drm.PluginDrmJs by inject()
@@ -234,10 +236,14 @@ class PlaybackService : MediaLibraryService() {
 
         /** Session command behind the Spinoff button beside the heart. */
         const val COMMAND_TOGGLE_SPINOFF = "com.parachord.android.TOGGLE_SPINOFF"
+
+        /** Session command behind the Source button: play from the next source. */
+        const val COMMAND_NEXT_SOURCE = "com.parachord.android.NEXT_SOURCE"
     }
 
     private val toggleLoveCommand = SessionCommand(COMMAND_TOGGLE_LOVE, Bundle.EMPTY)
     private val toggleSpinoffCommand = SessionCommand(COMMAND_TOGGLE_SPINOFF, Bundle.EMPTY)
+    private val nextSourceCommand = SessionCommand(COMMAND_NEXT_SOURCE, Bundle.EMPTY)
 
     /**
      * What the custom buttons show: whether the playing track is in the
@@ -249,6 +255,9 @@ class PlaybackService : MediaLibraryService() {
         val spinoffMode: Boolean,
         val spinoffAvailable: Boolean?,
         val spinoffLoading: Boolean,
+        /** The playing source's resolver, and every resolver that can play the track, in the user's order. */
+        val source: String? = null,
+        val switchable: List<String> = emptyList(),
     )
 
     @Volatile private var mediaButtonsState = MediaButtonsState(null, false, null, false)
@@ -262,7 +271,9 @@ class PlaybackService : MediaLibraryService() {
      * controllers use the icon constant.
      */
     private fun customLayoutFor(state: MediaButtonsState): List<CommandButton> =
-        carNowPlayingButtons(state.loved, state.spinoffMode, state.spinoffAvailable, state.spinoffLoading).map { button ->
+        carNowPlayingButtons(
+            state.loved, state.spinoffMode, state.spinoffAvailable, state.spinoffLoading, state.switchable.size,
+        ).map { button ->
             when (button) {
                 CarNowPlayingButton.LOVE, CarNowPlayingButton.UNLOVE -> {
                     val loved = button == CarNowPlayingButton.UNLOVE
@@ -282,8 +293,27 @@ class PlaybackService : MediaLibraryService() {
                         .setSessionCommand(toggleSpinoffCommand)
                         .build()
                 }
+                CarNowPlayingButton.SOURCE -> {
+                    val name = state.source?.let { com.parachord.shared.playback.resolverDisplayName(it) }
+                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                        .setCustomIconResId(R.drawable.ic_auto_source)
+                        .setDisplayName(if (name != null) "Playing from $name" else "Next source")
+                        .setSessionCommand(nextSourceCommand)
+                        .build()
+                }
             }
         }
+
+    /**
+     * Play the track from its next source (shared [com.parachord.shared.car.carNextSource]),
+     * through the phone's own switch: a pick that can't start leaves the playback
+     * as it was and says so.
+     */
+    private fun nextSourceFromMediaButton() {
+        val state = mediaButtonsState
+        val next = com.parachord.shared.car.carNextSource(state.switchable, state.source) ?: return
+        playbackController.switchSource(next)
+    }
 
     /**
      * Start a spinoff from the playing track, or end the running one. A tap
@@ -445,8 +475,22 @@ class PlaybackService : MediaLibraryService() {
             val spinoffFlow = stateHolder.state
                 .map { Triple(it.spinoffMode, it.spinoffAvailable, it.spinoffLoading) }
                 .distinctUntilChanged()
-            combine(lovedFlow, spinoffFlow) { loved, (mode, available, loading) ->
-                MediaButtonsState(loved, mode, available, loading)
+            // The sources that can play the track, as the phone's switcher offers them.
+            val sourceFlow = combine(
+                stateHolder.state.map { it.currentTrack }.distinctUntilChanged(),
+                trackResolverCache.trackSources,
+                settingsStore.getResolverOrderFlow(),
+                pluginStatusStore.notPlaying,
+            ) { track, sources, order, notPlaying ->
+                if (track == null) null to emptyList()
+                else {
+                    val all = sources[com.parachord.android.resolver.trackKey(track.title, track.artist)].orEmpty()
+                    track.resolver to com.parachord.shared.resolver.SourceReselection
+                        .switchableSources(all, order, notPlaying).map { it.resolver }
+                }
+            }.distinctUntilChanged()
+            combine(lovedFlow, spinoffFlow, sourceFlow) { loved, (mode, available, loading), (source, switchable) ->
+                MediaButtonsState(loved, mode, available, loading, source, switchable)
             }
                 .distinctUntilChanged()
                 .collect { state ->
@@ -618,7 +662,7 @@ class PlaybackService : MediaLibraryService() {
             val commands = EngineRepeatCommand.sessionCommandsFor(
                 controllerPackage = controller.packageName,
                 ownPackage = packageName,
-                extra = listOf(toggleLoveCommand, toggleSpinoffCommand),
+                extra = listOf(toggleLoveCommand, toggleSpinoffCommand, nextSourceCommand),
             )
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -641,6 +685,10 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<SessionResult> {
             if (customCommand.customAction == COMMAND_TOGGLE_LOVE) {
                 toggleCurrentTrackLove()
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == COMMAND_NEXT_SOURCE) {
+                nextSourceFromMediaButton()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == COMMAND_TOGGLE_SPINOFF) {

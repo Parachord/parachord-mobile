@@ -1,7 +1,16 @@
 package com.parachord.shared.car
 
 /** A custom button on a car's now-playing screen. */
-enum class CarNowPlayingButton { LOVE, UNLOVE, SPINOFF, END_SPINOFF }
+enum class CarNowPlayingButton {
+    LOVE, UNLOVE, SPINOFF, END_SPINOFF,
+
+    /**
+     * The playing source, offered only when the track has another source that
+     * can play. Android Auto's tap moves to the next one ([carNextSource]): a
+     * custom action there can't open a list. CarPlay's opens the list of sources.
+     */
+    SOURCE,
+}
 
 /**
  * Which custom buttons to show, left to right: the heart, then Spinoff.
@@ -22,6 +31,8 @@ fun carNowPlayingButtons(
     spinoffMode: Boolean,
     spinoffAvailable: Boolean?,
     spinoffLoading: Boolean = false,
+    /** How many sources can play the track (`SourceReselection.switchableSources`). */
+    switchableSources: Int = 0,
 ): List<CarNowPlayingButton> {
     if (loved == null) return emptyList()
     val heart = if (loved) CarNowPlayingButton.UNLOVE else CarNowPlayingButton.LOVE
@@ -30,5 +41,18 @@ fun carNowPlayingButtons(
         spinoffAvailable == false -> null
         else -> CarNowPlayingButton.SPINOFF
     }
-    return listOfNotNull(heart, spinoff)
+    val source = if (switchableSources >= 2) CarNowPlayingButton.SOURCE else null
+    return listOfNotNull(heart, spinoff, source)
+}
+
+/**
+ * The source the car's Source button moves to: the one after [current] in
+ * [switchable] (the playable sources' resolvers, in the user's order), round
+ * to the first. A [current] not in the list moves to the first. Null when
+ * there's nothing else to move to.
+ */
+fun carNextSource(switchable: List<String>, current: String?): String? {
+    if (switchable.size < 2) return null
+    val index = switchable.indexOf(current)
+    return switchable[(index + 1) % switchable.size]
 }

@@ -55,22 +55,40 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
             NSLog("CARPLAY \(parentId): showing \(shown.count) of \(children.count) rows (car limit \(limit))")
         }
 
-        var rows: [CPListItem] = []
+        // Each run of one `group` ("Top 10", "Albums") is a section with that
+        // header, as Android Auto draws the group-title hint.
+        var sections: [CPListSection] = []
+        var run: [CPListItem] = []
+        var runGroup: String? = nil
         var artwork: [(CPListItem, CarItem)] = []
+        func closeRun() {
+            guard !run.isEmpty else { return }
+            if let header = runGroup {
+                sections.append(CPListSection(items: run, header: header, sectionIndexTitle: nil))
+            } else {
+                sections.append(CPListSection(items: run))
+            }
+            run = []
+        }
         for item in shown {
+            if item.group != runGroup {
+                closeRun()
+                runGroup = item.group
+            }
             let row = makeRow(item, parentId: parentId, listTitle: title)
-            rows.append(row)
+            run.append(row)
             if item.kind == .album || item.kind == .artist || item.kind == .playlist || item.kind == .track {
                 artwork.append((row, item))
             }
         }
-        if rows.isEmpty {
+        closeRun()
+        if sections.isEmpty {
             let empty = CPListItem(text: "Nothing here yet", detailText: nil)
             empty.isEnabled = false
-            rows = [empty]
+            sections = [CPListSection(items: [empty])]
         }
 
-        let template = CPListTemplate(title: title, sections: [CPListSection(items: rows)])
+        let template = CPListTemplate(title: title, sections: sections)
         loadArtwork(artwork, for: template)
         return template
     }

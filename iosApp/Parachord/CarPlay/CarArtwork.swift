@@ -118,7 +118,8 @@ enum CarArtwork {
             case .album: name = "square.stack"
             case .artist: name = "person.fill"
             case .playlist: name = "music.note.list"
-            case .action: name = "shuffle"
+            // A Shuffle row, else a Play row (an album's Play, an artist's Play top 10).
+            case .action: name = item.id.contains("-shuffle:") ? "shuffle" : "play.fill"
             case .folder: name = "folder"
             default: name = "music.note"
             }

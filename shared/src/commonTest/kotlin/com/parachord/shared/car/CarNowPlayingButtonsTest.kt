@@ -56,4 +56,29 @@ class CarNowPlayingButtonsTest {
             carNowPlayingButtons(loved = true, spinoffMode = false, spinoffAvailable = true, spinoffLoading = true),
         )
     }
+
+    @Test
+    fun `the source button shows only when another source can play`() {
+        assertEquals(
+            listOf(CarNowPlayingButton.LOVE, CarNowPlayingButton.SPINOFF, CarNowPlayingButton.SOURCE),
+            carNowPlayingButtons(loved = false, spinoffMode = false, spinoffAvailable = true, switchableSources = 2),
+        )
+        assertEquals(
+            listOf(CarNowPlayingButton.LOVE, CarNowPlayingButton.SPINOFF),
+            carNowPlayingButtons(loved = false, spinoffMode = false, spinoffAvailable = true, switchableSources = 1),
+        )
+        assertEquals(emptyList<CarNowPlayingButton>(), carNowPlayingButtons(loved = null, spinoffMode = false, spinoffAvailable = true, switchableSources = 3))
+    }
+
+    @Test
+    fun `the source button steps to the next source and round again`() {
+        val order = listOf("applemusic", "spotify", "subsonic")
+        assertEquals("spotify", carNextSource(order, "applemusic"))
+        assertEquals("subsonic", carNextSource(order, "spotify"))
+        assertEquals("applemusic", carNextSource(order, "subsonic"))
+        // A source that isn't playable any more moves to the first.
+        assertEquals("applemusic", carNextSource(order, "localfiles"))
+        assertEquals(null, carNextSource(listOf("spotify"), "spotify"))
+        assertEquals(null, carNextSource(emptyList(), null))
+    }
 }
