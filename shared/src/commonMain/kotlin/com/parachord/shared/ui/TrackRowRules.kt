@@ -126,11 +126,17 @@ object TrackRowRules {
      * How many "still looking" squares a row draws after its icons: one per
      * service still being asked ([looking], from the resolver cache's looking
      * map), at most [LOOKING_MAX], and only on a row that already shows icons
-     * ([showsIcons]). A row with nothing yet keeps its two-square shimmer
-     * instead. Desktop's `TrackSources`.
+     * ([shownIcons] of them). Never more than the room the icons leave in the
+     * source column ([columnWidth], in dp / pt): the count includes services
+     * already shown, so three icons and three squares overflowed a column
+     * sized for five and squeezed the icons. A row with nothing yet keeps its
+     * two-square shimmer instead. Desktop's `TrackSources`.
      */
-    fun lookingSquares(looking: Int, showsIcons: Boolean): Int =
-        if (!showsIcons || looking <= 0) 0 else minOf(looking, LOOKING_MAX)
+    fun lookingSquares(looking: Int, shownIcons: Int, columnWidth: Int): Int {
+        if (shownIcons <= 0 || looking <= 0) return 0
+        val slots = (columnWidth + SOURCE_ICON_GAP) / (SOURCE_ICON + SOURCE_ICON_GAP)
+        return minOf(looking, LOOKING_MAX, slots - shownIcons).coerceAtLeast(0)
+    }
 
     /**
      * How many services a full lookup asks: the user's playback services in

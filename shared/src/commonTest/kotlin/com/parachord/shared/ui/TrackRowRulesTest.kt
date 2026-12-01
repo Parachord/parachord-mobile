@@ -107,12 +107,24 @@ class TrackRowRulesTest {
 
     @Test
     fun `a row with icons shows a square per service still asked — at most three`() {
-        assertEquals(0, TrackRowRules.lookingSquares(0, showsIcons = true))
-        assertEquals(1, TrackRowRules.lookingSquares(1, showsIcons = true))
-        assertEquals(3, TrackRowRules.lookingSquares(3, showsIcons = true))
-        assertEquals(3, TrackRowRules.lookingSquares(7, showsIcons = true))
+        val wide = TrackRowRules.sourceColumnWidth(6) // room for 6
+        assertEquals(0, TrackRowRules.lookingSquares(0, shownIcons = 1, columnWidth = wide))
+        assertEquals(1, TrackRowRules.lookingSquares(1, shownIcons = 1, columnWidth = wide))
+        assertEquals(3, TrackRowRules.lookingSquares(3, shownIcons = 1, columnWidth = wide))
+        assertEquals(3, TrackRowRules.lookingSquares(7, shownIcons = 1, columnWidth = wide))
         // A row with nothing yet keeps its two-square shimmer instead.
-        assertEquals(0, TrackRowRules.lookingSquares(5, showsIcons = false))
+        assertEquals(0, TrackRowRules.lookingSquares(5, shownIcons = 0, columnWidth = wide))
+    }
+
+    @Test
+    fun `the squares never take more room than the icons leave`() {
+        val five = TrackRowRules.sourceColumnWidth(5)
+        // The screenshot: three icons and five services asked in a column for five.
+        assertEquals(2, TrackRowRules.lookingSquares(5, shownIcons = 3, columnWidth = five))
+        assertEquals(3, TrackRowRules.lookingSquares(5, shownIcons = 2, columnWidth = five))
+        assertEquals(0, TrackRowRules.lookingSquares(5, shownIcons = 5, columnWidth = five))
+        // The narrowest column (two slots) with one icon has room for one.
+        assertEquals(1, TrackRowRules.lookingSquares(4, shownIcons = 1, columnWidth = TrackRowRules.sourceColumnWidth(1)))
     }
 
     @Test
