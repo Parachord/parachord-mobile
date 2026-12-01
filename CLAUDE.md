@@ -1375,8 +1375,10 @@ not all of the settings could be saved", never as a failed restore.
 
 **A restore is the one thing that writes over the running app**, so both apps
 first stop what belongs to the library being replaced: the queue is emptied
-(Android `PlaybackController.clearQueue` before the service runs, iOS
-`QueuePlaybackCoordinator.stopAndClear` + `clearQueue`) and playback stops,
+and playback stops (Android `PlaybackController.stopAndClear` + `clearQueue`
+before the service runs, iOS `QueuePlaybackCoordinator.stopAndClear` +
+`clearQueue`) — clearing the queue alone left the old track playing and being
+re-saved by `QueuePersistence`,
 because `QueuePersistenceStore` would otherwise keep saving the old queue and
 bring it back on the next launch. Android then restarts immediately; iOS can't
 restart itself, so `IosBackup.restartPending` goes true, `RootView` dismisses
@@ -1423,9 +1425,13 @@ backup needs and `ObservableSettings` can't give). Android: `BackupSettingsTab`
 / `OpenDocument`), `BackupCaches` and `AppRestart`. iOS: `BackupTab`
 (`iosApp/Parachord/BackupSettingsView.swift`) over `IosBackup`
 (`shared/iosMain`), `.fileExporter` / `.fileImporter`.
-`BackupServiceTest` (app) runs a whole export → wipe → restore over a real
-SQLite database; `BackupSettingsTest` covers the settings encoding, the
-page/column rules and the kept keys.
+`BackupServiceRestoreTest` (`shared/src/androidUnitTest`) runs a whole export →
+wipe → restore over a real SQLite database, and — being inside the module, where
+the archive's writer is visible — forges the files a restore must refuse (a
+dropped frame, a table this build lacks, a newer schema). It lives there rather
+than in `:app` for that reason. `BackupSettingsTest` covers the settings
+encoding, the page/column rules, the kept keys and the shared copy helpers;
+`BackupArchiveTest` the format and the crypto vectors.
 
 ## Design System & Theming
 

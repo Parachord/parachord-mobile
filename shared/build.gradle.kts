@@ -75,6 +75,11 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.ktor.client.mock)
             implementation(libs.kotlinx.coroutines.test)
+            // A real SQLite for the backup round-trip test, which needs both a
+            // driver and (being in this module) the archive's internals to forge
+            // the files a restore must refuse.
+            implementation(libs.sqldelight.sqlite.driver)
+            implementation(libs.sqlite.jdbc)
         }
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)

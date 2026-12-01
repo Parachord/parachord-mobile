@@ -140,7 +140,7 @@ class KvStore(
         is KvValue.Flag -> value.value.toString()
         is KvValue.Texts -> value.value.joinToString(",")
         null -> null
-    }.also { if (snapshotter != null) Log.w(TAG, "\"$key\" had an unexpected type; read as text") }
+    }.also { if (it != null) Log.w(TAG, "\"$key\" had an unexpected type; read as text") }
 
     private fun coerceLong(key: String): Long? = when (val value = snapshotter?.get(key)) {
         is KvValue.IntValue -> value.value.toLong()

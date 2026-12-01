@@ -1731,7 +1731,14 @@ val androidModule = module {
         val playback = get<PlaybackController>()
         BackupViewModel(
             backupService = get(),
-            beforeRestore = { runCatching { playback.clearQueue() } },
+            beforeRestore = {
+                // `stopAndClear` takes the current track off screen and off the
+                // speakers; `clearQueue` then empties Up Next. Clearing the
+                // queue alone left the track playing (and being scrobbled, and
+                // re-saved by QueuePersistence) across the swap.
+                runCatching { playback.stopAndClear() }
+                runCatching { playback.clearQueue() }
+            },
         )
     }
     viewModelOf(::HomeViewModel)
