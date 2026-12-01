@@ -23,6 +23,8 @@ import com.parachord.android.playback.showsLoading
 import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.shared.car.CarNowPlayingButton
 import com.parachord.shared.car.carNowPlayingButtons
+import com.parachord.shared.car.carNowPlayingStatus
+import com.parachord.shared.car.carNowPlayingTitle
 import com.parachord.shared.playback.PlaybackMessages
 import com.parachord.shared.playback.resolverDisplayName
 import com.parachord.shared.playback.shuffleAllowed
@@ -112,6 +114,7 @@ class CalNowPlayingScreen(carContext: CarContext) : Screen(carContext) {
     ): List<Any?> = if (carContext.supportsCal18MediaTemplates()) {
         listOf(
             state.currentTrack != null,
+            state.playingQualityLabel,
             state.shuffleEnabled,
             state.spinoffMode,
             state.spinoffAvailable,
@@ -123,6 +126,7 @@ class CalNowPlayingScreen(carContext: CarContext) : Screen(carContext) {
         listOf(
             state.currentTrack?.id,
             state.currentTrack?.resolver,
+            state.playingQualityLabel,
             effective?.title,
             effective?.artist,
             effective?.album,
@@ -145,7 +149,7 @@ class CalNowPlayingScreen(carContext: CarContext) : Screen(carContext) {
             return legacyPaneTemplate()
         }
         val header = Header.Builder()
-            .setTitle("Now Playing")
+            .setTitle(carNowPlayingTitle(state.playingQualityLabel))
             .setStartHeaderAction(Action.BACK)
         // Heart/Love is already rendered on the playback bar from our Media3
         // session's custom action, so only Spinoff is read from the shared rule
@@ -221,20 +225,14 @@ class CalNowPlayingScreen(carContext: CarContext) : Screen(carContext) {
             track?.artist?.takeIf { it.isNotBlank() },
             track?.album?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
-        val statusParts = buildList {
-            add(
-                when {
-                    state.showsLoading -> "Loading…"
-                    state.isPlaying -> "Playing"
-                    else -> "Paused"
-                },
-            )
-            state.currentTrack?.resolver?.takeIf { it.isNotBlank() }?.let {
-                add(resolverDisplayName(it))
-            }
-            if (state.spinoffMode) add("Spinoff")
-            else if (state.shuffleEnabled) add("Shuffle")
-        }
+        val statusLine = carNowPlayingStatus(
+            isPlaying = state.isPlaying,
+            showsLoading = state.showsLoading,
+            resolverName = state.currentTrack?.resolver?.takeIf { it.isNotBlank() }?.let(::resolverDisplayName),
+            qualityLabel = state.playingQualityLabel,
+            spinoffMode = state.spinoffMode,
+            shuffleEnabled = state.shuffleEnabled,
+        )
         val contextLine = state.playbackContext?.let {
             PlaybackMessages.contextLabel(it.type, it.name)
         }
@@ -249,7 +247,7 @@ class CalNowPlayingScreen(carContext: CarContext) : Screen(carContext) {
                 )
                 addRow(
                     Row.Builder()
-                        .setTitle(statusParts.joinToString(" · "))
+                        .setTitle(statusLine)
                         .apply { if (!contextLine.isNullOrBlank()) addText(contextLine) }
                         .build(),
                 )
