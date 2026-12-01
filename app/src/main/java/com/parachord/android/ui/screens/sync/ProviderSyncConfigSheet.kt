@@ -28,6 +28,10 @@ import com.parachord.android.ui.theme.PurpleLight
 import com.parachord.android.ui.screens.playlists.PlaylistSort
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.Switch
+import androidx.compose.material3.HorizontalDivider
 
 /**
  * Per-provider "Configure what syncs" sheet (#266). Reached by tapping a
@@ -64,6 +68,10 @@ fun ProviderSyncConfigSheet(
     val axes by viewModel.configAxes.collectAsStateWithLifecycle()
     val pendingAxisRemoval by viewModel.configPendingRemoval.collectAsStateWithLifecycle()
     val pendingPushRemoval by viewModel.pendingPushRemoval.collectAsStateWithLifecycle()
+    val loveRows by viewModel.loveSyncRows.collectAsStateWithLifecycle()
+    // Loved tracks (#861 step 3): a service with library sync and loves (ListenBrainz)
+    // shows its "Push loves to X" here; it applies at once, not with Done.
+    val loves = com.parachord.shared.loves.loveSyncSheetRow(loveRows, providerId)
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -115,6 +123,28 @@ fun ProviderSyncConfigSheet(
                         accent = accent,
                         onCheckedChange = { viewModel.toggleConfigAxis(axis, it) },
                     )
+                }
+
+                loves?.let { row ->
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(row.sheetLabel, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                row.sheetHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = row.checked,
+                            enabled = row.signedIn,
+                            onCheckedChange = { viewModel.setLovePush(row.id, it) },
+                            modifier = Modifier.semantics { contentDescription = row.toggleLabel },
+                        )
+                    }
                 }
 
                 if ("playlists" in axes) {

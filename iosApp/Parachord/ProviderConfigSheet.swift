@@ -15,6 +15,9 @@ struct ProviderSyncConfigSheet: View {
     var onCancel: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var m: ProviderConfigModel
+    /// Loved tracks (#861 step 3): this service's "Push loves to X" when it's a love
+    /// provider with library sync (ListenBrainz); applies at once, not with Done.
+    @State private var loves: LoveSyncRow?
 
     init(target: ProviderConfigTarget, onDone: (() -> Void)? = nil, onCancel: (() -> Void)? = nil) {
         self.target = target
@@ -33,6 +36,7 @@ struct ProviderSyncConfigSheet: View {
                     } else {
                         sectionLabel("What syncs")
                         ForEach(m.supportedAxes, id: \.self) { axis in axisToggle(axis) }
+                        if let loves { lovesToggle(loves) }
 
                         if m.axes.contains("playlists") {
                             HStack {
@@ -78,7 +82,10 @@ struct ProviderSyncConfigSheet: View {
                 }
             }
         }
-        .task { await m.load() }
+        .task {
+            await m.load()
+            loves = try? await IosContainer.companion.shared.loveSyncSheetRow(providerId: target.id)
+        }
         // Keep-or-remove when an axis with existing items was switched off (live).
         .confirmationDialog(
             "Stop syncing from \(target.name)?",
@@ -101,6 +108,24 @@ struct ProviderSyncConfigSheet: View {
             Text(axisLabel(axis)).font(.system(size: 15)).foregroundStyle(PC.fg1)
         }
         .tint(PC.accent)
+        .padding(.horizontal, 20).padding(.vertical, 6)
+    }
+
+    private func lovesToggle(_ row: LoveSyncRow) -> some View {
+        Toggle(isOn: Binding(get: { row.checked }, set: { on in
+            Task {
+                try? await IosContainer.companion.shared.setLovePushEnabled(service: row.id, enabled: on)
+                loves = try? await IosContainer.companion.shared.loveSyncSheetRow(providerId: target.id)
+            }
+        })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.sheetLabel).font(.system(size: 15)).foregroundStyle(PC.fg1)
+                Text(row.sheetHint).font(.system(size: 12)).foregroundStyle(PC.fg3)
+            }
+        }
+        .tint(PC.accent)
+        .disabled(!row.signedIn)
+        .accessibilityLabel(row.toggleLabel)
         .padding(.horizontal, 20).padding(.vertical, 6)
     }
 
