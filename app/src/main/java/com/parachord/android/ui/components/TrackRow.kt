@@ -229,7 +229,11 @@ fun TrackRowSources(
             )
             // Desktop's "still looking" placeholders (parachord#1704): a grey
             // square per service still being asked, read out as one element.
-            val squares = TrackRowRules.lookingSquares(looking, showsIcons = true)
+            val squares = TrackRowRules.lookingSquares(
+                looking,
+                shownIcons = resolvers.size,
+                columnWidth = LocalSourceColumnWidth.current.value.toInt(),
+            )
             if (squares > 0) {
                 Spacer(modifier = Modifier.width(TrackRowRules.SOURCE_ICON_GAP.dp))
                 ShimmerSquares(squares, TrackRowRules.FINDING_MORE_SOURCES)

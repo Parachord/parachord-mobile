@@ -165,6 +165,7 @@ struct PCTrackRow: View {
             }
             PCTrackRowSources(sources: state == .playable ? sources : nil, resolving: resolving,
                               looking: cache.lookingCount(artist: artist, title: title, album: album),
+                              shownIcons: state == .playable ? badges(sources).count : 0,
                               onPlaySource: onPlaySource)
             if showDuration { PCTrackRowDuration(label: length) }
         }
@@ -195,6 +196,8 @@ struct PCTrackRowSources: View {
     var resolving = false
     /// Services still being asked (#922): a grey square each after the icons, at most three.
     var looking = 0
+    /// How many icons the row shows: the squares never take more than the room they leave.
+    var shownIcons = 0
     var size = CGFloat(TrackRowRules.shared.SOURCE_ICON)
     var onPlaySource: ((String) -> Void)? = nil
 
@@ -203,7 +206,9 @@ struct PCTrackRowSources: View {
             if let sources, !sources.isEmpty {
                 ResolverBadgeRow(sources: sources, size: size, onTap: onPlaySource)
                 // Desktop's "still looking" placeholders (parachord#1704).
-                let squares = Int(TrackRowRules.shared.lookingSquares(looking: Int32(looking), showsIcons: true))
+                let squares = Int(TrackRowRules.shared.lookingSquares(
+                    looking: Int32(looking), shownIcons: Int32(shownIcons),
+                    columnWidth: Int32(ResolverPrefs.shared.sourceColumnWidth)))
                 if squares > 0 { shimmer(squares, label: TrackRowRules.shared.FINDING_MORE_SOURCES) }
             } else if resolving {
                 shimmer(2, label: TrackRowRules.shared.FINDING_SOURCES)
