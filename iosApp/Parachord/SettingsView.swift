@@ -1287,6 +1287,11 @@ private struct PluginConfigSheet: View {
                     statusAccountSection(sheet)
                     serviceSection
                     enableSections(sheet, active: active)
+                    // Loved tracks for a plug-in that signs in (Plex's likes, Apple
+                    // Music's favourites): after its switches, as in the other branch.
+                    if let rows = model.loveRows[service.id] {
+                        lovedTracksSection(rows)
+                    }
                 } else {
                     enableSections(sheet, active: active)
                     statusAccountSection(sheet)
