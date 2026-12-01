@@ -20,6 +20,29 @@ internal fun immersiveAudioExtras(): android.os.Bundle =
     android.os.Bundle().apply { putLong(KEY_IMMERSIVE_AUDIO, METADATA_VALUE_ATTRIBUTE_PRESENT) }
 
 /**
+ * The standard media-browse content-style hints (`MediaDescriptionCompat`'s
+ * `EXTRA_BROWSABLE_HINT` and values). AAOS's Media Center draws a folder's
+ * children from these: a value of 2 is a grid of covers, 4 a grid of round
+ * icons. We spell them here because we depend on Media3, which carries them as
+ * plain `MediaMetadata` extras; the car reads them off the legacy description.
+ */
+private const val KEY_CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
+private const val CONTENT_STYLE_GRID_ITEM_HINT_VALUE = 2
+private const val CONTENT_STYLE_CATEGORY_GRID_ITEM_HINT_VALUE = 4
+
+/** The extras that tell a car how to lay out [layout]'s children; empty for a list. */
+internal fun carLayoutExtras(layout: com.parachord.shared.car.CarItemLayout): android.os.Bundle =
+    android.os.Bundle().apply {
+        when (layout) {
+            com.parachord.shared.car.CarItemLayout.LIST -> Unit
+            com.parachord.shared.car.CarItemLayout.GRID ->
+                putInt(KEY_CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
+            com.parachord.shared.car.CarItemLayout.ICON_GRID ->
+                putInt(KEY_CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_CATEGORY_GRID_ITEM_HINT_VALUE)
+        }
+    }
+
+/**
  * Build a `MediaItem` from a [TrackEntity]. [immersive] marks the playing
  * track as immersive audio for the car (a Dolby Atmos mix, [KEY_IMMERSIVE_AUDIO]).
  *

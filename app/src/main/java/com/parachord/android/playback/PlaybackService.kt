@@ -918,6 +918,7 @@ class PlaybackService : MediaLibraryService() {
                                 request.tracks,
                                 startIndex = request.startIndex,
                                 shuffle = request.shuffle ?: queueManager.shuffleEnabled,
+                                context = request.context,
                             )
                         }
                     }
@@ -1148,6 +1149,13 @@ class PlaybackService : MediaLibraryService() {
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
+                CarItemKind.RECOMMENDATION -> {
+                    item.subtitle?.let { builder.setArtist(it) }
+                    item.album?.let { builder.setAlbumTitle(it) }
+                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+                    browseTileMetadata[item.id] = item.title to item.subtitle
+                }
                 CarItemKind.PLAYLIST -> {
                     item.subtitle?.let { builder.setArtist(it) }
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
@@ -1162,6 +1170,10 @@ class PlaybackService : MediaLibraryService() {
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
             }
+            // How the car should draw this folder's children (grids for albums
+            // and artists), carried as the standard browse content-style hint.
+            val layoutExtras = com.parachord.android.playback.carLayoutExtras(item.layout)
+            if (!layoutExtras.isEmpty) builder.setExtras(layoutExtras)
             val md = builder
                 .setIsBrowsable(item.isBrowsable)
                 .setIsPlayable(item.isPlayable)

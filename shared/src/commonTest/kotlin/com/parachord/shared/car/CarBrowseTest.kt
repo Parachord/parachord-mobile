@@ -38,19 +38,16 @@ private fun tr(id: String) = Track(id = id, title = "Title $id", artist = "Artis
 class CarBrowseTest {
 
     @Test
-    fun `root lists the library folders — Playlists — Loved Songs — Collection Radio`() = runTest {
+    fun `root lists Albums — Artists — Playlists and the layouts the car draws them with`() = runTest {
         val items = CarBrowse(FakeSource()).children(CarIds.ROOT)
+        assertEquals(listOf("browse:albums", "browse:artists", "browse:playlists"), items.map { it.id })
+        assertEquals(listOf("Albums", "Artists", "Playlists"), items.map { it.title })
+        assertTrue(items.all { it.isBrowsable && !it.isPlayable })
+        // A folder of album covers is a grid; of artists, a grid of round icons.
         assertEquals(
-            listOf("browse:songs", "browse:albums", "browse:artists", "browse:playlists", "browse:loved", "action:collection-radio"),
-            items.map { it.id },
+            listOf(CarItemLayout.GRID, CarItemLayout.ICON_GRID, CarItemLayout.LIST),
+            items.map { it.layout },
         )
-        assertEquals(
-            listOf("Songs", "Albums", "Artists", "Playlists", "Loved Songs", "Collection Radio"),
-            items.map { it.title },
-        )
-        assertTrue(items.take(5).all { it.isBrowsable && !it.isPlayable })
-        assertTrue(items[5].isPlayable && !items[5].isBrowsable)
-        assertEquals("Shuffle all loved tracks", items[5].subtitle)
     }
 
     @Test
@@ -59,7 +56,8 @@ class CarBrowseTest {
             pl("old", updatedAt = 1, art = "file:/x"),
             pl("new", updatedAt = 9, owner = "Jane", art = "http://a"),
         ))
-        val items = CarBrowse(src).children(CarIds.PLAYLISTS)
+        // The tab leads with Loved Songs, then the playlists.
+        val items = CarBrowse(src).children(CarIds.PLAYLISTS).drop(1)
         assertEquals(listOf("playlist:new", "playlist:old"), items.map { it.id })
         assertEquals("Jane", items[0].subtitle)
         assertEquals("Parachord", items[1].subtitle)
@@ -101,7 +99,7 @@ class CarBrowseTest {
     @Test
     fun `more than 500 playlists are all listed`() = runTest {
         val src = FakeSource(playlists = (0 until 600).map { pl("p$it", updatedAt = it.toLong()) })
-        assertEquals(600, CarBrowse(src).children(CarIds.PLAYLISTS).size)
+        assertEquals(601, CarBrowse(src).children(CarIds.PLAYLISTS).size) // + Loved Songs
     }
 
     @Test
@@ -185,25 +183,6 @@ class CarBrowseTest {
     }
 
     @Test
-    fun `songs lists the library's songs and each plays the list from its index`() = runTest {
-        val src = FakeSource(library = listOf(tr("a"), tr("b"), tr("c")))
-        val b = CarBrowse(src)
-        val items = b.children(CarIds.SONGS)
-        assertEquals(listOf("song:a", "song:b", "song:c"), items.map { it.id })
-        assertTrue(items.all { it.isPlayable && !it.isBrowsable && it.kind == CarItemKind.TRACK })
-        val req = b.playRequest("song:b")!!
-        assertEquals(listOf("a", "b", "c"), req.tracks.map { it.id })
-        assertEquals(1, req.startIndex)
-        assertNull(req.shuffle)
-    }
-
-    @Test
-    fun `songs is capped at 500`() = runTest {
-        val src = FakeSource(library = (0 until 700).map { tr("$it") })
-        assertEquals(500, CarBrowse(src).children(CarIds.SONGS).size)
-    }
-
-    @Test
     fun `albums group the library's songs — one card per album — ordered by title`() = runTest {
         val src = FakeSource(
             library = listOf(
@@ -254,8 +233,6 @@ class CarBrowseTest {
             ),
         )
         assertEquals(emptyList(), CarBrowse(src).children(CarIds.ALBUMS))
-        // …and its songs still list under Songs.
-        assertEquals(3, CarBrowse(src).children(CarIds.SONGS).size)
     }
 
     @Test
@@ -326,20 +303,16 @@ class CarBrowseTest {
             library = listOf(Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy")),
         )
         val b = CarBrowse(src)
-        assertEquals("Songs", b.item(CarIds.SONGS)!!.title)
         assertEquals("Albums", b.item(CarIds.ALBUMS)!!.title)
         assertEquals("Artists", b.item(CarIds.ARTISTS)!!.title)
         assertEquals("Dummy", b.item(b.children(CarIds.ALBUMS).single().id)!!.title)
         assertEquals("Portishead", b.item(b.children(CarIds.ARTISTS).single().id)!!.title)
-        assertEquals("Roads", b.item("song:1")!!.title)
-        assertNull(b.item("song:nope"))
         assertNull(b.item(CarIds.album("nobody:nothing")))
         assertNull(b.item(CarIds.artist("nobody")))
     }
 
     @Test
     fun `only the long folders are paged`() {
-        assertTrue(CarIds.isPaged(CarIds.SONGS))
         assertTrue(CarIds.isPaged("playlist:p1"))
         assertTrue(CarIds.isPaged(CarIds.album("a:b")))
         assertTrue(CarIds.isPaged(CarIds.artist("a")))
@@ -412,7 +385,6 @@ class CarBrowseTest {
         assertEquals("http://a", album.artworkUrl)
         assertEquals("http://a", artist.artworkUrl)
         // A folder with no art of its own stays FOLDER, on every platform.
-        assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.SONGS }.kind)
         assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.ALBUMS }.kind)
     }
 
@@ -481,7 +453,7 @@ class CarBrowseTest {
         assertTrue(root.isBrowsable && !root.isPlayable)
         assertEquals(CarItemKind.FOLDER, b.item(CarIds.PLAYLISTS)!!.kind)
         assertEquals("Loved Songs", b.item(CarIds.LOVED)!!.title)
-        assertEquals("Shuffle all loved tracks", b.item(CarIds.COLLECTION_RADIO)!!.subtitle)
+        assertEquals("Everything in your library", b.item(CarIds.COLLECTION_RADIO)!!.subtitle)
         val p = b.item("playlist:p1")!!
         assertEquals("Road", p.title)
         assertEquals("Jane", p.subtitle)
@@ -497,7 +469,6 @@ class CarBrowseTest {
     fun `unknown ids are not browse-tree ids`() {
         val b = CarBrowse(FakeSource())
         assertTrue(b.isBrowseTreeId("action:collection-radio"))
-        assertTrue(b.isBrowseTreeId("song:x"))
         assertTrue(b.isBrowseTreeId("album:x:y"))
         assertTrue(b.isBrowseTreeId("album-shuffle:x:y"))
         assertTrue(b.isBrowseTreeId("artist:x"))

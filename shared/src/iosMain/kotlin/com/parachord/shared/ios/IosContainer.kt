@@ -2022,7 +2022,31 @@ class IosContainer private constructor() {
     // as Android's Koin binding builds it (AndroidModule: CarBrowse(daoCarLibrarySource(...))).
     val carBrowse: com.parachord.shared.car.CarBrowse by lazy {
         com.parachord.shared.car.CarBrowse(
-            com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
+            source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
+            // For You, on the car: the same cached page and the same shared
+            // `recommendationItemPlay` the phone's Recommendations page uses.
+            recommendations = object : com.parachord.shared.car.CarRecommendationSource {
+                override suspend fun page() = recommendationsRepository.page.value
+
+                override suspend fun play(
+                    row: com.parachord.shared.recommendations.RecommendationRow,
+                    item: com.parachord.shared.recommendations.RecommendationItem,
+                    rowItems: List<com.parachord.shared.recommendations.RecommendationItem>,
+                ): com.parachord.shared.playback.CatalogQueue? = when (
+                    val result = com.parachord.shared.recommendations.recommendationItemPlay(
+                        row = row,
+                        item = item,
+                        rowItems = rowItems,
+                        albumQueue = { title, artist -> albumQueue(title, artist) },
+                        artistTopSongs = { artist -> artistTopSongsQueue(artist) },
+                        weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
+                        servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
+                    )
+                ) {
+                    is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
+                    is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
+                }
+            },
         )
     }
 
@@ -2056,7 +2080,6 @@ class IosContainer private constructor() {
                 com.parachord.shared.playback.PlaybackContext(
                     type = com.parachord.shared.home.COLLECTION_CONTEXT, name = com.parachord.shared.home.HomeCopy.COLLECTION_RADIO,
                 )
-            com.parachord.shared.car.CarIds.SONGS,
             com.parachord.shared.car.CarIds.ALBUMS,
             com.parachord.shared.car.CarIds.ARTISTS,
             -> com.parachord.shared.playback.PlaybackContext(type = com.parachord.shared.home.COLLECTION_CONTEXT, name = title)
