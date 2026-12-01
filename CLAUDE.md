@@ -1341,8 +1341,9 @@ PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt, recorded in the file so a
 higher future work factor still opens old files; a work factor above
 `MAX_ITERATIONS` is refused, since no tag can police a number read before the
 key exists, and a corrupt one would hang the open for hours). The frame's name is authenticated with it, so frames can't be
-reordered or relabelled, and the last frame ("end") makes truncation a refusal
-rather than a half-restore. Desktop's migration plan
+reordered or relabelled, and the last frame ("end") carries the frame and row
+counts, so a dropped or duplicated frame is a refusal rather than a smaller
+restore than the file holds. Desktop's migration plan
 (`parachord/docs/plans/2026-06-28-legacy-to-nway-sync-migration.md`) wants the
 same versioned JSON; the plain fixed layout is what it can adopt.
 
@@ -1373,11 +1374,17 @@ as `BackupRestoreResult.incomplete`, shown as "your library was restored, but
 not all of the settings could be saved", never as a failed restore.
 
 **A restore is the one thing that writes over the running app**, so both apps
-stop their background work for it. Android restarts immediately; iOS can't
-restart itself, so `IosBackup.restartPending` goes true, `RootView` covers the
-app with `BackupRestoreCompleteCover` and its three periodic loops (friend
-refresh, sync, hosted polling) return instead of writing the old in-memory
-library back over the restored rows.
+first stop what belongs to the library being replaced: the queue is emptied
+(Android `PlaybackController.clearQueue` before the service runs, iOS
+`QueuePlaybackCoordinator.stopAndClear` + `clearQueue`) and playback stops,
+because `QueuePersistenceStore` would otherwise keep saving the old queue and
+bring it back on the next launch. Android then restarts immediately; iOS can't
+restart itself, so `IosBackup.restartPending` goes true, `RootView` dismisses
+Settings and covers the app with `BackupRestoreCompleteCover` (an overlay, not a
+second `fullScreenCover` — that one is ignored when Settings is already
+presented) and its three periodic loops (friend refresh, sync, hosted polling)
+return instead of writing the old in-memory library back over the restored rows.
+Android's dialog offers "Later" too, and then the tab keeps saying to reopen.
 
 **Settings a restore must not touch** (`BackupRules.keptKeys` / `keptPrefixes`):
 one-time repair markers (`_migration_v1`, `migration_*`,

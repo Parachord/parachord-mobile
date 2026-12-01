@@ -82,6 +82,7 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.singleOf
+import org.koin.androidx.viewmodel.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.bind
 import org.koin.dsl.module
@@ -1722,7 +1723,17 @@ val androidModule = module {
 
     viewModelOf(::MainViewModel)
     viewModelOf(::SettingsViewModel)
-    viewModelOf(::BackupViewModel)
+    // Settings › Backup: before the library is replaced, the old queue has to go.
+    // `QueuePersistence` keeps saving the in-memory queue, so leaving it would
+    // write it back over the restored library and bring it back on the next
+    // launch. Called on the main thread, as `PlaybackController` requires.
+    viewModel {
+        val playback = get<PlaybackController>()
+        BackupViewModel(
+            backupService = get(),
+            beforeRestore = { runCatching { playback.clearQueue() } },
+        )
+    }
     viewModelOf(::HomeViewModel)
     viewModelOf(::LibraryViewModel)
     viewModelOf(::SearchViewModel)

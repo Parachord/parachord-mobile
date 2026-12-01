@@ -1,6 +1,7 @@
 package com.parachord.shared.ios
 
 import com.parachord.shared.backup.BackupCopy
+import com.parachord.shared.backup.BackupPassphraseException
 import com.parachord.shared.backup.BackupService
 import com.parachord.shared.backup.BackupFormat
 import com.parachord.shared.platform.Log
@@ -82,7 +83,10 @@ class IosBackup(private val service: BackupService) {
         return try {
             _progress.value = BackupCopy.PASSPHRASE_OPEN_TITLE
             val bytes = withContext(Dispatchers.Default) { readBackupFile(path) }
-                ?: return IosBackupSummary(ok = false, error = BackupCopy.FILE_READ_FAILED)
+            if (bytes == null) {
+                _progress.value = ""
+                return IosBackupSummary(ok = false, error = BackupCopy.FILE_READ_FAILED)
+            }
             val contents = service.inspect(bytes, passphrase)
             pendingImport = bytes
             pendingPassphrase = passphrase
@@ -92,6 +96,11 @@ class IosBackup(private val service: BackupService) {
                 summary = BackupCopy.summary(contents),
                 body = BackupCopy.confirmBody(contents, madeOn = BackupCopy.madeOn(contents.manifest.createdAt)),
             )
+        } catch (e: BackupPassphraseException) {
+            // Keep the file: the sheet reopens on it instead of making the
+            // person pick it again.
+            _progress.value = ""
+            IosBackupSummary(ok = false, error = BackupCopy.WRONG_PASSPHRASE, retryPassphrase = true)
         } catch (e: Exception) {
             Log.w(TAG, "opening the backup failed", e)
             pendingImport = null
@@ -146,7 +155,9 @@ class IosBackup(private val service: BackupService) {
         val size = (platform.Foundation.NSFileManager.defaultManager
             .attributesOfItemAtPath(path, error = null)
             ?.get(platform.Foundation.NSFileSize) as? NSNumber)?.longLongValue
-        if (size != null && size > BackupFormat.MAX_FILE_BYTES) return null
+        // No size to check (an iCloud file that isn't local yet) is a refusal,
+        // not a licence to read it all.
+        if (size == null || size > BackupFormat.MAX_FILE_BYTES) return null
         return readFileBytes(path)
     }
 
@@ -164,6 +175,8 @@ data class IosBackupSummary(
     val summary: String = "",
     val body: String = "",
     val error: String = "",
+    /** True when only the passphrase was wrong: the picked file is still open. */
+    val retryPassphrase: Boolean = false,
 )
 
 /** How a restore went. */

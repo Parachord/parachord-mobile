@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.parachord.shared.backup.BackupContents
 import com.parachord.shared.backup.BackupCopy
 import com.parachord.shared.backup.BackupFormat
+import com.parachord.shared.backup.BackupPassphraseException
 import com.parachord.shared.backup.BackupProgress
 import com.parachord.shared.backup.BackupRestoreResult
 import com.parachord.shared.backup.BackupService
@@ -30,6 +31,12 @@ import kotlinx.coroutines.withContext
  */
 class BackupViewModel(
     private val backupService: BackupService,
+    /**
+     * Called on the main thread before a restore replaces everything: the old
+     * queue is in memory and `QueuePersistence` keeps saving it, so it would be
+     * written back over the restored library and come back on the next launch.
+     */
+    private val beforeRestore: () -> Unit = {},
 ) : ViewModel() {
 
     data class UiState(
@@ -178,6 +185,11 @@ class BackupViewModel(
                 importPassphrase = passphrase
                 _pendingRestore.value = contents
                 _state.update { it.copy(busy = false, progress = null) }
+            } catch (e: BackupPassphraseException) {
+                // Keep the file: the sheet reopens on it rather than making the
+                // person pick it again.
+                _state.update { it.copy(busy = false, progress = null, error = BackupCopy.WRONG_PASSPHRASE) }
+                _awaitingPassphrase.value = PassphraseRequest(forRestore = true)
             } catch (e: Exception) {
                 Log.w(TAG, "opening the backup failed", e)
                 importBytes = null
@@ -191,8 +203,14 @@ class BackupViewModel(
         importBytes = null
     }
 
-    /** The person chose to restart later (or the restart couldn't be started). */
-    fun restartLater() = _state.update { it.copy(restartNeeded = false) }
+    /**
+     * The person chose to restart later (or the restart couldn't be started).
+     * The tab keeps saying what to do: this process holds the pre-restore
+     * library, and its background work would write that back over the restore.
+     */
+    fun restartLater() = _state.update {
+        it.copy(restartNeeded = false, message = BackupCopy.RESTART_UNAVAILABLE)
+    }
 
     fun cancelRestore() {
         _pendingRestore.value = null
@@ -207,6 +225,7 @@ class BackupViewModel(
         if (bytes == null || passphrase == null) return
         _pendingRestore.value = null
         viewModelScope.launch {
+            runCatching(beforeRestore)
             _state.update {
                 it.copy(busy = true, error = null, message = null, progress = BackupCopy.RESTORING)
             }

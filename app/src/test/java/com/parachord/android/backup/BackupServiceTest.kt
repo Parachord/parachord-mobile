@@ -3,6 +3,7 @@ package com.parachord.android.backup
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.parachord.shared.backup.BackupCopy
+import com.parachord.shared.backup.BackupFileException
 import com.parachord.shared.backup.BackupPassphraseException
 import com.parachord.shared.backup.BackupPluginFiles
 import com.parachord.shared.backup.BackupRestoreResult
@@ -266,12 +267,12 @@ class BackupServiceTest {
 
         // Cut the file inside the rows, so the database work starts and then
         // can't finish: the transaction must roll back.
-        try {
-            target.service.restore(bytes.copyOf(bytes.size / 2), "passphrase-123")
-            fail("expected a truncated file to be refused")
-        } catch (e: Exception) {
-            // expected: wrong passphrase or a missing end frame
-        }
+        val failure = runCatching { target.service.restore(bytes.copyOf(bytes.size / 2), "passphrase-123") }
+        val error = failure.exceptionOrNull()
+        assertTrue(
+            "expected a refusal, got $error",
+            error is BackupPassphraseException || error is BackupFileException,
+        )
         assertEquals(1, target.count("tracks"))
         assertEquals("Kept", target.trackRow("tracks", "keep"))
     }

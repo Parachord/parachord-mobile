@@ -1,5 +1,7 @@
 package com.parachord.shared.store
 
+import com.parachord.shared.platform.Log
+
 import com.russhwolf.settings.ExperimentalSettingsApi
 import com.russhwolf.settings.ObservableSettings
 import com.russhwolf.settings.coroutines.getBooleanFlow
@@ -63,16 +65,14 @@ class KvStore(
     fun getString(key: String, default: String = ""): String = try {
         backing.getString(key, default)
     } catch (e: Exception) {
-        when (val value = snapshotter?.get(key)) {
-            is KvValue.Text -> value.value
-            is KvValue.IntValue -> value.value.toString()
-            is KvValue.LongValue -> value.value.toString()
-            is KvValue.Flag -> value.value.toString()
-            else -> default
-        }
+        textValue(key) ?: default
     }
 
-    fun getStringOrNull(key: String): String? = backing.getStringOrNull(key)
+    fun getStringOrNull(key: String): String? = try {
+        backing.getStringOrNull(key)
+    } catch (e: Exception) {
+        textValue(key)
+    }
 
     suspend fun setString(key: String, value: String) {
         backing.putString(key, value)
@@ -125,6 +125,23 @@ class KvStore(
     fun observeLong(key: String, default: Long = 0L): Flow<Long> =
         backing.getLongFlow(key, default)
 
+    /**
+     * A value read as text whatever the backing store holds it as. A restore
+     * from the other platform can leave a whole number where this device stored
+     * a string (or the reverse), and Android's `SharedPreferences` throws
+     * rather than converting.
+     */
+    private fun textValue(key: String): String? = when (val value = snapshotter?.get(key)) {
+        is KvValue.Text -> value.value
+        is KvValue.IntValue -> value.value.toString()
+        is KvValue.LongValue -> value.value.toString()
+        is KvValue.FloatValue -> value.value.toString()
+        is KvValue.DoubleValue -> value.value.toString()
+        is KvValue.Flag -> value.value.toString()
+        is KvValue.Texts -> value.value.joinToString(",")
+        null -> null
+    }.also { if (snapshotter != null) Log.w(TAG, "\"$key\" had an unexpected type; read as text") }
+
     private fun coerceLong(key: String): Long? = when (val value = snapshotter?.get(key)) {
         is KvValue.IntValue -> value.value.toLong()
         is KvValue.LongValue -> value.value
@@ -163,7 +180,12 @@ class KvStore(
      * store, not the wire format. Empty / missing → empty set.
      */
     fun getStringSetCsv(key: String): Set<String> {
-        val raw = backing.getStringOrNull(key) ?: return emptySet()
+        val stored = try {
+            backing.getStringOrNull(key)
+        } catch (e: Exception) {
+            textValue(key)
+        }
+        val raw = stored ?: return emptySet()
         return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
@@ -221,5 +243,9 @@ class KvStore(
             if (key in values || keep(key)) continue
             store.remove(key)
         }
+    }
+
+    private companion object {
+        const val TAG = "KvStore"
     }
 }

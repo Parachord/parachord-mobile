@@ -449,16 +449,22 @@ struct ContentView: View {
             }
         }
         // Settings › Backup: once a restore lands, cover the app and ask for a
-        // reopen. A fresh launch starts with the flag clear.
+        // reopen. A fresh launch starts with the flag clear. Shown as an
+        // overlay rather than a second `fullScreenCover`: Settings is already
+        // presented that way, and a cover presented from a presenter that is
+        // already presenting is simply ignored.
         .task {
             let watcher = FlowWatcher(scope: IosContainer.companion.shared.appScope)
             _ = watcher.watch(flow: IosContainer.companion.shared.backupRestartPending) { value in
-                guard let pending = value as? Bool else { return }
-                Task { @MainActor in restorePending = pending }
+                guard let pending = value as? Bool, pending else { return }
+                Task { @MainActor in
+                    settings = nil
+                    restorePending = true
+                }
             }
         }
-        .fullScreenCover(isPresented: $restorePending) {
-            BackupRestoreCompleteCover()
+        .overlay {
+            if restorePending { BackupRestoreCompleteCover() }
         }
         .sheet(isPresented: $showAdd, onDismiss: {
             // Slide the chat in AFTER the add sheet finishes dismissing.

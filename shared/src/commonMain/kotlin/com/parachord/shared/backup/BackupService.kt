@@ -231,8 +231,16 @@ class BackupService(
                     name == BackupFrames.PLUGINS ->
                         found.plugins = decodePlugins(plaintext)
 
-                    name == BackupFrames.END ->
+                    name == BackupFrames.END -> {
+                        // The end frame's counts are what catch a frame that was
+                        // dropped or duplicated: every remaining tag would still
+                        // verify, but the totals wouldn't line up.
+                        val end = json.decodeFromString(BackupEnd.serializer(), plaintext.decodeToString())
+                        if (end.frames != found.framesSeen + 1 || end.rows != found.rowsWritten) {
+                            throw BackupFileException(BackupFileException.Reason.TRUNCATED)
+                        }
                         found.sawEnd = true
+                    }
 
                     name.startsWith("db/") -> {
                         if (found.manifest == null) {
@@ -263,6 +271,7 @@ class BackupService(
                         )
                     }
                 }
+                found.framesSeen++
                 true
             }
             if (found.manifest == null) throw BackupFileException(BackupFileException.Reason.NO_MANIFEST)
@@ -431,6 +440,7 @@ private class WalkResult {
     var tombstones: Map<String, Map<String, Tombstone>> = emptyMap()
     var plugins: List<BackupPluginFile> = emptyList()
     var sawEnd = false
+    var framesSeen = 0
     var rowsWritten = 0L
     var totalRows = 0L
     val tablesSeen = mutableSetOf<String>()

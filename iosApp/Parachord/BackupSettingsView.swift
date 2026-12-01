@@ -109,6 +109,7 @@ struct BackupTab: View {
                 }
         }
         .padding(.bottom, 130)
+        .task { model.start() }
         // Choosing where the backup file goes.
         .fileImporter(
             isPresented: $model.showImporter,
@@ -187,7 +188,11 @@ final class BackupModel {
 
     private var pendingImportURL: URL?
 
-    init() {
+    /// Start collecting the progress line. Called from the tab's `.task` —
+    /// not from `init`, since `SettingsView`'s `@State` initialiser runs again
+    /// on every body evaluation and each run would leak a collector.
+    func start() {
+        guard progressWatcher == nil else { return }
         progressWatcher = FlowWatcher(scope: container.appScope)
             .watch(flow: container.backupProgress) { [weak self] value in
                 guard let self else { return }
@@ -255,6 +260,7 @@ final class BackupModel {
     /// The picker was closed, wherever the file ended up.
     func exportFinished(saved: Bool) {
         showExporter = false
+        exportDocument = BackupFileDocument()
         if saved { message = BackupCopy.shared.BACKUP_SAVED }
     }
 
@@ -303,7 +309,13 @@ final class BackupModel {
                 showConfirm = true
             } else {
                 error = summary.error.isEmpty ? BackupCopy.shared.UNREADABLE : summary.error
-                discardImport()
+                // A wrong passphrase keeps the file: ask again rather than
+                // making the person pick it a second time.
+                if summary.retryPassphrase {
+                    passphrasePrompt = BackupPassphrasePrompt(forRestore: true)
+                } else {
+                    discardImport()
+                }
             }
         }
     }
@@ -315,6 +327,11 @@ final class BackupModel {
 
     func confirmRestore() {
         showConfirm = false
+        // The queue and the engine are this process's memory of the library
+        // being replaced, and the coordinator keeps saving them: empty them
+        // before the swap or they come back over the restored rows.
+        AppPlayback.shared.coordinator.stopAndClear()
+        AppPlayback.shared.coordinator.clearQueue()
         busy = true
         Task { @MainActor in
             let result: IosBackupResult
@@ -427,6 +444,7 @@ struct BackupPassphraseSheet: View {
             }
         }
         .presentationDetents([.medium])
+        .interactiveDismissDisabled()
     }
 }
 
