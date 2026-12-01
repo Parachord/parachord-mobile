@@ -32,21 +32,28 @@ private const val CONTENT_STYLE_GRID_ITEM_HINT_VALUE = 2
 private const val CONTENT_STYLE_CATEGORY_GRID_ITEM_HINT_VALUE = 4
 
 /**
- * The extras that tell a car how to lay out [layout]'s children; empty for a list.
+ * The browse hints for [layout], empty for a list.
  *
  * Both hints are set on purpose: a car picks the browsable one for a folder of
  * folders (Albums) and the playable one for a folder of cards that play (For You),
  * so setting only the browsable hint leaves For You as a list.
  */
+internal fun carLayoutHints(layout: com.parachord.shared.car.CarItemLayout): Map<String, Int> {
+    val hint = when (layout) {
+        com.parachord.shared.car.CarItemLayout.LIST -> return emptyMap()
+        com.parachord.shared.car.CarItemLayout.GRID -> CONTENT_STYLE_GRID_ITEM_HINT_VALUE
+        com.parachord.shared.car.CarItemLayout.ICON_GRID -> CONTENT_STYLE_CATEGORY_GRID_ITEM_HINT_VALUE
+    }
+    return mapOf(
+        KEY_CONTENT_STYLE_BROWSABLE_HINT to hint,
+        KEY_CONTENT_STYLE_PLAYABLE_HINT to hint,
+    )
+}
+
+/** [carLayoutHints] as the extras a `MediaItem` carries to the car. */
 internal fun carLayoutExtras(layout: com.parachord.shared.car.CarItemLayout): android.os.Bundle =
     android.os.Bundle().apply {
-        val hint = when (layout) {
-            com.parachord.shared.car.CarItemLayout.LIST -> return@apply
-            com.parachord.shared.car.CarItemLayout.GRID -> CONTENT_STYLE_GRID_ITEM_HINT_VALUE
-            com.parachord.shared.car.CarItemLayout.ICON_GRID -> CONTENT_STYLE_CATEGORY_GRID_ITEM_HINT_VALUE
-        }
-        putInt(KEY_CONTENT_STYLE_BROWSABLE_HINT, hint)
-        putInt(KEY_CONTENT_STYLE_PLAYABLE_HINT, hint)
+        carLayoutHints(layout).forEach { (key, value) -> putInt(key, value) }
     }
 
 /**

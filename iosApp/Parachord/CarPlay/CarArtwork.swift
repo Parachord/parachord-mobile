@@ -107,7 +107,7 @@ enum CarArtwork {
     static func placeholder(for item: CarItem) -> UIImage? {
         let name: String
         switch item.id {
-        case CarIds.shared.SONGS: name = "music.note"
+        case CarIds.shared.FOR_YOU: name = "sparkles"
         case CarIds.shared.ALBUMS: name = "square.stack"
         case CarIds.shared.ARTISTS: name = "person.fill"
         case CarIds.shared.PLAYLISTS: name = "music.note.list"

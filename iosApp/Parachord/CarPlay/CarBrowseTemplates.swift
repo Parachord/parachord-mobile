@@ -136,7 +136,9 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
             NSLog("CARPLAY dropped the play of \(item.id) (superseded or disconnected)")
             return
         }
-        let context = container.carPlaybackContext(parentId: parentId, title: listTitle)
+        // Shared CarBrowse names the queue's own "Playing from" (album, artist,
+        // playlist, the loves, Collection Radio); the parent list is only a fallback.
+        let context = request.context ?? container.carPlaybackContext(parentId: parentId, title: listTitle)
         AppPlayback.shared.coordinator.setQueue(
             request.tracks,
             startIndex: Int(request.startIndex),

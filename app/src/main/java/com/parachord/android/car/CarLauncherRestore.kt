@@ -26,14 +26,18 @@ import android.content.pm.PackageManager
  */
 object CarLauncherRestore {
 
-    internal const val PHONE_LAUNCHER_ALIAS = "com.parachord.android.ui.MainActivity"
+    /**
+     * The phone launcher entry. Built from the running package's name, so a debug
+     * install (`…android.debug`) addresses its own alias — the component is
+     * package-relative in the manifest.
+     */
+    internal fun launcherAliasClassName(packageName: String) = "$packageName.ui.MainActivity"
 
-    /** Old `CarAppActivity`, removed from the manifest with CAL; kept here so its state can be cleared. */
-    internal const val OLD_CAR_APP_ACTIVITY = "androidx.car.app.activity.CarAppActivity"
+    internal fun launcherAlias(packageName: String) =
+        ComponentName(packageName, launcherAliasClassName(packageName))
 
     fun apply(context: Context) {
-        val pm = context.packageManager
-        restore(pm, ComponentName(context.packageName, PHONE_LAUNCHER_ALIAS))
+        restore(context.packageManager, launcherAlias(context.packageName))
     }
 
     internal fun restore(pm: PackageManager, alias: ComponentName) {

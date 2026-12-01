@@ -5,11 +5,25 @@ import android.content.pm.PackageManager
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CarLauncherRestoreTest {
 
-    private val alias = ComponentName("com.parachord.android", CarLauncherRestore.PHONE_LAUNCHER_ALIAS)
+    private val alias = CarLauncherRestore.launcherAlias("com.parachord.android")
+
+    @Test
+    fun `the alias is package-relative so a debug install addresses its own`() {
+        // Robolectric stubs ComponentName's fields, so the class name is the unit.
+        assertEquals(
+            "com.parachord.android.debug.ui.MainActivity",
+            CarLauncherRestore.launcherAliasClassName("com.parachord.android.debug"),
+        )
+        assertEquals(
+            "com.parachord.android.ui.MainActivity",
+            CarLauncherRestore.launcherAliasClassName("com.parachord.android"),
+        )
+    }
 
     @Test
     fun `an alias the old CAL swap disabled is enabled again`() {

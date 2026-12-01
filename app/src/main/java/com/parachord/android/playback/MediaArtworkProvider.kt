@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  *
  * **Why this is required on AAOS (and recommended on Android Auto):**
  * AAOS's `car-media-common` (`ImageBinder` / `MediaItemMetadata.ArtworkRef`,
- * shared by both the Car App Library Templates Host's `MediaPlaybackTemplate`
+ * shared by both the media card and Media Center
  * and `CarLauncher`'s home-screen media widget) rejects both raw bitmaps in
  * `MediaMetadataCompat` (`METADATA_KEY_ALBUM_ART`, gated off by
  * `flag_improper_image_references = false`) and remote `https://` URIs

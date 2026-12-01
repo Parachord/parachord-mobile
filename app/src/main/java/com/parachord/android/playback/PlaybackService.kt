@@ -186,17 +186,6 @@ class PlaybackService : MediaLibraryService() {
     private val sessionArtworkData = kotlinx.coroutines.flow.MutableStateFlow<Pair<String?, ByteArray?>>(null to null)
 
     companion object {
-        private val _sessionCompatTokenFlow =
-            kotlinx.coroutines.flow.MutableStateFlow<android.support.v4.media.session.MediaSessionCompat.Token?>(null)
-
-        /**
-         * Reactive stream of the service's compat session token. Observed by
-         * `CalMediaSession` so session recreation or service restarts always
-         * re-register the active token with `MediaPlaybackManager`.
-         */
-        val sessionCompatTokenFlow: kotlinx.coroutines.flow.StateFlow<android.support.v4.media.session.MediaSessionCompat.Token?> =
-            _sessionCompatTokenFlow
-
         /**
          * The service's session as a compat token — set when the session is
          * built and cleared in [onDestroy].
@@ -378,9 +367,7 @@ class PlaybackService : MediaLibraryService() {
 
         mediaSession = MediaLibrarySession.Builder(this, wrapper, LibraryCallback())
             .build()
-        val compatToken = mediaSession?.sessionCompatToken
-        sessionCompatToken = compatToken
-        _sessionCompatTokenFlow.value = compatToken
+        sessionCompatToken = mediaSession?.sessionCompatToken
 
         // Unified notification provider — same look for ExoPlayer and external playback.
         setMediaNotificationProvider(UnifiedMediaNotificationProvider())
@@ -1243,7 +1230,6 @@ class PlaybackService : MediaLibraryService() {
         spotifyHandler.disconnect()
         isExternalForeground = false
         sessionCompatToken = null
-        _sessionCompatTokenFlow.value = null
         mediaSession?.run {
             player.release()
             release()

@@ -5,7 +5,10 @@ import com.parachord.shared.db.dao.PlaylistTrackDao
 import com.parachord.shared.db.dao.TrackDao
 import com.parachord.shared.format.countOf
 import com.parachord.shared.library.CollectionLibrary
+import com.parachord.shared.home.COLLECTION_CONTEXT
+import com.parachord.shared.home.HomeCopy
 import com.parachord.shared.playback.CatalogQueue
+import com.parachord.shared.playback.PlaybackContext
 import com.parachord.shared.recommendations.RecommendationItem
 import com.parachord.shared.recommendations.RecommendationRow
 import com.parachord.shared.repository.RecommendationPageState
@@ -15,6 +18,10 @@ import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
 import com.parachord.shared.repository.LibraryRepository
 import kotlinx.coroutines.flow.first
+
+/** "Playing from" types the car's own queues use (`PlaybackContext.type`). */
+const val ALBUM_CONTEXT = "album"
+const val ARTIST_CONTEXT = "artist"
 
 /** Max loved songs shown in a car's "Loved Songs" folder. */
 const val CAR_LOVED_CAP = 100
@@ -96,18 +103,19 @@ object CarIds {
     }
 
     /**
-     * A row inside an album's track list. Index first (like [playlistTrack]) so a
-     * key containing ':' still parses, and scoped to the album so a tap plays
-     * that album from that row, not the whole library.
+     * A row inside an album's track list: the album's key then the track's own id,
+     * so a tap plays that album from that track. Never an index — the grouping is
+     * rebuilt on every read and any library change (a synced row, a rescan,
+     * un-hearting a track) shifts every later one.
      */
-    fun albumTrack(key: String, index: Int) = "$ALBUM_TRACK_PREFIX$index:$key"
+    fun albumTrack(key: String, trackId: String) = "$ALBUM_TRACK_PREFIX${escapeIdPart(key)}:${escapeIdPart(trackId)}"
 
     /** [key] is the artist's folded name ([CollectionLibrary.nameOf]). */
     fun artist(key: String) = "$ARTIST_PREFIX$key"
     fun artistShuffle(key: String) = "$ARTIST_SHUFFLE_PREFIX$key"
 
     /** A row inside an artist's track list; see [albumTrack]. */
-    fun artistTrack(key: String, index: Int) = "$ARTIST_TRACK_PREFIX$index:$key"
+    fun artistTrack(key: String, trackId: String) = "$ARTIST_TRACK_PREFIX${escapeIdPart(key)}:${escapeIdPart(trackId)}"
 
     fun playlist(id: String) = "$PLAYLIST_PREFIX$id"
     fun playlistShuffle(id: String) = "$PLAYLIST_SHUFFLE_PREFIX$id"
@@ -140,19 +148,29 @@ object CarIds {
     internal fun albumShuffleKeyOrNull(id: String) =
         id.takeIf { it.startsWith(ALBUM_SHUFFLE_PREFIX) }?.removePrefix(ALBUM_SHUFFLE_PREFIX)
 
-    /** (key, index) from [albumTrack], or null for any other id. */
-    fun parseAlbumTrack(id: String): Pair<String, Int>? = parseIndexed(id, ALBUM_TRACK_PREFIX)
+    /** (album key, track id) from [albumTrack], or null for any other id. */
+    fun parseAlbumTrack(id: String): Pair<String, String>? = parseScopedTrack(id, ALBUM_TRACK_PREFIX)
 
-    /** (key, index) from [artistTrack], or null for any other id. */
-    fun parseArtistTrack(id: String): Pair<String, Int>? = parseIndexed(id, ARTIST_TRACK_PREFIX)
+    /** (artist key, track id) from [artistTrack], or null for any other id. */
+    fun parseArtistTrack(id: String): Pair<String, String>? = parseScopedTrack(id, ARTIST_TRACK_PREFIX)
 
-    private fun parseIndexed(id: String, prefix: String): Pair<String, Int>? {
+    /**
+     * A folder key then a track id, split at the ':' between them. Both parts are
+     * escaped first ([escapeIdPart]) because an album key is `<artist>:<title>`
+     * and a track id can carry a ':' of its own (`subsonic:track:123`).
+     */
+    private fun parseScopedTrack(id: String, prefix: String): Pair<String, String>? {
         if (!id.startsWith(prefix)) return null
         val rest = id.removePrefix(prefix)
-        val index = rest.substringBefore(':').toIntOrNull() ?: return null
-        val key = rest.substringAfter(':', missingDelimiterValue = "").ifEmpty { return null }
-        return key to index
+        val key = rest.substringBefore(':', missingDelimiterValue = "").ifEmpty { return null }
+        val trackId = rest.substringAfter(':', missingDelimiterValue = "").ifEmpty { return null }
+        return unescapeIdPart(key) to unescapeIdPart(trackId)
     }
+
+    /** '%' and ':' are the only characters an id part can't carry raw. */
+    private fun escapeIdPart(part: String) = part.replace("%", "%25").replace(":", "%3A")
+
+    private fun unescapeIdPart(part: String) = part.replace("%3A", ":").replace("%25", "%")
 
     internal fun artistKeyOrNull(id: String) =
         id.takeIf { it.startsWith(ARTIST_PREFIX) }?.removePrefix(ARTIST_PREFIX)
@@ -173,7 +191,7 @@ object CarIds {
 enum class CarItemLayout { LIST, GRID, ICON_GRID }
 
 enum class CarItemKind {
-    /** A folder with no art of its own (the root, Songs, Playlists, Loved Songs). */
+    /** A folder with no art of its own (the root, Playlists, Loved Songs). */
     FOLDER,
     /** An album card: browsable, with the album's own cover. */
     ALBUM,
@@ -226,8 +244,8 @@ interface CarLibrarySource {
      * files folded in (#713,
      * [com.parachord.shared.library.CollectionRepository.songs]), one track per
      * song, in the merge's own order (each album's or artist's folder re-sorts
-     * its rows by disc and track). The car's Songs, Albums and Artists folders
-     * are built from it.
+     * its rows by disc and track). The car's Albums, Artists and Play Collection
+     * Radio are built from it.
      */
     suspend fun songs(): List<Track>
 
@@ -473,20 +491,25 @@ class CarBrowse(
     suspend fun playRequest(id: String): CarPlayRequest? {
         if (id == CarIds.COLLECTION_RADIO) {
             val all = source.collectionRadioTracks()
-            return if (all.isEmpty()) null else CarPlayRequest(all, 0, true)
+            return if (all.isEmpty()) null else CarPlayRequest(
+                all, 0, true,
+                PlaybackContext(type = COLLECTION_CONTEXT, name = HomeCopy.PLAY_COLLECTION_RADIO),
+            )
         }
         CarIds.forYouItemKeyOrNull(id)?.let { return forYouRequest(id) }
-        CarIds.albumKeyOrNull(id)?.let { key -> return groupRequest(albumTracks(key), null) }
-        CarIds.albumShuffleKeyOrNull(id)?.let { key -> return groupRequest(albumTracks(key), true) }
-        CarIds.parseAlbumTrack(id)?.let { (key, index) -> return groupRequest(albumTracks(key), null, index) }
-        CarIds.artistKeyOrNull(id)?.let { key -> return groupRequest(artistTracks(key), null) }
-        CarIds.artistShuffleKeyOrNull(id)?.let { key -> return groupRequest(artistTracks(key), true) }
-        CarIds.parseArtistTrack(id)?.let { (key, index) -> return groupRequest(artistTracks(key), null, index) }
+        CarIds.albumKeyOrNull(id)?.let { key -> return albumRequest(key, null) }
+        CarIds.albumShuffleKeyOrNull(id)?.let { key -> return albumRequest(key, true) }
+        CarIds.parseAlbumTrack(id)?.let { (key, trackId) -> return albumRequest(key, null, fromTrackId = trackId) }
+        CarIds.artistKeyOrNull(id)?.let { key -> return artistRequest(key, null) }
+        CarIds.artistShuffleKeyOrNull(id)?.let { key -> return artistRequest(key, true) }
+        CarIds.parseArtistTrack(id)?.let { (key, trackId) -> return artistRequest(key, null, fromTrackId = trackId) }
         CarIds.lovedTrackIdOrNull(id)?.let { trackId ->
             // The same capped, ordered list the folder shows.
             val loved = lovedSongs(source.collectionTracks())
             val idx = loved.indexOfFirst { it.id == trackId }
-            return if (idx < 0) null else CarPlayRequest(loved, idx, null)
+            return if (idx < 0) null else CarPlayRequest(
+                loved, idx, null, PlaybackContext(type = COLLECTION_CONTEXT, name = "Loved Songs"),
+            )
         }
         CarIds.playlistIdOrNull(id)?.let { return playlistRequest(it, null, false) }
         CarIds.playlistShuffleIdOrNull(id)?.let { return playlistRequest(it, null, true) }
@@ -579,6 +602,26 @@ class CarBrowse(
     private suspend fun albumTracks(key: String): List<Track> =
         carAlbumGroups(songs()).firstOrNull { it.key == key }?.tracks.orEmpty()
 
+    /** An album's queue, naming the album in "Playing from". */
+    private suspend fun albumRequest(key: String, shuffle: Boolean?, fromTrackId: String? = null): CarPlayRequest? {
+        val album = carAlbumGroups(songs()).firstOrNull { it.key == key } ?: return null
+        val start = fromTrackId?.let { id -> album.tracks.indexOfFirst { it.id == id } } ?: 0
+        return groupRequest(
+            album.tracks, shuffle, start,
+            PlaybackContext(type = ALBUM_CONTEXT, name = album.title, id = album.title),
+        )
+    }
+
+    /** An artist's queue, naming the artist in "Playing from". */
+    private suspend fun artistRequest(key: String, shuffle: Boolean?, fromTrackId: String? = null): CarPlayRequest? {
+        val artist = carArtistGroups(songs()).firstOrNull { it.key == key } ?: return null
+        val start = fromTrackId?.let { id -> artist.tracks.indexOfFirst { it.id == id } } ?: 0
+        return groupRequest(
+            artist.tracks, shuffle, start,
+            PlaybackContext(type = ARTIST_CONTEXT, name = artist.name, id = null),
+        )
+    }
+
     private suspend fun artistTracks(key: String): List<Track> =
         carArtistGroups(songs()).firstOrNull { it.key == key }?.tracks.orEmpty()
 
@@ -600,9 +643,9 @@ class CarBrowse(
         val subtitle = countOf(ordered.size, "track")
         return buildList {
             if (shuffleId != null) add(shuffleRow(shuffleId, subtitle))
-            ordered.take(cap).forEachIndexed { index, track ->
-                val id = if (albumKey != null) CarIds.albumTrack(albumKey, index)
-                else CarIds.artistTrack(artistKey.orEmpty(), index)
+            ordered.take(cap).forEach { track ->
+                val id = if (albumKey != null) CarIds.albumTrack(albumKey, track.id)
+                else CarIds.artistTrack(artistKey.orEmpty(), track.id)
                 add(songItem(track, id))
             }
         }
@@ -624,11 +667,21 @@ class CarBrowse(
         val rows = source.playlistTracks(playlistId)
         if (rows.isEmpty()) return null
         val startIndex = startPosition?.let { p -> rows.indexOfFirst { it.position == p } }?.takeIf { it >= 0 } ?: 0
-        return CarPlayRequest(rows.map { source.toTrack(it) }, startIndex, shuffle)
+        val name = source.playlist(playlistId)?.name ?: "Playlist"
+        return CarPlayRequest(
+            rows.map { source.toTrack(it) }, startIndex, shuffle,
+            PlaybackContext(type = "playlist", name = name, id = playlistId),
+        )
     }
 
-    private fun groupRequest(tracks: List<Track>, shuffle: Boolean?, startIndex: Int = 0): CarPlayRequest? =
-        if (tracks.isEmpty() || startIndex !in tracks.indices) null else CarPlayRequest(tracks, startIndex, shuffle)
+    private fun groupRequest(
+        tracks: List<Track>,
+        shuffle: Boolean?,
+        startIndex: Int = 0,
+        context: PlaybackContext? = null,
+    ): CarPlayRequest? =
+        if (tracks.isEmpty()) null
+        else CarPlayRequest(tracks, startIndex.takeIf { it in tracks.indices } ?: 0, shuffle, context)
 
     // Loves only: local files the user never hearted aren't loved songs (#705).
     private fun lovedSongs(tracks: List<Track>): List<Track> =

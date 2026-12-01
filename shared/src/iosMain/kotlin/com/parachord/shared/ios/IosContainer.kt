@@ -2075,14 +2075,12 @@ class IosContainer private constructor() {
         return when (parentId) {
             com.parachord.shared.car.CarIds.LOVED ->
                 com.parachord.shared.playback.PlaybackContext(type = com.parachord.shared.home.COLLECTION_CONTEXT, name = "Loved Songs")
-            // The root's and the library folders' plays are the Collection.
+            // The root's own play is the Collection wait; album/artist/playlist
+            // requests carry their context themselves (CarPlayRequest.context).
             com.parachord.shared.car.CarIds.ROOT ->
                 com.parachord.shared.playback.PlaybackContext(
                     type = com.parachord.shared.home.COLLECTION_CONTEXT, name = com.parachord.shared.home.HomeCopy.COLLECTION_RADIO,
                 )
-            com.parachord.shared.car.CarIds.ALBUMS,
-            com.parachord.shared.car.CarIds.ARTISTS,
-            -> com.parachord.shared.playback.PlaybackContext(type = com.parachord.shared.home.COLLECTION_CONTEXT, name = title)
             else -> com.parachord.shared.playback.PlaybackContext(type = "carplay", name = title)
         }
     }

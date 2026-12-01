@@ -364,12 +364,13 @@ class CarBrowseTest {
 
     @Test
     fun `album and artist row ids round-trip — and only for their own folder`() {
-        assertEquals("a:b" to 3, CarIds.parseAlbumTrack(CarIds.albumTrack("a:b", 3)))
-        assertEquals("a:b" to 3, CarIds.parseArtistTrack(CarIds.artistTrack("a:b", 3)))
-        assertNull(CarIds.parseAlbumTrack(CarIds.artistTrack("a", 1)))
+        // Keyed by the track, never by its position: a rebuilt grouping can't shift it.
+        assertEquals("a:b" to "t1", CarIds.parseAlbumTrack(CarIds.albumTrack("a:b", "t1")))
+        assertEquals("a:b" to "t1", CarIds.parseArtistTrack(CarIds.artistTrack("a:b", "t1")))
+        assertNull(CarIds.parseAlbumTrack(CarIds.artistTrack("a", "t1")))
         assertNull(CarIds.parseArtistTrack(CarIds.album("a:b")))
-        assertNull(CarIds.parseAlbumTrack("album-track:x:a"))
-        assertNull(CarIds.parseAlbumTrack("album-track:1:"))
+        assertNull(CarIds.parseAlbumTrack("album-track:a"))
+        assertNull(CarIds.parseAlbumTrack("album-track::t1"))
     }
 
     @Test
@@ -477,6 +478,10 @@ class CarBrowseTest {
         assertTrue(b.isBrowseTreeId("playlist-shuffle:x"))
         assertTrue(b.isBrowseTreeId("playlist-track:1:x"))
         assertTrue(b.isBrowseTreeId("loved-track:x"))
+        // A For You tile reaches playback only through this check.
+        assertTrue(b.isBrowseTreeId("for-you:ALBUM:a1"))
+        assertTrue(b.isBrowseTreeId("for-you:PLAYLIST:listenbrainz:week-1"))
+        assertFalse(b.isBrowseTreeId("for-you:ALBUM"))
         assertFalse(b.isBrowseTreeId("search-track:1"))
         assertFalse(b.isBrowseTreeId("something"))
         assertFalse(b.isBrowseTreeId("playlist-track:x:y"))
