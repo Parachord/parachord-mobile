@@ -1135,6 +1135,15 @@ class PlaybackService : MediaLibraryService() {
             item.subtitle?.let { builder.setSubtitle(it) }
             when (item.kind) {
                 CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                CarItemKind.ALBUM -> {
+                    item.subtitle?.let { builder.setArtist(it) }
+                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
+                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+                }
+                CarItemKind.ARTIST -> {
+                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
+                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+                }
                 CarItemKind.ACTION -> {
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                     browseTileMetadata[item.id] = item.title to item.subtitle

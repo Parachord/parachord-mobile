@@ -192,7 +192,8 @@ object CollectionLibrary {
     private fun hasPlaceholderAlbum(track: Track, albumKey: String): Boolean =
         albumKey == UNKNOWN_ALBUM || AlbumCover.isPlaceholderAlbum(track.album, listOf(track.resolver))
 
-    private val byDiscAndTrack = compareBy<Track>({ it.discNumber?.takeIf { d -> d > 0 } ?: 1 }, { it.trackNumber ?: 0 })
+    /** Album order: disc, then track number. Shared with the car's album and artist folders. */
+    internal val byDiscAndTrack = compareBy<Track>({ it.discNumber?.takeIf { d -> d > 0 } ?: 1 }, { it.trackNumber ?: 0 })
 
     private fun earliest(current: Long, candidate: Long): Long =
         if (candidate > 0 && (current <= 0 || candidate < current)) candidate else current

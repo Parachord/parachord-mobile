@@ -60,7 +60,9 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
         for item in shown {
             let row = makeRow(item, parentId: parentId, listTitle: title)
             rows.append(row)
-            if item.kind == .playlist || item.kind == .track { artwork.append((row, item)) }
+            if item.kind == .album || item.kind == .artist || item.kind == .playlist || item.kind == .track {
+                artwork.append((row, item))
+            }
         }
         if rows.isEmpty {
             let empty = CPListItem(text: "Nothing here yet", detailText: nil)

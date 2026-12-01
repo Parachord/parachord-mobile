@@ -3,6 +3,7 @@ package com.parachord.shared.car
 import com.parachord.shared.db.dao.PlaylistDao
 import com.parachord.shared.db.dao.PlaylistTrackDao
 import com.parachord.shared.db.dao.TrackDao
+import com.parachord.shared.format.countOf
 import com.parachord.shared.library.CollectionLibrary
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.PlaylistTrack
@@ -47,8 +48,10 @@ object CarIds {
     private const val SONG_PREFIX = "song:"
     private const val ALBUM_PREFIX = "album:"
     private const val ALBUM_SHUFFLE_PREFIX = "album-shuffle:"
+    private const val ALBUM_TRACK_PREFIX = "album-track:"
     private const val ARTIST_PREFIX = "artist:"
     private const val ARTIST_SHUFFLE_PREFIX = "artist-shuffle:"
+    private const val ARTIST_TRACK_PREFIX = "artist-track:"
     private const val PLAYLIST_PREFIX = "playlist:"
     private const val PLAYLIST_SHUFFLE_PREFIX = "playlist-shuffle:"
     private const val PLAYLIST_TRACK_PREFIX = "playlist-track:"
@@ -56,13 +59,23 @@ object CarIds {
 
     fun song(id: String) = "$SONG_PREFIX$id"
 
-    /** [key] is [CollectionLibrary.albumIdentity], so a car album is the phone's album card. */
+    /** [key] is [CollectionLibrary.trackAlbumKey], so a car album is the phone's album card. */
     fun album(key: String) = "$ALBUM_PREFIX$key"
     fun albumShuffle(key: String) = "$ALBUM_SHUFFLE_PREFIX$key"
+
+    /**
+     * A row inside an album's track list. Index first (like [playlistTrack]) so a
+     * key containing ':' still parses, and scoped to the album so a tap plays
+     * that album from that row, not the whole library.
+     */
+    fun albumTrack(key: String, index: Int) = "$ALBUM_TRACK_PREFIX$index:$key"
 
     /** [key] is the artist's folded name ([CollectionLibrary.nameOf]). */
     fun artist(key: String) = "$ARTIST_PREFIX$key"
     fun artistShuffle(key: String) = "$ARTIST_SHUFFLE_PREFIX$key"
+
+    /** A row inside an artist's track list; see [albumTrack]. */
+    fun artistTrack(key: String, index: Int) = "$ARTIST_TRACK_PREFIX$index:$key"
 
     fun playlist(id: String) = "$PLAYLIST_PREFIX$id"
     fun playlistShuffle(id: String) = "$PLAYLIST_SHUFFLE_PREFIX$id"
@@ -95,6 +108,21 @@ object CarIds {
         id.takeIf { it.startsWith(ALBUM_PREFIX) }?.removePrefix(ALBUM_PREFIX)
     internal fun albumShuffleKeyOrNull(id: String) =
         id.takeIf { it.startsWith(ALBUM_SHUFFLE_PREFIX) }?.removePrefix(ALBUM_SHUFFLE_PREFIX)
+
+    /** (key, index) from [albumTrack], or null for any other id. */
+    fun parseAlbumTrack(id: String): Pair<String, Int>? = parseIndexed(id, ALBUM_TRACK_PREFIX)
+
+    /** (key, index) from [artistTrack], or null for any other id. */
+    fun parseArtistTrack(id: String): Pair<String, Int>? = parseIndexed(id, ARTIST_TRACK_PREFIX)
+
+    private fun parseIndexed(id: String, prefix: String): Pair<String, Int>? {
+        if (!id.startsWith(prefix)) return null
+        val rest = id.removePrefix(prefix)
+        val index = rest.substringBefore(':').toIntOrNull() ?: return null
+        val key = rest.substringAfter(':', missingDelimiterValue = "").ifEmpty { return null }
+        return key to index
+    }
+
     internal fun artistKeyOrNull(id: String) =
         id.takeIf { it.startsWith(ARTIST_PREFIX) }?.removePrefix(ARTIST_PREFIX)
     internal fun artistShuffleKeyOrNull(id: String) =
@@ -106,7 +134,17 @@ object CarIds {
     internal fun lovedTrackIdOrNull(id: String) = id.takeIf { it.startsWith(LOVED_TRACK_PREFIX) }?.removePrefix(LOVED_TRACK_PREFIX)
 }
 
-enum class CarItemKind { FOLDER, PLAYLIST, TRACK, ACTION }
+enum class CarItemKind {
+    /** A folder with no art of its own (the root, Songs, Playlists, Loved Songs). */
+    FOLDER,
+    /** An album card: browsable, with the album's own cover. */
+    ALBUM,
+    /** An artist card: browsable, with the artist's first cover as its art. */
+    ARTIST,
+    PLAYLIST,
+    TRACK,
+    ACTION,
+}
 
 /** One tile in the car browse tree. */
 data class CarItem(
@@ -133,10 +171,12 @@ interface CarLibrarySource {
     suspend fun collectionTracks(): List<Track>
 
     /**
-     * The library's songs as the phone lists them: the Collection's saved rows
-     * with their local files folded in (#713,
+     * The library's songs, merged: the Collection's saved rows with their local
+     * files folded in (#713,
      * [com.parachord.shared.library.CollectionRepository.songs]), one track per
-     * song. The car's Songs, Albums and Artists folders are built from it.
+     * song, in the merge's own order (each album's or artist's folder re-sorts
+     * its rows by disc and track). The car's Songs, Albums and Artists folders
+     * are built from it.
      */
     suspend fun songs(): List<Track>
 
@@ -174,8 +214,7 @@ fun daoCarLibrarySource(
     override suspend fun playlist(id: String) = playlistDao.getById(id)
     override suspend fun playlistTracks(playlistId: String) = playlistTrackDao.getByPlaylistIdSync(playlistId)
     override suspend fun collectionTracks() = trackDao.getAll().first()
-    override suspend fun songs() =
-        mergedOrEveryRow(merged = { collectionRepository.awaitSongs() }, everyRow = { trackDao.getAll().first() })
+    override suspend fun songs() = collectionRadioTracks()
     override suspend fun collectionRadioTracks() =
         mergedOrEveryRow(merged = { collectionRepository.awaitSongs() }, everyRow = { trackDao.getAll().first() })
     override fun toTrack(row: PlaylistTrack) = libraryRepository.playlistTrackToTrackEntity(row)
@@ -183,7 +222,7 @@ fun daoCarLibrarySource(
 
 /**
  * One album the car's Albums folder lists, built from the library's songs.
- * [key] is [CollectionLibrary.albumIdentity] — the same album the phone's
+ * [key] is [CollectionLibrary.trackAlbumKey] — the same album the phone's
  * Collection tab shows, so "X" and "X - EP" stay one card.
  */
 internal data class CarAlbumGroup(
@@ -206,8 +245,8 @@ internal data class CarArtistGroup(
  * The library's songs as albums, keyed by [CollectionLibrary.albumIdentity] and
  * ordered by title. A song whose album is a placeholder ("Single", its source's
  * name, "Unknown Album") belongs to no album card, as on the phone. The album
- * artist is [albumArtistForTrack], so a compilation's tracks group under its
- * own artist rather than each track's.
+ * artist is [CollectionLibrary.albumArtistOf] (a file's album-artist tag, else
+ * its track artist), and each card's tracks are kept in album order.
  */
 internal fun carAlbumGroups(songs: List<Track>): List<CarAlbumGroup> {
     val groups = LinkedHashMap<String, MutableList<Track>>()
@@ -225,7 +264,7 @@ internal fun carAlbumGroups(songs: List<Track>): List<CarAlbumGroup> {
             title = titles.getValue(key),
             artist = artists.getValue(key),
             artworkUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) },
-            tracks = tracks,
+            tracks = tracks.sortedWith(CollectionLibrary.byDiscAndTrack),
         )
     }.sortedWith(compareBy({ it.title.lowercase() }, { it.artist.lowercase() }))
 }
@@ -250,7 +289,7 @@ internal fun carArtistGroups(songs: List<Track>): List<CarArtistGroup> {
             key = key,
             name = names.getValue(key),
             artworkUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) },
-            tracks = tracks,
+            tracks = tracks.sortedWith(compareBy({ it.album.orEmpty().lowercase() }, { it.discNumber ?: 1 }, { it.trackNumber ?: 0 })),
         )
     }.sortedBy { it.name.lowercase() }
 }
@@ -319,8 +358,10 @@ class CarBrowse(private val source: CarLibrarySource) {
         }
         CarIds.albumKeyOrNull(id)?.let { key -> return groupRequest(albumTracks(key), null) }
         CarIds.albumShuffleKeyOrNull(id)?.let { key -> return groupRequest(albumTracks(key), true) }
+        CarIds.parseAlbumTrack(id)?.let { (key, index) -> return groupRequest(albumTracks(key), null, index) }
         CarIds.artistKeyOrNull(id)?.let { key -> return groupRequest(artistTracks(key), null) }
         CarIds.artistShuffleKeyOrNull(id)?.let { key -> return groupRequest(artistTracks(key), true) }
+        CarIds.parseArtistTrack(id)?.let { (key, index) -> return groupRequest(artistTracks(key), null, index) }
         CarIds.lovedTrackIdOrNull(id)?.let { trackId ->
             // The same capped, ordered list the folder shows.
             val loved = lovedSongs(source.collectionTracks())
@@ -340,8 +381,10 @@ class CarBrowse(private val source: CarLibrarySource) {
             CarIds.songIdOrNull(id) != null ||
             CarIds.albumKeyOrNull(id) != null ||
             CarIds.albumShuffleKeyOrNull(id) != null ||
+            CarIds.parseAlbumTrack(id) != null ||
             CarIds.artistKeyOrNull(id) != null ||
             CarIds.artistShuffleKeyOrNull(id) != null ||
+            CarIds.parseArtistTrack(id) != null ||
             CarIds.playlistIdOrNull(id) != null ||
             CarIds.playlistShuffleIdOrNull(id) != null ||
             CarIds.parsePlaylistTrack(id) != null ||
@@ -355,17 +398,32 @@ class CarBrowse(private val source: CarLibrarySource) {
     private suspend fun artistTracks(key: String): List<Track> =
         carArtistGroups(songs()).firstOrNull { it.key == key }?.tracks.orEmpty()
 
-    /** An album's or artist's tracks, preceded by a Shuffle row when there are any. */
+    /**
+     * An album's or artist's tracks in album order (disc, then track), preceded
+     * by a Shuffle row when there are any. Each row's id is scoped to the folder,
+     * so a tap plays this list from that row rather than the whole library.
+     */
     private fun trackChildren(parentId: String, tracks: List<Track>, cap: Int): List<CarItem> {
         if (tracks.isEmpty()) return emptyList()
+        val ordered = tracks.sortedWith(CollectionLibrary.byDiscAndTrack)
+        val albumKey = CarIds.albumKeyOrNull(parentId)
+        val artistKey = CarIds.artistKeyOrNull(parentId)
         val shuffleId = when {
-            CarIds.albumKeyOrNull(parentId) != null -> CarIds.albumShuffle(CarIds.albumKeyOrNull(parentId)!!)
-            CarIds.artistKeyOrNull(parentId) != null -> CarIds.artistShuffle(CarIds.artistKeyOrNull(parentId)!!)
+            albumKey != null -> CarIds.albumShuffle(albumKey)
+            artistKey != null -> CarIds.artistShuffle(artistKey)
             else -> null
         }
+        val subtitle = countOf(ordered.size, "track")
         return buildList {
-            if (shuffleId != null) add(shuffleRow(shuffleId, "${tracks.size} tracks"))
-            tracks.take(cap).forEach { add(songItem(it, id = CarIds.song(it.id))) }
+            if (shuffleId != null) add(shuffleRow(shuffleId, subtitle))
+            ordered.take(cap).forEachIndexed { index, track ->
+                val id = when {
+                    albumKey != null -> CarIds.albumTrack(albumKey, index)
+                    artistKey != null -> CarIds.artistTrack(artistKey, index)
+                    else -> CarIds.song(track.id)
+                }
+                add(songItem(track, id = id))
+            }
         }
     }
 
@@ -388,8 +446,8 @@ class CarBrowse(private val source: CarLibrarySource) {
         return CarPlayRequest(rows.map { source.toTrack(it) }, startIndex, shuffle)
     }
 
-    private fun groupRequest(tracks: List<Track>, shuffle: Boolean?): CarPlayRequest? =
-        if (tracks.isEmpty()) null else CarPlayRequest(tracks, 0, shuffle)
+    private fun groupRequest(tracks: List<Track>, shuffle: Boolean?, startIndex: Int = 0): CarPlayRequest? =
+        if (tracks.isEmpty() || startIndex !in tracks.indices) null else CarPlayRequest(tracks, startIndex, shuffle)
 
     // Loves only: local files the user never hearted aren't loved songs (#705).
     private fun lovedSongs(tracks: List<Track>): List<Track> =
@@ -426,14 +484,14 @@ class CarBrowse(private val source: CarLibrarySource) {
         CarItem(
             id = CarIds.album(a.key), title = a.title, subtitle = a.artist,
             artworkUrl = a.artworkUrl, album = a.title,
-            isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
+            isBrowsable = true, isPlayable = false, kind = CarItemKind.ALBUM,
         )
 
     private fun artistItem(a: CarArtistGroup) =
         CarItem(
             id = CarIds.artist(a.key), title = a.name, subtitle = null,
             artworkUrl = a.artworkUrl, album = null,
-            isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
+            isBrowsable = true, isPlayable = false, kind = CarItemKind.ARTIST,
         )
 
     private fun playlistItem(p: Playlist) =

@@ -352,6 +352,71 @@ class CarBrowseTest {
     }
 
     @Test
+    fun `a row inside an album plays that album from that row — not the whole library`() = runTest {
+        val src = FakeSource(
+            library = listOf(
+                Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy", trackNumber = 1),
+                Track(id = "2", title = "Mysterons", artist = "Portishead", album = "Dummy", trackNumber = 2),
+                Track(id = "3", title = "Glory Box", artist = "Portishead", album = "Dummy", trackNumber = 3),
+                Track(id = "4", title = "Teardrop", artist = "Massive Attack", album = "Mezzanine", trackNumber = 1),
+            ),
+        )
+        val b = CarBrowse(src)
+        val album = b.children(CarIds.ALBUMS).first { it.title == "Dummy" }
+        val rows = b.children(album.id).drop(1) // past Shuffle
+        assertEquals(3, rows.size)
+        val req = b.playRequest(rows[1].id)!!
+        assertEquals(listOf("1", "2", "3"), req.tracks.map { it.id })
+        assertEquals(1, req.startIndex)
+        assertNull(req.shuffle)
+    }
+
+    @Test
+    fun `a row inside an artist plays that artist from that row`() = runTest {
+        val src = FakeSource(
+            library = listOf(
+                Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy", trackNumber = 2),
+                Track(id = "2", title = "Mysterons", artist = "Portishead", album = "Dummy", trackNumber = 1),
+            ),
+        )
+        val b = CarBrowse(src)
+        val artist = b.children(CarIds.ARTISTS).single()
+        val rows = b.children(artist.id).drop(1)
+        // Album order, not the merge order.
+        assertEquals(listOf("Mysterons", "Roads"), rows.map { it.title })
+        val req = b.playRequest(rows[1].id)!!
+        assertEquals(listOf("2", "1"), req.tracks.map { it.id })
+        assertEquals(1, req.startIndex)
+    }
+
+    @Test
+    fun `album and artist row ids round-trip — and only for their own folder`() {
+        assertEquals("a:b" to 3, CarIds.parseAlbumTrack(CarIds.albumTrack("a:b", 3)))
+        assertEquals("a:b" to 3, CarIds.parseArtistTrack(CarIds.artistTrack("a:b", 3)))
+        assertNull(CarIds.parseAlbumTrack(CarIds.artistTrack("a", 1)))
+        assertNull(CarIds.parseArtistTrack(CarIds.album("a:b")))
+        assertNull(CarIds.parseAlbumTrack("album-track:x:a"))
+        assertNull(CarIds.parseAlbumTrack("album-track:1:"))
+    }
+
+    @Test
+    fun `album and artist cards say what they are so a browser can draw their cover`() = runTest {
+        val src = FakeSource(
+            library = listOf(Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy", artworkUrl = "http://a")),
+        )
+        val b = CarBrowse(src)
+        val album = b.children(CarIds.ALBUMS).single()
+        val artist = b.children(CarIds.ARTISTS).single()
+        assertEquals(CarItemKind.ALBUM, album.kind)
+        assertEquals(CarItemKind.ARTIST, artist.kind)
+        assertEquals("http://a", album.artworkUrl)
+        assertEquals("http://a", artist.artworkUrl)
+        // A folder with no art of its own stays FOLDER, on every platform.
+        assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.SONGS }.kind)
+        assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.ALBUMS }.kind)
+    }
+
+    @Test
     fun `unknown parents have no children`() = runTest {
         assertEquals(emptyList(), CarBrowse(FakeSource()).children("nope"))
     }
