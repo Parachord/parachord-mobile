@@ -95,9 +95,24 @@ class LoadOnPlayTest {
         assertEquals(true, callerIsExternal(controllerPackage = "com.google.android.projection.gearhead", ownPackage = "p"))
     }
 
-    @Test fun `only the play-from-search path arms the swallow`() {
-        assertEquals(true, voiceMissArmsSwallow(missOrNotReady = true, mediaFollowsWithPlay = true))
-        assertEquals(false, voiceMissArmsSwallow(missOrNotReady = true, mediaFollowsWithPlay = false))
-        assertEquals(false, voiceMissArmsSwallow(missOrNotReady = false, mediaFollowsWithPlay = true))
+    @Test fun `only the play-from-search path arms the voice echo`() {
+        val none = VoiceEchoArming(ignoreItems = false, swallowPlay = false)
+        for (kind in VoiceAnswerKind.entries) {
+            assertEquals(none, voiceEchoArming(kind, mediaFollowsWithPlay = false, isPlaying = true))
+        }
+    }
+
+    @Test fun `a miss ignores the answered items and swallows the play`() {
+        assertEquals(VoiceEchoArming(true, true), voiceEchoArming(VoiceAnswerKind.MISS, true, isPlaying = false))
+        assertEquals(VoiceEchoArming(true, true), voiceEchoArming(VoiceAnswerKind.MISS, true, isPlaying = true))
+    }
+
+    @Test fun `a resume ignores the items and swallows the play only while something plays`() {
+        assertEquals(VoiceEchoArming(true, false), voiceEchoArming(VoiceAnswerKind.RESUME, true, isPlaying = false))
+        assertEquals(VoiceEchoArming(true, true), voiceEchoArming(VoiceAnswerKind.RESUME, true, isPlaying = true))
+    }
+
+    @Test fun `a hit arms nothing`() {
+        assertEquals(VoiceEchoArming(false, false), voiceEchoArming(VoiceAnswerKind.PLAY, true, isPlaying = true))
     }
 }

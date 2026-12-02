@@ -38,14 +38,30 @@ class LockedLinkNotifier(private val context: Context) {
 
     /** Post "Unlock to play …" for [uri]; tapping it opens the link again. */
     fun notifyUnlockToPlay(uri: Uri, action: DeepLinkAction) {
+        val open = Intent(Intent.ACTION_VIEW, uri, context, ParachordActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        post(open, describe(action), uri.toString())
+    }
+
+    /**
+     * An assistant's "play X on Parachord" (MEDIA_PLAY_FROM_SEARCH to the activity)
+     * that arrived with the phone locked: the same rule as a link. Tapping the
+     * notification sends the same request again, now unlocked.
+     */
+    fun notifyUnlockToPlayVoice(request: Intent) {
+        val open = Intent(request).setClass(context, ParachordActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val query = request.getStringExtra(android.app.SearchManager.QUERY)?.trim().orEmpty()
+        post(open, query.ifEmpty { "Parachord" }, "a voice request")
+    }
+
+    private fun post(open: Intent, text: String, what: String) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Links to play", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "A link that arrived while the phone was locked"
             },
         )
-        val open = Intent(Intent.ACTION_VIEW, uri, context, ParachordActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pending = PendingIntent.getActivity(
             context, NOTIFICATION_ID, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -53,14 +69,14 @@ class LockedLinkNotifier(private val context: Context) {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Unlock to play")
-            .setContentText(describe(action))
+            .setContentText(text)
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .build()
         try {
             nm.notify(NOTIFICATION_ID, notification)
-            Log.d(TAG, "Phone locked: asked to unlock to play $uri")
+            Log.d(TAG, "Phone locked: asked to unlock to play $what")
         } catch (e: SecurityException) {
             // Notifications not allowed: nothing to show.
             Log.w(TAG, "Couldn't post the unlock-to-play notification: ${e.message}")

@@ -122,10 +122,33 @@ internal fun voiceMissSwallowsPlay(nowMs: Long, untilMs: Long, fromExternalContr
 internal fun callerIsExternal(controllerPackage: String?, ownPackage: String): Boolean =
     controllerPackage != null && controllerPackage != ownPackage
 
+/** What a voice request on the media session came to, for [voiceEchoArming]. */
+internal enum class VoiceAnswerKind { PLAY, RESUME, MISS }
+
 /**
- * Arm the swallow only where Media3 follows the answer with a play: the
- * play-from-search path (onSetMediaItems). onAddMediaItems is answered with an add
- * only, so a Play after it is the person's.
+ * What to ignore of the sequence Media3 runs after answering a voice request
+ * (MediaSessionLegacyStub: set the answered items, prepare if idle, seek to the
+ * default position if ended, then play).
+ *
+ * [ignoreItems]: the items, prepare and seek of that sequence change nothing.
+ * Whatever is answered, Media3 sets it on the session's player, and anything but
+ * a hit must leave ExoPlayer as it is (the forwarding player's items are the car's
+ * queue snapshot, never something ExoPlayer should hold: an external track would
+ * lose its silent loop, a local track would get the whole queue as its playlist).
+ * [swallowPlay]: the play that ends it starts nothing: after a miss or not-ready,
+ * and after a resume while something already plays (the external play/pause
+ * toggle would otherwise pause it).
+ *
+ * Only on the play-from-search path ([mediaFollowsWithPlay], onSetMediaItems):
+ * onAddMediaItems is answered with an add and no play, so a Play after it is the
+ * person's. A hit arms nothing: its placeholder and play are the real start.
  */
-internal fun voiceMissArmsSwallow(missOrNotReady: Boolean, mediaFollowsWithPlay: Boolean): Boolean =
-    missOrNotReady && mediaFollowsWithPlay
+internal data class VoiceEchoArming(val ignoreItems: Boolean, val swallowPlay: Boolean)
+
+internal fun voiceEchoArming(kind: VoiceAnswerKind, mediaFollowsWithPlay: Boolean, isPlaying: Boolean): VoiceEchoArming =
+    when {
+        !mediaFollowsWithPlay -> VoiceEchoArming(ignoreItems = false, swallowPlay = false)
+        kind == VoiceAnswerKind.PLAY -> VoiceEchoArming(ignoreItems = false, swallowPlay = false)
+        kind == VoiceAnswerKind.RESUME -> VoiceEchoArming(ignoreItems = true, swallowPlay = isPlaying)
+        else -> VoiceEchoArming(ignoreItems = true, swallowPlay = true)
+    }

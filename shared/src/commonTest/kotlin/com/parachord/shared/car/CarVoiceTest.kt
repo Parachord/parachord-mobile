@@ -89,6 +89,26 @@ class CarVoiceTest {
     }
 
     @Test
+    fun `words equal to a later result's title play that song not the head`() = runTest {
+        val results = listOf(
+            TrackSearchResult(title = "Creep Show", artist = "Someone"),
+            TrackSearchResult(title = "Creep", artist = "Radiohead"),
+        )
+        val play = voice(results).play(CarVoiceRequest.Words("creep"))
+        assertEquals(listOf("Creep" to "Radiohead"), play?.tracks?.map { it.title to it.artist })
+    }
+
+    @Test
+    fun `words matching no title play the head`() = runTest {
+        val results = listOf(
+            TrackSearchResult(title = "First", artist = "One"),
+            TrackSearchResult(title = "Second", artist = "Two"),
+        )
+        val play = voice(results).play(CarVoiceRequest.Words("something else"))
+        assertEquals(listOf("First"), play?.tracks?.map { it.title })
+    }
+
+    @Test
     fun `nothing found plays nothing`() = runTest {
         assertNull(voice().play(CarVoiceRequest.Words("zzz")))
         assertNull(voice().play(CarVoiceRequest.Artist("Nobody")))

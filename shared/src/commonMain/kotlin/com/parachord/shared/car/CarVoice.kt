@@ -146,6 +146,7 @@ class CarVoice(
     }
 
     /** A hit, a miss, or not ready. */
+    @Throws(Throwable::class)
     suspend fun answer(request: CarVoiceRequest): CarVoiceAnswer = try {
         withTimeoutOrNull(answerWaitMs) {
             play(request)?.let { CarVoiceAnswer.Play(it) } ?: CarVoiceAnswer.NotFound
@@ -164,7 +165,7 @@ class CarVoice(
     }
 
     /** What to play, or null for [CarVoiceRequest.Resume] and when nothing was found. */
-    @Throws(Exception::class)
+    @Throws(Throwable::class)
     suspend fun play(request: CarVoiceRequest): CarPlayRequest? = when (request) {
         CarVoiceRequest.Resume -> null
         is CarVoiceRequest.Artist -> artist(request.name)
@@ -211,7 +212,9 @@ class CarVoice(
                 queueOf(boundedOrNull(topSongsWaitMs) { album(hit.album!!, hit.artist) })?.let { return it }
             }
         }
-        return CarPlayRequest(listOf(carVoiceTrack(results.first())), 0, null)
+        // A song whose title is the words, before the search's own first result.
+        val track = results.firstOrNull { key.isNotEmpty() && normalizeStr(it.title) == key } ?: results.first()
+        return CarPlayRequest(listOf(carVoiceTrack(track)), 0, null)
     }
 
     private companion object {

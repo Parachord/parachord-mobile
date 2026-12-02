@@ -192,4 +192,75 @@ class ForwardingPlayerSessionPlayPauseTest {
         w.play()
         verify(exactly = 1) { delegate.play() }
     }
+
+    private fun voiceEchoWrapper(external: Boolean, playing: Boolean = false, now: Long = 100L): Triple<PlaybackService.ExternalPlaybackForwardingPlayer, androidx.media3.exoplayer.ExoPlayer, PlaybackController> {
+        val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        every { delegate.playbackState } returns Player.STATE_IDLE
+        every { delegate.isCommandAvailable(any()) } returns true
+        val controller = mockk<PlaybackController>(relaxed = true)
+        every { controller.needsLoadOnPlay } returns false
+        every { controller.wasRecentlyUserPaused() } returns false
+        every { controller.onSessionPlayPause(true) } returns false
+        every { controller.isExternalPlaybackActive } returns true
+        val holder = PlaybackStateHolder()
+        holder.update { copy(isPlaying = playing) }
+        val w = PlaybackService.ExternalPlaybackForwardingPlayer(
+            delegate, controller, holder,
+            callerIsExternalController = { external }, nowMs = { now },
+        )
+        w.externalMode = true
+        return Triple(w, delegate, controller)
+    }
+
+    private val snapshot = listOf(
+        androidx.media3.common.MediaItem.Builder().setMediaId("q0").setUri("spotify:track:x").build(),
+        androidx.media3.common.MediaItem.Builder().setMediaId("q1").setUri("").build(),
+    )
+
+    @Test fun `after a voice miss the car's set items prepare and seek leave ExoPlayer untouched`() {
+        val (w, delegate, controller) = voiceEchoWrapper(external = true)
+        w.ignoreItemsUntilMs = 1_000L
+        w.swallowPlayUntilMs = 1_000L
+        w.setMediaItems(snapshot.toMutableList(), 0, 0L)
+        w.setMediaItems(snapshot.toMutableList(), true)
+        w.prepare()
+        w.seekToDefaultPosition()
+        w.play()
+        verify(exactly = 0) { delegate.setMediaItems(any<List<androidx.media3.common.MediaItem>>(), any<Int>(), any<Long>()) }
+        verify(exactly = 0) { delegate.setMediaItems(any<List<androidx.media3.common.MediaItem>>(), any<Boolean>()) }
+        verify(exactly = 0) { delegate.prepare() }
+        verify(exactly = 0) { delegate.seekToDefaultPosition() }
+        verify(exactly = 0) { delegate.play() }
+        verify(exactly = 0) { controller.togglePlayPause() }
+    }
+
+    @Test fun `Parachord's own set items during the window still reach ExoPlayer`() {
+        val (w, delegate, _) = voiceEchoWrapper(external = false)
+        w.ignoreItemsUntilMs = 1_000L
+        w.setMediaItems(snapshot.toMutableList(), 0, 0L)
+        verify(exactly = 1) { delegate.setMediaItems(any<List<androidx.media3.common.MediaItem>>(), 0, 0L) }
+    }
+
+    @Test fun `the play ends the ignored sequence so a later set is real`() {
+        val (w, delegate, _) = voiceEchoWrapper(external = true)
+        w.ignoreItemsUntilMs = 1_000L
+        w.play()
+        w.setMediaItems(snapshot.toMutableList(), 0, 0L)
+        verify(exactly = 1) { delegate.setMediaItems(any<List<androidx.media3.common.MediaItem>>(), 0, 0L) }
+    }
+
+    @Test fun `a voice resume while external playback plays swallows the toggle`() {
+        val (w, _, controller) = voiceEchoWrapper(external = true, playing = true)
+        w.ignoreItemsUntilMs = 1_000L
+        w.swallowPlayUntilMs = 1_000L
+        w.play()
+        verify(exactly = 0) { controller.togglePlayPause() }
+    }
+
+    @Test fun `a voice resume while paused lets the play resume`() {
+        val (w, _, controller) = voiceEchoWrapper(external = true, playing = false)
+        w.ignoreItemsUntilMs = 1_000L
+        w.play()
+        verify(exactly = 1) { controller.togglePlayPause() }
+    }
 }

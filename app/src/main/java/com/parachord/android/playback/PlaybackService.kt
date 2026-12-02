@@ -688,7 +688,10 @@ class PlaybackService : MediaLibraryService() {
                 player?.play()
             }
             ACTION_VOICE_SEARCH -> {
-                playbackController.notePlayRequested()
+                // Only the mark, as a parachord:// link (#604): the search runs
+                // first, and a track waiting to be loaded on play stays unless it
+                // finds something (notePlayRequested on a Play outcome).
+                playbackController.noteLinkPlayRequested()
                 val extras = intent.getBundleExtra(EXTRA_VOICE_EXTRAS)
                 serviceScope.launch { dispatchVoiceRequest(intent.getStringExtra(EXTRA_VOICE_QUERY) ?: "", extras) }
             }
@@ -796,13 +799,30 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Media3 plays after answering a play-from-search (MediaSessionLegacyStub:
-     * after the set-items future succeeds it calls prepare / seek / play), even
-     * when we answered with nothing new. After a miss the next play within this
-     * window is that echo: swallowed, so nothing starts and the error stays.
+     * Media3 runs a sequence after answering a play-from-search
+     * (MediaSessionLegacyStub: once the set-items future succeeds it sets the
+     * answered items on the session's player, prepares, seeks, then plays), even
+     * when we answered with nothing new. [voiceEchoArming] says which of it is an
+     * echo: the items, prepare and seek are ignored for anything but a hit (so
+     * ExoPlayer never receives the forwarding player's queue snapshot), and the
+     * play is swallowed after a miss, a not-ready, or a resume while something
+     * already plays. Must run before the future completes.
      */
-    private fun armPlaySwallow() {
-        forwardingPlayer?.swallowPlayUntilMs = android.os.SystemClock.elapsedRealtime() + SWALLOW_PLAY_WINDOW_MS
+    private fun armVoiceEcho(arming: VoiceEchoArming) {
+        val until = android.os.SystemClock.elapsedRealtime() + SWALLOW_PLAY_WINDOW_MS
+        val fp = forwardingPlayer ?: return
+        if (arming.ignoreItems) fp.ignoreItemsUntilMs = until
+        if (arming.swallowPlay) fp.swallowPlayUntilMs = until
+    }
+
+    /** ExoPlayer's own items, index and position, for an answer that must change nothing. */
+    private fun voiceUnchangedAnswer(exo: androidx.media3.common.Player?): MediaSession.MediaItemsWithStartPosition {
+        val count = exo?.mediaItemCount ?: 0
+        return MediaSession.MediaItemsWithStartPosition(
+            List(count) { exo!!.getMediaItemAt(it) },
+            if (count > 0) exo!!.currentMediaItemIndex else androidx.media3.common.C.INDEX_UNSET,
+            if (count > 0) exo!!.currentPosition else androidx.media3.common.C.TIME_UNSET,
+        )
     }
 
     /** The assistant intent path (no media session callback to answer): carry the outcome out. */
@@ -842,9 +862,11 @@ class PlaybackService : MediaLibraryService() {
             var done = false
             try {
                 when (val outcome = voiceOutcome(first.requestMetadata.searchQuery, first.requestMetadata.extras)) {
-                    VoiceOutcome.Resume -> Unit
+                    VoiceOutcome.Resume -> armVoiceEcho(
+                        voiceEchoArming(VoiceAnswerKind.RESUME, mediaFollowsWithPlay, stateHolder.state.value.isPlaying),
+                    )
                     VoiceOutcome.NotFound, VoiceOutcome.NotReady -> {
-                        if (voiceMissArmsSwallow(true, mediaFollowsWithPlay)) armPlaySwallow()
+                        armVoiceEcho(voiceEchoArming(VoiceAnswerKind.MISS, mediaFollowsWithPlay, stateHolder.state.value.isPlaying))
                         announceVoiceFailure(outcome)
                     }
                     is VoiceOutcome.Play -> {
@@ -1014,6 +1036,7 @@ class PlaybackService : MediaLibraryService() {
                 // waiting to be loaded on play (a restored queue) would
                 // otherwise start too and race the tap.
                 playbackController.notePlayRequested()
+                forwardingPlayer?.endVoiceEchoWindow()
                 serviceScope.launch { dispatchBrowseTreeAction(firstId) }
                 // Return a silence-loop placeholder so Media3 can complete
                 // its setMediaItems → play() sequence without erroring out.
@@ -1056,21 +1079,20 @@ class PlaybackService : MediaLibraryService() {
             if (first != null && isVoiceRequest(first)) {
                 Log.d(TAG, "onSetMediaItems: voice request from ${controller.packageName}")
                 val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-                val player = mediaSession.player
                 answerVoiceRequest(
                     first,
-                    // A resume or a miss: what the session holds, where it is.
                     unchanged = { emptyList() },
                     complete = { items ->
                         future.set(
                             if (items.isNotEmpty()) {
                                 MediaSession.MediaItemsWithStartPosition(items, 0, 0L)
                             } else {
-                                MediaSession.MediaItemsWithStartPosition(
-                                    List(player.mediaItemCount) { player.getMediaItemAt(it) },
-                                    if (player.mediaItemCount > 0) player.currentMediaItemIndex else androidx.media3.common.C.INDEX_UNSET,
-                                    if (player.mediaItemCount > 0) player.currentPosition else androidx.media3.common.C.TIME_UNSET,
-                                )
+                                // A resume or a miss: Media3 sets whatever we answer, and
+                                // the forwarding player ignores that set (armVoiceEcho ran
+                                // first). Answer ExoPlayer's own items, never the forwarding
+                                // player's queue snapshot, so even an unarmed set can't
+                                // hand ExoPlayer the car's queue.
+                                voiceUnchangedAnswer(forwardingPlayer?.wrappedPlayer ?: player)
                             }
                         )
                     },
@@ -1087,6 +1109,7 @@ class PlaybackService : MediaLibraryService() {
                 // waiting to be loaded on play (a restored queue) would
                 // otherwise start too and race the tap.
                 playbackController.notePlayRequested()
+                forwardingPlayer?.endVoiceEchoWindow()
                 serviceScope.launch { dispatchBrowseTreeAction(firstId) }
                 return Futures.immediateFuture(
                     MediaSession.MediaItemsWithStartPosition(
@@ -2033,8 +2056,66 @@ class PlaybackService : MediaLibraryService() {
         /** Until this elapsed-realtime, the next play() is Media3's echo after a voice miss (see armPlaySwallow). */
         @Volatile var swallowPlayUntilMs = 0L
 
+        /**
+         * Until this elapsed-realtime, the set-items, prepare and default-position
+         * seek Media3 runs after answering a voice request are its echo (see
+         * armVoiceEcho): ignored, so ExoPlayer keeps what it holds. The play that
+         * ends the sequence closes it.
+         */
+        @Volatile var ignoreItemsUntilMs = 0L
+
         /** Any other command ends the voice-miss window: the play that follows isn't Media3's echo. */
-        private fun endVoiceMissWindow() { swallowPlayUntilMs = 0L }
+        private fun endVoiceMissWindow() { swallowPlayUntilMs = 0L; ignoreItemsUntilMs = 0L }
+
+        /** A browse tap or anything else that isn't the echo: nothing more is ignored. */
+        fun endVoiceEchoWindow() = endVoiceMissWindow()
+
+        /** Whether this call is part of Media3's echo after a voice answer that changes nothing. */
+        private fun inVoiceItemsEcho(): Boolean {
+            val until = ignoreItemsUntilMs
+            return until != 0L && voiceMissSwallowsPlay(nowMs(), until, callerIsExternalController())
+        }
+
+        private fun ignoredVoiceEcho(what: String): Boolean {
+            if (!inVoiceItemsEcho()) return false
+            Log.d(TAG, "Voice: ignoring Media3's $what after an answer that changes nothing")
+            return true
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>) {
+            if (ignoredVoiceEcho("setMediaItems")) return
+            super.setMediaItems(mediaItems)
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
+            if (ignoredVoiceEcho("setMediaItems")) return
+            super.setMediaItems(mediaItems, resetPosition)
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
+            if (ignoredVoiceEcho("setMediaItems")) return
+            super.setMediaItems(mediaItems, startIndex, startPositionMs)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem) {
+            if (ignoredVoiceEcho("setMediaItem")) return
+            super.setMediaItem(mediaItem)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+            if (ignoredVoiceEcho("setMediaItem")) return
+            super.setMediaItem(mediaItem, startPositionMs)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) {
+            if (ignoredVoiceEcho("setMediaItem")) return
+            super.setMediaItem(mediaItem, resetPosition)
+        }
+
+        override fun seekToDefaultPosition() {
+            if (ignoredVoiceEcho("seekToDefaultPosition")) return
+            super.seekToDefaultPosition()
+        }
 
         /**
          * The session's play or pause goes to the controller's
@@ -2323,7 +2404,10 @@ class PlaybackService : MediaLibraryService() {
             // goes to ExoPlayer: a backstop only, the routing below never
             // sends the controller's own play back to it.
             if (inControllerPlayPause) { super.play(); return }
-            // The play Media3 sends after a voice miss: nothing starts.
+            // The play ends Media3's echo sequence: later sets and prepares are real.
+            ignoreItemsUntilMs = 0L
+            // The play Media3 sends after a voice miss (or a resume while
+            // something plays, which the external toggle would pause): nothing starts.
             val swallowUntil = swallowPlayUntilMs
             if (swallowUntil != 0L) {
                 swallowPlayUntilMs = 0L // one-shot
@@ -2363,6 +2447,7 @@ class PlaybackService : MediaLibraryService() {
                 Log.d(TAG, "Not preparing ExoPlayer: the controller loads the current track on play")
                 return
             }
+            if (ignoredVoiceEcho("prepare")) return
             super.prepare()
         }
 
