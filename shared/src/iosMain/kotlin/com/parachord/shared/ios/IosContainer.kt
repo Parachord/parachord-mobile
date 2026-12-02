@@ -42,6 +42,7 @@ import com.parachord.shared.db.dao.SyncSourceDao
 import com.parachord.shared.db.dao.SyncPlaylistLinkDao
 import com.parachord.shared.db.dao.SyncPlaylistSourceDao
 import com.parachord.shared.repository.LibraryRepository
+import com.parachord.shared.repository.trackArtwork
 import com.parachord.shared.sync.AppleMusicSyncProvider
 import com.parachord.shared.sync.KvTombstoneStore
 import com.parachord.shared.sync.ListenBrainzSyncProvider
@@ -2083,6 +2084,8 @@ class IosContainer private constructor() {
             // A friend's page: their recent listens and top tracks (the phone's friend page sources).
             friendRecentTracks = { f -> com.parachord.shared.repository.firstRecentTracks(friendsRepository, f) },
             friendTopTracks = { f -> friendsRepository.listenerTopTracks(f.service, f.username) },
+            // Covers for a friend's tracks, as the phone's friend page fills them.
+            trackCover = { t -> metadataService.trackArtwork(t.artist, t.title) },
             // Home's Jump back in and Made from your listening, at the top of For You.
             home = com.parachord.shared.car.RepositoryCarHome(
                 playlists = { playlistDao.getAllSync() },

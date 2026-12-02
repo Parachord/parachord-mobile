@@ -63,7 +63,7 @@ internal suspend fun MetadataService.fillAlbumArtwork(albums: List<HistoryAlbum>
     )
 
 /** Track cover via the metadata cascade's track search. */
-internal suspend fun MetadataService.trackArtwork(artist: String, title: String): String? =
+suspend fun MetadataService.trackArtwork(artist: String, title: String): String? =
     searchTracks("$artist $title", limit = 1).firstOrNull()?.artworkUrl
 
 /** Album cover via the metadata cascade's album search, preferring an exact title + artist match. */

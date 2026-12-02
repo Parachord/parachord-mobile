@@ -970,16 +970,98 @@ class CarFriendsTest {
     private fun browse(
         recent: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("R1"), song("R2")) },
         top: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("T1"), song("T2"), song("T3")) },
+        cover: (suspend (Track) -> String?)? = null,
+        friends: List<com.parachord.shared.model.Friend> = listOf(zed, kutx, ann),
     ) = CarBrowse(
-        FakeSource(), friends = { listOf(zed, kutx, ann) },
-        friendRecentTracks = recent, friendTopTracks = top,
+        FakeSource(), friends = { friends },
+        friendRecentTracks = recent, friendTopTracks = top, trackCover = cover,
     )
+
+    private fun lastFm(id: String, name: String, onAir: Boolean) =
+        friend(id, name, onAir).copy(service = "lastfm")
+
+    @Test
+    fun `the Friends list names each service off air and on air`() = runTest {
+        val fred = lastFm("fred", "Fred McIntyre", onAir = false)
+        val lucy = lastFm("lucy", "Lucy", onAir = true).copy(
+            cachedTrackName = "Fruits Of My Labor", cachedTrackArtist = "Lucinda Williams",
+        )
+        val items = browse(friends = listOf(fred, lucy, ann, kutx)).children(CarIds.FRIENDS)
+        val bySub = items.associate { CarIds.friendIdOrNull(it.id) to it.subtitle }
+        assertEquals("Last.fm", bySub["fred"])
+        assertEquals("Last.fm · Fruits Of My Labor · Lucinda Williams", bySub["lucy"])
+        assertEquals("ListenBrainz", bySub["ann"])
+        assertEquals("ListenBrainz · Song · Band", bySub["kutx"])
+    }
+
+    @Test
+    fun `On air now keeps the track and artist line`() = runTest {
+        assertEquals("Song · Band", carFriendSubtitle(kutx))
+    }
+
+    @Test
+    fun `a friend's top tracks get covers within the wait`() = runTest {
+        val rows = browse(cover = { t -> "https://art/${t.title}" }).children(CarIds.friend("ann"))
+        val top = rows.filter { it.group == CarGroups.TOP_TRACKS }
+        assertEquals(listOf("https://art/T1", "https://art/T2", "https://art/T3"), top.map { it.artworkUrl })
+    }
+
+    @Test
+    fun `a slow cover lookup keeps the placeholder and does not hold the page`() = runTest {
+        val rows = browse(cover = { kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS + 1); "https://late" })
+            .children(CarIds.friend("ann"))
+        val top = rows.filter { it.group == CarGroups.TOP_TRACKS }
+        assertEquals(3, top.size)
+        assertTrue(top.all { it.artworkUrl == null })
+    }
+
+    @Test
+    fun `a cover lookup that throws or finds nothing keeps that track's placeholder`() = runTest {
+        val rows = browse(cover = { t ->
+            when (t.title) { "T1" -> error("boom"); "T2" -> null; else -> "https://art/T3" }
+        }).children(CarIds.friend("ann"))
+        assertEquals(listOf(null, null, "https://art/T3"), rows.filter { it.group == CarGroups.TOP_TRACKS }.map { it.artworkUrl })
+    }
+
+    @Test
+    fun `only the first forty tracks are looked up`() = runTest {
+        var asked = 0
+        val many = (1..60).map { song("S$it") }
+        browse(top = { many }, cover = { asked++; "u" }).children(CarIds.friend("ann"))
+        assertEquals(CAR_ARTIST_PHOTOS, asked)
+    }
+
+    @Test
+    fun `a Last_fm friend's recent listens that take 5 s still get the Play recent listens row`() = runTest {
+        val fred = lastFm("fred", "Fred McIntyre", onAir = false)
+        // The Last.fm gate is shared with the friends' activity refresh: the request queues behind it.
+        val rows = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) })
+            .children(CarIds.friend("fred"))
+        assertEquals("Play recent listens", rows.first().title)
+        val req = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) })
+            .playRequest(CarIds.friendRecent("fred"))
+        assertEquals(1, req?.tracks?.size)
+    }
+
+    @Test
+    fun `recents slower than the wait leave no row but top tracks still show`() = runTest {
+        val fred = lastFm("fred", "Fred McIntyre", onAir = false)
+        val rows = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS + 1); listOf(song("R1")) })
+            .children(CarIds.friend("fred"))
+        assertTrue(rows.none { it.title == "Play recent listens" })
+        assertEquals(3, rows.count { it.group == CarGroups.TOP_TRACKS })
+    }
+
+    @Test
+    fun `the friend wait is at most 8 s`() {
+        assertTrue(CAR_FRIEND_TRACKS_WAIT_MS in 5_000L..8_000L)
+    }
 
     @Test
     fun `Friends lists every friend A-Z with on-air subtitles`() = runTest {
         val items = browse().children(CarIds.FRIENDS)
         assertEquals(listOf(CarIds.friend("ann"), CarIds.friend("kutx"), CarIds.friend("zed")), items.map { it.id })
-        assertEquals(listOf(null, "Song · Band", null), items.map { it.subtitle })
+        assertEquals(listOf("ListenBrainz", "ListenBrainz · Song · Band", "ListenBrainz"), items.map { it.subtitle })
         assertTrue(items.all { it.isBrowsable && !it.isPlayable })
         assertEquals(CarArt.ARTIST, carPlaceholderArt(items[0]))
         assertEquals("kutx", CarIds.friendIdOrNull(items[1].id))

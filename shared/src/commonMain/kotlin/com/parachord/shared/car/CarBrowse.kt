@@ -85,8 +85,13 @@ object CarGroups {
     const val TOP_TRACKS = "Top tracks"
 }
 
-/** How long a friend's page waits for their recent or top tracks before it shows what it has. */
-const val CAR_FRIEND_TRACKS_WAIT_MS = 4_000L
+/**
+ * How long a friend's page waits for their recent or top tracks before it shows what it has.
+ * Last.fm's gate (two requests at a time, 150 ms apart) is shared with the friends' activity
+ * refresh, which queues one request per friend, so a page's own request can wait seconds
+ * behind it: 4 s dropped "Play recent listens" for a friend whose answer was merely queued.
+ */
+const val CAR_FRIEND_TRACKS_WAIT_MS = 8_000L
 
 /**
  * Ids of the car browse tree. Shared by the AAOS Media Center, Android Auto and
@@ -636,6 +641,12 @@ class CarBrowse(
     private val friendRecentTracks: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = null,
     /** A friend's top tracks (the Listeners row's, `FriendsRepository.listenerTopTracks`). */
     private val friendTopTracks: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = null,
+    /**
+     * A track's cover (the phone's friend page fill, `MetadataService.trackArtwork`) for a
+     * friend's track that came without one. A page waits at most [CAR_ARTIST_PHOTO_WAIT_MS]
+     * for the first [CAR_ARTIST_PHOTOS] together; a track with none in time keeps its placeholder.
+     */
+    private val trackCover: (suspend (Track) -> String?)? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) {
 
@@ -961,7 +972,7 @@ class CarBrowse(
 
     private fun friendItem(f: com.parachord.shared.model.Friend) = CarItem(
         id = CarIds.friend(f.id), title = f.displayName,
-        subtitle = if (carIsOnAir(f)) carFriendSubtitle(f) else null,
+        subtitle = carFriendListSubtitle(f),
         artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
         album = null, isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
     )
@@ -993,9 +1004,40 @@ class CarBrowse(
         return buildList {
             if (carIsOnAir(f)) add(playRow(CarIds.listenAlong(f.id), "Listen Along", carFriendSubtitle(f) ?: f.displayName))
             if (recent.isNotEmpty()) add(playRow(CarIds.friendRecent(f.id), "Play recent listens", countOf(recent.size, "track")))
-            top.distinctBy { friendTrackKey(it) }.forEach { t ->
+            withTrackCovers(top.distinctBy { friendTrackKey(it) }).forEach { t ->
                 add(songItem(t, CarIds.friendTrack(f.id, friendTrackKey(t))).copy(group = CarGroups.TOP_TRACKS))
             }
+        }
+    }
+
+    /**
+     * [tracks] with covers for the first [CAR_ARTIST_PHOTOS] that have none, looked up at once
+     * and waited for together at most [CAR_ARTIST_PHOTO_WAIT_MS]; the rest, and any that
+     * didn't answer, keep their placeholder.
+     */
+    internal suspend fun withTrackCovers(tracks: List<Track>): List<Track> {
+        val lookup = trackCover ?: return tracks
+        val wanted = tracks.take(CAR_ARTIST_PHOTOS).filter { it.artworkUrl.isNullOrBlank() }
+        if (wanted.isEmpty()) return tracks
+        val found = HashMap<String, String>()
+        kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) {
+            kotlinx.coroutines.coroutineScope {
+                wanted.map { t ->
+                    launch {
+                        val url = try {
+                            lookup(t)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        url?.takeIf { it.isNotBlank() }?.let { found[friendTrackKey(t)] = it }
+                    }
+                }
+            }
+        }
+        return tracks.map { t ->
+            if (!t.artworkUrl.isNullOrBlank()) t else found[friendTrackKey(t)]?.let { t.copy(artworkUrl = it) } ?: t
         }
     }
 
@@ -1637,6 +1679,17 @@ fun carIsOnAir(f: com.parachord.shared.model.Friend): Boolean =
 /** "track · artist" for a friend's cached now-playing, or null with none. */
 fun carFriendSubtitle(f: com.parachord.shared.model.Friend): String? =
     listOfNotNull(f.cachedTrackName, f.cachedTrackArtist).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null }
+
+/**
+ * A friend's line on Collection › Friends: their service ("Last.fm", "ListenBrainz"),
+ * then, while they're on air, what they're playing ("Last.fm · Fruits Of My Labor · Lucinda Williams").
+ * For You's On air now row keeps [carFriendSubtitle] (the track alone).
+ */
+fun carFriendListSubtitle(f: com.parachord.shared.model.Friend): String {
+    val service = com.parachord.shared.playback.resolverDisplayName(f.service)
+    val playing = if (carIsOnAir(f)) carFriendSubtitle(f) else null
+    return listOfNotNull(service, playing).joinToString(" · ")
+}
 
 /** Most on-air friends For You lists. */
 const val CAR_ON_AIR_CAP = 10
