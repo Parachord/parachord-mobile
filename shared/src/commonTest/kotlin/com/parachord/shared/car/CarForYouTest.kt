@@ -9,6 +9,8 @@ import com.parachord.shared.recommendations.RecommendationType
 import com.parachord.shared.repository.RecommendationPageState
 import com.parachord.shared.recommendations.RecommendationPageSection
 import kotlinx.coroutines.test.runTest
+import com.parachord.shared.ui.icons.AppIcon
+import kotlin.test.assertNotNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -68,22 +70,31 @@ internal class FakeSourceForYou : CarLibrarySource {
 class CarForYouTest {
 
     @Test
-    fun `For You is the car's first tab and a grid`() = runTest {
+    fun `the root lists Home then Recommendations then Collection then Playlists`() = runTest {
         val browse = CarBrowse(FakeSourceForYou(), FakeRecommendations(page()))
         val root = browse.children(CarIds.ROOT)
-        assertEquals(listOf(CarIds.FOR_YOU, CarIds.ALBUMS, CarIds.ARTISTS, CarIds.PLAYLISTS), root.map { it.id })
-        assertEquals(listOf("For You", "Albums", "Artists", "Playlists"), root.map { it.title })
+        assertEquals(listOf(CarIds.HOME, CarIds.RECOMMENDATIONS, CarIds.COLLECTION, CarIds.PLAYLISTS), root.map { it.id })
+        assertEquals(listOf("Home", "Recommendations", "Collection", "Playlists"), root.map { it.title })
         assertEquals(CarItemLayout.GRID, root[0].layout)
+        assertEquals(CarItemLayout.GRID, root[1].layout)
+        assertEquals(
+            listOf(CarTabIcon.HOME, CarTabIcon.RECOMMENDATIONS, CarTabIcon.COLLECTION, CarTabIcon.PLAYLISTS),
+            root.map { carTabIcon(it.id) },
+        )
+        assertEquals(
+            listOf(AppIcon.Home, AppIcon.Radar, AppIcon.Library, AppIcon.ListMusic),
+            root.map { carTabAppIcon(carTabIcon(it.id)!!) },
+        )
     }
 
     @Test
-    fun `a car with no recommendation source has no For You tab`() = runTest {
+    fun `a car with no recommendation source has no Recommendations tab`() = runTest {
         val root = CarBrowse(FakeSourceForYou()).children(CarIds.ROOT)
-        assertEquals(listOf(CarIds.ALBUMS, CarIds.ARTISTS, CarIds.PLAYLISTS), root.map { it.id })
+        assertEquals(listOf(CarIds.HOME, CarIds.COLLECTION, CarIds.PLAYLISTS), root.map { it.id })
     }
 
     @Test
-    fun `For You leads with shuffle-all then the page's cards`() = runTest {
+    fun `Recommendations holds only the page's cards`() = runTest {
         val state = page(
             section(
                 RecommendationType.ALBUM, "Albums",
@@ -94,22 +105,16 @@ class CarForYouTest {
                 row("type:artist", RecommendationType.ARTIST, listOf(artistItem("x"))),
             ),
         )
-        val items = CarBrowse(FakeSourceForYou(), FakeRecommendations(state)).children(CarIds.FOR_YOU)
+        val items = CarBrowse(FakeSourceForYou(), FakeRecommendations(state)).children(CarIds.RECOMMENDATIONS)
 
-        assertEquals("action:collection-radio", items[0].id)
-        assertEquals("Collection Radio", items[0].title)
-        assertTrue(items[0].isPlayable && !items[0].isBrowsable)
-
-        assertEquals(
-            listOf("for-you:ALBUM:a", "for-you:ALBUM:b", "for-you:ARTIST:x"),
-            items.drop(1).map { it.id },
-        )
-        assertEquals(listOf("Album a", "Album b", "Artist x"), items.drop(1).map { it.title })
-        assertEquals("Artist a", items[1].subtitle)
-        assertEquals("http://art/a", items[1].artworkUrl)
-        assertTrue(items.drop(1).all { it.isPlayable && !it.isBrowsable && it.kind == CarItemKind.RECOMMENDATION })
-        assertEquals("Album a", items[1].album)
-        assertNull(items[3].album)
+        assertTrue(items.all { it.id.startsWith("for-you:") })
+        assertEquals(listOf("for-you:ALBUM:a", "for-you:ALBUM:b", "for-you:ARTIST:x"), items.map { it.id })
+        assertEquals(listOf("Album a", "Album b", "Artist x"), items.map { it.title })
+        assertEquals("Artist a", items[0].subtitle)
+        assertEquals("http://art/a", items[0].artworkUrl)
+        assertTrue(items.all { it.isPlayable && !it.isBrowsable && it.kind == CarItemKind.RECOMMENDATION })
+        assertEquals("Album a", items[0].album)
+        assertNull(items[2].album)
     }
 
     @Test
@@ -195,7 +200,7 @@ class CarForYouTest {
         )
         val source = FakeRecommendations(state)
         val browse = CarBrowse(FakeSourceForYou(), source)
-        val tiles = browse.children(CarIds.FOR_YOU).drop(1)
+        val tiles = browse.children(CarIds.RECOMMENDATIONS)
 
         val request = browse.playRequest(tiles[1].id)!!
         assertEquals(listOf("t1"), request.tracks.map { it.id })
@@ -230,7 +235,7 @@ class CarForYouTest {
         )
         val source = FakeRecommendations(first)
         val browse = CarBrowse(FakeSourceForYou(), source)
-        val rendered = browse.children(CarIds.FOR_YOU).drop(1)
+        val rendered = browse.children(CarIds.RECOMMENDATIONS)
 
         // The page reloads behind the grid, in a different order (the car's own
         // first browse asks for one): positional ids would now play another album.
@@ -269,14 +274,33 @@ class CarForYouTest {
             ): CatalogQueue? = throw IllegalStateException("offline")
         }
         val browse = CarBrowse(FakeSourceForYou(), throwing)
-        browse.children(CarIds.FOR_YOU)
+        browse.children(CarIds.RECOMMENDATIONS)
         assertNull(browse.playRequest(CarIds.forYouItem("ALBUM", "a")))
     }
 
     @Test
-    fun `an empty page still offers shuffle-all`() = runTest {
-        val items = CarBrowse(FakeSourceForYou(), FakeRecommendations(page())).children(CarIds.FOR_YOU)
+    fun `an empty page leaves Recommendations empty and Home still offers shuffle-all`() = runTest {
+        val browse = CarBrowse(FakeSourceForYou(), FakeRecommendations(page()))
+        assertEquals(emptyList(), browse.children(CarIds.RECOMMENDATIONS))
+        val items = browse.children(CarIds.HOME)
         assertEquals(listOf("action:collection-radio"), items.map { it.id })
         assertEquals("Collection Radio", items[0].title)
+    }
+
+    @Test
+    fun `a cached For You id still opens as Home`() = runTest {
+        val state = page(
+            section(RecommendationType.ALBUM, "Albums", row("type:album", RecommendationType.ALBUM, listOf(album("a")))),
+        )
+        val source = FakeRecommendations(state)
+        val browse = CarBrowse(FakeSourceForYou(), source)
+        assertEquals(browse.children(CarIds.HOME), browse.children(CarIds.FOR_YOU))
+        assertNotNull(browse.item(CarIds.FOR_YOU))
+        assertNotNull(browse.item(CarIds.HOME))
+        assertNotNull(browse.item(CarIds.RECOMMENDATIONS))
+        assertNotNull(browse.item(CarIds.COLLECTION))
+        // A for-you: tile still plays.
+        browse.children(CarIds.RECOMMENDATIONS)
+        assertNotNull(browse.playRequest(CarIds.forYouItem("ALBUM", "a")))
     }
 }

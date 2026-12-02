@@ -86,6 +86,11 @@ object CarGroups {
  */
 object CarIds {
     const val ROOT = "parachord_root"
+    const val HOME = "browse:home"
+    const val RECOMMENDATIONS = "browse:recommendations"
+    const val COLLECTION = "browse:collection"
+
+    /** The old first tab: Home's rows and the recommendations together. Still resolves, for a car's cached id. */
     const val FOR_YOU = "browse:for-you"
     const val ALBUMS = "browse:albums"
     const val ARTISTS = "browse:artists"
@@ -596,9 +601,14 @@ class CarBrowse(
         CarIds.artistNamedOrNull(parentId)?.let { return artistChildren(CollectionLibrary.nameOf(it), it) }
         return when (parentId) {
             CarIds.ROOT -> listOfNotNull(
-                (recommendations ?: home)?.let { forYouFolder() }, albumsFolder(), artistsFolder(), playlistsFolder(),
+                homeFolder(),
+                recommendations?.let { recommendationsFolder() },
+                collectionFolder(),
+                playlistsFolder(),
             )
-            CarIds.FOR_YOU -> forYouChildren()
+            CarIds.HOME, CarIds.FOR_YOU -> homeChildren()
+            CarIds.RECOMMENDATIONS -> recommendationChildren()
+            CarIds.COLLECTION -> emptyList() // Task 2 fills the Collection's folders
             CarIds.ALBUMS -> albumGroups().take(CAR_ALBUMS_CAP).map { albumItem(it) }
             CarIds.ARTISTS -> withArtistPhotos(artistGroups().take(CAR_ARTISTS_CAP).map { artistItem(it) })
             CarIds.PLAYLISTS -> buildList {
@@ -615,7 +625,10 @@ class CarBrowse(
     suspend fun item(id: String): CarItem? {
         when (id) {
             CarIds.ROOT -> return CarItem(CarIds.ROOT, "Parachord", null, null, null, true, false, CarItemKind.FOLDER)
-            CarIds.FOR_YOU -> return forYouFolder()
+            CarIds.HOME -> return homeFolder()
+            CarIds.RECOMMENDATIONS -> return recommendationsFolder()
+            CarIds.COLLECTION -> return collectionFolder()
+            CarIds.FOR_YOU -> return homeFolder()
             CarIds.ALBUMS -> return albumsFolder()
             CarIds.ARTISTS -> return artistsFolder()
             CarIds.PLAYLISTS -> return playlistsFolder()
@@ -718,10 +731,36 @@ class CarBrowse(
             CarIds.lovedTrackIdOrNull(id) != null
 
     /**
-     * For You's children: the shuffle-all tile first (it needs no network, so the
-     * tab always has something to play on a cold car), then the page's items.
+     * Home's children: the shuffle-all tile first (it needs no network, so the
+     * tab always has something to play on a cold car), then Home's rows in the
+     * phone's order: Jump back in, Made from your listening, Your playlists,
+     * Fresh Drops, Critical Darlings, On air now.
      */
-    private suspend fun forYouChildren(): List<CarItem> {
+    private suspend fun homeChildren(): List<CarItem> {
+        val rows = homeRows()
+        return buildList {
+            // In the Jump back in row, so it doesn't sit alone on a row of its own.
+            add(
+                // Always the purple radio tile, so it reads as the button it is.
+                collectionRadio(null).copy(
+                    title = HomeCopy.COLLECTION_RADIO,
+                    group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
+                ),
+            )
+            if (rows != null) addAll(homeItems(rows))
+            if (rows != null) {
+                com.parachord.shared.home.freshestPlaylists(source.playlists()).forEach {
+                    add(playlistItem(it).copy(group = HomeCopy.PLAYLISTS_TITLE))
+                }
+                addAll(homeAlbumItems(rows.freshDrops, CarGroups.FRESH_DROPS))
+                addAll(homeAlbumItems(rows.criticalDarlings, CarGroups.CRITICAL_DARLINGS))
+            }
+            addAll(onAirFriendItems())
+        }.distinctBy { it.id } // a car keeps one tile per id: an album in two rows stays in the first
+    }
+
+    /** The recommendation tiles only: albums, artists, playlists, in the budgeted order. */
+    private suspend fun recommendationChildren(): List<CarItem> {
         val page = recommendations?.page()
         val tiles = carForYouTiles(page)
         // A tile's cover comes from the repository's lookup map (which the page's
@@ -746,17 +785,7 @@ class CarBrowse(
         val order = tiles.indices.sortedWith(
             compareBy({ rank[tiles[it].item.type] ?: rank.size }, { arts[it] == null }),
         )
-        val rows = homeRows()
         return buildList {
-            // In the Jump back in row, so it doesn't sit alone on a row of its own.
-            add(
-                // Always the purple radio tile, so it reads as the button it is.
-                collectionRadio(null).copy(
-                    title = HomeCopy.COLLECTION_RADIO,
-                    group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
-                ),
-            )
-            if (rows != null) addAll(homeItems(rows))
             order.forEach { index ->
                 recommendations?.cardShown(tiles[index].item)
                 add(
@@ -767,12 +796,7 @@ class CarBrowse(
                     ).copy(group = carForYouGroup(tiles[index].item.type)),
                 )
             }
-            if (rows != null) {
-                addAll(homeAlbumItems(rows.freshDrops, CarGroups.FRESH_DROPS))
-                addAll(homeAlbumItems(rows.criticalDarlings, CarGroups.CRITICAL_DARLINGS))
-            }
-            addAll(onAirFriendItems())
-        }.distinctBy { it.id } // a car keeps one tile per id: an album in two rows stays in the first
+        }.distinctBy { it.id }
     }
 
     private suspend fun homeRows(): CarHomeRows? {
@@ -1187,11 +1211,20 @@ class CarBrowse(
         }
     }
 
-    private fun forYouFolder() =
+    private fun homeFolder() =
         CarItem(
-            CarIds.FOR_YOU, "For You", null, null, null, true, false, CarItemKind.FOLDER,
+            CarIds.HOME, "Home", null, null, null, true, false, CarItemKind.FOLDER,
             layout = CarItemLayout.GRID,
         )
+
+    private fun recommendationsFolder() =
+        CarItem(
+            CarIds.RECOMMENDATIONS, "Recommendations", null, null, null, true, false, CarItemKind.FOLDER,
+            layout = CarItemLayout.GRID,
+        )
+
+    private fun collectionFolder() =
+        CarItem(CarIds.COLLECTION, "Collection", null, null, null, true, false, CarItemKind.FOLDER)
 
     /** One For You tile: a playable card carrying the service's cover. */
     private fun forYouTile(entry: CarForYouEntry, id: String, art: String? = null): CarItem {
@@ -1483,16 +1516,25 @@ fun carForYouSubtitle(item: RecommendationItem): String? {
 }
 
 /** A root tab's icon in a car that draws the root as tabs (Android Auto, Media Center). */
-enum class CarTabIcon { FOR_YOU, ALBUMS, ARTISTS, PLAYLISTS }
+enum class CarTabIcon { HOME, RECOMMENDATIONS, COLLECTION, PLAYLISTS }
 
 /**
- * The icon for a root tab, by desktop's icons: For You sparkles, Albums the
- * library, Artists a person, Playlists the playlist icon. Null for any other item.
+ * The icon for a root tab, by desktop's icons: Home the house, Recommendations
+ * the radar, Collection the library, Playlists the playlist icon. Null for any
+ * other item.
  */
 fun carTabIcon(id: String): CarTabIcon? = when (id) {
-    CarIds.FOR_YOU -> CarTabIcon.FOR_YOU
-    CarIds.ALBUMS -> CarTabIcon.ALBUMS
-    CarIds.ARTISTS -> CarTabIcon.ARTISTS
+    CarIds.HOME -> CarTabIcon.HOME
+    CarIds.RECOMMENDATIONS -> CarTabIcon.RECOMMENDATIONS
+    CarIds.COLLECTION -> CarTabIcon.COLLECTION
     CarIds.PLAYLISTS -> CarTabIcon.PLAYLISTS
     else -> null
+}
+
+/** The shared desktop icon a tab draws. */
+fun carTabAppIcon(tab: CarTabIcon): com.parachord.shared.ui.icons.AppIcon = when (tab) {
+    CarTabIcon.HOME -> com.parachord.shared.ui.icons.AppIcon.Home
+    CarTabIcon.RECOMMENDATIONS -> com.parachord.shared.ui.icons.AppIcon.Radar
+    CarTabIcon.COLLECTION -> com.parachord.shared.ui.icons.AppIcon.Library
+    CarTabIcon.PLAYLISTS -> com.parachord.shared.ui.icons.AppIcon.ListMusic
 }

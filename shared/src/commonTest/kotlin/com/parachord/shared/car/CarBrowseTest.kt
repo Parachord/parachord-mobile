@@ -1,5 +1,6 @@
 package com.parachord.shared.car
 
+import com.parachord.shared.home.HomeCopy
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
@@ -7,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -51,14 +53,14 @@ private fun tr(id: String) = Track(id = id, title = "Title $id", artist = "Artis
 class CarBrowseTest {
 
     @Test
-    fun `root lists Albums — Artists — Playlists and the layouts the car draws them with`() = runTest {
+    fun `root lists Home — Collection — Playlists and the layouts the car draws them with`() = runTest {
         val items = CarBrowse(FakeSource()).children(CarIds.ROOT)
-        assertEquals(listOf("browse:albums", "browse:artists", "browse:playlists"), items.map { it.id })
-        assertEquals(listOf("Albums", "Artists", "Playlists"), items.map { it.title })
+        assertEquals(listOf("browse:home", "browse:collection", "browse:playlists"), items.map { it.id })
+        assertEquals(listOf("Home", "Collection", "Playlists"), items.map { it.title })
         assertTrue(items.all { it.isBrowsable && !it.isPlayable })
         // A folder of album covers is a grid; of artists, a grid of round icons.
         assertEquals(
-            listOf(CarItemLayout.GRID, CarItemLayout.ICON_GRID, CarItemLayout.LIST),
+            listOf(CarItemLayout.GRID, CarItemLayout.LIST, CarItemLayout.LIST),
             items.map { it.layout },
         )
     }
@@ -411,7 +413,7 @@ class CarBrowseTest {
         assertEquals("http://a", album.artworkUrl)
         assertEquals("http://a", artist.artworkUrl)
         // A folder with no art of its own stays FOLDER, on every platform.
-        assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.ALBUMS }.kind)
+        assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.COLLECTION }.kind)
     }
 
     @Test
@@ -596,10 +598,10 @@ class CarForYouHomeRowsTest {
     }
 
     @Test
-    fun `for you opens with the radio — then Jump back in — then Made from your listening`() = runTest {
+    fun `Home opens with the radio — then Jump back in — then Made from your listening`() = runTest {
         val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
-        assertEquals(listOf("browse:for-you", "browse:albums", "browse:artists", "browse:playlists"), b.children(CarIds.ROOT).map { it.id })
-        val items = b.children(CarIds.FOR_YOU)
+        assertEquals(listOf("browse:home", "browse:collection", "browse:playlists"), b.children(CarIds.ROOT).map { it.id })
+        val items = b.children(CarIds.HOME)
         assertEquals(CarIds.COLLECTION_RADIO, items[0].id)
         // Collection Radio leads the Jump back in row rather than sitting alone.
         assertEquals(listOf("Collection Radio", "Road Trip"), items.filter { it.group == "Jump back in" }.map { it.title })
@@ -610,6 +612,53 @@ class CarForYouHomeRowsTest {
         assertEquals(null, items[0].artworkUrl) // the purple radio tile
         assertEquals("https://art/p1", items[1].artworkUrl)
         assertEquals("ListenBrainz", items.first { it.title == "Daily Jams" }.subtitle)
+    }
+
+    @Test
+    fun `Home lists Collection Radio then Jump back in then mixes then playlists then feeds then on air`() = runTest {
+        val feeds = object : CarHomeSource by home {
+            override suspend fun rows() = CarHomeRows(
+                jump = listOf(com.parachord.shared.home.JumpTile.Playlist(playlist, "Playlist")),
+                loves = listOf(love),
+                mixes = listOf(mix),
+                freshDrops = listOf(CarAlbumCard("Fresh", "Artist F", null, "2026")),
+                criticalDarlings = listOf(CarAlbumCard("Darling", "Artist D", null, "2026")),
+            )
+        }
+        val playlists = (1..8).map { pl("q$it", tracksChangedAt = NOW - it * HOUR) } + pl("old", tracksChangedAt = 1)
+        val friend = com.parachord.shared.model.Friend(
+            id = "f1", username = "kutx", service = "listenbrainz", displayName = "KUTX", addedAt = 0,
+            cachedTrackName = "Song", cachedTrackArtist = "Band",
+            cachedTrackTimestamp = com.parachord.shared.platform.currentTimeMillis() / 1000 - 30,
+        )
+        val b = CarBrowse(FakeSource(playlists = playlists), home = feeds, friends = { listOf(friend) }, nowMs = { NOW })
+        val items = b.children(CarIds.HOME)
+        assertEquals(
+            listOf(
+                "Jump back in", "Made from your listening", HomeCopy.PLAYLISTS_TITLE,
+                CarGroups.FRESH_DROPS, CarGroups.CRITICAL_DARLINGS, CarGroups.ON_AIR,
+            ),
+            items.mapNotNull { it.group }.distinct(),
+        )
+        val yours = items.filter { it.group == HomeCopy.PLAYLISTS_TITLE }
+        assertEquals(6, yours.size)
+        assertEquals((1..6).map { "playlist:q$it" }, yours.map { it.id })
+    }
+
+    @Test
+    fun `Recommendations holds no Home rows`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        val items = b.children(CarIds.RECOMMENDATIONS)
+        assertTrue(items.none { it.id.startsWith("jump:") || it.id.startsWith("home-album:") || it.id.startsWith("listen-along:") })
+        assertTrue(items.none { it.id == CarIds.COLLECTION_RADIO })
+        assertTrue(items.all { it.id.startsWith("for-you:") })
+    }
+
+    @Test
+    fun `a cached For You id gives Home's children`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        assertEquals(b.children(CarIds.HOME), b.children(CarIds.FOR_YOU))
+        assertNotNull(b.item(CarIds.FOR_YOU))
     }
 
     @Test
@@ -731,7 +780,7 @@ class CarOnAirFriendsTest {
         val b = CarBrowse(FakeSource(), home = null, friends = { list }, recommendations = null)
         assertEquals(listOf("kutx", "newer").sorted(), carOnAirFriends(list).map { it.id }.sorted())
         assertEquals("newer", carOnAirFriends(list).first().id)
-        val items = b.children(CarIds.FOR_YOU).filter { it.group == CarGroups.ON_AIR }
+        val items = b.children(CarIds.HOME).filter { it.group == CarGroups.ON_AIR }
         assertEquals(listOf("NEWER", "KUTX"), items.map { it.title })
         assertEquals("Spin Our Wheels · Artist newer", items[0].subtitle)
         assertEquals("kutx", b.listenAlongFriend(items[1].id)?.id)
@@ -835,7 +884,10 @@ class CarArtistsFromCollectionTest {
 class CarTabIconTest {
     @Test
     fun `each root tab has its icon — nothing else does`() {
-        assertEquals(CarTabIcon.FOR_YOU, carTabIcon(CarIds.FOR_YOU))
+        assertEquals(CarTabIcon.HOME, carTabIcon(CarIds.HOME))
+        assertEquals(CarTabIcon.RECOMMENDATIONS, carTabIcon(CarIds.RECOMMENDATIONS))
+        assertEquals(CarTabIcon.COLLECTION, carTabIcon(CarIds.COLLECTION))
+        assertEquals(null, carTabIcon(CarIds.FOR_YOU))
         assertEquals(CarTabIcon.PLAYLISTS, carTabIcon(CarIds.PLAYLISTS))
         assertEquals(null, carTabIcon(CarIds.LOVED))
     }

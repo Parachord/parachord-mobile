@@ -1327,9 +1327,9 @@ class PlaybackService : MediaLibraryService() {
             // A root tab: desktop's icon, as a vector the car tints (android.resource).
             com.parachord.shared.car.carTabIcon(item.id)?.let { tab ->
                 val name = when (tab) {
-                    com.parachord.shared.car.CarTabIcon.FOR_YOU -> "ic_auto_tab_for_you"
-                    com.parachord.shared.car.CarTabIcon.ALBUMS -> "ic_auto_tab_albums"
-                    com.parachord.shared.car.CarTabIcon.ARTISTS -> "ic_auto_tab_artists"
+                    com.parachord.shared.car.CarTabIcon.HOME -> "ic_auto_tab_for_you"
+                    com.parachord.shared.car.CarTabIcon.RECOMMENDATIONS -> "ic_auto_tab_for_you"
+                    com.parachord.shared.car.CarTabIcon.COLLECTION -> "ic_auto_tab_albums"
                     com.parachord.shared.car.CarTabIcon.PLAYLISTS -> "ic_auto_tab_playlists"
                 }
                 builder.setArtworkUri(Uri.parse("android.resource://$packageName/drawable/$name"))
