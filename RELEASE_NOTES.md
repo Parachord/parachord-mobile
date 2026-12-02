@@ -1,3 +1,78 @@
+# Parachord v0.9.14 (draft)
+
+**Release date:** not released yet
+
+> Sync stops damaging your playlists on other services: a push waits until every track has been matched, stopping one service's sync stops only that one, and a pull never empties a playlist. Playlist links can stay updated, Parachord tells you when Last.fm turns down its key, and no scrobble is lost. Cars running Android Automotive get Parachord's own screens, compilations and albums by two artists open and play properly, and both apps now share desktop's cards, page headers, menus and empty states.
+
+---
+
+## Sync
+
+- **A playlist push waits for its tracks to be matched.** A push to Spotify, Apple Music or ListenBrainz used to replace the copy there with only the tracks already matched on that service, and could empty it while Spotify was rate-limiting.
+- **Stopping one service's sync stops only that service**, and Spotify syncs only while its own switch is on (Android: it kept syncing behind a card that read "Syncing disabled").
+- **"Updated on X · Pull" appears only for the playlist's own source**, and never replaces your tracks with an empty list.
+- **A pull no longer pushes the same tracks back to where they came from.**
+- **Apple Music playlists get only the tracks they're missing**, instead of the whole list added again on every sync.
+- **Deleting a playlist deletes its tracks too.** Each app also clears any tracks left behind by playlists deleted before this fix the next time it opens.
+
+## Playlists
+
+- **Keep a playlist link updated, or take a snapshot.** Importing a playlist link asks which you want. Kept updated, Parachord checks the link every hour and takes its changes; the playlist's page shows which it is, with Check now and Stop updating. Importing the same link again updates that playlist instead of making a second one.
+- **A playlist's own cover wins.** A service's or a link's cover is kept; the mosaic of its tracks' covers is what shows when it has none, or when the cover won't load.
+- **Remove duplicates.** A playlist that holds the same song more than once shows a banner with **Remove duplicates**, which keeps the first copy of each.
+- **A playlist's page says where it comes from** ("Source: Spotify", "A playlist link", "An imported file").
+
+## Albums
+
+- **A compilation's tracks keep their own artists**, wherever the track list comes from, so they find their songs on your services instead of looking for "Various Artists".
+- **Go to Album on a compilation's track opens the compilation.**
+- **"Various Artists" no longer has an artist page**, since it isn't an artist.
+- **Albums credited to two artists open** however the service joins their names ("Jay-Z, Kanye West" or "Jay-Z & Kanye West").
+- **Albums named with a symbol** (Ed Sheeran's "÷") are found on your services too.
+- **An album opened by name opens its full edition**, not an empty placeholder listed before release.
+- **An album never opens as a different one from Spotify** ("Trainspotting" could open "Music Inspired by the Trainspotting Movies").
+- **An album's cover is its own**: never one with a similar title ("Greatest Hits II" for "Greatest Hits") or the title track's album.
+- **The album page's year is readable, and its release badge (EP, Single, Live) looks the same on both apps.**
+- **Opening an album or artist while another one is open shows the new one.** Links used to leave the old page up on both apps, and Now Playing's album and artist did on iOS.
+
+## Recommendations
+
+- **Save a recommended playlist straight from its card.** Long-press it and choose **Save to Playlists**; it's saved kept updated, with an Open button. Saving one you already have says so.
+- **Turning off "Use recommendations from X"** takes its people out of Listeners too.
+
+## Last.fm and scrobbling
+
+- **When Last.fm turns down Parachord's key, it says so.** From 1 December Last.fm keys need a Pro account. If the key is refused, Last.fm shows as unavailable instead of empty charts, similar artists and friends, a notice says so once, and Last.fm's settings show it until it works again.
+- **No scrobble is lost.** A scrobble that fails, on Last.fm, ListenBrainz or Libre.fm, offline included, is saved and sent later: at launch, after the next scrobble that goes through, or after you sign in again. It's kept for up to 14 days.
+- **A sign-out says so.** When Last.fm or ListenBrainz signs you out, a notice tells you, with a button to its settings; Last.fm's settings offer **Sign in again**.
+- **Scrobbles carry the album's MusicBrainz id when one is found**, and never wait long for it.
+
+## Plug-ins
+
+- **A signed-out plug-in steps aside.** A track that would have played from a plug-in you're signed out of (Amazon Music) plays from another source, with a note and a Sign in button; a track only that plug-in has asks you to sign in.
+- **A plug-in that couldn't be asked is asked again.** Tracks looked up while the plug-in host was starting no longer miss Bandcamp, SoundCloud or Amazon Music for good.
+- **A track never takes another song's identity**: a wrong match's ISRC, stored id or cover no longer sticks to it.
+
+## Look and feel
+
+- **Desktop's page headers** on Home, Collection, Playlists, History, Recommendations, the charts, Concerts and Search, and the selected tab takes its page's colour.
+- **One card of each kind on both apps**: albums, playlists, artists (with desktop's pattern when there's no photo), friends and listeners.
+- **Collection's Friends tab** is desktop's grid of listener cards.
+- **One track menu on both apps**, in desktop's order.
+- **Desktop's empty and error states**, with a filled "Try again".
+- **Artist pages show top tracks' lengths** (Android).
+
+## In the car
+
+- **Android Automotive.** Cars that run Android themselves get Parachord's own screens: Library, For You, Now Playing and Search, built for driving, including cars like the Volvo EX90 whose launcher opens media apps its own way. Older Android Automotive cars (Android 10–13) show Parachord in their media app, with a Settings button while parked.
+- **Android Auto stays on Now Playing between two tracks** instead of jumping back to browsing.
+
+## Playback
+
+- **Dolby Atmos on a car or soundbar that decodes it.** "Prefer Dolby Atmos mixes" now counts an output that plays Atmos itself, not just a decoder in the phone, and the car is told when a mix is Atmos (Android).
+
+---
+
 # Parachord v0.9.13
 
 **Release date:** 2026-11-22

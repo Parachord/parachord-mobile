@@ -808,7 +808,6 @@ class PlaybackService : MediaLibraryService() {
                 Futures.immediateFuture(LibraryResult.ofItem(rootItem(), null))
             else -> {
                 val future = SettableFuture.create<LibraryResult<MediaItem>>()
-                Log.d(TAG, "onGetItem $mediaId from ${browser.packageName}")
                 serviceScope.launch {
                     val item = try { carBrowse.item(mediaId) } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
@@ -950,12 +949,6 @@ class PlaybackService : MediaLibraryService() {
             serviceScope.launch {
                 try {
                     val children = carBrowse.children(parentId)
-                    if (parentId == CarIds.FOR_YOU) {
-                        Log.d(TAG, "For You sections: " + children.map { it.group ?: "-" }.fold(mutableListOf<String>()) { acc, g ->
-                            if (acc.lastOrNull()?.substringBefore(" x") != g) acc += "$g x1" else acc[acc.lastIndex] = "$g x${acc.last().substringAfter(" x").toInt() + 1}"
-                            acc
-                        }.joinToString(" | "))
-                    }
                     val tiles = children.map { carItemToMediaItem(it) }
                     val shown = if (CarIds.isPaged(parentId)) pageOf(tiles, page, pageSize) else tiles
                     grantArtworkUriPermissions(shown, browserPackage)
