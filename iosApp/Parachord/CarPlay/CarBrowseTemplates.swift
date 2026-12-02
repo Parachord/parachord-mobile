@@ -1,4 +1,5 @@
 import CarPlay
+import SwiftUI
 import Shared
 import UIKit
 
@@ -21,7 +22,7 @@ import UIKit
 //   time. Once the list is popped no new loads start (in-flight ones finish).
 
 @MainActor
-final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
+final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBarTemplateDelegate {
     private weak var interfaceController: CPInterfaceController?
     private let container = IosContainer.companion.shared
     /// Artwork loads per list, keyed by the UUID in the list's `userInfo`
@@ -42,6 +43,64 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
 
     /// The list of [parentId]'s children, titled [title].
     func list(for parentId: String, title: String) async -> CPListTemplate {
+        let (sections, artwork) = await buildSections(for: parentId, title: title)
+        let template = CPListTemplate(title: title, sections: sections)
+        loadArtwork(artwork, for: template)
+        return template
+    }
+
+    private var tabLists: [(template: CPListTemplate, id: String, title: String)] = []
+
+    /// The root as a tab bar: one list per root folder, with desktop's icon.
+    func rootTabs(for rootId: String) async -> CPTemplate {
+        let folders: [CarItem]
+        do { folders = try await container.carChildren(parentId: rootId) } catch {
+            NSLog("CARPLAY root failed: \(error)")
+            folders = []
+        }
+        let limit = CPTabBarTemplate.maximumTabCount
+        var lists: [CPListTemplate] = []
+        tabLists = []
+        for folder in folders.prefix(limit) where folder.isBrowsable {
+            let list = await self.list(for: folder.id, title: folder.title)
+            list.tabTitle = folder.title
+            list.tabImage = Self.tabImage(for: folder)
+            lists.append(list)
+            tabLists.append((list, folder.id, folder.title))
+        }
+        if lists.isEmpty {
+            return await list(for: rootId, title: "Parachord")
+        }
+        let bar = CPTabBarTemplate(templates: lists)
+        bar.delegate = self
+        return bar
+    }
+
+    private static func tabImage(for folder: CarItem) -> UIImage {
+        let fallback = UIImage(systemName: "music.note.list") ?? UIImage()
+        guard let tab = CarBrowseKt.carTabIcon(id: folder.id) else {
+            return CarArtwork.placeholder(for: folder) ?? fallback
+        }
+        let icon = CarBrowseKt.carTabAppIcon(tab: tab)
+        let renderer = ImageRenderer(content: PCIcon(icon: icon, size: 24, tint: .black))
+        renderer.scale = CarArtwork.displayScale
+        guard let image = renderer.uiImage else { return fallback }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+
+    /// Rebuilds [template]'s rows in place (a tab selected again, so Home and
+    /// Recommendations fill in after a cold start). Its artwork loads restart.
+    func refresh(_ template: CPListTemplate, for parentId: String, title: String) async {
+        let (sections, artwork) = await buildSections(for: parentId, title: title)
+        if let old = template.userInfo as? UUID {
+            artworkTasks[old]?.cancel()
+            artworkTasks[old] = nil
+        }
+        template.updateSections(sections)
+        loadArtwork(artwork, for: template)
+    }
+
+    private func buildSections(for parentId: String, title: String) async -> ([CPListSection], [(CPListItem, CarItem)]) {
         let children: [CarItem]
         do {
             children = try await container.carChildren(parentId: parentId)
@@ -88,13 +147,12 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
             sections = [CPListSection(items: [empty])]
         }
 
-        let template = CPListTemplate(title: title, sections: sections)
-        loadArtwork(artwork, for: template)
-        return template
+        return (sections, artwork)
     }
 
     /// Stop every artwork load and a pending play (the car disconnected).
     func cancelAll() {
+        tabLists = []
         artworkTasks.values.forEach { $0.cancel() }
         artworkTasks.removeAll()
         playTask?.cancel()
@@ -208,6 +266,15 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate {
                 }
             }
             self?.artworkTasks[key] = nil   // a UUID is never reused, so this is only ours
+        }
+    }
+
+    // MARK: CPTabBarTemplateDelegate
+
+    func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) {
+        guard let tab = tabLists.first(where: { $0.template === selectedTemplate }) else { return }
+        Task { @MainActor [weak self] in
+            await self?.refresh(tab.template, for: tab.id, title: tab.title)
         }
     }
 

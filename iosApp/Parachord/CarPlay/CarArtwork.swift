@@ -113,6 +113,11 @@ enum CarArtwork {
         let name: String
         switch item.id {
         case CarIds.shared.FOR_YOU: name = "sparkles"
+        case CarIds.shared.HOME: name = "house.fill"
+        case CarIds.shared.RECOMMENDATIONS: name = "sparkles"
+        case CarIds.shared.COLLECTION: name = "books.vertical"
+        case CarIds.shared.TRACKS: name = "music.note"
+        case CarIds.shared.FRIENDS: name = "person.2.fill"
         case CarIds.shared.ALBUMS: name = "square.stack"
         case CarIds.shared.ARTISTS: name = "person.fill"
         case CarIds.shared.PLAYLISTS: name = "music.note.list"

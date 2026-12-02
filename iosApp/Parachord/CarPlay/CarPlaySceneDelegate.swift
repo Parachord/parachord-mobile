@@ -9,8 +9,8 @@ import UIKit
 // with the phone locked and no phone window scene, so everything playback
 // needs comes from `AppBootstrap`, never from a phone view.
 //
-// The root is one list with the shared browse tree's three rows (Playlists,
-// Loved Songs, Collection Radio), the same tree Android Auto shows
+// The root is a tab bar with one list per root folder of the shared browse
+// tree (Home, Recommendations, Collection, Playlists), the same tree Android Auto shows
 // (`CarBrowse`, rendered by `CarBrowseTemplates`). `CarNowPlaying` adds the
 // heart, Spinoff, Up Next and playback alerts to the Now Playing screen.
 
@@ -41,9 +41,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             // The root is read from the database only, so it doesn't wait for
             // the plugin host; a tap awaits the bootstrap before it plays.
             Task { @MainActor [weak self] in
-                let root = await browse.list(for: CarIds.shared.ROOT, title: "Parachord")
+                let tabs = await browse.rootTabs(for: CarIds.shared.ROOT)
                 guard let self, self.interfaceController === interfaceController else { return }
-                interfaceController.setRootTemplate(root, animated: false, completion: nil)
+                interfaceController.setRootTemplate(tabs, animated: false, completion: nil)
             }
         }
     }
