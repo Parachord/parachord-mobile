@@ -189,3 +189,71 @@ internal fun MediaMetadata.Builder.setCarRowText(item: com.parachord.shared.car.
  */
 internal fun carRowShowsOwnArtwork(kind: com.parachord.shared.car.CarItemKind): Boolean =
     kind != com.parachord.shared.car.CarItemKind.ACTION
+
+/** The `ic_car_art_*` drawable for a shared placeholder. */
+internal fun carArtDrawable(art: com.parachord.shared.car.CarArt): String = when (art) {
+    com.parachord.shared.car.CarArt.MUSIC -> "ic_car_art_music"
+    com.parachord.shared.car.CarArt.ARTIST -> "ic_car_art_artist"
+    com.parachord.shared.car.CarArt.PLAYLIST -> "ic_car_art_playlist"
+    com.parachord.shared.car.CarArt.PLAY -> "ic_car_art_play"
+    com.parachord.shared.car.CarArt.SHUFFLE -> "ic_car_art_shuffle"
+    com.parachord.shared.car.CarArt.RADIO -> "ic_car_art_radio"
+    com.parachord.shared.car.CarArt.LOVED -> "ic_car_art_loved"
+}
+
+/**
+ * A shared car browse row as the Media3 item `PlaybackService` serves: its text
+ * ([setCarRowText]), its own picture through [artworkUri] (the service's
+ * `autoArtworkUri`: [MediaArtworkProvider] or a mosaic through its FileProvider) for
+ * every row but a Play or Shuffle row ([carRowShowsOwnArtwork]), a root tab's icon,
+ * else desktop's placeholder on a square, the media type, and the layout hints.
+ */
+internal fun carItemMediaItem(
+    item: com.parachord.shared.car.CarItem,
+    packageName: String,
+    artworkUri: (String?) -> Uri?,
+): MediaItem {
+    val builder = MediaMetadata.Builder().setCarRowText(item)
+    if (carRowShowsOwnArtwork(item.kind)) artworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+    when (item.kind) {
+        com.parachord.shared.car.CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+        com.parachord.shared.car.CarItemKind.ALBUM -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
+        com.parachord.shared.car.CarItemKind.ARTIST -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
+        com.parachord.shared.car.CarItemKind.ACTION -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+        com.parachord.shared.car.CarItemKind.RECOMMENDATION, com.parachord.shared.car.CarItemKind.TRACK -> {
+            item.album?.let { builder.setAlbumTitle(it) }
+            builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+        }
+        com.parachord.shared.car.CarItemKind.PLAYLIST -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
+    }
+    // A root tab: desktop's icon, as a vector the car tints (android.resource).
+    com.parachord.shared.car.carTabIcon(item.id)?.let { tab ->
+        val name = when (tab) {
+            com.parachord.shared.car.CarTabIcon.HOME -> "ic_auto_tab_home"
+            com.parachord.shared.car.CarTabIcon.RECOMMENDATIONS -> "ic_auto_tab_recommendations"
+            com.parachord.shared.car.CarTabIcon.COLLECTION -> "ic_auto_tab_collection"
+            com.parachord.shared.car.CarTabIcon.PLAYLISTS -> "ic_auto_tab_playlists"
+        }
+        builder.setArtworkUri(Uri.parse("android.resource://$packageName/drawable/$name"))
+    }
+    // No cover we can serve (none, or a URL the provider won't take):
+    // desktop's icon on a square, so nothing is a blank tile and a Play
+    // or Shuffle row reads as a button. A cover that fails to load
+    // falls back to the same placeholder inside the provider.
+    val placeholder = com.parachord.shared.car.carPlaceholderArt(item)?.let { carArtDrawable(it) }
+    if (builder.build().artworkUri == null && placeholder != null) {
+        MediaArtworkProvider.uriFor(packageName, MediaArtworkProvider.placeholderUrl(placeholder))
+            ?.let { builder.setArtworkUri(it) }
+    } else if (placeholder != null) {
+        item.artworkUrl?.let { MediaArtworkProvider.setFallback(it, placeholder) }
+    }
+    // How the car should draw this folder's children (grids for albums
+    // and artists), carried as the standard browse content-style hint.
+    val layoutExtras = carLayoutExtras(item.layout, item.group, item.itemLayout)
+    if (!layoutExtras.isEmpty) builder.setExtras(layoutExtras)
+    val md = builder
+        .setIsBrowsable(item.isBrowsable)
+        .setIsPlayable(item.isPlayable)
+        .build()
+    return MediaItem.Builder().setMediaId(item.id).setMediaMetadata(md).build()
+}

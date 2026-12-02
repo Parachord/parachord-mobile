@@ -223,6 +223,20 @@ private fun titlesMatch(a: String?, b: String?): Boolean {
 }
 
 /**
+ * [selectBestMatch]'s exact name tier: the same normalized title (a trailing remaster label on the
+ * result ignored unless the request names one, [REMASTER_LABEL]) and the same artist *credit*,
+ * however the joiner spells it ("Erykah Badu and The Alchemist" is the joint row, not the solo
+ * "Erykah Badu" row containment would accept). Not another version, not a looser name match.
+ */
+fun isExactNameMatch(title: String?, artist: String?, targetTitle: String, targetArtist: String): Boolean {
+    val nt = normalizeStr(targetTitle)
+    val na = normalizeStr(targetArtist)
+    if (nt.isEmpty() || na.isEmpty()) return false
+    val shown = if (hasRemasterLabel(targetTitle)) title else withoutRemasterLabel(title)
+    return normalizeStr(shown) == nt && (normalizeStr(artist) == na || sameArtistCredit(artist, targetArtist))
+}
+
+/**
  * Pick the best-matching result for a target track, in desktop `findBestMatch`'s
  * order: exact recording MBID, exact ISRC, exact normalized title + artist (a
  * trailing remaster label on the result ignored, [REMASTER_LABEL]), a name
@@ -311,18 +325,7 @@ fun <T> selectBestMatch(
     // against it unless the request names one too: services label remastered
     // studio tracks, while a live album or an outtakes set often carries the
     // bare title, so a raw comparison picked those editions.
-    val targetLabelled = hasRemasterLabel(targetTitle)
-    // The artist half is the same *credit*, however the joiner spells it: a
-    // request for "Erykah Badu and The Alchemist" is the joint row, not the solo
-    // "Erykah Badu" row that containment accepts and that ranked above it.
-    fun sameCredit(result: T): Boolean {
-        val artist = artistOf(result)
-        return normalizeStr(artist) == na || sameArtistCredit(artist, targetArtist)
-    }
-    fun exactName(result: T): Boolean {
-        val title = if (targetLabelled) titleOf(result) else withoutRemasterLabel(titleOf(result))
-        return normalizeStr(title) == nt && sameCredit(result)
-    }
+    fun exactName(result: T): Boolean = isExactNameMatch(titleOf(result), artistOf(result), targetTitle, targetArtist)
     for (rank in ALBUM_RANK_ORDER) {
         ranked.firstOrNull { (r, k) -> k == rank && exactName(r) }?.let { return it.first }
     }

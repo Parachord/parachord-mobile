@@ -1471,80 +1471,17 @@ class PlaybackService : MediaLibraryService() {
         }
 
         /**
-         * A shared [CarItem] as a Media3 item. Every tile's artwork goes through
+         * A shared [CarItem] as a Media3 item ([carItemMediaItem]), artwork through
          * [autoArtworkUri] so AAOS / Android Auto receive local `content://` URIs.
          * Records [browseTileMetadata] for playable and playlist tiles so the
          * now-playing card shows the real title/artist on dispatch (Auto sends
          * back a bare mediaId).
          */
-        private fun carArtDrawable(art: com.parachord.shared.car.CarArt): String = when (art) {
-            com.parachord.shared.car.CarArt.MUSIC -> "ic_car_art_music"
-            com.parachord.shared.car.CarArt.ARTIST -> "ic_car_art_artist"
-            com.parachord.shared.car.CarArt.PLAYLIST -> "ic_car_art_playlist"
-            com.parachord.shared.car.CarArt.PLAY -> "ic_car_art_play"
-            com.parachord.shared.car.CarArt.SHUFFLE -> "ic_car_art_shuffle"
-            com.parachord.shared.car.CarArt.RADIO -> "ic_car_art_radio"
-            com.parachord.shared.car.CarArt.LOVED -> "ic_car_art_loved"
-        }
-
         private fun carItemToMediaItem(item: CarItem): MediaItem {
-            val builder = MediaMetadata.Builder().setCarRowText(item)
-            if (com.parachord.android.playback.carRowShowsOwnArtwork(item.kind)) {
-                autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+            if (item.kind != CarItemKind.FOLDER && item.kind != CarItemKind.ALBUM && item.kind != CarItemKind.ARTIST) {
+                browseTileMetadata[item.id] = item.title to item.subtitle
             }
-            when (item.kind) {
-                CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                CarItemKind.ALBUM -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
-                CarItemKind.ARTIST -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
-                CarItemKind.ACTION -> {
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
-                CarItemKind.RECOMMENDATION -> {
-                    item.album?.let { builder.setAlbumTitle(it) }
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
-                CarItemKind.PLAYLIST -> {
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
-                CarItemKind.TRACK -> {
-                    item.album?.let { builder.setAlbumTitle(it) }
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
-            }
-            // A root tab: desktop's icon, as a vector the car tints (android.resource).
-            com.parachord.shared.car.carTabIcon(item.id)?.let { tab ->
-                val name = when (tab) {
-                    com.parachord.shared.car.CarTabIcon.HOME -> "ic_auto_tab_home"
-                    com.parachord.shared.car.CarTabIcon.RECOMMENDATIONS -> "ic_auto_tab_recommendations"
-                    com.parachord.shared.car.CarTabIcon.COLLECTION -> "ic_auto_tab_collection"
-                    com.parachord.shared.car.CarTabIcon.PLAYLISTS -> "ic_auto_tab_playlists"
-                }
-                builder.setArtworkUri(Uri.parse("android.resource://$packageName/drawable/$name"))
-            }
-            // No cover we can serve (none, or a URL the provider won't take):
-            // desktop's icon on a square, so nothing is a blank tile and a Play
-            // or Shuffle row reads as a button. A cover that fails to load
-            // falls back to the same placeholder inside the provider.
-            val placeholder = com.parachord.shared.car.carPlaceholderArt(item)?.let { carArtDrawable(it) }
-            if (builder.build().artworkUri == null && placeholder != null) {
-                MediaArtworkProvider.uriFor(packageName, MediaArtworkProvider.placeholderUrl(placeholder))
-                    ?.let { builder.setArtworkUri(it) }
-            } else if (placeholder != null) {
-                item.artworkUrl?.let { MediaArtworkProvider.setFallback(it, placeholder) }
-            }
-            // How the car should draw this folder's children (grids for albums
-            // and artists), carried as the standard browse content-style hint.
-            val layoutExtras = com.parachord.android.playback.carLayoutExtras(item.layout, item.group, item.itemLayout)
-            if (!layoutExtras.isEmpty) builder.setExtras(layoutExtras)
-            val md = builder
-                .setIsBrowsable(item.isBrowsable)
-                .setIsPlayable(item.isPlayable)
-                .build()
-            return MediaItem.Builder().setMediaId(item.id).setMediaMetadata(md).build()
+            return carItemMediaItem(item, packageName) { autoArtworkUri(it) }
         }
     }
 

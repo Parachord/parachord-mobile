@@ -164,6 +164,7 @@ class CarVoice(
     }
 
     /** What to play, or null for [CarVoiceRequest.Resume] and when nothing was found. */
+    @Throws(Exception::class)
     suspend fun play(request: CarVoiceRequest): CarPlayRequest? = when (request) {
         CarVoiceRequest.Resume -> null
         is CarVoiceRequest.Artist -> artist(request.name)

@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 
 /**
  * The artwork fallback the history and friend lists share: items that came
@@ -66,15 +67,22 @@ internal suspend fun MetadataService.fillAlbumArtwork(albums: List<HistoryAlbum>
 
 /**
  * Track cover via the metadata cascade's track search: only the cover of a result that is this
- * song (title and artist match), never another song's first result. It answers with the first
- * provider whose results give one (Spotify and Last.fm answer in a few hundred ms); it waits for
- * every provider, MusicBrainz's 1 req/s queue included, only when none has. Waiting for the
- * whole search made every lookup queue behind MusicBrainz, so a car page's 2 s wait got none.
+ * song (title and artist match), never another song's first result. An exact match (same title
+ * and artist credit) with a cover answers as soon as a provider has one (Spotify and Last.fm
+ * answer in a few hundred ms); a looser match (another version, a joint credit spelled otherwise)
+ * is taken only once every provider, MusicBrainz's 1 req/s queue included, has answered, so a
+ * slower provider's exact match still beats an earlier live or remix version. Waiting for the
+ * whole search every time made every lookup queue behind MusicBrainz, so a car page's 2 s wait
+ * got none.
  */
-suspend fun MetadataService.trackArtwork(artist: String, title: String): String? =
-    searchTracksProgressively("$artist $title", limit = 5)
-        .map { pickTrackArtwork(it, artist, title) }
+suspend fun MetadataService.trackArtwork(artist: String, title: String): String? {
+    var last: List<com.parachord.shared.metadata.TrackSearchResult> = emptyList()
+    return searchTracksProgressively("$artist $title", limit = 5)
+        .onEach { last = it }
+        .map { exactTrackArtwork(it, artist, title) }
         .firstOrNull { it != null }
+        ?: pickTrackArtwork(last, artist, title)
+}
 
 /** The cover of the best result that is this song and has one; another song's is never taken. */
 internal fun pickTrackArtwork(results: List<com.parachord.shared.metadata.TrackSearchResult>, artist: String, title: String): String? {
@@ -82,6 +90,13 @@ internal fun pickTrackArtwork(results: List<com.parachord.shared.metadata.TrackS
     val best = com.parachord.shared.resolver.selectBestMatch(withArt, title, artist, { it.title }, { it.artist }) ?: return null
     return best.artworkUrl
 }
+
+/** [pickTrackArtwork] among exact name matches only ([com.parachord.shared.resolver.isExactNameMatch]). */
+internal fun exactTrackArtwork(results: List<com.parachord.shared.metadata.TrackSearchResult>, artist: String, title: String): String? =
+    pickTrackArtwork(
+        results.filter { com.parachord.shared.resolver.isExactNameMatch(it.title, it.artist, title, artist) },
+        artist, title,
+    )
 
 /** Album cover via the metadata cascade's album search, preferring an exact title + artist match. */
 internal suspend fun MetadataService.albumArtwork(artist: String, album: String): String? {

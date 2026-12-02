@@ -1189,6 +1189,55 @@ class CarFriendsTest {
     }
 
     @Test
+    fun `a Friends row carries the friend's avatar and service line`() = runTest {
+        val adam = friend("adam", "Adam").copy(service = "lastfm", avatarUrl = "https://lastfm-img/adam.png")
+        val row = browse(friends = listOf(adam)).children(CarIds.FRIENDS).single()
+        assertEquals("https://lastfm-img/adam.png", row.artworkUrl)
+        assertEquals("Last.fm", row.subtitle)
+        assertEquals(CarItemKind.FOLDER, row.kind)
+        assertEquals(row, browse(friends = listOf(adam)).item(CarIds.friend("adam")))
+    }
+
+    @Test
+    fun `two Friends rows with one name add each username after the service`() = runTest {
+        val a1 = friend("a1", "Adam Reyer").copy(service = "lastfm", username = "adamreyer")
+        val a2 = friend("a2", "Adam Reyer", onAir = true).copy(service = "lastfm", username = "areyer2")
+        val subs = browse(friends = listOf(a1, a2, ann)).children(CarIds.FRIENDS)
+            .associate { CarIds.friendIdOrNull(it.id) to it.subtitle }
+        assertEquals("Last.fm · adamreyer", subs["a1"])
+        assertEquals("Last.fm · areyer2 · Song · Band", subs["a2"])
+        assertEquals("ListenBrainz", subs["ann"])
+        assertEquals("Last.fm · adamreyer", browse(friends = listOf(a1, a2)).item(CarIds.friend("a1"))?.subtitle)
+    }
+
+    @Test
+    fun `a page whose late covers all find none is no longer waited on`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            cover = { kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS + 1_000); null },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        b.children(CarIds.friend("ann"))
+        assertEquals(setOf(CarIds.friend("ann")), b.pagesWaitingOnCovers())
+        kotlinx.coroutines.delay(2_000)
+        assertTrue(changed.isEmpty())
+        assertTrue(b.pagesWaitingOnCovers().isEmpty())
+    }
+
+    @Test
+    fun `at most four cover lookups run at once`() = runTest {
+        var running = 0
+        var most = 0
+        val many = (1..15).map { song("S$it") }
+        browse(top = { many }, cover = {
+            running++; most = maxOf(most, running)
+            kotlinx.coroutines.delay(100); running--; "u"
+        }, scope = backgroundScope).children(CarIds.friend("ann"))
+        kotlinx.coroutines.delay(5_000)
+        assertEquals(4, most)
+    }
+
+    @Test
     fun `an on-air friend is always in Friends`() = runTest {
         val ids = browse(friends = listOf(kutx, olga)).children(CarIds.FRIENDS).map { CarIds.friendIdOrNull(it.id) }
         assertEquals(listOf("kutx"), ids)

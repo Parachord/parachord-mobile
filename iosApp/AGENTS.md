@@ -1529,8 +1529,16 @@ Playlists, drawn from the shared `CarBrowse` root with desktop's tab icons
 a tab refreshes it. Home is Collection Radio, Jump back in, Made from your
 listening, Your playlists, Fresh Drops, Critical Darlings and On air now;
 Collection lists Collection Radio, Artists, Albums, Tracks (Shuffle, then every
-song A-Z) and Friends; a friend's page offers Listen Along (while on air), Play
-recent listens and Top tracks. Playlists lead with Loved Songs. Album and artist
+song A-Z) and Friends. Friends is the phone's Recently Active list (shared
+`CollectionSort` `ACTIVE`: played something in the last 14 days, newest first),
+plus anyone on air; each row's detail line is their service ("Last.fm",
+"ListenBrainz", then the track while on air, and the username after the service
+when two rows share a name, shared `carFriendListSubtitle`), with their avatar.
+A friend's page offers Listen Along (while on air), Play recent listens and a
+"Top tracks · This week" section ("Top tracks · This month" when their week was
+empty, shared `carTopTracksTitle`); a cover found after the page was drawn shows
+when the list is read again (CarPlay passes no `onChildrenChanged`). Playlists
+lead with Loved Songs. Album and artist
 pages are the same too. The rows, their order and caps, and what a tap plays all
 come from the shared `CarBrowse` (`shared/.../car/CarBrowse.kt`), which Android
 Auto renders too. The Swift side only draws it. Siri voice requests ("play X on

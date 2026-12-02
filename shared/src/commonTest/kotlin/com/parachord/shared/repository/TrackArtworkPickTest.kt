@@ -42,12 +42,12 @@ class TrackArtworkPickTest {
         assertEquals("https://art", out)
     }
 
-    private class Provider(override val name: String, val delayMs: Long, val art: String?) : MetadataProvider {
+    private class Provider(override val name: String, val delayMs: Long, val art: String?, val title: String = "Song") : MetadataProvider {
         override val priority = 0
         override suspend fun isAvailable() = true
         override suspend fun searchTracks(query: String, limit: Int): List<TrackSearchResult> {
             delay(delayMs)
-            return listOf(TrackSearchResult("Song", "Band", artworkUrl = art, provider = name))
+            return listOf(TrackSearchResult(title, "Band", artworkUrl = art, provider = name))
         }
         override suspend fun searchAlbums(query: String, limit: Int): List<AlbumSearchResult> = emptyList()
         override suspend fun searchArtists(query: String, limit: Int): List<ArtistInfo> = emptyList()
@@ -71,6 +71,30 @@ class TrackArtworkPickTest {
             getDisabledProviders = { emptySet() },
         )
         assertNull(svc.trackArtwork("Band", "Song"))
+        assertEquals(3_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `an exact match from a slower provider beats an earlier live version`() = runTest {
+        val svc = MetadataService(
+            listOf(
+                Provider("musicbrainz", 3_000, null),
+                Provider("spotify", 300, "https://live", title = "Song (Live)"),
+                Provider("lastfm", 1_000, "https://studio"),
+            ),
+            getDisabledProviders = { emptySet() },
+        )
+        assertEquals("https://studio", svc.trackArtwork("Band", "Song"))
+        assertEquals(1_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `another version is taken only once every provider has answered`() = runTest {
+        val svc = MetadataService(
+            listOf(Provider("musicbrainz", 3_000, null), Provider("spotify", 300, "https://live", title = "Song (Live)")),
+            getDisabledProviders = { emptySet() },
+        )
+        assertEquals("https://live", svc.trackArtwork("Band", "Song"))
         assertEquals(3_000L, testScheduler.currentTime)
     }
 }

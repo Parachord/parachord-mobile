@@ -25,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 /** "Playing from" types the car's own queues use (`PlaybackContext.type`). */
 const val ALBUM_CONTEXT = "album"
@@ -753,7 +754,10 @@ class CarBrowse(
             CarIds.FRIENDS -> return friendsFolder()
             CarIds.COLLECTION_RADIO -> return collectionRadio()
         }
-        CarIds.friendIdOrNull(id)?.let { friendId -> return savedFriends().firstOrNull { it.id == friendId }?.let { friendItem(it) } }
+        CarIds.friendIdOrNull(id)?.let { friendId ->
+            return friendItems().firstOrNull { it.id == id }
+                ?: savedFriends().firstOrNull { it.id == friendId }?.let { friendItem(it) }
+        }
         CarIds.forYouItemKeyOrNull(id)?.let {
             return forYouEntry(id)?.let { entry -> forYouTile(entry, id) }
         }
@@ -1028,12 +1032,15 @@ class CarBrowse(
             saved, com.parachord.shared.library.FriendSort.ACTIVE, "", nowMs(),
         )
         val onAirMissing = saved.filter { it.isOnAir && active.none { a -> a.id == it.id } }
-        return (onAirMissing + active).map { friendItem(it) }
+        val shown = onAirMissing + active
+        // Two rows with one name (one person's two profiles) say whose is whose.
+        val shared = shown.groupBy { it.displayName.trim().lowercase() }.filterValues { it.size > 1 }.keys
+        return shown.map { friendItem(it, withUsername = it.displayName.trim().lowercase() in shared) }
     }
 
-    private fun friendItem(f: com.parachord.shared.model.Friend) = CarItem(
+    private fun friendItem(f: com.parachord.shared.model.Friend, withUsername: Boolean = false) = CarItem(
         id = CarIds.friend(f.id), title = f.displayName,
-        subtitle = carFriendListSubtitle(f),
+        subtitle = carFriendListSubtitle(f, withUsername),
         artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
         album = null, isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
     )
@@ -1177,6 +1184,11 @@ class CarBrowse(
     /** Pages (parent ids) built while these covers were still being looked up. */
     private val trackCoverWaiting = HashMap<String, Set<String>>()
     private val trackCoverLock = kotlinx.coroutines.sync.Mutex()
+    /** At most four cover lookups run at once; the rest wait their turn (their timeout runs meanwhile). */
+    private val trackCoverSlots = kotlinx.coroutines.sync.Semaphore(4)
+
+    /** The pages (parent ids) still waiting to be told a cover landed. */
+    internal suspend fun pagesWaitingOnCovers(): Set<String> = trackCoverLock.withLock { trackCoverWaiting.keys.toSet() }
 
     /** One shared lookup per track, running in [backgroundScope] up to [CAR_TRACK_COVER_LATE_MS]. */
     private fun coverLookupLocked(t: Track, lookup: suspend (Track) -> String?): kotlinx.coroutines.Deferred<Unit> {
@@ -1188,7 +1200,7 @@ class CarBrowse(
             try {
                 val got = kotlinx.coroutines.withTimeoutOrNull(CAR_TRACK_COVER_LATE_MS) {
                     try {
-                        Result.success(lookup(t)?.takeIf { it.isNotBlank() })
+                        Result.success(trackCoverSlots.withPermit { lookup(t) }?.takeIf { it.isNotBlank() })
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // Our own scope or the timeout ends this; anyone else's cancellation is no answer.
                         if (!currentCoroutineContext().isActive) throw e
@@ -1203,9 +1215,19 @@ class CarBrowse(
                     trackCoverLock.withLock {
                         trackCoverInflight.remove(key)
                         if (answered) trackCoverCache[key] = url
-                        if (url == null) emptyList()
-                        else trackCoverWaiting.filterValues { key in it }.keys.toList()
-                            .also { pages -> pages.forEach { trackCoverWaiting.remove(it) } }
+                        val pages = trackCoverWaiting.filterValues { key in it }.keys.toList()
+                        if (url != null) {
+                            // The page reloads with this cover and registers what's still running.
+                            pages.forEach { trackCoverWaiting.remove(it) }
+                            pages
+                        } else {
+                            // No cover: the page stops waiting on this one, and on nothing once all are done.
+                            pages.forEach { page ->
+                                val left = trackCoverWaiting.getValue(page) - key
+                                if (left.isEmpty()) trackCoverWaiting.remove(page) else trackCoverWaiting[page] = left
+                            }
+                            emptyList()
+                        }
                     }
                 }
                 tell.forEach { onChildrenChanged(it) }
@@ -1888,12 +1910,15 @@ fun carFriendSubtitle(f: com.parachord.shared.model.Friend): String? =
 /**
  * A friend's line on Collection › Friends: their service ("Last.fm", "ListenBrainz"),
  * then, while they're on air, what they're playing ("Last.fm · Fruits Of My Labor · Lucinda Williams").
+ * [withUsername] (two rows share a display name) puts their username after the service:
+ * "Last.fm · adamreyer", or "Last.fm · adamreyer · <track> · <artist>" on air.
  * For You's On air now row keeps [carFriendSubtitle] (the track alone).
  */
-fun carFriendListSubtitle(f: com.parachord.shared.model.Friend): String {
+fun carFriendListSubtitle(f: com.parachord.shared.model.Friend, withUsername: Boolean = false): String {
     val service = com.parachord.shared.playback.resolverDisplayName(f.service)
+    val username = f.username.takeIf { withUsername && it.isNotBlank() }
     val playing = if (carIsOnAir(f)) carFriendSubtitle(f) else null
-    return listOfNotNull(service, playing).joinToString(" · ")
+    return listOfNotNull(service, username, playing).joinToString(" · ")
 }
 
 /** Most on-air friends For You lists. */
