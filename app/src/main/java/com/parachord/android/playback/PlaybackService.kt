@@ -427,6 +427,7 @@ class PlaybackService : MediaLibraryService() {
             playbackController = playbackController,
             stateHolder = stateHolder,
             artworkUriMapper = { url -> MediaArtworkProvider.uriFor(packageName, url) },
+            callerIsOwnController = { mediaSession?.controllerForCurrentRequest?.packageName == packageName },
         )
         forwardingPlayer = wrapper
 
@@ -2085,6 +2086,9 @@ class PlaybackService : MediaLibraryService() {
         private val playbackController: PlaybackController,
         private val stateHolder: PlaybackStateHolder,
         private val artworkUriMapper: (String) -> Uri? = { Uri.parse(it) },
+        /** Whether the command being handled came from Parachord's own MediaController (never a car or assistant). */
+        private val callerIsOwnController: () -> Boolean = { false },
+        private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     ) : ForwardingPlayer(delegate) {
 
         /** When true, next/prev commands are available and routed to PlaybackController. */
@@ -2092,6 +2096,9 @@ class PlaybackService : MediaLibraryService() {
 
         /** Until this elapsed-realtime, the next play() is Media3's echo after a voice miss (see armPlaySwallow). */
         @Volatile var swallowPlayUntilMs = 0L
+
+        /** Any other command ends the voice-miss window: the play that follows isn't Media3's echo. */
+        private fun endVoiceMissWindow() { swallowPlayUntilMs = 0L }
 
         /**
          * The session's play or pause goes to the controller's
@@ -2381,10 +2388,10 @@ class PlaybackService : MediaLibraryService() {
             // sends the controller's own play back to it.
             if (inControllerPlayPause) { super.play(); return }
             // The play Media3 sends after a voice miss: nothing starts.
-            if (swallowPlayUntilMs != 0L) {
-                val swallow = android.os.SystemClock.elapsedRealtime() < swallowPlayUntilMs
-                swallowPlayUntilMs = 0L
-                if (swallow) {
+            val swallowUntil = swallowPlayUntilMs
+            if (swallowUntil != 0L) {
+                swallowPlayUntilMs = 0L // one-shot
+                if (voiceMissSwallowsPlay(nowMs(), swallowUntil, callerIsOwnController())) {
                     Log.d(TAG, "Voice: swallowing the play that follows a miss")
                     return
                 }
@@ -2424,7 +2431,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun pause() {
-            swallowPlayUntilMs = 0L // any other command ends the voice-miss window
+            endVoiceMissWindow() // any other command ends the voice-miss window
             // External-mode togglePlayPause is SYMMETRIC: pause-when-playing,
             // resume-when-paused. So a wrapper.pause() that arrives while
             // we're already paused (e.g. spurious MediaSession command during
@@ -2448,13 +2455,13 @@ class PlaybackService : MediaLibraryService() {
         // no next item, so the lock screen, a headset and the car did nothing;
         // its Previous restarted the track by ExoPlayer's rule, not the shared
         // one, and Listen Along never heard about either.
-        override fun seekToNext() = playbackController.skipNext()
+        override fun seekToNext() { endVoiceMissWindow(); playbackController.skipNext() }
 
-        override fun seekToPrevious() = playbackController.skipPrevious()
+        override fun seekToPrevious() { endVoiceMissWindow(); playbackController.skipPrevious() }
 
-        override fun seekToNextMediaItem() = playbackController.skipNext()
+        override fun seekToNextMediaItem() { endVoiceMissWindow(); playbackController.skipNext() }
 
-        override fun seekToPreviousMediaItem() = playbackController.skipPrevious()
+        override fun seekToPreviousMediaItem() { endVoiceMissWindow(); playbackController.skipPrevious() }
 
         // ── Repeat ──────────────────────────────────────────────────────
         // Parachord's repeat (PlaybackState.repeatMode), applied by the
@@ -2467,6 +2474,7 @@ class PlaybackService : MediaLibraryService() {
         override fun getRepeatMode(): Int = stateHolder.state.value.repeatMode.toPlayerRepeatMode()
 
         override fun setRepeatMode(repeatMode: Int) {
+            endVoiceMissWindow()
             // Refused (Listen Along): re-publish the real value, as for shuffle.
             if (!playbackController.setRepeatMode(repeatModeFromPlayer(repeatMode))) publishRepeatMode()
         }
@@ -2477,6 +2485,7 @@ class PlaybackService : MediaLibraryService() {
         override fun getShuffleModeEnabled(): Boolean = stateHolder.state.value.shuffleEnabled
 
         override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+            endVoiceMissWindow()
             // Refused (spinoff / Listen Along): Parachord's shuffle didn't
             // change, so no state event follows. A MediaController has already
             // shown the requested value locally; re-publish the real one so the
@@ -2559,6 +2568,7 @@ class PlaybackService : MediaLibraryService() {
          * where Play starts.
          */
         override fun seekTo(positionMs: Long) {
+            endVoiceMissWindow()
             if (playbackController.ownsSessionSeek) {
                 playbackController.seekTo(positionMs)
                 return
@@ -2567,6 +2577,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+            endVoiceMissWindow()
             if (mediaItemIndex == 0) {
                 // No-op for tapping the current track. Don't forward to the
                 // delegate because that would seek inside the silence loop.
@@ -2583,6 +2594,7 @@ class PlaybackService : MediaLibraryService() {
         // ── Auto reorder / remove ───────────────────────────────────────
 
         override fun moveMediaItem(currentIndex: Int, newIndex: Int) {
+            endVoiceMissWindow()
             // Both indices include the current track at slot 0; queue
             // mutations operate on upNext, so subtract 1.
             val from = currentIndex - 1
@@ -2593,6 +2605,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun removeMediaItem(index: Int) {
+            endVoiceMissWindow()
             val queueIndex = index - 1
             if (queueIndex >= 0) {
                 playbackController.removeFromQueue(queueIndex)
@@ -2600,6 +2613,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) {
+            endVoiceMissWindow()
             // Voice search is answered in the library callback's onAddMediaItems /
             // onSetMediaItems (CarVoice), before the session adds anything; items
             // added straight to the player are not ours to take.

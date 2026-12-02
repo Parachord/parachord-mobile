@@ -184,4 +184,35 @@ class CarVoiceTest {
         assertEquals(8_000L, CAR_VOICE_SEARCH_WAIT_MS)
         assertEquals(20_000L, CAR_VOICE_START_WAIT_MS)
     }
+
+    @Test
+    fun `top songs that throw fall back to the library tracks`() = runTest {
+        val songs = listOf(track("Mine", "Radiohead"))
+        val broken = CarVoice(
+            search = { _, _ -> emptyList() },
+            artistTopSongs = { error("musicbrainz down") },
+            album = { _, _ -> null },
+            songs = { songs },
+        )
+        assertEquals(listOf("Mine"), broken.play(CarVoiceRequest.Artist("Radiohead"))?.tracks?.map { it.title })
+    }
+
+    @Test
+    fun `the whole request is bounded and past it is not ready`() = runTest {
+        val slow = CarVoice(
+            search = { _, _ -> delay(800); emptyList() },
+            artistTopSongs = { null },
+            album = { _, _ -> null },
+            songs = { emptyList() },
+            searchWaitMs = 1_000,
+            answerWaitMs = 1_500,
+        )
+        // A guessed "X by Y" finds nothing, then searches its words: two 800 ms searches.
+        assertEquals(CarVoiceAnswer.NotReady, slow.answer(carVoiceRequest("Foo by Bar", null, null, null, null)))
+    }
+
+    @Test
+    fun `the answer bound covers two searches and the top songs`() {
+        assertEquals(CAR_VOICE_SEARCH_WAIT_MS * 2 + CAR_TOP_TRACKS_WAIT_MS, CAR_VOICE_ANSWER_WAIT_MS)
+    }
 }

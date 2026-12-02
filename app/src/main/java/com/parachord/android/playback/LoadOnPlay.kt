@@ -108,3 +108,11 @@ internal fun failedPlayAwaitsLoadAfterCarStop(
     spinoffMode: Boolean,
     stoppedByCar: Boolean,
 ): Boolean = stoppedByCar || com.parachord.shared.playback.failedPlayAwaitsLoad(failure, advancing, spinoffMode)
+
+/**
+ * Whether a play() is Media3's echo after a voice miss and should start nothing:
+ * inside the window, and from an external controller (the car or assistant). Parachord's
+ * own MediaController (a local track advancing, an engine hand-off) is never swallowed.
+ */
+internal fun voiceMissSwallowsPlay(nowMs: Long, untilMs: Long, fromOwnController: Boolean): Boolean =
+    !fromOwnController && nowMs < untilMs

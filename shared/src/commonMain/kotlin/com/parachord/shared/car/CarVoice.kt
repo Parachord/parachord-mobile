@@ -75,6 +75,12 @@ const val CAR_VOICE_START_WAIT_MS = 20_000L
 /** How long the search itself may take; no answer is "not ready", not "not found". */
 const val CAR_VOICE_SEARCH_WAIT_MS = 8_000L
 
+/**
+ * The whole request, search to top songs: two searches (a guessed "X by Y" that
+ * falls back to its words) and the top-songs lookup. Past it, not ready.
+ */
+const val CAR_VOICE_ANSWER_WAIT_MS = CAR_VOICE_SEARCH_WAIT_MS * 2 + CAR_TOP_TRACKS_WAIT_MS
+
 /** What a voice request came to, for the car to act on or say. */
 sealed interface CarVoiceAnswer {
     data class Play(val request: CarPlayRequest) : CarVoiceAnswer
@@ -123,6 +129,7 @@ class CarVoice(
     private val songs: suspend () -> List<Track>,
     private val searchWaitMs: Long = CAR_VOICE_SEARCH_WAIT_MS,
     private val topSongsWaitMs: Long = CAR_TOP_TRACKS_WAIT_MS,
+    private val answerWaitMs: Long = CAR_VOICE_ANSWER_WAIT_MS,
 ) {
     private class NotReadyException : Exception()
 
@@ -140,9 +147,20 @@ class CarVoice(
 
     /** A hit, a miss, or not ready. */
     suspend fun answer(request: CarVoiceRequest): CarVoiceAnswer = try {
-        play(request)?.let { CarVoiceAnswer.Play(it) } ?: CarVoiceAnswer.NotFound
+        withTimeoutOrNull(answerWaitMs) {
+            play(request)?.let { CarVoiceAnswer.Play(it) } ?: CarVoiceAnswer.NotFound
+        } ?: CarVoiceAnswer.NotReady
     } catch (e: NotReadyException) {
         CarVoiceAnswer.NotReady
+    }
+
+    /** A lookup that may be slow or fail: no answer in time, or a throw, is null (cancellation still propagates). */
+    private suspend fun <T> boundedOrNull(waitMs: Long, block: suspend () -> T?): T? = try {
+        withTimeoutOrNull(waitMs) { block() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** What to play, or null for [CarVoiceRequest.Resume] and when nothing was found. */
@@ -158,7 +176,7 @@ class CarVoice(
         q?.takeIf { it.tracks.isNotEmpty() }?.let { CarPlayRequest(it.tracks, 0, null, it.context) }
 
     private suspend fun artist(name: String): CarPlayRequest? {
-        queueOf(withTimeoutOrNull(topSongsWaitMs) { artistTopSongs(name) })?.let { return it }
+        queueOf(boundedOrNull(topSongsWaitMs) { artistTopSongs(name) })?.let { return it }
         val key = normalizeStr(name)
         val own = songs().filter { normalizeStr(it.artist) == key }
         return own.takeIf { it.isNotEmpty() }?.let { CarPlayRequest(it, 0, null) }
@@ -168,7 +186,7 @@ class CarVoice(
         val owner = artist ?: searchBounded(title, SEARCH_LIMIT)
             .firstOrNull { it.album != null && normalizeStr(it.album) == normalizeStr(title) }?.artist
             ?: return null
-        return queueOf(withTimeoutOrNull(topSongsWaitMs) { album(title, owner) })
+        return queueOf(boundedOrNull(topSongsWaitMs) { album(title, owner) })
     }
 
     private suspend fun track(title: String, artist: String?, query: String?): CarPlayRequest? {
@@ -189,7 +207,7 @@ class CarVoice(
                 artist(hit.artist)?.let { return it }
             }
             results.firstOrNull { it.album != null && normalizeStr(it.album) == key }?.let { hit ->
-                queueOf(withTimeoutOrNull(topSongsWaitMs) { album(hit.album!!, hit.artist) })?.let { return it }
+                queueOf(boundedOrNull(topSongsWaitMs) { album(hit.album!!, hit.artist) })?.let { return it }
             }
         }
         return CarPlayRequest(listOf(carVoiceTrack(results.first())), 0, null)
