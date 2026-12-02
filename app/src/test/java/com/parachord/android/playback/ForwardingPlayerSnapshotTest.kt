@@ -253,7 +253,9 @@ class ForwardingPlayerSnapshotTest {
         verify { listener.onMediaMetadataChanged(match { it.extras?.getLong(KEY_IMMERSIVE_AUDIO) == 1L }) }
 
         wrapper.updateQueueSnapshot(track("c"), listOf(track("u1")), currentImmersive = false)
-        assertNull("the label goes when the mix does", wrapper.mediaMetadata.extras)
+        // The playing item keeps its other extras (the artist link); only the label goes.
+        assertEquals("the label goes when the mix does", false,
+            wrapper.mediaMetadata.extras?.containsKey(KEY_IMMERSIVE_AUDIO) ?: false)
         // The first track, the label arriving, the label going.
         verify(exactly = 3) { listener.onMediaMetadataChanged(any()) }
     }
