@@ -56,4 +56,59 @@ class CarNowPlayingButtonsTest {
             carNowPlayingButtons(loved = true, spinoffMode = false, spinoffAvailable = true, spinoffLoading = true),
         )
     }
+
+    @Test
+    fun `the source button shows only when another source can play`() {
+        assertEquals(
+            listOf(CarNowPlayingButton.LOVE, CarNowPlayingButton.SPINOFF, CarNowPlayingButton.SOURCE),
+            carNowPlayingButtons(loved = false, spinoffMode = false, spinoffAvailable = true, switchableSources = 2),
+        )
+        assertEquals(
+            listOf(CarNowPlayingButton.LOVE, CarNowPlayingButton.SPINOFF),
+            carNowPlayingButtons(loved = false, spinoffMode = false, spinoffAvailable = true, switchableSources = 1),
+        )
+        assertEquals(emptyList<CarNowPlayingButton>(), carNowPlayingButtons(loved = null, spinoffMode = false, spinoffAvailable = true, switchableSources = 3))
+    }
+
+    @Test
+    fun `the source button steps to the next source and round again`() {
+        val order = listOf("applemusic", "spotify", "subsonic")
+        assertEquals("spotify", carNextSource(order, "applemusic"))
+        assertEquals("subsonic", carNextSource(order, "spotify"))
+        assertEquals("applemusic", carNextSource(order, "subsonic"))
+        // A source that isn't playable any more moves to the first.
+        assertEquals("applemusic", carNextSource(order, "localfiles"))
+        assertEquals(null, carNextSource(listOf("spotify"), "spotify"))
+        assertEquals(null, carNextSource(emptyList(), null))
+    }
+
+    @Test
+    fun `the source line names the playing service`() {
+        assertEquals("Playing from Apple Music", carSourceLabel("applemusic"))
+        assertEquals(null, carSourceLabel(null))
+        assertEquals(null, carSourceLabel(""))
+    }
+
+    @Test
+    fun `shuffle sits after the heart and spinoff — lit while on — left out when it can't change`() {
+        assertEquals(
+            listOf(CarNowPlayingButton.LOVE, CarNowPlayingButton.SPINOFF, CarNowPlayingButton.SHUFFLE_ON),
+            carNowPlayingButtons(loved = false, spinoffMode = false, spinoffAvailable = true, shuffle = true),
+        )
+        assertEquals(
+            listOf(CarNowPlayingButton.UNLOVE, CarNowPlayingButton.SPINOFF, CarNowPlayingButton.SHUFFLE_OFF),
+            carNowPlayingButtons(loved = true, spinoffMode = false, spinoffAvailable = true, shuffle = false),
+        )
+        assertEquals(
+            listOf(CarNowPlayingButton.LOVE, CarNowPlayingButton.END_SPINOFF),
+            carNowPlayingButtons(loved = false, spinoffMode = true, spinoffAvailable = true, shuffle = null),
+        )
+    }
+
+    @Test
+    fun `the subtitle carries where it plays from`() {
+        assertEquals("22-20s · Playing from Spotify", carNowPlayingSubtitle("22-20s", "spotify"))
+        assertEquals("22-20s", carNowPlayingSubtitle("22-20s", null))
+        assertEquals("Playing from Spotify", carNowPlayingSubtitle("", "spotify"))
+    }
 }

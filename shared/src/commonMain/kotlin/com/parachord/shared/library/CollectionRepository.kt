@@ -134,6 +134,12 @@ class CollectionRepository(
     /** The merged songs once the first rebuild is done (Collection Radio on a cold start). */
     suspend fun awaitSongs(): List<Track> = current().songs
 
+    /** The Collection's album cards once the first rebuild is done (the car's Albums tab). */
+    suspend fun awaitAlbums(): List<CollectionAlbum> = current().albums
+
+    /** The Collection's artist cards once the first rebuild is done (the car's Artists tab). */
+    suspend fun awaitArtists(): List<CollectionArtist> = current().artists
+
     /**
      * Search's Library rows over the merged songs ([LibraryTrackSearch]'s match
      * and order), so a song saved and on file is one row. Follows the lists.

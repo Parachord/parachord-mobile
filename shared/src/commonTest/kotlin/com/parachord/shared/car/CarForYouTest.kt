@@ -97,7 +97,7 @@ class CarForYouTest {
         val items = CarBrowse(FakeSourceForYou(), FakeRecommendations(state)).children(CarIds.FOR_YOU)
 
         assertEquals("action:collection-radio", items[0].id)
-        assertEquals("Play Collection Radio", items[0].title)
+        assertEquals("Collection Radio", items[0].title)
         assertTrue(items[0].isPlayable && !items[0].isBrowsable)
 
         assertEquals(
@@ -130,7 +130,7 @@ class CarForYouTest {
         )
         val tiles = carForYouTiles(state)
         // album a + album b + song s1: the repeat of album a is dropped, no listener row items exist.
-        assertEquals(listOf("a", "b", "s1"), tiles.map { it.item.id })
+        assertEquals(listOf("a", "b"), tiles.map { it.item.id })
     }
 
     @Test
@@ -277,6 +277,6 @@ class CarForYouTest {
     fun `an empty page still offers shuffle-all`() = runTest {
         val items = CarBrowse(FakeSourceForYou(), FakeRecommendations(page())).children(CarIds.FOR_YOU)
         assertEquals(listOf("action:collection-radio"), items.map { it.id })
-        assertEquals("Play Collection Radio", items[0].title)
+        assertEquals("Collection Radio", items[0].title)
     }
 }

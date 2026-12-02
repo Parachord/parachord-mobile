@@ -1080,6 +1080,52 @@ val androidModule = module {
     single {
         com.parachord.shared.car.CarBrowse(
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
+            // The artist page's Top 10: the phone's artist menu's own list.
+            artistTopSongs = { name ->
+                com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
+                    .artistTopSongs(name)
+            },
+            // Artist rows show the artist's photo, as the phone's artist cards do.
+            artistImage = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistImage(name) },
+            artistAlbums = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistAlbums(name) },
+            // For You's On air now: the saved friends' cached now-playing.
+            friends = { get<com.parachord.shared.db.dao.FriendDao>().getAllFriendsSync() },
+            // Home's Jump back in and Made from your listening, at the top of For You.
+            home = run {
+                val trackDao: com.parachord.shared.db.dao.TrackDao = get()
+                val playlistDao: com.parachord.shared.db.dao.PlaylistDao = get()
+                val libraryRepository: com.parachord.shared.repository.LibraryRepository = get()
+                val mixes: com.parachord.shared.repository.HistoryMixesRepository = get()
+                val stateHolder: com.parachord.android.playback.PlaybackStateHolder = get()
+                com.parachord.shared.car.RepositoryCarHome(
+                    playlists = { playlistDao.getAllSync() },
+                    collectionTracks = { trackDao.getAll().first() },
+                    mixesSnapshot = { mixes.mixes.value },
+                    loadMixes = { mixes.load() },
+                    playing = { stateHolder.state.value.playbackContext },
+                    freshDrops = { get<com.parachord.shared.home.HomeSources>().freshDrops.first() },
+                    criticalDarlings = { get<com.parachord.shared.home.HomeSources>().criticalDarlings.first() },
+                    loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
+                    queues = com.parachord.shared.home.HomeQueues(
+                        lovedTracks = {
+                            com.parachord.shared.repository.recentLoves(
+                                trackDao.getAll().first(), com.parachord.shared.home.HOME_RECENT_LOVES,
+                            )
+                        },
+                        playlistTracks = { id ->
+                            libraryRepository.getPlaylistTracks(id).first().map { libraryRepository.playlistTrackToTrackEntity(it) }
+                        },
+                        mixTracks = { url ->
+                            get<com.parachord.shared.deeplink.ProviderPlaylistResolver>().resolve(url)
+                                ?.let { com.parachord.shared.recommendations.servicePlaylistTracks(it) }
+                                .orEmpty()
+                        },
+                        catalogQueues = com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>()),
+                        // Collection Radio is the car tree's own tile; this queue never asks for it.
+                        collectionRadio = { null },
+                    ),
+                )
+            },
             // For You, on the car: the phone Recommendations page's own cached
             // snapshot, played through the same shared `recommendationItemPlay`.
             recommendations = run {
@@ -1090,6 +1136,12 @@ val androidModule = module {
                     pageSnapshot = { recommendationsRepository.page.value },
                     onCardShown = { item -> recommendationsRepository.cardShown(item) },
                     onImageFor = { item -> recommendationsRepository.images.imageFor(item) },
+                    // Weekly cards come without a cover: their mosaic's first, as the phone draws.
+                    weeklyCovers = com.parachord.shared.recommendations.WeeklyCovers(
+                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+                    ) { id ->
+                        get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(id).map { it.albumArt }
+                    },
                     load = { recommendationsRepository.load(force = false) },
                     playQueue = { row, item, rowItems ->
                         when (

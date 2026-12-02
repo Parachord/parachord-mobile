@@ -34,6 +34,11 @@ enum CarArtwork {
 
     /// The URLs to try for [item], best first.
     static func candidates(for item: CarItem) -> [String] {
+        // A Cover Art Archive thumbnail at the size a car shows it (shared rule).
+        itemCandidates(for: item).map { CarBrowseKt.carCoverUrl(url: $0) }
+    }
+
+    private static func itemCandidates(for item: CarItem) -> [String] {
         var urls: [String] = []
         if item.kind == .track {
             let artist = item.subtitle ?? ""
@@ -112,15 +117,18 @@ enum CarArtwork {
         case CarIds.shared.ARTISTS: name = "person.fill"
         case CarIds.shared.PLAYLISTS: name = "music.note.list"
         case CarIds.shared.LOVED: name = "heart.fill"
-        case CarIds.shared.COLLECTION_RADIO: name = "shuffle"
+        case CarIds.shared.COLLECTION_RADIO: name = "dot.radiowaves.left.and.right"
         default:
-            switch item.kind {
-            case .album: name = "square.stack"
+            // The shared rule (Android draws the same choice as desktop's icons).
+            switch CarBrowseKt.carPlaceholderArt(item: item) {
+            case .shuffle: name = "shuffle"
+            case .radio: name = "dot.radiowaves.left.and.right"
+            case .loved: name = "heart.fill"
+            case .play: name = "play.fill"
             case .artist: name = "person.fill"
             case .playlist: name = "music.note.list"
-            case .action: name = "shuffle"
-            case .folder: name = "folder"
-            default: name = "music.note"
+            case .music: name = "music.note"
+            default: name = "folder"
             }
         }
         return UIImage(systemName: name)

@@ -33,6 +33,12 @@ class RepositoryCarRecommendations(
     private val playQueue: suspend (RecommendationRow, RecommendationItem, List<RecommendationItem>) -> CatalogQueue?,
     private val onCardShown: suspend (RecommendationItem) -> Unit = {},
     private val onImageFor: suspend (RecommendationItem) -> String? = { it.imageUrl },
+    /**
+     * A weekly playlist's mosaic (the phone's [com.parachord.shared.recommendations.WeeklyCovers]):
+     * its first cover stands in for a weekly card that came with none. The first
+     * browse starts the load; the next one shows it.
+     */
+    private val weeklyCovers: com.parachord.shared.recommendations.WeeklyCovers? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) : CarRecommendationSource {
@@ -65,7 +71,9 @@ class RepositoryCarRecommendations(
         rowItems: List<RecommendationItem>,
     ): CatalogQueue? = playQueue(row, item, rowItems)
 
-    override suspend fun imageFor(item: RecommendationItem): String? = onImageFor(item)
+    override suspend fun imageFor(item: RecommendationItem): String? =
+        onImageFor(item)?.takeIf { it.isNotBlank() }
+            ?: item.weekly?.let { weeklyCovers?.covers(it.id)?.value?.firstOrNull() }
 
     override fun cardShown(item: RecommendationItem) {
         scope.launch {

@@ -95,6 +95,53 @@ class MediaArtworkProvider : ContentProvider() {
 
     companion object {
         private const val TAG = "MediaArtworkProvider"
+
+        /**
+         * `parachord-art:<drawable>`: one of the app's own `ic_car_art_*`
+         * drawables, drawn to a bitmap, for a car item with no cover (shared
+         * `carPlaceholderArt`). Only names with that prefix are drawn.
+         */
+        const val PLACEHOLDER_SCHEME = "parachord-art"
+
+        /**
+         * Rides on every artwork URI. A car keeps its own failure for a URI it
+         * couldn't load, so after a fix that lets covers load (four-label hosts,
+         * #928) the old URIs stayed blank: raising this gives every cover a new
+         * URI. The provider reads only the path ([extractValidKey]).
+         */
+        private const val URI_VERSION = 2
+        private const val PLACEHOLDER_PREFIX = "ic_car_art_"
+        private const val PLACEHOLDER_DIM = 256
+
+        /** Per registered URL key: the placeholder drawn when that cover can't be fetched. */
+        private val fallbacks = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        /** Draw [placeholder] (an `ic_car_art_*`) for [url] if its cover can't be fetched. */
+        fun setFallback(url: String, placeholder: String) {
+            if (url.isBlank() || !placeholder.startsWith(PLACEHOLDER_PREFIX)) return
+            if (fallbacks.size > MAX_REGISTRY_ENTRIES) fallbacks.clear()
+            fallbacks[keyForUrl(com.parachord.shared.car.carCoverUrl(url))] = placeholder
+        }
+
+        /** The `parachord-art:` URL for drawable [name] (an `ic_car_art_*`). */
+        fun placeholderUrl(name: String): String = "$PLACEHOLDER_SCHEME:$name"
+
+        private fun renderPlaceholder(context: Context, name: String?): ByteArray? {
+            if (name == null || !name.startsWith(PLACEHOLDER_PREFIX) || !name.all { it.isLetterOrDigit() || it == '_' }) return null
+            @android.annotation.SuppressLint("DiscouragedApi")
+            val id = context.resources.getIdentifier(name, "drawable", context.packageName)
+            if (id == 0) return null
+            val drawable = androidx.core.content.ContextCompat.getDrawable(context, id) ?: return null
+            val bitmap = android.graphics.Bitmap.createBitmap(PLACEHOLDER_DIM, PLACEHOLDER_DIM, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            drawable.setBounds(0, 0, PLACEHOLDER_DIM, PLACEHOLDER_DIM)
+            drawable.draw(canvas)
+            return java.io.ByteArrayOutputStream().use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                bitmap.recycle()
+                out.toByteArray()
+            }
+        }
         private const val AUTHORITY_SUFFIX = ".artwork"
         private const val CACHE_SUBDIR = "car_artwork"
         private const val MAX_REGISTRY_ENTRIES = 1_000
@@ -165,15 +212,18 @@ class MediaArtworkProvider : ContentProvider() {
          */
         fun uriFor(packageName: String, url: String?): Uri? {
             if (url.isNullOrBlank()) return null
+            // A Cover Art Archive thumbnail at the size a car shows it (shared rule).
+            @Suppress("NAME_SHADOWING")
+            val url = com.parachord.shared.car.carCoverUrl(url)
             val parsed = Uri.parse(url)
             if (isOwnUri(packageName, parsed)) return parsed
             val scheme = parsed.scheme?.lowercase() ?: return null
-            if (scheme != "https" && scheme != "content" && scheme != "file") return null
+            if (scheme != "https" && scheme != "content" && scheme != "file" && scheme != PLACEHOLDER_SCHEME) return null
             val key = keyForUrl(url)
             synchronized(registryLock) {
                 registry[key] = url
             }
-            return Uri.parse("content://${authority(packageName)}/$key")
+            return Uri.parse("content://${authority(packageName)}/$key?v=$URI_VERSION")
         }
 
         /**
@@ -248,6 +298,30 @@ class MediaArtworkProvider : ContentProvider() {
                 return cacheFile
             }
             val url = synchronized(registryLock) { registry[key] } ?: return null
+            return fetchAndCache(context, dir, cacheFile, key, url) ?: fallbackFile(context, dir, key)
+        }
+
+        /**
+         * The placeholder for [key] when its cover couldn't be fetched, so the
+         * car shows the item's icon rather than an empty square. Cached under its
+         * own name, never as [key]'s cover, so the cover is tried again next time.
+         */
+        private fun fallbackFile(context: Context, dir: File, key: String): File? {
+            val name = fallbacks[key] ?: return null
+            val file = File(dir, "placeholder_$name.jpg")
+            if (file.exists() && file.length() > 0L) return file
+            val png = renderPlaceholder(context, name) ?: return null
+            val jpeg = transcodeToBoundedJpeg(png, MAX_ARTWORK_DIM, JPEG_QUALITY) ?: return null
+            return try {
+                val tmp = File(dir, "${file.name}.tmp.${System.nanoTime()}")
+                FileOutputStream(tmp).use { it.write(jpeg) }
+                if (tmp.renameTo(file)) file else { tmp.delete(); null }
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        private fun fetchAndCache(context: Context, dir: File, cacheFile: File, key: String, url: String): File? {
             synchronized(lockForKey(key)) {
                 try {
                     if (cacheFile.exists() && cacheFile.length() > 0L) {
@@ -285,6 +359,7 @@ class MediaArtworkProvider : ContentProvider() {
                 "https" -> fetchHttps(url)
                 "content" -> readAllowedContentUri(context, uri)
                 "file" -> readLocalAppFile(context, uri)
+                PLACEHOLDER_SCHEME -> renderPlaceholder(context, uri.schemeSpecificPart)
                 else -> null
             }
         }

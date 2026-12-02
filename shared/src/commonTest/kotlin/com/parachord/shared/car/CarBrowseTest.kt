@@ -27,8 +27,21 @@ private class FakeSource(
         Track(id = "t-${row.playlistId}-${row.position}", title = row.trackTitle, artist = row.trackArtist)
 }
 
-private fun pl(id: String, name: String = id, updatedAt: Long = 0, owner: String? = null, art: String? = null) =
-    Playlist(id = id, name = name, updatedAt = updatedAt, ownerName = owner, artworkUrl = art)
+private fun pl(
+    id: String,
+    name: String = id,
+    updatedAt: Long = 0,
+    owner: String? = null,
+    art: String? = null,
+    tracksChangedAt: Long? = null,
+    lastChangeAdded: Int = 0,
+) = Playlist(
+    id = id, name = name, updatedAt = updatedAt, ownerName = owner, artworkUrl = art,
+    tracksChangedAt = tracksChangedAt, lastChangeAdded = lastChangeAdded,
+)
+
+private const val NOW = 1_800_000_000_000L
+private const val HOUR = 3_600_000L
 
 private fun row(pid: String, pos: Int) =
     PlaylistTrack(playlistId = pid, position = pos, trackTitle = "T$pos", trackArtist = "A$pos", trackAlbum = "Al$pos")
@@ -51,16 +64,20 @@ class CarBrowseTest {
     }
 
     @Test
-    fun `playlists are newest-updated first with owner subtitle`() = runTest {
+    fun `playlists are freshest first — by when their tracks changed — with Home's line`() = runTest {
         val src = FakeSource(playlists = listOf(
-            pl("old", updatedAt = 1, art = "file:/x"),
-            pl("new", updatedAt = 9, owner = "Jane", art = "http://a"),
+            // A sync stamps updatedAt on every pull; it never orders the list.
+            pl("old", updatedAt = NOW, art = "file:/x", tracksChangedAt = NOW - 30 * 24 * HOUR),
+            pl("new", updatedAt = 1, owner = "Jane", art = "http://a", tracksChangedAt = NOW - 2 * HOUR, lastChangeAdded = 3),
+            pl("undated", owner = "Bob"),
         ))
         // The tab leads with Loved Songs, then the playlists.
-        val items = CarBrowse(src).children(CarIds.PLAYLISTS).drop(1)
-        assertEquals(listOf("playlist:new", "playlist:old"), items.map { it.id })
-        assertEquals("Jane", items[0].subtitle)
-        assertEquals("Parachord", items[1].subtitle)
+        val items = CarBrowse(src, nowMs = { NOW }).children(CarIds.PLAYLISTS).drop(1)
+        assertEquals(listOf("playlist:new", "playlist:old", "playlist:undated"), items.map { it.id })
+        assertEquals("Δ 3 · Refreshed 2h ago", items[0].subtitle)
+        assertEquals("Refreshed 1mo ago", items[1].subtitle)
+        // No date at all: who made it, never "Refreshed 56y ago".
+        assertEquals("Bob", items[2].subtitle)
         assertEquals("file:/x", items[1].artworkUrl)
         assertTrue(items.all { it.kind == CarItemKind.PLAYLIST && it.isBrowsable && !it.isPlayable })
     }
@@ -186,10 +203,10 @@ class CarBrowseTest {
     fun `albums group the library's songs — one card per album — ordered by title`() = runTest {
         val src = FakeSource(
             library = listOf(
-                Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy", artworkUrl = "http://art/dummy"),
-                Track(id = "2", title = "Mysterons", artist = "Portishead", album = "Dummy"),
-                Track(id = "3", title = "Glory Box", artist = "Portishead", album = "Dummy"),
-                Track(id = "4", title = "Teardrop", artist = "Massive Attack", album = "Mezzanine"),
+                Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy", artworkUrl = "http://art/dummy", addedAt = 5),
+                Track(id = "2", title = "Mysterons", artist = "Portishead", album = "Dummy", addedAt = 9),
+                Track(id = "3", title = "Glory Box", artist = "Portishead", album = "Dummy", addedAt = 1),
+                Track(id = "4", title = "Teardrop", artist = "Massive Attack", album = "Mezzanine", addedAt = 7),
             ),
         )
         val b = CarBrowse(src)
@@ -198,12 +215,19 @@ class CarBrowseTest {
         assertEquals(listOf("Portishead", "Massive Attack"), items.map { it.subtitle })
         assertEquals("http://art/dummy", items[0].artworkUrl)
         assertTrue(items.all { it.isBrowsable && !it.isPlayable })
-        // Opening the album: Shuffle + its three songs.
+        // Opening the album: Go to the artist, Play, Shuffle, then its three songs.
         val children = b.children(items[0].id)
-        assertEquals(4, children.size)
-        assertEquals("Shuffle", children[0].title)
-        assertEquals("3 tracks", children[0].subtitle)
-        assertTrue(children.drop(1).all { it.kind == CarItemKind.TRACK })
+        assertEquals(listOf("Portishead", "Play", "Shuffle"), children.take(3).map { it.title })
+        assertEquals("Artist", children[0].subtitle)
+        assertEquals("3 tracks", children[1].subtitle)
+        assertEquals("artist:portishead", children[0].id)
+        assertTrue(children[0].isBrowsable)
+        assertEquals(3, children.drop(3).size)
+        assertTrue(children.drop(3).all { it.kind == CarItemKind.TRACK })
+        // Play is the album from its first track, unshuffled.
+        val play = b.playRequest(children[1].id)!!
+        assertEquals(0, play.startIndex)
+        assertEquals(false, play.shuffle)
     }
 
     @Test
@@ -336,7 +360,7 @@ class CarBrowseTest {
         )
         val b = CarBrowse(src)
         val album = b.children(CarIds.ALBUMS).first { it.title == "Dummy" }
-        val rows = b.children(album.id).drop(1) // past Shuffle
+        val rows = b.children(album.id).filter { it.kind == CarItemKind.TRACK }
         assertEquals(3, rows.size)
         val req = b.playRequest(rows[1].id)!!
         assertEquals(listOf("1", "2", "3"), req.tracks.map { it.id })
@@ -354,7 +378,8 @@ class CarBrowseTest {
         )
         val b = CarBrowse(src)
         val artist = b.children(CarIds.ARTISTS).single()
-        val rows = b.children(artist.id).drop(1)
+        // No catalog: the library's tracks, after Shuffle, then the albums.
+        val rows = b.children(artist.id).filter { it.kind == CarItemKind.TRACK }
         // Album order, not the merge order.
         assertEquals(listOf("Mysterons", "Roads"), rows.map { it.title })
         val req = b.playRequest(rows[1].id)!!
@@ -457,7 +482,7 @@ class CarBrowseTest {
         assertEquals("Shuffle everything in your library", b.item(CarIds.COLLECTION_RADIO)!!.subtitle)
         val p = b.item("playlist:p1")!!
         assertEquals("Road", p.title)
-        assertEquals("Jane", p.subtitle)
+        assertEquals("Jane", p.subtitle) // undated: who made it
         val t = b.item("loved-track:a")!!
         assertEquals("Title a", t.title)
         assertEquals("Album a", t.album)
@@ -485,5 +510,333 @@ class CarBrowseTest {
         assertFalse(b.isBrowseTreeId("search-track:1"))
         assertFalse(b.isBrowseTreeId("something"))
         assertFalse(b.isBrowseTreeId("playlist-track:x:y"))
+    }
+}
+
+class CarArtistPageTest {
+    private val library = listOf(
+        Track(id = "1", title = "Old Friends", artist = "Pinegrove", album = "Cardinal", year = 2016, trackNumber = 1),
+        Track(id = "2", title = "Intrepid", artist = "Pinegrove", album = "Skylight", year = 2018, trackNumber = 1),
+        Track(id = "3", title = "Need 2", artist = "Pinegrove", album = "Everything So Far", trackNumber = 1),
+        Track(id = "4", title = "Teardrop", artist = "Massive Attack", album = "Mezzanine", year = 1998),
+    )
+    private val top = (1..10).map { Track(id = "top$it", title = "Top $it", artist = "Pinegrove") }
+
+    private fun browse(answer: (suspend (String) -> com.parachord.shared.playback.CatalogQueue?)?) =
+        CarBrowse(FakeSource(library = library), artistTopSongs = answer)
+
+    @Test
+    fun `an artist page is Play top 10 tracks — then their albums newest first`() = runTest {
+        val b = browse { name ->
+            com.parachord.shared.playback.CatalogQueue(top, com.parachord.shared.playback.CatalogQueues.artistContext(name))
+        }
+        val rows = b.children(CarIds.artist("pinegrove"))
+        assertEquals("Play top 10 tracks", rows[0].title)
+        assertTrue(rows[0].isPlayable)
+        // No list of the tracks themselves: just the button, then the albums.
+        assertEquals(listOf(CarItemKind.ACTION, CarItemKind.ALBUM, CarItemKind.ALBUM, CarItemKind.ALBUM), rows.map { it.kind })
+        val albums = rows.filter { it.group == CarGroups.ALBUMS }
+        // Newest first; an album with no year last. Massive Attack's isn't theirs.
+        assertEquals(listOf("Skylight", "Cardinal", "Everything So Far"), albums.map { it.title })
+        assertEquals(listOf("2018", "2016", "Pinegrove"), albums.map { it.subtitle })
+        assertTrue(albums.all { it.itemLayout == CarItemLayout.GRID && it.isBrowsable })
+        val play = b.playRequest(rows[0].id)!!
+        assertEquals(top.map { it.id }, play.tracks.map { it.id })
+        assertEquals(0, play.startIndex)
+        assertEquals("artist", play.context?.type)
+    }
+
+    @Test
+    fun `with no top tracks the page lists their library tracks after Shuffle`() = runTest {
+        for (b in listOf(browse(null), browse { null }, browse { throw IllegalStateException("offline") })) {
+            val rows = b.children(CarIds.artist("pinegrove"))
+            assertEquals("Shuffle", rows[0].title)
+            assertEquals(
+                listOf("Old Friends", "Need 2", "Intrepid"),
+                rows.filter { it.group == CarGroups.IN_YOUR_LIBRARY }.map { it.title },
+            )
+            assertEquals(3, rows.count { it.group == CarGroups.ALBUMS })
+            assertNull(b.playRequest(CarIds.artistTop("pinegrove")))
+        }
+    }
+
+}
+
+class CarForYouHomeRowsTest {
+    private val playlist = Playlist(id = "p1", name = "Road Trip", tracksChangedAt = 5, artworkUrl = "https://art/p1")
+    private val love = Track(id = "t1", title = "Old Friends", artist = "Pinegrove", album = "Cardinal", addedAt = 9, artworkUrl = "https://art/cardinal")
+    private val mix = com.parachord.shared.home.HistoryMix(
+        id = "dj", name = "Daily Jams", title = "Daily Jams", url = "https://lb/dj",
+        resolverId = "listenbrainz", resolverName = "ListenBrainz", imageUrl = "https://art/dj",
+    )
+    private val played = mutableListOf<String>()
+
+    private val home = object : CarHomeSource {
+        override suspend fun rows() = CarHomeRows(
+            jump = listOf(com.parachord.shared.home.JumpTile.Playlist(playlist, "Playlist")),
+            loves = listOf(love),
+            mixes = listOf(mix),
+        )
+        override suspend fun playTile(tile: com.parachord.shared.home.JumpTile): com.parachord.shared.home.HomeQueue {
+            played += "tile"
+            return com.parachord.shared.home.HomeQueue.Play(listOf(love), com.parachord.shared.home.jumpTileContext(tile))
+        }
+        override suspend fun playMix(mix: com.parachord.shared.home.HistoryMix): com.parachord.shared.home.HomeQueue {
+            played += "mix:${mix.id}"
+            return com.parachord.shared.home.HomeQueue.Failed("Could not load Daily Jams")
+        }
+        override suspend fun playAlbum(title: String, artist: String): com.parachord.shared.home.HomeQueue {
+            played += "album:$title"
+            return com.parachord.shared.home.HomeQueue.Play(listOf(love), com.parachord.shared.playback.CatalogQueues.albumContext(title, artist))
+        }
+        override suspend fun playLoves(): com.parachord.shared.home.HomeQueue {
+            played += "loves"
+            return com.parachord.shared.home.HomeQueue.Play(listOf(love), com.parachord.shared.playback.PlaybackContext("loves", "Recent Loves"), null)
+        }
+    }
+
+    @Test
+    fun `for you opens with the radio — then Jump back in — then Made from your listening`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        assertEquals(listOf("browse:for-you", "browse:albums", "browse:artists", "browse:playlists"), b.children(CarIds.ROOT).map { it.id })
+        val items = b.children(CarIds.FOR_YOU)
+        assertEquals(CarIds.COLLECTION_RADIO, items[0].id)
+        // Collection Radio leads the Jump back in row rather than sitting alone.
+        assertEquals(listOf("Collection Radio", "Road Trip"), items.filter { it.group == "Jump back in" }.map { it.title })
+        assertEquals(
+            listOf("Recent Loves", "Daily Jams"),
+            items.filter { it.group == "Made from your listening" }.map { it.title },
+        )
+        assertEquals(null, items[0].artworkUrl) // the purple radio tile
+        assertEquals("https://art/p1", items[1].artworkUrl)
+        assertEquals("ListenBrainz", items.first { it.title == "Daily Jams" }.subtitle)
+    }
+
+    @Test
+    fun `a home tile plays its queue — and one that failed plays nothing`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        val tile = b.playRequest(CarIds.jump("playlist:p1"))!!
+        assertEquals(listOf("t1"), tile.tracks.map { it.id })
+        assertEquals("playlist", tile.context?.type)
+        assertEquals("loves", b.playRequest(CarIds.HOME_LOVES)!!.context?.type)
+        assertNull(b.playRequest(CarIds.mix("dj")))
+        assertNull(b.playRequest(CarIds.jump("playlist:gone")))
+        assertEquals(listOf("tile", "loves", "mix:dj"), played)
+        assertTrue(b.isBrowseTreeId(CarIds.mix("dj")))
+        assertTrue(b.isBrowseTreeId(CarIds.HOME_LOVES))
+    }
+
+    @Test
+    fun `a search lists albums that play and artists that open — never Various Artists`() = runTest {
+        val extras = carSearchExtras(
+            albums = listOf(com.parachord.shared.metadata.AlbumSearchResult(title = "Cardinal: Deluxe", artist = "Pinegrove")),
+            artists = listOf(
+                com.parachord.shared.metadata.ArtistInfo(name = "Pinegrove"),
+                com.parachord.shared.metadata.ArtistInfo(name = "Various Artists"),
+            ),
+        )
+        assertEquals(listOf("Cardinal: Deluxe", "Pinegrove"), extras.map { it.title })
+        assertEquals(listOf(CarGroups.ALBUMS, CarGroups.ARTISTS), extras.map { it.group })
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        // The album's title has a ':' of its own, and still plays as itself.
+        assertEquals("album", b.playRequest(extras[0].id)!!.context?.type)
+        assertEquals("album:Cardinal: Deluxe", played.last())
+        // An artist not in the library still has a page, with their name as written.
+        assertEquals("Pinegrove", b.item(extras[1].id)!!.title)
+        assertTrue(extras[1].isBrowsable)
+    }
+
+    @Test
+    fun `recommendations sit under a section named for what they are`() {
+        assertEquals("Albums you might love", carForYouGroup(com.parachord.shared.recommendations.RecommendationType.ALBUM))
+        assertEquals("Tracks for you", carForYouGroup(com.parachord.shared.recommendations.RecommendationType.SONG))
+    }
+}
+
+class CarPlaceholderArtTest {
+    private fun item(id: String, kind: CarItemKind) = CarItem(id, "x", null, null, null, false, true, kind)
+
+    @Test
+    fun `nothing is a blank square — and play and shuffle rows read as buttons`() {
+        assertEquals(CarArt.SHUFFLE, carPlaceholderArt(item(CarIds.albumShuffle("a"), CarItemKind.ACTION)))
+        assertEquals(CarArt.RADIO, carPlaceholderArt(item(CarIds.COLLECTION_RADIO, CarItemKind.ACTION)))
+        assertEquals(CarArt.PLAY, carPlaceholderArt(item(CarIds.artistTop("a"), CarItemKind.ACTION)))
+        assertEquals(CarArt.PLAY, carPlaceholderArt(item(CarIds.albumPlay("a"), CarItemKind.ACTION)))
+        assertEquals(CarArt.MUSIC, carPlaceholderArt(item("album:a", CarItemKind.ALBUM)))
+        assertEquals(CarArt.ARTIST, carPlaceholderArt(item("artist:a", CarItemKind.ARTIST)))
+        assertEquals(CarArt.PLAYLIST, carPlaceholderArt(item("playlist:a", CarItemKind.PLAYLIST)))
+        assertEquals(null, carPlaceholderArt(item(CarIds.ALBUMS, CarItemKind.FOLDER)))
+        assertEquals(CarArt.LOVED, carPlaceholderArt(item(CarIds.LOVED, CarItemKind.FOLDER)))
+        assertEquals(CarArt.ARTIST, carPlaceholderArt(item(CarIds.listenAlong("kutx"), CarItemKind.RECOMMENDATION)))
+    }
+}
+
+class CarArtistPhotoTest {
+    @Test
+    fun `artist rows show the artist's photo — and their cover when none answers`() = runTest {
+        val library = listOf(
+            Track(id = "1", title = "Spin Our Wheels", artist = "Sloan", album = "12", artworkUrl = "https://art/12"),
+            Track(id = "2", title = "Old Friends", artist = "Pinegrove", album = "Cardinal", artworkUrl = "https://art/cardinal"),
+        )
+        val b = CarBrowse(
+            FakeSource(library = library),
+            artistImage = { name -> if (name == "Sloan") "https://photo/sloan" else null },
+        )
+        val artists = b.children(CarIds.ARTISTS)
+        assertEquals(listOf("https://art/cardinal", "https://photo/sloan"), artists.map { it.artworkUrl })
+        val goTo = b.children(b.children(CarIds.ALBUMS).first { it.title == "12" }.id).first()
+        assertEquals("Sloan", goTo.title)
+        assertEquals("https://photo/sloan", goTo.artworkUrl)
+    }
+}
+
+class CarArtistDiscographyTest {
+    @Test
+    fun `an artist page lists their discography newest first — owned albums open — others play`() = runTest {
+        val library = listOf(Track(id = "1", title = "Spin Our Wheels", artist = "Sloan", album = "12", year = 2018, artworkUrl = "https://art/12"))
+        val disco = listOf(
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Twice Removed", artist = "Sloan", year = 1994),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "12", artist = "Sloan", year = 2018),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Steady", artist = "Sloan", year = 2022),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Steady - EP", artist = "Sloan", year = 2022),
+        )
+        val b = CarBrowse(FakeSource(library = library), artistAlbums = { disco })
+        val albums = b.children(CarIds.artist("sloan")).filter { it.group == CarGroups.ALBUMS }
+        assertEquals(listOf("Steady", "12", "Twice Removed"), albums.map { it.title })
+        assertEquals(listOf("2022", "2018", "1994"), albums.map { it.subtitle })
+        // "12" is in the library, so it opens its page; the others play.
+        assertTrue(albums[1].isBrowsable && !albums[1].isPlayable)
+        assertTrue(albums[0].isPlayable && !albums[0].isBrowsable)
+    }
+}
+
+class CarOnAirFriendsTest {
+    private val nowSec = com.parachord.shared.platform.currentTimeMillis() / 1000
+
+    private fun friend(id: String, track: String?, secondsAgo: Long, hides: Boolean = false) =
+        com.parachord.shared.model.Friend(
+            id = id, username = id, service = "listenbrainz", displayName = id.uppercase(), addedAt = 0,
+            cachedTrackName = track, cachedTrackArtist = "Artist $id", cachedTrackTimestamp = nowSec - secondsAgo,
+            hidesListening = hides,
+        )
+
+    @Test
+    fun `on air friends close For You — with what they're playing — and a tap names who to follow`() = runTest {
+        val list = listOf(
+            friend("kutx", "Overthrown", 30),
+            friend("old", "Gone", 3_600),
+            friend("hidden", "Secret", 10, hides = true),
+            friend("newer", "Spin Our Wheels", 5),
+        )
+        val b = CarBrowse(FakeSource(), home = null, friends = { list }, recommendations = null)
+        assertEquals(listOf("kutx", "newer").sorted(), carOnAirFriends(list).map { it.id }.sorted())
+        assertEquals("newer", carOnAirFriends(list).first().id)
+        val items = b.children(CarIds.FOR_YOU).filter { it.group == CarGroups.ON_AIR }
+        assertEquals(listOf("NEWER", "KUTX"), items.map { it.title })
+        assertEquals("Spin Our Wheels · Artist newer", items[0].subtitle)
+        assertEquals("kutx", b.listenAlongFriend(items[1].id)?.id)
+        // A tile tapped after its friend went quiet still follows them.
+        assertEquals("old", b.listenAlongFriend(CarIds.listenAlong("old"))?.id)
+        assertNull(b.listenAlongFriend(CarIds.listenAlong("nobody")))
+        assertNull(b.playRequest(items[0].id))
+        assertTrue(b.isBrowseTreeId(items[0].id))
+    }
+}
+
+class CarArtistReleaseSectionsTest {
+    @Test
+    fun `an artist page splits Albums — EPs — Singles — each newest first`() = runTest {
+        val disco = listOf(
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Steady", artist = "Sloan", year = 2022, releaseType = "album"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Spin Our Wheels", artist = "Sloan", year = 2018, releaseType = "single"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Peppermint", artist = "Sloan", year = 1992, releaseType = "EP"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Twice Removed", artist = "Sloan", year = 1994, releaseType = "album"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Live", artist = "Sloan", year = 2001, releaseType = "compilation"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Unknown", artist = "Sloan"),
+        )
+        val items = carArtistPageAlbums(disco, emptyList())
+        assertEquals(
+            listOf("Steady", "Live", "Twice Removed", "Unknown", "Peppermint", "Spin Our Wheels"),
+            items.map { it.title },
+        )
+        assertEquals(
+            listOf(CarGroups.ALBUMS, CarGroups.ALBUMS, CarGroups.ALBUMS, CarGroups.ALBUMS, CarGroups.EPS, CarGroups.SINGLES),
+            items.map { it.group },
+        )
+    }
+}
+
+class CarCoverUrlTest {
+    @Test
+    fun `cover art archive thumbnails are asked for at 500 px — other covers as given`() {
+        assertEquals(
+            "https://coverartarchive.org/release-group/668a1591-ea69-35da-8f88-82d01a329ccf/front-500",
+            carCoverUrl("https://coverartarchive.org/release-group/668a1591-ea69-35da-8f88-82d01a329ccf/front-250"),
+        )
+        assertEquals(
+            "https://coverartarchive.org/release/abc-123/front-500",
+            carCoverUrl("https://coverartarchive.org/release/abc-123/front-250.jpg"),
+        )
+        assertEquals("https://i.scdn.co/image/ab67", carCoverUrl("https://i.scdn.co/image/ab67"))
+        assertEquals(
+            "https://coverartarchive.org/release/abc/front",
+            carCoverUrl("https://coverartarchive.org/release/abc/front"),
+        )
+    }
+}
+
+class CarAlbumsFromCollectionTest {
+    @Test
+    fun `the albums tab is the collection's cards — not every loved song's album`() = runTest {
+        val loved = Track(id = "1", title = "Spin Our Wheels", artist = "Sloan", album = "12")
+        val card = com.parachord.shared.library.CollectionAlbum(
+            album = com.parachord.shared.model.Album(id = "a1", title = "Cardinal", artist = "Pinegrove", artworkUrl = "https://art/cardinal"),
+            key = "pinegrove:cardinal", savedIds = listOf("a1"),
+            tracks = listOf(Track(id = "2", title = "Old Friends", artist = "Pinegrove", album = "Cardinal")),
+            isLocal = false,
+        )
+        val source = object : CarLibrarySource by FakeSource(library = listOf(loved)) {
+            override suspend fun albums() = listOf(card)
+        }
+        val items = CarBrowse(source).children(CarIds.ALBUMS)
+        assertEquals(listOf("Cardinal"), items.map { it.title })
+        assertEquals(listOf("Old Friends"), CarBrowse(source).children(items[0].id).filter { it.kind == CarItemKind.TRACK }.map { it.title })
+    }
+
+    @Test
+    fun `a recommended playlist's tile names its service`() {
+        val item = com.parachord.shared.recommendations.RecommendationItem(
+            type = com.parachord.shared.recommendations.RecommendationType.PLAYLIST, id = "p", name = "Get Up!",
+            resolverId = "applemusic",
+        )
+        assertEquals("Apple Music", carForYouSubtitle(item))
+        assertEquals("Amazon Music", carForYouSubtitle(item.copy(resolverName = "Amazon Music")))
+    }
+}
+
+class CarArtistsFromCollectionTest {
+    @Test
+    fun `the artists tab is the collection's cards — not every loved song's artist`() = runTest {
+        val loved = Track(id = "1", title = "Spin Our Wheels", artist = "Sloan", album = "12")
+        val pg = Track(id = "2", title = "Old Friends", artist = "Pinegrove", album = "Cardinal")
+        val card = com.parachord.shared.library.CollectionArtist(
+            artist = com.parachord.shared.model.Artist(id = "ar1", name = "Pinegrove", imageUrl = "https://photo/pg"),
+            key = "pinegrove", trackCount = null, isLocal = false,
+        )
+        val source = object : CarLibrarySource by FakeSource(library = listOf(loved, pg)) {
+            override suspend fun artists() = listOf(card)
+        }
+        val items = CarBrowse(source).children(CarIds.ARTISTS)
+        assertEquals(listOf("Pinegrove"), items.map { it.title })
+        assertEquals("https://photo/pg", items[0].artworkUrl)
+    }
+}
+
+class CarTabIconTest {
+    @Test
+    fun `each root tab has its icon — nothing else does`() {
+        assertEquals(CarTabIcon.FOR_YOU, carTabIcon(CarIds.FOR_YOU))
+        assertEquals(CarTabIcon.PLAYLISTS, carTabIcon(CarIds.PLAYLISTS))
+        assertEquals(null, carTabIcon(CarIds.LOVED))
     }
 }

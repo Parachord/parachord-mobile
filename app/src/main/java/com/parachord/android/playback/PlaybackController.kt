@@ -1640,7 +1640,7 @@ class PlaybackController constructor(
         // The play buttons spin from here, the wait for the lock included,
         // until the engine has started it or the play failed
         // ([PlaybackState.isStartingPlay]).
-        playStartBegan()
+        playStartBegan(track)
         try {
             playTrackInternalLocked(track, skipReselect, advancing, userRequested, instead, generation, switchFrom)
         } finally {
@@ -1651,15 +1651,16 @@ class PlaybackController constructor(
     /** Plays under way in [playTrackInternal], for [PlaybackState.isStartingPlay]. */
     private var playStartsInFlight = 0
 
-    private fun playStartBegan() {
+    private fun playStartBegan(track: TrackEntity) {
         playStartsInFlight++
-        if (!stateHolder.state.value.isStartingPlay) stateHolder.update { copy(isStartingPlay = true) }
+        // The newest play's track: a Next while one starts shows the one asked for last.
+        stateHolder.update { copy(isStartingPlay = true, startingTrack = track) }
     }
 
     private fun playStartEnded() {
         playStartsInFlight = (playStartsInFlight - 1).coerceAtLeast(0)
         if (playStartsInFlight == 0 && stateHolder.state.value.isStartingPlay) {
-            stateHolder.update { copy(isStartingPlay = false) }
+            stateHolder.update { copy(isStartingPlay = false, startingTrack = null) }
         }
     }
 

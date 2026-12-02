@@ -33,4 +33,18 @@ class CarLayoutExtrasTest {
         assertEquals(4, h["android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"])
         assertEquals(4, h["android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"])
     }
+
+    @Test
+    fun `an item carries its section title and its own style`() {
+        val h = carItemHints("Albums", CarItemLayout.GRID)
+        assertEquals("Albums", h["android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"])
+        assertEquals(2, h["android.media.browse.CONTENT_STYLE_SINGLE_ITEM_HINT"])
+        assertEquals(1, carItemHints(null, CarItemLayout.LIST)["android.media.browse.CONTENT_STYLE_SINGLE_ITEM_HINT"])
+    }
+
+    @Test
+    fun `an item with neither carries no per-item hints`() {
+        assertTrue(carItemHints(null, null).isEmpty())
+        assertTrue(carItemHints("  ", null).isEmpty())
+    }
 }
