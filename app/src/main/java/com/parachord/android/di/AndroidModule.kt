@@ -1537,6 +1537,18 @@ val androidModule = module {
         )
     }
     singleOf(::DjToolExecutor)
+    // "Hey Google, play X on Parachord": the shared voice rules over the
+    // streaming search, the catalog queues and the Collection's songs.
+    single {
+        val resolverSearch: com.parachord.shared.resolver.ResolverSearch = get()
+        val catalogQueues = com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
+        com.parachord.shared.car.CarVoice(
+            search = { query, limit -> resolverSearch.search(query, limit) },
+            artistTopSongs = { name -> catalogQueues.artistTopSongs(name) },
+            album = { title, artist -> catalogQueues.album(title, artist) },
+            songs = { get<com.parachord.shared.library.CollectionRepository>().awaitSongs() },
+        )
+    }
 
     // ── Plugins ──────────────────────────────────────────────────────
 

@@ -1,0 +1,133 @@
+package com.parachord.shared.car
+
+import com.parachord.shared.metadata.TrackSearchResult
+import com.parachord.shared.model.Track
+import com.parachord.shared.platform.randomUUID
+import com.parachord.shared.playback.CatalogQueue
+import com.parachord.shared.resolver.normalizeStr
+import com.parachord.shared.resolver.selectBestMatch
+
+/**
+ * "Hey Google, play X on Parachord" (Android) and Siri's play intent (iOS):
+ * what was asked for, and what it plays. Both platforms read their voice
+ * request into [carVoiceRequest] and play [CarVoice.play]'s answer through
+ * the same path as a browse tap.
+ */
+sealed interface CarVoiceRequest {
+    /** "Play Parachord", with nothing named: carry on, or Collection Radio. */
+    data object Resume : CarVoiceRequest
+    data class Artist(val name: String) : CarVoiceRequest
+    data class Album(val title: String, val artist: String?) : CarVoiceRequest
+    data class Track(val title: String, val artist: String?) : CarVoiceRequest
+
+    /** Anything else said: an artist, an album or a song, found by searching. */
+    data class Words(val query: String) : CarVoiceRequest
+}
+
+// MediaStore.Audio.*.ENTRY_CONTENT_TYPE, the media-focus values a voice request carries.
+const val CAR_VOICE_FOCUS_ARTIST = "vnd.android.cursor.item/artist"
+const val CAR_VOICE_FOCUS_ALBUM = "vnd.android.cursor.item/album"
+const val CAR_VOICE_FOCUS_AUDIO = "vnd.android.cursor.item/audio"
+
+private val BY_SPLIT = Regex("""^(.+?)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+fun carVoiceRequest(
+    query: String?,
+    focus: String?,
+    artist: String?,
+    album: String?,
+    title: String?,
+): CarVoiceRequest {
+    val q = query?.trim().orEmpty()
+    val a = artist?.trim()?.ifEmpty { null }
+    val al = album?.trim()?.ifEmpty { null }
+    val t = title?.trim()?.ifEmpty { null }
+    when (focus) {
+        CAR_VOICE_FOCUS_ARTIST -> if (a != null) return CarVoiceRequest.Artist(a)
+        CAR_VOICE_FOCUS_ALBUM -> if (al != null) return CarVoiceRequest.Album(al, a)
+        CAR_VOICE_FOCUS_AUDIO -> if (t != null) return CarVoiceRequest.Track(t, a)
+    }
+    if (q.isEmpty()) {
+        return when {
+            t != null -> CarVoiceRequest.Track(t, a)
+            al != null -> CarVoiceRequest.Album(al, a)
+            a != null -> CarVoiceRequest.Artist(a)
+            else -> CarVoiceRequest.Resume
+        }
+    }
+    BY_SPLIT.matchEntire(q)?.let { m ->
+        return CarVoiceRequest.Track(m.groupValues[1].trim(), m.groupValues[2].trim())
+    }
+    return CarVoiceRequest.Words(q)
+}
+
+/** A search hit as a metadata-only track, which resolves when it plays. */
+fun carVoiceTrack(r: TrackSearchResult): Track = Track(
+    id = randomUUID(),
+    title = r.title,
+    artist = r.artist,
+    album = r.album,
+    duration = r.duration,
+    artworkUrl = r.artworkUrl,
+    spotifyId = r.spotifyId,
+    recordingMbid = r.mbid,
+)
+
+class CarVoice(
+    private val search: suspend (String, Int) -> List<TrackSearchResult>,
+    private val artistTopSongs: suspend (String) -> CatalogQueue?,
+    private val album: suspend (String, String) -> CatalogQueue?,
+    private val songs: suspend () -> List<Track>,
+) {
+    /** What to play, or null for [CarVoiceRequest.Resume] and when nothing was found. */
+    suspend fun play(request: CarVoiceRequest): CarPlayRequest? = when (request) {
+        CarVoiceRequest.Resume -> null
+        is CarVoiceRequest.Artist -> artist(request.name)
+        is CarVoiceRequest.Album -> albumPlay(request.title, request.artist)
+        is CarVoiceRequest.Track -> track(request.title, request.artist)
+        is CarVoiceRequest.Words -> words(request.query)
+    }
+
+    private fun queueOf(q: CatalogQueue?): CarPlayRequest? =
+        q?.takeIf { it.tracks.isNotEmpty() }?.let { CarPlayRequest(it.tracks, 0, null, it.context) }
+
+    private suspend fun artist(name: String): CarPlayRequest? {
+        queueOf(artistTopSongs(name))?.let { return it }
+        val key = normalizeStr(name)
+        val own = songs().filter { normalizeStr(it.artist) == key }
+        return own.takeIf { it.isNotEmpty() }?.let { CarPlayRequest(it, 0, null) }
+    }
+
+    private suspend fun albumPlay(title: String, artist: String?): CarPlayRequest? {
+        val owner = artist ?: search(title, SEARCH_LIMIT)
+            .firstOrNull { it.album != null && normalizeStr(it.album) == normalizeStr(title) }?.artist
+            ?: return null
+        return queueOf(album(title, owner))
+    }
+
+    private suspend fun track(title: String, artist: String?): CarPlayRequest? {
+        val results = search(listOfNotNull(artist, title).joinToString(" "), SEARCH_LIMIT)
+        val best = selectBestMatch(results, title, artist.orEmpty(), titleOf = { it.title }, artistOf = { it.artist })
+            ?: results.firstOrNull()
+        return best?.let { CarPlayRequest(listOf(carVoiceTrack(it)), 0, null) }
+    }
+
+    private suspend fun words(query: String): CarPlayRequest? {
+        val results = search(query, SEARCH_LIMIT)
+        if (results.isEmpty()) return null
+        val key = normalizeStr(query)
+        if (key.isNotEmpty()) {
+            results.firstOrNull { normalizeStr(it.artist) == key }?.let { hit ->
+                artist(hit.artist)?.let { return it }
+            }
+            results.firstOrNull { it.album != null && normalizeStr(it.album) == key }?.let { hit ->
+                queueOf(album(hit.album!!, hit.artist))?.let { return it }
+            }
+        }
+        return CarPlayRequest(listOf(carVoiceTrack(results.first())), 0, null)
+    }
+
+    private companion object {
+        const val SEARCH_LIMIT = 10
+    }
+}

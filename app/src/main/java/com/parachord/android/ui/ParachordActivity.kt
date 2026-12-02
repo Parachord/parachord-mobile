@@ -240,6 +240,17 @@ class ParachordActivity : ComponentActivity() {
     }
 
     private fun handleDeepLink(intent: Intent?) {
+        // "Play X on Parachord" from an assistant: the same voice path as Android Auto's.
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            startService(
+                Intent(this, com.parachord.android.playback.PlaybackService::class.java).apply {
+                    action = com.parachord.android.playback.PlaybackService.ACTION_VOICE_SEARCH
+                    putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_QUERY, intent.getStringExtra(android.app.SearchManager.QUERY) ?: "")
+                    putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_EXTRAS, intent.extras)
+                }
+            )
+            return
+        }
         val uri = resolveLaunchUri(intent) ?: return
         // Auth callbacks go directly to OAuthManager (fast path)
         if (uri.scheme == "parachord" && uri.host == "auth") {

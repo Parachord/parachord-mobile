@@ -11,4 +11,7 @@ object CarMessages {
      * when a tapped track's embed was refused for having no phone window.
      */
     const val OPEN_PARACHORD_ON_PHONE = "Open Parachord on your phone to play these tracks"
+
+    /** A voice request ("play X on Parachord") whose music couldn't be found. */
+    const val NOTHING_FOUND_FOR_VOICE = "Couldn’t find that in your music services."
 }
