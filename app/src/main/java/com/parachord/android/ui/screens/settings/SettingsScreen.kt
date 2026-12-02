@@ -1651,6 +1651,29 @@ private fun PluginConfigSheet(
                     )
                 }
 
+                // A chat/generate meta-service with fields of its own (#398):
+                // desktop turns it on only by its config's `enabled`, so a saved
+                // base URL or key doesn't offer it to the DJ chat on its own.
+                // Above its fields, which the hint points at.
+                if (com.parachord.shared.plugin.PluginFields.usesAiSwitch(plugin.sharedInfo)) {
+                    val aiState = com.parachord.shared.plugin.PluginFields.aiServiceSwitchState(
+                        plugin.sharedInfo,
+                        // Its saved fields decide whether a needed key is there;
+                        // the switch itself is the config's `enabled`.
+                        configJson = com.parachord.shared.plugin.PluginFields.configJsonOf(
+                            pluginConfigValues[plugin.id].orEmpty(),
+                        ),
+                        enabled = pluginAiEnabled,
+                    )
+                    PluginSwitchRow(
+                        label = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
+                        hint = aiState.hint,
+                        checked = aiState.checked,
+                        enabled = !aiState.disabled,
+                        onCheckedChange = onPluginAiEnabled,
+                    )
+                }
+
                 // Plugin-specific config. A plugin with `settings.configurable`
                 // fields and no settings of the app's own (Subsonic's server URL /
                 // username / password) gets the generic field editor; the plugins
@@ -1801,38 +1824,13 @@ private fun PluginConfigSheet(
                     // Generic .axe plugin: a music plug-in's "Enable X" is above
                     // (#707: it used to get a second "Enabled" switch here); a
                     // meta-service keeps this one as its "Enable X".
-                    else -> if (!isResolver) {
-                        // A chat/generate meta-service with fields of its own
-                        // (#398): desktop turns it on only by its config's
-                        // `enabled`, so a saved base URL or key doesn't offer it
-                        // to the DJ chat on its own. Others keep the old switch.
-                        if (com.parachord.shared.plugin.PluginFields.usesAiSwitch(plugin.sharedInfo)) {
-                            // Its saved fields decide whether a needed key is there;
-                            // the switch itself is the config's `enabled`.
-                            val aiState = com.parachord.shared.plugin.PluginFields.aiServiceSwitchState(
-                                plugin.sharedInfo,
-                                configJson = com.parachord.shared.plugin.PluginFields.configJsonOf(
-                                    pluginConfigValues[plugin.id].orEmpty(),
-                                ),
-                                enabled = pluginAiEnabled,
-                            )
-                            PluginSwitchRow(
-                                label = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
-                                hint = aiState.hint,
-                                checked = aiState.checked,
-                                enabled = !aiState.disabled,
-                                onCheckedChange = onPluginAiEnabled,
-                            )
-                        } else {
-                            ToggleableMetaConfig(
-                                isEnabled = isConnected,
-                                onToggle = onToggleConnection,
-                                title = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
-                                enabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "${plugin.name} is enabled" },
-                                disabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "Enable ${plugin.name}" },
-                            )
-                        }
-                    }
+                    else -> if (!isResolver) ToggleableMetaConfig(
+                        isEnabled = isConnected,
+                        onToggle = onToggleConnection,
+                        title = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
+                        enabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "${plugin.name} is enabled" },
+                        disabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "Enable ${plugin.name}" },
+                    )
                 }
                 // A plug-in's own loves (#861: Subsonic's stars, Apple Music's
                 // favourites, Plex's likes): the same rows as Last.fm's and

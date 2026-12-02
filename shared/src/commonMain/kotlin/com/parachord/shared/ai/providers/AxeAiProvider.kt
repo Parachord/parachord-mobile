@@ -46,10 +46,10 @@ class AxeAiProvider(
         tools: List<DjToolDefinition>,
         config: AiProviderConfig,
     ): AiChatResponse {
-        // The plug-in forwards these to its own endpoint, so they are the
-        // OpenAI-style objects desktop sends (snake_case `tool_calls` /
-        // `tool_call_id`): a camelCase key drops the tool round entirely.
-        val messagesJson = openAiMessages(messages, json).toString()
+        // Desktop's plug-in messages: flat `tool_calls` the plug-in wraps into
+        // its endpoint's own body. OpenAI's nested `function` object here would
+        // cost it `name` and `arguments`, and the endpoint would reject the turn.
+        val messagesJson = pluginMessages(messages, json).toString()
 
         val toolsJson = buildJsonArray {
             for (tool in tools) {

@@ -77,35 +77,15 @@ class ChatViewModel constructor(
         // A plug-in's settings changed (its sheet's Enable switch, a base URL).
         pluginUserConfig.revision,
     ) { chatGptKey, claudeKey, geminiKey, plugins, _ ->
-        val native = listOf(
-            AiProviderInfo("chatgpt", "ChatGPT", chatGptKey != null, ""),
-            AiProviderInfo("claude", "Claude", claudeKey != null, ""),
-            AiProviderInfo("gemini", "Google Gemini", geminiKey != null, ""),
-        )
-        native + axePluginProviders(plugins)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    /**
-     * The `.axe` AI providers beside the native ones, each with whether it can
-     * answer: the shared rule (`AiPluginProviders.isAvailable`) — a plug-in whose
-     * sheet edits its settings follows its "Enable X" switch, so filling in an
-     * endpoint doesn't by itself offer it to the DJ chat.
-     */
-    private suspend fun axePluginProviders(
-        plugins: List<com.parachord.shared.plugin.PluginManager.PluginInfo>,
-    ): List<AiProviderInfo> =
-        com.parachord.shared.ai.AiPluginProviders.candidates(plugins).map { plugin ->
-            AiProviderInfo(
-                id = plugin.id,
-                name = plugin.name,
-                isConfigured = com.parachord.shared.ai.AiPluginProviders.isAvailable(
-                    plugin,
-                    pluginUserConfig,
-                    settingsStore.getAiProviderApiKey(plugin.id),
-                ),
-                currentModel = "",
-            )
+        // Unused here: the keys come through the shared list below, which reads
+        // them again (the flows are only the trigger to recompute).
+        @Suppress("UNUSED_VARIABLE") val keys = listOf(chatGptKey, claudeKey, geminiKey)
+        // The native three, then each `.axe` AI provider beside them, with the
+        // shared rule for whether each can answer (`AiPluginProviders`).
+        com.parachord.shared.ai.AiPluginProviders.providers(plugins, pluginUserConfig) {
+            settingsStore.getAiProviderApiKey(it)
         }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
      * The provider whose saved messages are in [messages]. A queued prompt

@@ -5748,29 +5748,10 @@ class IosContainer private constructor() {
      * (#398).
      */
     @Throws(Throwable::class)
-    suspend fun aiChatProviders(): List<com.parachord.shared.ai.AiProviderInfo> {
-        val natives = listOf("chatgpt" to "ChatGPT", "claude" to "Claude", "gemini" to "Gemini").map { (id, name) ->
-            com.parachord.shared.ai.AiProviderInfo(
-                id = id,
-                name = name,
-                isConfigured = !settingsStore.getAiProviderApiKey(id).isNullOrBlank(),
-                currentModel = "",
-            )
+    suspend fun aiChatProviders(): List<com.parachord.shared.ai.AiProviderInfo> =
+        com.parachord.shared.ai.AiPluginProviders.providers(pluginManager.plugins.value, pluginUserConfig) {
+            settingsStore.getAiProviderApiKey(it)
         }
-        val plugins = com.parachord.shared.ai.AiPluginProviders.candidates(pluginManager.plugins.value).map { plugin ->
-            com.parachord.shared.ai.AiProviderInfo(
-                id = plugin.id,
-                name = plugin.name,
-                isConfigured = com.parachord.shared.ai.AiPluginProviders.isAvailable(
-                    plugin,
-                    pluginUserConfig,
-                    settingsStore.getAiProviderApiKey(plugin.id),
-                ),
-                currentModel = "",
-            )
-        }
-        return natives + plugins
-    }
 
     @Throws(Throwable::class)
     suspend fun chatProviderConfigured(providerId: String): Boolean =

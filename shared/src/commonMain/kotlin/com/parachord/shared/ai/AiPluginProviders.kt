@@ -14,8 +14,50 @@ import com.parachord.shared.plugin.PluginUserConfig
  * their ids — a plug-in never replaces a native provider, as before.
  */
 object AiPluginProviders {
+    /** The three the apps call natively, as (id, the name a picker shows). */
+    val NATIVE: List<Pair<String, String>> = listOf(
+        "chatgpt" to "ChatGPT",
+        "claude" to "Claude",
+        "gemini" to "Google Gemini",
+    )
+
     /** The ids the apps run natively. */
-    val NATIVE_PROVIDER_IDS: Set<String> = setOf("chatgpt", "claude", "gemini")
+    val NATIVE_PROVIDER_IDS: Set<String> = NATIVE.map { it.first }.toSet()
+
+    /**
+     * Everything a chat's provider picker lists, in order: the native three,
+     * available once the app has each one's key ([apiKeyOf]), then the `.axe`
+     * providers. One list for both apps, so the picker never differs by phone.
+     */
+    suspend fun providers(
+        plugins: List<PluginManager.PluginInfo>,
+        config: PluginUserConfig,
+        apiKeyOf: suspend (String) -> String?,
+    ): List<AiProviderInfo> {
+        // A key store that can't be read (locked keystore, a restored backup)
+        // reads as "no key" instead of taking the chat's list down with it.
+        suspend fun key(id: String): String? = try {
+            apiKeyOf(id)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        val natives = NATIVE.map { (id, name) ->
+            AiProviderInfo(id = id, name = name, isConfigured = !key(id).isNullOrBlank(), currentModel = "")
+        }
+        val pluginProviders = candidates(plugins).map { plugin ->
+            val available = try {
+                isAvailable(plugin, config, key(plugin.id))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            AiProviderInfo(id = plugin.id, name = plugin.name, isConfigured = available, currentModel = "")
+        }
+        return natives + pluginProviders
+    }
 
     /**
      * The `.axe` AI providers to offer in a chat (loaded plugins, native ids

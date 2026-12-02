@@ -215,8 +215,8 @@ final class SettingsViewModel {
     func loadPluginAiSwitch(_ id: String) async -> PluginSwitchState? {
         try? await container.pluginAiSwitch(id: id)
     }
-    func setPluginAiEnabled(_ id: String, _ on: Bool) {
-        Task { try? await container.setPluginAiEnabled(id: id, enabled: on) }
+    func setPluginAiEnabled(_ id: String, _ on: Bool) async {
+        try? await container.setPluginAiEnabled(id: id, enabled: on)
     }
     func testConnection(_ id: String) {
         guard !connectionTesting.contains(id) else { return }
@@ -2056,9 +2056,15 @@ private struct AiServiceSwitchRow: View {
         Toggle(isOn: Binding(
             get: { shown?.checked ?? false },
             set: { on in
-                model.setPluginAiEnabled(service.id, on)
-                state = PluginSwitchState(shown: true, checked: on, disabled: shown?.disabled ?? false,
-                                          hint: shown?.hint ?? "")
+                // The row shows what the config holds once the write lands, read
+                // again here: a refused write must not leave it reading on.
+                Task { @MainActor in
+                    await model.setPluginAiEnabled(service.id, on)
+                    read += 1
+                    let mine = read
+                    let answer = await model.loadPluginAiSwitch(service.id)
+                    if mine == read { state = answer }
+                }
             }
         )) {
             VStack(alignment: .leading, spacing: 2) {

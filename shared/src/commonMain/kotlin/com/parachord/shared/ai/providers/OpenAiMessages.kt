@@ -14,34 +14,19 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * The OpenAI-style message array a tool-calling provider sends — the wire shape
- * `ChatGptProvider` builds and an `.axe` AI plug-in forwards to its own
- * endpoint unchanged (customllm's OpenAI- and Anthropic-compatible paths read
- * exactly these keys, and desktop's `messages` are these objects).
+ * The OpenAI-style message array a provider sends to OpenAI's own API, which is
+ * what `ChatGptProvider` posts: tool calls nested as OpenAI's wire format wants
+ * them (`{ id, type: "function", function: { name, arguments } }`, `arguments` a
+ * JSON string).
  *
- * - `user` / `system`: `{ role, content }`.
- * - `assistant` with tool calls: `{ role, content, tool_calls: [{ id, type:
- *   "function", function: { name, arguments } }] }` — `arguments` a JSON string,
- *   as every OpenAI-compatible API expects.
- * - `tool`: `{ role, name, tool_call_id, content }`, which is what continues the
- *   round: without `tool_call_id` the next request is rejected.
- *
- * Snake_case throughout: a plug-in passes these straight to its endpoint, so a
- * camelCase key would silently drop the tool round.
+ * An `.axe` AI plug-in gets [pluginMessages] instead: desktop hands a plug-in
+ * the calls flat, because the plug-in builds its endpoint's own body from them.
  */
 fun openAiMessages(messages: List<ChatMessage>, json: Json): JsonArray = buildJsonArray {
     for (msg in messages) {
         add(
-            when (msg.role) {
-                ChatRole.USER -> buildJsonObject {
-                    put("role", "user")
-                    put("content", msg.content)
-                }
-                ChatRole.SYSTEM -> buildJsonObject {
-                    put("role", "system")
-                    put("content", msg.content)
-                }
-                ChatRole.ASSISTANT -> buildJsonObject {
+            if (msg.role == ChatRole.ASSISTANT) {
+                buildJsonObject {
                     put("role", "assistant")
                     val calls = msg.toolCalls
                     if (!calls.isNullOrEmpty()) {
@@ -51,18 +36,76 @@ fun openAiMessages(messages: List<ChatMessage>, json: Json): JsonArray = buildJs
                         put("content", msg.content)
                     }
                 }
-                ChatRole.TOOL -> buildJsonObject {
-                    put("role", "tool")
-                    put("tool_call_id", msg.toolCallId ?: "")
-                    put("content", msg.content)
-                    if (msg.toolName != null) put("name", msg.toolName)
-                }
+            } else {
+                messageJson(msg, json)
             },
         )
     }
 }
 
-/** One assistant turn's `tool_calls` array, in the shape each provider's API takes. */
+/** A user, system or tool turn: the rows both shapes spell the same way. */
+private fun messageJson(msg: ChatMessage, json: Json): JsonObject = buildJsonObject {
+    when (msg.role) {
+        ChatRole.USER -> {
+            put("role", "user")
+            put("content", msg.content)
+        }
+        ChatRole.SYSTEM -> {
+            put("role", "system")
+            put("content", msg.content)
+        }
+        ChatRole.TOOL -> {
+            put("role", "tool")
+            put("tool_call_id", msg.toolCallId ?: "")
+            put("content", msg.content)
+            if (msg.toolName != null) put("name", msg.toolName)
+        }
+        else -> put("content", msg.content)
+    }
+}
+
+/**
+ * The messages an `.axe` AI plug-in is called with — desktop's shape
+ * (`app.js`'s `this.messages`), which both shipped chat plug-ins read:
+ *
+ * - `assistant` with tool calls: `{ role, content, tool_calls: [{ id, name,
+ *   arguments }] }` — **flat**, `arguments` the object itself. customllm and
+ *   ollama wrap these into their endpoint's format themselves; given OpenAI's
+ *   nested `function` object they lose `name` and `arguments` and the endpoint
+ *   rejects the turn.
+ * - `tool`: `{ role, name, tool_call_id, content }`, which continues the round.
+ *
+ * Snake_case throughout, as desktop's are.
+ */
+fun pluginMessages(messages: List<ChatMessage>, json: Json): JsonArray = buildJsonArray {
+    for (msg in messages) {
+        add(
+            when (msg.role) {
+                ChatRole.ASSISTANT -> buildJsonObject {
+                    put("role", "assistant")
+                    val calls = msg.toolCalls
+                    if (!calls.isNullOrEmpty()) {
+                        put("content", msg.content)
+                        put("tool_calls", buildJsonArray {
+                            for (tc in calls) {
+                                add(buildJsonObject {
+                                    put("id", tc.id)
+                                    put("name", tc.name)
+                                    put("arguments", mapToJsonElement(tc.arguments))
+                                })
+                            }
+                        })
+                    } else {
+                        put("content", msg.content)
+                    }
+                }
+                else -> messageJson(msg, json)
+            },
+        )
+    }
+}
+
+/** One assistant turn's `tool_calls` array, in the shape OpenAI's API takes. */
 private fun toolCallsJson(calls: List<ToolCall>, json: Json): JsonArray = buildJsonArray {
     for (tc in calls) {
         add(

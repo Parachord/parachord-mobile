@@ -1386,10 +1386,15 @@ class PluginManager constructor(
         return PluginFields.options(field, PluginFields.parseModelOptions(listModels(pluginId, configJson)))
     }
 
-    /** The model id a plug-in's manifest seeds its picker with (desktop: `config.model || setting.default`). */
+    /**
+     * The model id a plug-in's manifest seeds its picker with (desktop:
+     * `config.model || setting.default`), whether its `model` field is a static
+     * `select` (Claude's) or a `dynamic-select`.
+     */
     fun modelDefault(pluginId: String): String =
         plugins.value.firstOrNull { it.id == pluginId }
-            ?.let { PluginFields.modelField(it.configFields)?.defaultValue }
+            ?.configFields?.firstOrNull { it.key == "model" }
+            ?.defaultValue
             .orEmpty()
 
     // ── Helpers ───────────────────────────────────────────────────────
