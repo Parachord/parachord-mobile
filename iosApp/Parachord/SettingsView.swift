@@ -182,21 +182,34 @@ final class SettingsViewModel {
     /// Saves the fields; the container puts the plug-in in or out of
     /// `active_resolvers` by its configured answer, and the list follows.
     func savePluginFields(_ id: String, _ values: [String: String]) {
-        Task { @MainActor in
-            let configured = try? await container.savePluginConfig(id: id, values: values)
-            pluginFieldValues[id] = (try? await container.pluginConfigValues(id: id)) ?? values
-            connectionTests[id] = nil
-            if let configured {
-                pluginConfigured[id] = configured.boolValue
-                if configured.boolValue { activeResolvers.insert(id) } else { activeResolvers.remove(id) }
-            }
-            recomputeResolvers()
+        Task { @MainActor in await savePluginFieldsAwait(id, values) }
+    }
+    /// The same, awaited: a caller that must act on the saved state (a model
+    /// list read with the new endpoint) waits for it instead of racing it.
+    func savePluginFieldsAwait(_ id: String, _ values: [String: String]) async {
+        let configured = try? await container.savePluginConfig(id: id, values: values)
+        pluginFieldValues[id] = (try? await container.pluginConfigValues(id: id)) ?? values
+        connectionTests[id] = nil
+        if let configured {
+            pluginConfigured[id] = configured.boolValue
+            if configured.boolValue { activeResolvers.insert(id) } else { activeResolvers.remove(id) }
         }
+        recomputeResolvers()
     }
     /// A `dynamic-select` model list, read from the plug-in (#398); its own
     /// `fallbackOptions` stand in when the plug-in answers nothing.
     func pluginModelOptions(_ id: String) async -> [IosPluginOption] {
         (try? await container.pluginModelOptions(id: id)) ?? []
+    }
+    /// The saved field values as one stable string, for a view that must re-read
+    /// after a save (`AiServiceSwitchRow`).
+    func pluginFieldFingerprint(_ id: String) -> String {
+        (pluginFieldValues[id] ?? [:]).sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }.joined(separator: "|")
+    }
+    /// Whether saving these values should refetch the model list (shared rule, #398).
+    func pluginSavesRefetchModels(_ id: String, before: [String: String], saved: [String: String]) -> Bool {
+        container.pluginSavesRefetchModels(id: id, before: before, saved: saved)
     }
     /// A chat/generate meta-service's own on switch (its `config.enabled`, #398).
     func loadPluginAiSwitch(_ id: String) async -> PluginSwitchState? {
@@ -2054,7 +2067,10 @@ private struct AiServiceSwitchRow: View {
         }
         .tint(PC.accent)
         .disabled(shown?.disabled ?? false)
-        .task(id: service.id) { state = await model.loadPluginAiSwitch(service.id) }
+        // Re-read after a save: a plug-in that needed a key is unlocked by it.
+        .task(id: model.pluginFieldFingerprint(service.id)) {
+            state = await model.loadPluginAiSwitch(service.id)
+        }
     }
 }
 
@@ -2079,10 +2095,6 @@ private struct PluginFieldsSection: View {
         return fetchedModels.isEmpty ? field.fallbackOptions : fetchedModels
     }
 
-    /// A closed list: a `select`, or a `dynamic-select` that takes only its models.
-    private func isChoiceField(_ field: IosPluginField) -> Bool {
-        field.type == "select" || (field.type == "dynamic-select" && !field.allowCustom)
-    }
 
     var body: some View {
         let fields = model.fields(service.id)
@@ -2092,7 +2104,7 @@ private struct PluginFieldsSection: View {
                 let choices = options(field)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(field.label).font(.system(size: 13)).foregroundStyle(PC.fg2)
-                    if isChoiceField(field) {
+                    if field.choice {
                         // The value has to be one the plug-in offers: a picker
                         // (desktop's Select). A saved id the list no longer
                         // carries stays selectable, so nothing silently changes.
@@ -2113,7 +2125,7 @@ private struct PluginFieldsSection: View {
                             } else {
                                 TextField(field.placeholder, text: binding(field.key))
                                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                                    .keyboardType(field.type == "number" ? .numbersAndPunctuation : .default)
+                                    .keyboardType(field.number ? .numberPad : .default)
                             }
                             if field.secret {
                                 Button(shown.contains(field.key) ? "Hide" : "Show") {
@@ -2162,11 +2174,16 @@ private struct PluginFieldsSection: View {
                 .accessibilityElement(children: .combine)
             }
             Button("Save") {
-                // A changed endpoint or dialect changes what the server can
-                // serve, so its models are read again (desktop's refetch, #398).
-                let refetch = drafts.keys.contains { ["baseUrl", "endpoint", "api"].contains($0) } && modelField != nil
-                model.savePluginFields(service.id, drafts)
-                if refetch { loadModels() }
+                // A changed endpoint, dialect or key changes what the server can
+                // serve, so its models are read again — AFTER the save lands, or
+                // the list would come from the old address (desktop's refetch, #398).
+                let values = drafts
+                let before = model.pluginFieldValues[service.id] ?? [:]
+                let refetch = model.pluginSavesRefetchModels(service.id, before: before, saved: values)
+                Task { @MainActor in
+                    await model.savePluginFieldsAwait(service.id, values)
+                    if refetch { loadModels() }
+                }
             }
                 .foregroundStyle(PC.accent)
             Button {

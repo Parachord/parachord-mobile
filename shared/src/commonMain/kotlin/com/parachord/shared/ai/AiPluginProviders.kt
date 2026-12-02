@@ -17,9 +17,14 @@ object AiPluginProviders {
     /** The ids the apps run natively. */
     val NATIVE_PROVIDER_IDS: Set<String> = setOf("chatgpt", "claude", "gemini")
 
-    /** The `.axe` AI providers to offer (loaded plugins, native ids excluded). */
+    /**
+     * The `.axe` AI providers to offer in a chat (loaded plugins, native ids
+     * excluded). A `generate`-only plug-in is left out: it writes AI playlists
+     * and implements no `chat`, so offering it would only fail on the first
+     * message.
+     */
     fun candidates(plugins: List<PluginManager.PluginInfo>): List<PluginManager.PluginInfo> =
-        plugins.filter { PluginFields.isAiService(it) && it.id !in NATIVE_PROVIDER_IDS }
+        plugins.filter { it.capabilities["chat"] == true && it.id !in NATIVE_PROVIDER_IDS }
 
     /**
      * Whether a provider can answer right now.

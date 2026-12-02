@@ -318,6 +318,10 @@ data class IosPluginField(
     val fallbackOptions: List<IosPluginOption> = emptyList(),
     /** A `dynamic-select` whose value may be typed: its models are suggestions, not a closed list. */
     val allowCustom: Boolean = false,
+    /** A closed list — the value is one of [options] / [fallbackOptions] (shared `PluginFields.Control.CHOICE`). */
+    val choice: Boolean = false,
+    /** A number keyboard (shared `Control.NUMBER`). */
+    val number: Boolean = false,
 )
 
 /** One choice of a `select` / `dynamic-select` field. */
@@ -4169,6 +4173,10 @@ class IosContainer private constructor() {
                 options = it.options.map { o -> IosPluginOption(o.value, o.label) },
                 fallbackOptions = it.fallbackOptions.map { o -> IosPluginOption(o.value, o.label) },
                 allowCustom = it.allowCustom,
+                choice = com.parachord.shared.plugin.PluginFields.control(it) ==
+                    com.parachord.shared.plugin.PluginFields.Control.CHOICE,
+                number = com.parachord.shared.plugin.PluginFields.control(it) ==
+                    com.parachord.shared.plugin.PluginFields.Control.NUMBER,
             )
         }
 
@@ -4202,6 +4210,14 @@ class IosContainer private constructor() {
             .options(field, com.parachord.shared.plugin.PluginFields.parseModelOptions(raw))
             .map { IosPluginOption(it.value, it.label) }
     }
+
+    /**
+     * Whether saving these field values should refetch the model list (shared
+     * `PluginFields.saveRefetchesModelList`, #398): a changed endpoint, dialect
+     * or key, and only for a plug-in that has a model field.
+     */
+    fun pluginSavesRefetchModels(id: String, before: Map<String, String>, saved: Map<String, String>): Boolean =
+        com.parachord.shared.plugin.PluginFields.saveRefetchesModelList(pluginUserConfig.fields(id), before, saved)
 
     /**
      * A chat/generate meta-service's own on switch (#398): desktop's

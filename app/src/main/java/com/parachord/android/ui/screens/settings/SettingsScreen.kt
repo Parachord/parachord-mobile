@@ -2872,11 +2872,11 @@ private fun PluginFieldsConfig(
         val value = editValues[field.key] ?: ""
         val onValue: (String) -> Unit = { editValues = editValues + (field.key to it) }
 
-        // A `select`, or a `dynamic-select` that takes only the listed models: a
-        // closed list, so it reads as a picker (desktop's Select).
-        if (com.parachord.shared.plugin.PluginFields.isSelect(field) ||
-            (com.parachord.shared.plugin.PluginFields.isDynamicSelect(field) &&
-                !com.parachord.shared.plugin.PluginFields.allowsCustom(field))
+        // The control is the manifest's call, decided once in shared
+        // `PluginFields.control`: a closed list reads as a picker, a model id
+        // that may be typed as free text with its list as suggestions.
+        if (com.parachord.shared.plugin.PluginFields.control(field) ==
+            com.parachord.shared.plugin.PluginFields.Control.CHOICE
         ) {
             PluginChoiceField(
                 label = field.label,
@@ -2888,7 +2888,8 @@ private fun PluginFieldsConfig(
             )
         } else {
             var showPassword by remember(field.key) { mutableStateOf(false) }
-            val isPassword = com.parachord.shared.plugin.PluginFields.isPassword(field)
+            val control = com.parachord.shared.plugin.PluginFields.control(field)
+            val isPassword = control == com.parachord.shared.plugin.PluginFields.Control.PASSWORD
             OutlinedTextField(
                 value = value,
                 onValueChange = onValue,
@@ -2897,7 +2898,7 @@ private fun PluginFieldsConfig(
                 supportingText = field.description?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
                 singleLine = true,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = if (com.parachord.shared.plugin.PluginFields.isNumber(field)) {
+                    keyboardType = if (control == com.parachord.shared.plugin.PluginFields.Control.NUMBER) {
                         androidx.compose.ui.text.input.KeyboardType.Number
                     } else {
                         androidx.compose.ui.text.input.KeyboardType.Text

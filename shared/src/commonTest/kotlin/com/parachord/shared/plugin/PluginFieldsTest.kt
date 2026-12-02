@@ -91,8 +91,9 @@ class PluginFieldsTest {
     fun `the API key is the password field — and its label reads as a key`() {
         assertEquals("apiKey", PluginFields.authFieldKey(listOf(apiKey, dialect, baseUrl, model)))
         assertEquals("token", PluginFields.authFieldKey(listOf(field("token", "password"))))
-        // No password field (a token passed in the URL, say): the config's plain apiKey.
-        assertNull(PluginFields.authFieldKey(listOf(baseUrl, dialect, model)))
+        // No password field: the first field that isn't the model is the key
+        // (desktop's authFieldOf), here the endpoint the plug-in needs.
+        assertEquals("baseUrl", PluginFields.authFieldKey(listOf(baseUrl, dialect, model)))
         // Desktop's keyLabel: the manifest's own label, `api`/`id` upper-cased
         // ("API key" stays "API key", "api token" becomes "API token").
         assertEquals("API key", PluginFields.authFieldLabel(listOf(apiKey)))
@@ -196,15 +197,57 @@ class PluginFieldsTest {
     }
 
     @Test
-    fun `a stored config tells whether anything was ever set`() {
-        assertFalse(PluginFields.configHasValues("{}"))
-        assertFalse(PluginFields.configHasValues(null))
-        assertFalse(PluginFields.configHasValues("""{"enabled":true}"""))
-        assertTrue(PluginFields.configHasValues("""{"baseUrl":"http://localhost:1234/v1"}"""))
+    fun `the stored on switch is read as a boolean — whatever else the config holds`() {
         assertNull(PluginFields.enabledFlag("{}"))
+        assertNull(PluginFields.enabledFlag(null))
         assertNull(PluginFields.enabledFlag("""{"enabled":"true"}"""))
         assertEquals(true, PluginFields.enabledFlag("""{"enabled":true}"""))
         assertEquals(false, PluginFields.enabledFlag("""{"enabled":false}"""))
+    }
+
+    // ── The control, the key field, and a save's refetch ───────────
+
+    @Test
+    fun `the control follows the manifest's type — a model id may be a picker or free text`() {
+        assertEquals(PluginFields.Control.CHOICE, PluginFields.control(dialect))
+        assertEquals(PluginFields.Control.PASSWORD, PluginFields.control(apiKey))
+        assertEquals(PluginFields.Control.NUMBER, PluginFields.control(field("maxTokens", "number")))
+        assertEquals(PluginFields.Control.TEXT, PluginFields.control(baseUrl))
+        // allowCustom: a typed id with suggestions, not a closed list.
+        assertEquals(PluginFields.Control.SUGGESTIONS, PluginFields.control(model))
+        assertEquals(
+            PluginFields.Control.CHOICE,
+            PluginFields.control(field("model", "dynamic-select", fallbackOptions = listOf("a" to "A"))),
+        )
+    }
+
+    @Test
+    fun `a client id or username can be the key field — never the model`() {
+        // Desktop's authFieldOf: the first field that isn't the model.
+        assertEquals("clientId", PluginFields.authFieldKey(listOf(field("clientId"), field("model", "dynamic-select"))))
+        assertEquals("API key", PluginFields.authFieldLabel(listOf(field("clientId").copy(label = "API key"))))
+        // A password field still wins over an earlier text field.
+        assertEquals("token", PluginFields.authFieldKey(listOf(field("clientId"), field("token", "password"))))
+        assertNull(PluginFields.authFieldKey(listOf(field("model", "dynamic-select"))))
+    }
+
+    @Test
+    fun `a save refetches the model list only when the endpoint — dialect or key — changed`() {
+        val fields = listOf(apiKey, dialect, baseUrl, model)
+        fun refetch(before: Map<String, String>, saved: Map<String, String>) =
+            PluginFields.saveRefetchesModelList(fields, before, saved)
+
+        val before = mapOf("baseUrl" to "http://localhost:1234/v1", "api" to "openai", "apiKey" to "sk-1", "maxTokens" to "1024")
+        // The endpoint, the dialect or the key: what the server serves follows them.
+        assertTrue(refetch(before, mapOf("baseUrl" to "http://studio.example/v1")))
+        assertTrue(refetch(before, mapOf("api" to "anthropic")))
+        assertTrue(refetch(before, mapOf("apiKey" to "sk-2")))
+        // A re-save of the same values, or an unrelated field: no request.
+        assertFalse(refetch(before, mapOf("baseUrl" to "http://localhost:1234/v1")))
+        assertFalse(refetch(before, mapOf("maxTokens" to "2048")))
+        assertFalse(refetch(before, emptyMap()))
+        // A plug-in with no model field has no list to refetch.
+        assertFalse(PluginFields.saveRefetchesModelList(listOf(apiKey, baseUrl), before, mapOf("baseUrl" to "x")))
     }
 
     // ── The config an AI plug-in is called with ────────────────────

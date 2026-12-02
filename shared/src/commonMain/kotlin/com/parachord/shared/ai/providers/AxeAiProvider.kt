@@ -9,7 +9,6 @@ import com.parachord.shared.ai.ToolCall
 import com.parachord.shared.ai.jsonElementToMap
 import com.parachord.shared.ai.mapToJsonElement
 import com.parachord.shared.platform.Log
-import com.parachord.shared.plugin.PluginFields
 import com.parachord.shared.plugin.PluginManager
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
@@ -106,18 +105,5 @@ class AxeAiProvider(
             // Treat the whole answer as text content (a plug-in that answered prose).
             AiChatResponse(content = resultJson)
         }
-    }
-
-    /**
-     * The plug-in's model list: its `listModels(config)` answer, else the models
-     * its manifest already carries — a `select`'s curated `options`, or a
-     * `dynamic-select`'s `fallbackOptions` (desktop's render precedence).
-     */
-    suspend fun listModels(config: AiProviderConfig): List<String> {
-        val field = PluginFields.modelField(
-            pluginManager.plugins.value.firstOrNull { it.id == id }?.configFields.orEmpty(),
-        ) ?: return emptyList()
-        val fetched = PluginFields.parseModelOptions(pluginManager.listModels(id, configJson(config)))
-        return PluginFields.options(field, fetched).map { it.value }
     }
 }

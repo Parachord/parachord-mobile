@@ -186,6 +186,9 @@ class PluginUserConfig(
         val saved = mergeConfigPatch(savedValues(pluginId), buildJsonObject { put(PluginFields.ENABLED_KEY, enabled) })
         secureStore.set(savedKey(pluginId), saved.toString())
         dropConfigCache()
+        // The running plug-in's own config follows at once, as after a save: a
+        // plug-in reading `getConfig()` sees the switch.
+        onConfigSaved(pluginId)
     }
 
     /**

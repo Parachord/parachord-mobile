@@ -264,8 +264,8 @@ class SettingsViewModel constructor(
 
     /**
      * A plug-in's `dynamic-select` choices (#398): what its `listModels(config)`
-     * answered, while it reads, and whether the read got nothing (so the sheet
-     * shows its manifest's `fallbackOptions` and can offer Try again).
+     * answered, and whether a read is running. An answer that listed nothing
+     * leaves its manifest's `fallbackOptions` in place, with Refresh models.
      */
     data class PluginModels(
         val loading: Boolean = false,
@@ -321,10 +321,13 @@ class SettingsViewModel constructor(
     /** Save the plugin's fields (passwords to the secure store) and re-test its readiness. */
     fun savePluginConfig(pluginId: String, values: Map<String, String>) {
         viewModelScope.launch {
+            val fields = pluginUserConfig.fields(pluginId)
+            // What was saved before this edit, to tell a change from a re-save.
+            val before = fields.associate { it.key to pluginUserConfig.value(pluginId, it) }
             pluginUserConfig.save(pluginId, values)
-            // A changed endpoint or dialect changes what the server can serve, so
-            // its model list is read again (desktop's refetchModels, #398).
-            if (values.keys.any { com.parachord.shared.plugin.PluginFields.refetchesModelList(it) }) {
+            // A changed endpoint, dialect or key changes what the server can
+            // serve, so its model list is read again (desktop's refetchModels, #398).
+            if (com.parachord.shared.plugin.PluginFields.saveRefetchesModelList(fields, before, values)) {
                 loadPluginModels(pluginId)
             }
             loadPluginConfig(pluginId)

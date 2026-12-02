@@ -7,9 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The generic field editor's rules, ported from desktop's plugin settings
@@ -50,6 +47,32 @@ object PluginFields {
     /** Whether changing [key] (a field a person just saved) should refetch the model list. */
     fun refetchesModelList(key: String): Boolean = key in MODEL_REFETCH_KEYS
 
+    /**
+     * The control a field gets (desktop's render branches). Both apps switch on
+     * this, so neither decides from the raw type string — a new type is handled
+     * once, here.
+     */
+    enum class Control {
+        /** A one-line text field. */
+        TEXT,
+        /** A text field that hides what is typed (secure store). */
+        PASSWORD,
+        /** A number keyboard (a token budget). */
+        NUMBER,
+        /** A picker of the field's own choices: a `select`, or a `dynamic-select` that only takes its models. */
+        CHOICE,
+        /** Free text whose suggestions are a model list (`allowCustom`): an id the endpoint doesn't list still saves. */
+        SUGGESTIONS,
+    }
+
+    fun control(field: PluginManager.PluginConfigField): Control = when {
+        isPassword(field) -> Control.PASSWORD
+        isNumber(field) -> Control.NUMBER
+        isSelect(field) -> Control.CHOICE
+        isDynamicSelect(field) -> if (field.allowCustom) Control.SUGGESTIONS else Control.CHOICE
+        else -> Control.TEXT
+    }
+
     fun isPassword(field: PluginManager.PluginConfigField): Boolean = field.type == PASSWORD
     fun isSelect(field: PluginManager.PluginConfigField): Boolean = field.type == SELECT
     fun isDynamicSelect(field: PluginManager.PluginConfigField): Boolean = field.type == DYNAMIC_SELECT
@@ -60,12 +83,14 @@ object PluginFields {
         isDynamicSelect(field) && field.allowCustom
 
     /**
-     * The field holding the API key: the first `password` field (desktop's
-     * AI-settings block picks it that way), else null — the config's plain
-     * `apiKey`, which [aiServiceSwitchState] falls back to.
+     * The field holding the key the service needs: its first `password` field
+     * (desktop's AI-settings block picks that way), else the first field that
+     * isn't the model (desktop's `authFieldOf` — a client id or a username can
+     * be the key), else null and [aiServiceSwitchState] reads a plain `apiKey`.
      */
     fun authFieldKey(fields: List<PluginManager.PluginConfigField>): String? =
         fields.firstOrNull { it.type == PASSWORD }?.key
+            ?: fields.firstOrNull { it.key != "model" }?.key
 
     /**
      * That field's label, for "Add your API key below first": desktop's
@@ -129,13 +154,9 @@ object PluginFields {
                 is JsonPrimitive -> entry.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
                     ?.let { PluginManager.PluginConfigOption(it, it) }
                 is JsonObject -> {
-                    val value = entry["value"]?.jsonPrimitive?.contentOrNull
-                        ?: entry["id"]?.jsonPrimitive?.contentOrNull
-                    value?.takeIf { it.isNotBlank() }?.let {
-                        PluginManager.PluginConfigOption(
-                            it,
-                            entry["label"]?.jsonPrimitive?.contentOrNull ?: it,
-                        )
+                    fun text(key: String) = (entry[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    (text("value") ?: text("id"))?.takeIf { it.isNotBlank() }?.let { value ->
+                        PluginManager.PluginConfigOption(value, text("label") ?: value)
                     }
                 }
                 else -> null
@@ -146,15 +167,6 @@ object PluginFields {
     /** The model field of a plugin, when it declares one (the only field a `listModels` call serves). */
     fun modelField(fields: List<PluginManager.PluginConfigField>): PluginManager.PluginConfigField? =
         fields.firstOrNull { it.key == "model" && isDynamicSelect(it) }
-
-    /** Whether a stored config JSON holds any value at all (a plug-in that has been set up). */
-    fun configHasValues(configJson: String?): Boolean {
-        if (configJson.isNullOrBlank()) return false
-        val obj = try { json.parseToJsonElement(configJson) as? JsonObject } catch (_: Exception) { null }
-        return obj?.any { (key, value) ->
-            key != ENABLED_KEY && (value as? JsonPrimitive)?.content?.isNotBlank() == true
-        } == true
-    }
 
     /** The key the AI services' on switch is stored under (desktop's `config.enabled`). */
     const val ENABLED_KEY = "enabled"
@@ -220,6 +232,24 @@ object PluginFields {
     fun configJsonOf(values: Map<String, String>): String = JsonObject(
         values.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) },
     ).toString()
+
+    /**
+     * Whether a save should refetch the model list, as desktop does on change:
+     * the endpoint or the dialect decides what the server serves, and the key
+     * can unlock the list. Compares with what was saved before, so saving an
+     * unrelated field (a token budget) asks the plug-in nothing.
+     */
+    fun saveRefetchesModelList(
+        fields: List<PluginManager.PluginConfigField>,
+        before: Map<String, String>,
+        saved: Map<String, String>,
+    ): Boolean {
+        if (modelField(fields) == null) return false
+        val key = authFieldKey(fields)
+        return saved.any { (field, value) ->
+            (refetchesModelList(field) || field == key) && value != before[field].orEmpty()
+        }
+    }
 
     /** One key's stored text value in a config JSON ("" when unset). */
     fun storedValue(configJson: String?, key: String): String {
