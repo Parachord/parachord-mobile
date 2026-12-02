@@ -311,15 +311,16 @@ final class BackupModel {
                 confirmBody = summary.body
                 showConfirm = true
             } else {
-                error = summary.error.isEmpty ? BackupCopy.shared.UNREADABLE : summary.error
                 // A wrong passphrase keeps the file: ask again rather than
-                // making the person pick it a second time, and say why.
+                // making the person pick it a second time, and say why in
+                // that sheet (not on the tab behind it).
                 if summary.retryPassphrase {
                     passphrasePrompt = BackupPassphrasePrompt(
                         forRestore: true,
                         error: summary.error,
                     )
                 } else {
+                    error = summary.error.isEmpty ? BackupCopy.shared.UNREADABLE : summary.error
                     discardImport()
                 }
             }
