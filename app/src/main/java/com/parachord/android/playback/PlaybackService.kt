@@ -497,6 +497,13 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        // A friend's recent or top list that landed after their page was built.
+        serviceScope.launch {
+            org.koin.java.KoinJavaComponent.get<com.parachord.shared.car.CarChildrenChanges>(
+                com.parachord.shared.car.CarChildrenChanges::class.java,
+            ).changes.collect { mediaSession?.notifyChildrenChanged(it, Int.MAX_VALUE, null) }
+        }
+
         // Home and Recommendations are read once when the car opens them, and on a cold start its
         // sources (the recommendations page, the history mixes, Home's feeds,
         // friends' now playing) arrive after that, so the car kept a short tab.

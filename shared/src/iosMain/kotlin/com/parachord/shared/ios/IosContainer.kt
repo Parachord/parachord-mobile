@@ -2073,6 +2073,9 @@ class IosContainer private constructor() {
     // as Android's Koin binding builds it (AndroidModule: CarBrowse(daoCarLibrarySource(...))).
     val carBrowse: com.parachord.shared.car.CarBrowse by lazy {
         com.parachord.shared.car.CarBrowse(
+            // No push to CarPlay: a list rebuilds when its screen is shown again, and the friend's
+            // late recent or top list is read from the cache then.
+            onChildrenChanged = { },
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
             artistTopSongs = { name -> artistTopSongsQueue(name) },

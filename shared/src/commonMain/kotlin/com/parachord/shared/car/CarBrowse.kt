@@ -97,6 +97,21 @@ const val CAR_FRIEND_TRACKS_WAIT_MS = 8_000L
 /** Once one of a friend's recent and top lists has answered, the other gets this much longer. */
 const val CAR_FRIEND_SECOND_SOURCE_WAIT_MS = 2_000L
 
+/**
+ * Tells a car which parent ids to read again ([CarBrowse]'s `onChildrenChanged`). Android's
+ * playback service collects [changes] and notifies its media session.
+ */
+class CarChildrenChanges {
+    private val flow = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val changes: kotlinx.coroutines.flow.SharedFlow<String> get() = flow
+    fun notify(parentId: String) {
+        flow.tryEmit(parentId)
+    }
+}
+
+/** How long a friend's recent or top list is reused before it is asked for again. */
+const val FRIEND_LIST_TTL_MS = 5 * 60_000L
+
 /** Rows of a friend's page that get a cover lookup (the phone's `ARTWORK_LOOKUP_LIMIT`). */
 const val CAR_FRIEND_TRACK_COVERS = 15
 
@@ -655,6 +670,14 @@ class CarBrowse(
      */
     private val trackCover: (suspend (Track) -> String?)? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
+    /**
+     * Called with a parent id (`CarIds.friend(id)`) when a list that arrived after its page was
+     * built has landed, so the car can ask for that page again.
+     */
+    private val onChildrenChanged: (parentId: String) -> Unit = {},
+    /** Where a friend's lists keep loading after their page was built. */
+    private val backgroundScope: kotlinx.coroutines.CoroutineScope =
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
 ) {
 
     suspend fun children(parentId: String): List<CarItem> {
@@ -984,20 +1007,56 @@ class CarBrowse(
         album = null, isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
     )
 
+    private class FriendList(val at: Long, val tracks: List<Track>)
+
+    private val friendLists = HashMap<String, FriendList>()
+    private val friendInflight = HashMap<String, kotlinx.coroutines.Deferred<List<Track>>>()
+    private val friendListsLock = kotlinx.coroutines.sync.Mutex()
+
+    /** Requests whose page has stopped waiting: only their landing tells the car. */
+    private val friendPageDone = HashSet<String>()
+
+    /**
+     * A friend's list from [lookup]: the answer kept for [FRIEND_LIST_TTL_MS], else one shared
+     * request that keeps running in [backgroundScope] for up to [CAR_FRIEND_TRACKS_WAIT_MS]
+     * whoever stopped waiting for it. An answer that lands after a page was built tells the car
+     * the friend's page changed. A failed or slow request keeps nothing and is asked again.
+     */
+    private suspend fun friendSource(
+        f: com.parachord.shared.model.Friend,
+        kind: String,
+        lookup: (suspend (com.parachord.shared.model.Friend) -> List<Track>)?,
+    ): kotlinx.coroutines.Deferred<List<Track>> {
+        if (lookup == null) return kotlinx.coroutines.CompletableDeferred(emptyList())
+        val key = "$kind:${f.id}"
+        return friendListsLock.withLock {
+            friendLists[key]?.takeIf { nowMs() - it.at < FRIEND_LIST_TTL_MS }
+                ?.let { return@withLock kotlinx.coroutines.CompletableDeferred(it.tracks) }
+            friendInflight[key] ?: run { friendPageDone.remove(key); null } ?: backgroundScope.async {
+                val answer = try {
+                    kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) { lookup(f) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                val pageGone = friendListsLock.withLock {
+                    friendInflight.remove(key)
+                    if (answer != null) friendLists[key] = FriendList(nowMs(), answer)
+                    friendPageDone.remove(key)
+                }
+                if (pageGone && !answer.isNullOrEmpty()) onChildrenChanged(CarIds.friend(f.id))
+                answer.orEmpty()
+            }.also { friendInflight[key] = it }
+        }
+    }
+
     /** A friend's tracks from [lookup], or none when there's no source, it fails or is slow. */
     private suspend fun friendTracks(
         f: com.parachord.shared.model.Friend,
         lookup: (suspend (com.parachord.shared.model.Friend) -> List<Track>)?,
-    ): List<Track> {
-        lookup ?: return emptyList()
-        return try {
-            kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) { lookup(f) }.orEmpty()
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
+        kind: String,
+    ): List<Track> = friendSource(f, kind, lookup).await()
 
     private fun friendTrackKey(t: Track) = "${normalizeStr(t.artist)}|${normalizeStr(t.title)}"
 
@@ -1020,9 +1079,9 @@ class CarBrowse(
      */
     private suspend fun friendRecentAndTop(
         f: com.parachord.shared.model.Friend,
-    ): Pair<List<Track>, List<Track>> = kotlinx.coroutines.coroutineScope {
-        val r = async { friendTracksOrEmpty(f, friendRecentTracks) }
-        val t = async { friendTracksOrEmpty(f, friendTopTracks) }
+    ): Pair<List<Track>, List<Track>> {
+        val r = friendSource(f, "recent", friendRecentTracks)
+        val t = friendSource(f, "top", friendTopTracks)
         kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) {
             kotlinx.coroutines.selects.select<Unit> {
                 r.onAwait { }
@@ -1033,25 +1092,12 @@ class CarBrowse(
                 t.await()
             }
         }
-        val answered = (if (r.isCompleted) r.await() else emptyList()) to
-            (if (t.isCompleted) t.await() else emptyList())
-        r.cancel()
-        t.cancel()
-        answered
-    }
-
-    private suspend fun friendTracksOrEmpty(
-        f: com.parachord.shared.model.Friend,
-        lookup: (suspend (com.parachord.shared.model.Friend) -> List<Track>)?,
-    ): List<Track> {
-        lookup ?: return emptyList()
-        return try {
-            lookup(f)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
+        friendListsLock.withLock {
+            if (!r.isCompleted) friendPageDone.add("recent:${f.id}")
+            if (!t.isCompleted) friendPageDone.add("top:${f.id}")
         }
+        return (if (r.isCompleted) r.await() else emptyList()) to
+            (if (t.isCompleted) t.await() else emptyList())
     }
 
     /** Covers looked up this session by [friendTrackKey]; null is a lookup that answered with none. */
@@ -1099,12 +1145,12 @@ class CarBrowse(
 
     private suspend fun friendRecentRequest(friendId: String): CarPlayRequest? {
         val f = savedFriends().firstOrNull { it.id == friendId } ?: return null
-        return groupRequest(friendTracks(f, friendRecentTracks), null, 0, friendContext(f))
+        return groupRequest(friendTracks(f, friendRecentTracks, "recent"), null, 0, friendContext(f))
     }
 
     private suspend fun friendTopRequest(friendId: String, key: String): CarPlayRequest? {
         val f = savedFriends().firstOrNull { it.id == friendId } ?: return null
-        val top = friendTracks(f, friendTopTracks).distinctBy { friendTrackKey(it) }
+        val top = friendTracks(f, friendTopTracks, "top").distinctBy { friendTrackKey(it) }
         val start = top.indexOfFirst { friendTrackKey(it) == key }.takeIf { it >= 0 } ?: return null
         return groupRequest(top, null, start, friendContext(f))
     }

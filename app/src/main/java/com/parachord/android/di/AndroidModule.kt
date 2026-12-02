@@ -1077,9 +1077,12 @@ val androidModule = module {
         )
     }
 
+    single { com.parachord.shared.car.CarChildrenChanges() }
     // The car browse tree (Android Auto, and CarPlay through the same logic).
     single {
         com.parachord.shared.car.CarBrowse(
+            // A friend's list that landed after their page was built: the car reads the page again.
+            onChildrenChanged = get<com.parachord.shared.car.CarChildrenChanges>()::notify,
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
             // The artist page's Top 10: the phone's artist menu's own list.
             artistTopSongs = { name ->

@@ -968,14 +968,18 @@ class CarFriendsTest {
     private val zed = friend("zed", "Zed")
     private fun song(title: String, artist: String = "Band") = Track(id = "x-$title", title = title, artist = artist)
 
-    private fun browse(
+    private fun kotlinx.coroutines.test.TestScope.browse(
         recent: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("R1"), song("R2")) },
         top: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("T1"), song("T2"), song("T3")) },
         cover: (suspend (Track) -> String?)? = null,
         friends: List<com.parachord.shared.model.Friend> = listOf(zed, kutx, ann),
+        scope: kotlinx.coroutines.CoroutineScope? = null,
+        changed: (String) -> Unit = {},
     ) = CarBrowse(
         FakeSource(), friends = { friends },
         friendRecentTracks = recent, friendTopTracks = top, trackCover = cover,
+        onChildrenChanged = changed,
+        backgroundScope = scope ?: this.backgroundScope,
     )
 
     private fun lastFm(id: String, name: String, onAir: Boolean) =
@@ -1063,7 +1067,7 @@ class CarFriendsTest {
 
     @Test
     fun `top tracks show within 2 s of the first answer when recent listens are slow`() = runTest {
-        val rows = browse(recent = { kotlinx.coroutines.delay(6_000); listOf(song("R1")) })
+        val rows = browse(recent = { kotlinx.coroutines.delay(6_000); listOf(song("R1")) }, scope = backgroundScope)
             .children(CarIds.friend("ann"))
         assertEquals(CAR_FRIEND_SECOND_SOURCE_WAIT_MS, currentTime)
         assertEquals(3, rows.count { it.group == CarGroups.TOP_TRACKS })
@@ -1071,8 +1075,41 @@ class CarFriendsTest {
     }
 
     @Test
+    fun `recent listens slower than the wait appear later and the car is told`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        val first = b.children(CarIds.friend("ann"))
+        assertTrue(first.none { it.title == "Play recent listens" })
+        assertEquals(3, first.count { it.group == CarGroups.TOP_TRACKS })
+        assertTrue(changed.isEmpty())
+        kotlinx.coroutines.delay(4_000)
+        assertEquals(listOf(CarIds.friend("ann")), changed)
+        val next = b.children(CarIds.friend("ann"))
+        assertEquals("Play recent listens", next.first { it.id == CarIds.friendRecent("ann") }.title)
+        val req = b.playRequest(CarIds.friendRecent("ann"))
+        assertEquals(1, req?.tracks?.size)
+        assertEquals(1, changed.size)
+    }
+
+    @Test
+    fun `a source slower than 8 s never lands and nobody is told`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            recent = { kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS + 1_000); listOf(song("R1")) },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        b.children(CarIds.friend("ann"))
+        kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS * 2)
+        assertTrue(changed.isEmpty())
+        assertTrue(b.children(CarIds.friend("ann")).none { it.title == "Play recent listens" })
+    }
+
+    @Test
     fun `a second source that answers inside the 2 s is on the page`() = runTest {
-        val rows = browse(recent = { kotlinx.coroutines.delay(1_500); listOf(song("R1")) })
+        val rows = browse(recent = { kotlinx.coroutines.delay(1_500); listOf(song("R1")) }, scope = backgroundScope)
             .children(CarIds.friend("ann"))
         assertTrue(rows.any { it.title == "Play recent listens" })
         assertEquals(1_500L, currentTime)
@@ -1082,10 +1119,10 @@ class CarFriendsTest {
     fun `a Last_fm friend's recent listens that take 5 s still get the Play recent listens row`() = runTest {
         val fred = lastFm("fred", "Fred McIntyre", onAir = false)
         // The Last.fm gate is shared with the friends' activity refresh: the request queues behind it.
-        val rows = browse(friends = listOf(fred), top = { kotlinx.coroutines.delay(5_000); listOf(song("T1")) }, recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) })
+        val rows = browse(friends = listOf(fred), top = { kotlinx.coroutines.delay(5_000); listOf(song("T1")) }, recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) }, scope = backgroundScope)
             .children(CarIds.friend("fred"))
         assertEquals("Play recent listens", rows.first().title)
-        val req = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) })
+        val req = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) }, scope = backgroundScope)
             .playRequest(CarIds.friendRecent("fred"))
         assertEquals(1, req?.tracks?.size)
     }
