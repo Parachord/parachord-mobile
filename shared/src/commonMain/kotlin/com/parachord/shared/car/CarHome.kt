@@ -101,7 +101,10 @@ class RepositoryCarHome(
         val fresh = freshDrops()
         val critical = criticalDarlings()
         val lastFeeds = lastFeedsAskMs
-        if ((fresh.items.isEmpty() || critical.items.isEmpty()) && !fresh.loading && !critical.loading &&
+        // Not gated on `loading`: a feed reads as loading before its first load
+        // (HomeFeedLoader), so a cold car never asked. The loader itself skips a
+        // load already running.
+        if ((fresh.items.isEmpty() || critical.items.isEmpty()) &&
             (lastFeeds == null || nowMs() - lastFeeds >= RepositoryCarRecommendations.RETRY_WINDOW_MS)
         ) {
             lastFeedsAskMs = nowMs()

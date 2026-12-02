@@ -177,7 +177,9 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
             spinoffMode: state.spinoffMode,
             spinoffAvailable: state.spinoffAvailable.map { KotlinBoolean(value: $0) },
             spinoffLoading: state.spinoffLoading,
-            switchableSources: Int32(state.sources.count)
+            switchableSources: Int32(state.sources.count),
+            // CarPlay's Now Playing has its own shuffle.
+            shuffle: nil
         )
         guard buttons != shownButtons else { return }
         shownButtons = buttons

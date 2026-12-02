@@ -763,3 +763,69 @@ class CarArtistReleaseSectionsTest {
         )
     }
 }
+
+class CarCoverUrlTest {
+    @Test
+    fun `cover art archive thumbnails are asked for at 500 px — other covers as given`() {
+        assertEquals(
+            "https://coverartarchive.org/release-group/668a1591-ea69-35da-8f88-82d01a329ccf/front-500",
+            carCoverUrl("https://coverartarchive.org/release-group/668a1591-ea69-35da-8f88-82d01a329ccf/front-250"),
+        )
+        assertEquals(
+            "https://coverartarchive.org/release/abc-123/front-500",
+            carCoverUrl("https://coverartarchive.org/release/abc-123/front-250.jpg"),
+        )
+        assertEquals("https://i.scdn.co/image/ab67", carCoverUrl("https://i.scdn.co/image/ab67"))
+        assertEquals(
+            "https://coverartarchive.org/release/abc/front",
+            carCoverUrl("https://coverartarchive.org/release/abc/front"),
+        )
+    }
+}
+
+class CarAlbumsFromCollectionTest {
+    @Test
+    fun `the albums tab is the collection's cards — not every loved song's album`() = runTest {
+        val loved = Track(id = "1", title = "Spin Our Wheels", artist = "Sloan", album = "12")
+        val card = com.parachord.shared.library.CollectionAlbum(
+            album = com.parachord.shared.model.Album(id = "a1", title = "Cardinal", artist = "Pinegrove", artworkUrl = "https://art/cardinal"),
+            key = "pinegrove:cardinal", savedIds = listOf("a1"),
+            tracks = listOf(Track(id = "2", title = "Old Friends", artist = "Pinegrove", album = "Cardinal")),
+            isLocal = false,
+        )
+        val source = object : CarLibrarySource by FakeSource(library = listOf(loved)) {
+            override suspend fun albums() = listOf(card)
+        }
+        val items = CarBrowse(source).children(CarIds.ALBUMS)
+        assertEquals(listOf("Cardinal"), items.map { it.title })
+        assertEquals(listOf("Old Friends"), CarBrowse(source).children(items[0].id).filter { it.kind == CarItemKind.TRACK }.map { it.title })
+    }
+
+    @Test
+    fun `a recommended playlist's tile names its service`() {
+        val item = com.parachord.shared.recommendations.RecommendationItem(
+            type = com.parachord.shared.recommendations.RecommendationType.PLAYLIST, id = "p", name = "Get Up!",
+            resolverId = "applemusic",
+        )
+        assertEquals("Apple Music", carForYouSubtitle(item))
+        assertEquals("Amazon Music", carForYouSubtitle(item.copy(resolverName = "Amazon Music")))
+    }
+}
+
+class CarArtistsFromCollectionTest {
+    @Test
+    fun `the artists tab is the collection's cards — not every loved song's artist`() = runTest {
+        val loved = Track(id = "1", title = "Spin Our Wheels", artist = "Sloan", album = "12")
+        val pg = Track(id = "2", title = "Old Friends", artist = "Pinegrove", album = "Cardinal")
+        val card = com.parachord.shared.library.CollectionArtist(
+            artist = com.parachord.shared.model.Artist(id = "ar1", name = "Pinegrove", imageUrl = "https://photo/pg"),
+            key = "pinegrove", trackCount = null, isLocal = false,
+        )
+        val source = object : CarLibrarySource by FakeSource(library = listOf(loved, pg)) {
+            override suspend fun artists() = listOf(card)
+        }
+        val items = CarBrowse(source).children(CarIds.ARTISTS)
+        assertEquals(listOf("Pinegrove"), items.map { it.title })
+        assertEquals("https://photo/pg", items[0].artworkUrl)
+    }
+}

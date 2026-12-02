@@ -34,6 +34,11 @@ enum CarArtwork {
 
     /// The URLs to try for [item], best first.
     static func candidates(for item: CarItem) -> [String] {
+        // A Cover Art Archive thumbnail at the size a car shows it (shared rule).
+        itemCandidates(for: item).map { CarBrowseKt.carCoverUrl(url: $0) }
+    }
+
+    private static func itemCandidates(for item: CarItem) -> [String] {
         var urls: [String] = []
         if item.kind == .track {
             let artist = item.subtitle ?? ""

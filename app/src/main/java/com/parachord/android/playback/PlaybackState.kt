@@ -51,6 +51,12 @@ data class PlaybackState(
      */
     val isStartingPlay: Boolean = false,
     /**
+     * The track a play under way is starting ([isStartingPlay]): the car's Now
+     * Playing shows it, loading, from the tap on, rather than the song before
+     * it for the seconds a lookup or an engine takes.
+     */
+    val startingTrack: TrackEntity? = null,
+    /**
      * A source picked in Now Playing's switcher whose play hasn't started
      * yet. Display only: the switcher shows it at once
      * (`SourceReselection.pickerShownResolver`); it's never written onto the

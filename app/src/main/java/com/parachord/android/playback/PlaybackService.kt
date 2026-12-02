@@ -241,11 +241,15 @@ class PlaybackService : MediaLibraryService() {
 
         /** Session command behind the Source button: play from the next source. */
         const val COMMAND_NEXT_SOURCE = "com.parachord.android.NEXT_SOURCE"
+
+        /** Session command behind the car's Shuffle button (Parachord's shuffle). */
+        const val COMMAND_TOGGLE_SHUFFLE = "com.parachord.android.TOGGLE_SHUFFLE"
     }
 
     private val toggleLoveCommand = SessionCommand(COMMAND_TOGGLE_LOVE, Bundle.EMPTY)
     private val toggleSpinoffCommand = SessionCommand(COMMAND_TOGGLE_SPINOFF, Bundle.EMPTY)
     private val nextSourceCommand = SessionCommand(COMMAND_NEXT_SOURCE, Bundle.EMPTY)
+    private val toggleShuffleCommand = SessionCommand(COMMAND_TOGGLE_SHUFFLE, Bundle.EMPTY)
 
     /**
      * What the custom buttons show: whether the playing track is in the
@@ -260,6 +264,8 @@ class PlaybackService : MediaLibraryService() {
         /** The playing source's resolver, and every resolver that can play the track, in the user's order. */
         val source: String? = null,
         val switchable: List<String> = emptyList(),
+        /** Shuffle's state, null while it can't change (a spinoff, Listen Along). */
+        val shuffle: Boolean? = null,
     )
 
     @Volatile private var mediaButtonsState = MediaButtonsState(null, false, null, false)
@@ -277,6 +283,7 @@ class PlaybackService : MediaLibraryService() {
         // one; the playing source is a line under the artist instead.
         carNowPlayingButtons(
             state.loved, state.spinoffMode, state.spinoffAvailable, state.spinoffLoading, switchableSources = 0,
+            shuffle = state.shuffle,
         ).map { button ->
             when (button) {
                 CarNowPlayingButton.LOVE, CarNowPlayingButton.UNLOVE -> {
@@ -295,6 +302,14 @@ class PlaybackService : MediaLibraryService() {
                         .setCustomIconResId(if (active) R.drawable.ic_auto_spinoff_active else R.drawable.ic_auto_spinoff)
                         .setDisplayName(if (active) "End Spinoff" else "Spinoff")
                         .setSessionCommand(toggleSpinoffCommand)
+                        .build()
+                }
+                CarNowPlayingButton.SHUFFLE_OFF, CarNowPlayingButton.SHUFFLE_ON -> {
+                    val on = button == CarNowPlayingButton.SHUFFLE_ON
+                    CommandButton.Builder(if (on) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                        .setCustomIconResId(if (on) R.drawable.ic_auto_shuffle_on else R.drawable.ic_auto_shuffle_off)
+                        .setDisplayName(if (on) "Shuffle off" else "Shuffle")
+                        .setSessionCommand(toggleShuffleCommand)
                         .build()
                 }
                 CarNowPlayingButton.SOURCE -> {
@@ -461,7 +476,7 @@ class PlaybackService : MediaLibraryService() {
         // session's state, so the car shows its spinner while a play loads
         // and Pause only once it plays (#677).
         serviceScope.launch {
-            stateHolder.state.map { it.isPlaying to it.isBuffering }.distinctUntilChanged().collect {
+            stateHolder.state.map { Triple(it.isPlaying, it.isBuffering, it.isStartingPlay) }.distinctUntilChanged().collect {
                 wrapper.publishExternalPlaybackState()
             }
         }
@@ -532,8 +547,15 @@ class PlaybackService : MediaLibraryService() {
                         .switchableSources(all, order, notPlaying).map { it.resolver }
                 }
             }.distinctUntilChanged()
-            combine(lovedFlow, spinoffFlow, sourceFlow) { loved, (mode, available, loading), (source, switchable) ->
-                MediaButtonsState(loved, mode, available, loading, source, switchable)
+            val shuffleFlow = stateHolder.state
+                .map { st ->
+                    st.shuffleEnabled.takeIf {
+                        com.parachord.shared.playback.shuffleAllowed(st.spinoffMode, st.playbackContext?.type)
+                    }
+                }
+                .distinctUntilChanged()
+            combine(lovedFlow, spinoffFlow, sourceFlow, shuffleFlow) { loved, (mode, available, loading), (source, switchable), shuffle ->
+                MediaButtonsState(loved, mode, available, loading, source, switchable, shuffle)
             }
                 .distinctUntilChanged()
                 .collect { state ->
@@ -587,7 +609,10 @@ class PlaybackService : MediaLibraryService() {
                 // The phone's Now Playing: the service's reported title, artist
                 // and cover over the queued track (#721), so the car never shows
                 // one song's names with another's cover.
-                val current = state.effectiveTrack?.let { it.copy(artworkUrl = state.effectiveArtwork(trackArtwork)) }
+                // A play starting shows the track asked for, from the tap on.
+                val starting = state.startingTrack?.takeIf { state.isStartingPlay && it.id != state.currentTrack?.id }
+                val current = starting?.let { it.copy(artworkUrl = carArtworkFor(it, trackArtwork)) }
+                    ?: state.effectiveTrack?.let { it.copy(artworkUrl = state.effectiveArtwork(trackArtwork)) }
                 listOf(
                     current,
                     qs.upNext.map { it.copy(artworkUrl = carArtworkFor(it, trackArtwork)) },
@@ -705,7 +730,7 @@ class PlaybackService : MediaLibraryService() {
             val commands = EngineRepeatCommand.sessionCommandsFor(
                 controllerPackage = controller.packageName,
                 ownPackage = packageName,
-                extra = listOf(toggleLoveCommand, toggleSpinoffCommand, nextSourceCommand),
+                extra = listOf(toggleLoveCommand, toggleSpinoffCommand, nextSourceCommand, toggleShuffleCommand),
             )
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -728,6 +753,10 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<SessionResult> {
             if (customCommand.customAction == COMMAND_TOGGLE_LOVE) {
                 toggleCurrentTrackLove()
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == COMMAND_TOGGLE_SHUFFLE) {
+                playbackController.toggleShuffle()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == COMMAND_NEXT_SOURCE) {
@@ -920,7 +949,14 @@ class PlaybackService : MediaLibraryService() {
             val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
             serviceScope.launch {
                 try {
-                    val tiles = carBrowse.children(parentId).map { carItemToMediaItem(it) }
+                    val children = carBrowse.children(parentId)
+                    if (parentId == CarIds.FOR_YOU) {
+                        Log.d(TAG, "For You sections: " + children.map { it.group ?: "-" }.fold(mutableListOf<String>()) { acc, g ->
+                            if (acc.lastOrNull()?.substringBefore(" x") != g) acc += "$g x1" else acc[acc.lastIndex] = "$g x${acc.last().substringAfter(" x").toInt() + 1}"
+                            acc
+                        }.joinToString(" | "))
+                    }
+                    val tiles = children.map { carItemToMediaItem(it) }
                     val shown = if (CarIds.isPaged(parentId)) pageOf(tiles, page, pageSize) else tiles
                     grantArtworkUriPermissions(shown, browserPackage)
                     future.set(LibraryResult.ofItemList(ImmutableList.copyOf(shown), params))
@@ -2063,6 +2099,10 @@ class PlaybackService : MediaLibraryService() {
         // MusicKitWebBridge polling).
 
         override fun isPlaying(): Boolean {
+            val starting = stateHolder.state.value
+            if (starting.isStartingPlay && starting.startingTrack != null && starting.startingTrack.id != starting.currentTrack?.id) {
+                return false
+            }
             if (externalMode) {
                 // Player.isPlaying is "playing now": not while the engine is
                 // still starting (or stalled), which getPlaybackState reports
@@ -2079,6 +2119,13 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun getPlaybackState(): Int {
+            // Another track is starting: the car shows it loading, whatever played before.
+            run {
+                val state = stateHolder.state.value
+                if (state.isStartingPlay && state.startingTrack != null &&
+                    state.startingTrack.id != state.currentTrack?.id && playerErrorOverride == null
+                ) return Player.STATE_BUFFERING
+            }
             if (externalMode) {
                 // Map external state → Player state: IDLE with no track or a
                 // track that failed to start; BUFFERING while a play is still
@@ -2462,7 +2509,7 @@ class PlaybackService : MediaLibraryService() {
                     t.toAutoMediaItem(
                         immersive = i == 0 && immersive,
                         artistLink = if (i == 0) com.parachord.shared.car.carArtistLink(t.artist) else null,
-                        sourceLabel = if (i == 0) com.parachord.shared.car.carSourceLabel(t.resolver) else null,
+                        subtitle = if (i == 0) com.parachord.shared.car.carNowPlayingSubtitle(t.artist, t.resolver) else null,
                         artworkData = data,
                         artworkUriMapper = artworkUriMapper,
                     )
@@ -2572,8 +2619,17 @@ class PlaybackService : MediaLibraryService() {
          * stalled, paused): [getPlaybackState] and [isPlaying] read
          * [stateHolder], which no player event follows on its own.
          */
+        /** Whether the last announcement was a starting track's loading state. */
+        private var announcedStarting = false
+
         fun publishExternalPlaybackState() {
-            if (!externalMode || dispatching) return
+            if (dispatching) return
+            val s0 = stateHolder.state.value
+            val starting = s0.isStartingPlay && s0.startingTrack != null && s0.startingTrack.id != s0.currentTrack?.id
+            // A local player reports its own state; only a starting track (and its
+            // end) needs announcing when no external engine plays.
+            if (!externalMode && !starting && !announcedStarting) return
+            announcedStarting = starting
             val state = playbackState
             val playing = isPlaying
             for (listener in externalListeners) {

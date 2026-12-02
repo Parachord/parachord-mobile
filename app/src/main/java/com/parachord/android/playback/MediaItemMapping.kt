@@ -121,20 +121,23 @@ fun TrackEntity.toAutoMediaItem(
     immersive: Boolean = false,
     /** The browse id the artist line opens ([com.parachord.shared.car.carArtistLink]); the playing item only. */
     artistLink: String? = null,
-    /** The playing source's name ("Apple Music"), drawn under the artist; the playing item only. */
-    sourceLabel: String? = null,
+    /**
+     * Now Playing's subtitle when it says more than the artist ("22-20s ·
+     * Playing from Spotify", [com.parachord.shared.car.carNowPlayingSubtitle]);
+     * the playing item only.
+     */
+    subtitle: String? = null,
     artworkData: ByteArray? = null,
     artworkUriMapper: (String) -> Uri? = { Uri.parse(it) },
 ): MediaItem {
     val builder = MediaMetadata.Builder()
         .setTitle(title)
-        .setSubtitle(artist)
+        .setSubtitle(subtitle ?: artist)
         .setArtist(artist)
         .setAlbumTitle(album)
         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
         .setIsPlayable(true)
         .setIsBrowsable(false)
-    sourceLabel?.let { builder.setDescription(it) }
     artworkUrl?.takeIf { it.isNotBlank() }?.let { artworkUriMapper(it) }?.let { builder.setArtworkUri(it) }
     // Embedded artwork bytes populate METADATA_KEY_ALBUM_ART for controllers
     // that read the compat bitmap directly (Bluetooth AVRCP, legacy clients);

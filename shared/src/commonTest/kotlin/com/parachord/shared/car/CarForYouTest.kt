@@ -130,7 +130,7 @@ class CarForYouTest {
         )
         val tiles = carForYouTiles(state)
         // album a + album b + song s1: the repeat of album a is dropped, no listener row items exist.
-        assertEquals(listOf("a", "b", "s1"), tiles.map { it.item.id })
+        assertEquals(listOf("a", "b"), tiles.map { it.item.id })
     }
 
     @Test

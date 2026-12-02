@@ -5,6 +5,13 @@ enum class CarNowPlayingButton {
     LOVE, UNLOVE, SPINOFF, END_SPINOFF,
 
     /**
+     * Shuffle, off or on (Android Auto draws no shuffle of its own for us).
+     * Left out while shuffle can't change (a spinoff or Listen Along,
+     * `shuffleAllowed`). CarPlay leaves it out: its Now Playing has its own.
+     */
+    SHUFFLE_OFF, SHUFFLE_ON,
+
+    /**
      * The playing source, offered only when the track has another source that
      * can play. Android Auto's tap moves to the next one ([carNextSource]): a
      * custom action there can't open a list. CarPlay's opens the list of sources.
@@ -33,6 +40,8 @@ fun carNowPlayingButtons(
     spinoffLoading: Boolean = false,
     /** How many sources can play the track (`SourceReselection.switchableSources`). */
     switchableSources: Int = 0,
+    /** Shuffle's state, or null to leave the button out (CarPlay, or shuffle can't change now). */
+    shuffle: Boolean? = null,
 ): List<CarNowPlayingButton> {
     if (loved == null) return emptyList()
     val heart = if (loved) CarNowPlayingButton.UNLOVE else CarNowPlayingButton.LOVE
@@ -42,7 +51,8 @@ fun carNowPlayingButtons(
         else -> CarNowPlayingButton.SPINOFF
     }
     val source = if (switchableSources >= 2) CarNowPlayingButton.SOURCE else null
-    return listOfNotNull(heart, spinoff, source)
+    val shuffleButton = shuffle?.let { if (it) CarNowPlayingButton.SHUFFLE_ON else CarNowPlayingButton.SHUFFLE_OFF }
+    return listOfNotNull(heart, spinoff, shuffleButton, source)
 }
 
 /**
@@ -64,3 +74,17 @@ fun carNextSource(switchable: List<String>, current: String?): String? {
  */
 fun carSourceLabel(resolver: String?): String? =
     resolver?.takeIf { it.isNotBlank() }?.let { "Playing from ${com.parachord.shared.playback.resolverDisplayName(it)}" }
+
+/**
+ * Now Playing's subtitle in a car that draws only a title and a subtitle
+ * (Android Auto): the artist, then where it plays from ("22-20s · Playing from
+ * Spotify"). The artist alone when the source isn't known.
+ */
+fun carNowPlayingSubtitle(artist: String?, resolver: String?): String? {
+    val source = carSourceLabel(resolver)
+    val name = artist?.takeIf { it.isNotBlank() }
+    return when {
+        name != null && source != null -> "$name · $source"
+        else -> name ?: source
+    }
+}

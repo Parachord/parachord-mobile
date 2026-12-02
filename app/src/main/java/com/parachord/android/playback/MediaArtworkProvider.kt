@@ -120,7 +120,7 @@ class MediaArtworkProvider : ContentProvider() {
         fun setFallback(url: String, placeholder: String) {
             if (url.isBlank() || !placeholder.startsWith(PLACEHOLDER_PREFIX)) return
             if (fallbacks.size > MAX_REGISTRY_ENTRIES) fallbacks.clear()
-            fallbacks[keyForUrl(url)] = placeholder
+            fallbacks[keyForUrl(com.parachord.shared.car.carCoverUrl(url))] = placeholder
         }
 
         /** The `parachord-art:` URL for drawable [name] (an `ic_car_art_*`). */
@@ -212,6 +212,9 @@ class MediaArtworkProvider : ContentProvider() {
          */
         fun uriFor(packageName: String, url: String?): Uri? {
             if (url.isNullOrBlank()) return null
+            // A Cover Art Archive thumbnail at the size a car shows it (shared rule).
+            @Suppress("NAME_SHADOWING")
+            val url = com.parachord.shared.car.carCoverUrl(url)
             val parsed = Uri.parse(url)
             if (isOwnUri(packageName, parsed)) return parsed
             val scheme = parsed.scheme?.lowercase() ?: return null
