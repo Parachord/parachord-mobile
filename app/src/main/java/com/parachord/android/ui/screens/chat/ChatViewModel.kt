@@ -74,7 +74,9 @@ class ChatViewModel constructor(
         settingsStore.getAiProviderApiKeyFlow("claude"),
         settingsStore.getAiProviderApiKeyFlow("gemini"),
         pluginManager.plugins,
-    ) { chatGptKey, claudeKey, geminiKey, plugins ->
+        // A plug-in's settings changed (its sheet's Enable switch, a base URL).
+        pluginUserConfig.revision,
+    ) { chatGptKey, claudeKey, geminiKey, plugins, _ ->
         val native = listOf(
             AiProviderInfo("chatgpt", "ChatGPT", chatGptKey != null, ""),
             AiProviderInfo("claude", "Claude", claudeKey != null, ""),
@@ -186,7 +188,12 @@ class ChatViewModel constructor(
 
     fun sendMessage(text: String) {
         val providerId = _selectedProviderId.value ?: return
-        val provider = providerFor(providerId) ?: return
+        val provider = providerFor(providerId) ?: run {
+            // Not a word of it should vanish silently: say the provider is gone
+            // (its plug-in was switched off or never loaded).
+            _notice.tryEmit(com.parachord.shared.ai.AiProviderErrors.UNAVAILABLE)
+            return
+        }
 
         // Set before the coroutine starts, so the pending-prompt check can't
         // send a second prompt in between.

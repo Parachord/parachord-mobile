@@ -98,10 +98,14 @@ class ChatViewModelPendingPromptTest {
         val gemini = mockk<GeminiProvider>(relaxed = true).also { every { it.id } returns "gemini" }
         val plugins = mockk<com.parachord.android.plugin.PluginManager>(relaxed = true)
         every { plugins.plugins } returns MutableStateFlow(emptyList())
+        // The chat recomputes its providers when a plug-in's settings change
+        // (#398): the flow has to be a real one, or the combine never emits.
+        val userConfig = mockk<com.parachord.shared.plugin.PluginUserConfig>(relaxed = true)
+        every { userConfig.revision } returns MutableStateFlow(0L)
 
         return ChatViewModel(
             chatService, settings, chatGpt, claude, gemini, mockk(relaxed = true), plugins, mockk(relaxed = true),
-            mockk(relaxed = true),
+            userConfig,
         )
     }
 

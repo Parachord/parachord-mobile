@@ -1031,6 +1031,8 @@ class PluginManager constructor(
                 return raw
             }
         }
+        // Nothing is coming: drop the slot, so a timed-out call leaves nothing behind.
+        jsRuntime.evaluate("delete window.__resolveResults['$key']; null")
         if (throwOnFailure) throw IllegalStateException("Plugin call didn't answer in time")
         return null
     }
@@ -1323,9 +1325,9 @@ class PluginManager constructor(
             "}catch(e){throw new Error((e&&e.notReady?'notReady:':'')+(e&&e.message||e))}})()"
     }
 
-    /** A JSON document for [aiPluginCall]'s argument list; anything unreadable is null. */
+    /** A JSON document for [aiPluginCall]'s argument list; anything unreadable is an empty object. */
     private fun jsonArg(raw: String): JsonElement =
-        try { json.parseToJsonElement(raw) } catch (_: Exception) { JsonNull }
+        try { json.parseToJsonElement(raw) } catch (_: Exception) { JsonObject(emptyMap()) }
 
     /** A generate call (AI playlists): the plug-in's reply JSON. */
     suspend fun aiGenerate(pluginId: String, prompt: String, configJson: String, contextJson: String?): String? {
@@ -1372,6 +1374,24 @@ class PluginManager constructor(
         )
     }
 
+    /**
+     * The models a plug-in's `model` field offers (#398): its `listModels(config)`
+     * answer, else its manifest's own choices (shared `PluginFields.options`).
+     * Empty for a plug-in with no model field, or one that couldn't answer.
+     */
+    suspend fun modelChoices(pluginId: String, configJson: String): List<PluginConfigOption> {
+        val field = plugins.value.firstOrNull { it.id == pluginId }
+            ?.let { PluginFields.modelField(it.configFields) }
+            ?: return emptyList()
+        return PluginFields.options(field, PluginFields.parseModelOptions(listModels(pluginId, configJson)))
+    }
+
+    /** The model id a plug-in's manifest seeds its picker with (desktop: `config.model || setting.default`). */
+    fun modelDefault(pluginId: String): String =
+        plugins.value.firstOrNull { it.id == pluginId }
+            ?.let { PluginFields.modelField(it.configFields)?.defaultValue }
+            .orEmpty()
+
     // ── Helpers ───────────────────────────────────────────────────────
 
     /**
@@ -1416,9 +1436,9 @@ class PluginManager constructor(
                         advanced = field.advanced,
                         hasDefault = field.default != null,
                         defaultValue = (field.default as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "",
-                        options = field.options.map { it.toPublic() },
+                        options = field.options.map { it.toPublic() }.filter { it.value.isNotBlank() },
                         allowCustom = field.allowCustom,
-                        fallbackOptions = field.fallbackOptions.map { it.toPublic() },
+                        fallbackOptions = field.fallbackOptions.map { it.toPublic() }.filter { it.value.isNotBlank() },
                     )
                 } ?: emptyList(),
                 requiresAuth = axe.settings?.requiresAuth ?: false,
@@ -1551,7 +1571,7 @@ private object AxeConfigOptionSerializer : KSerializer<AxeConfigOption> {
         val input = decoder as? JsonDecoder ?: throw IllegalArgumentException("A manifest field expects a JSON value")
         val element = input.decodeJsonElement()
         // A bare string is its own value and label; a number or a boolean isn't a choice.
-        (element as? JsonPrimitive)?.let {
+        (element as? JsonPrimitive)?.takeIf { it.isString }?.let {
             return AxeConfigOption(it.content, it.content)
         }
         val obj = element as? JsonObject ?: return AxeConfigOption("", "")

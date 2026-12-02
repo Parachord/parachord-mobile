@@ -322,6 +322,8 @@ data class IosPluginField(
     val choice: Boolean = false,
     /** A number keyboard (shared `Control.NUMBER`). */
     val number: Boolean = false,
+    /** This is the plug-in's `model` field (shared `PluginFields.modelField`): the one a list belongs to. */
+    val model: Boolean = false,
 )
 
 /** One choice of a `select` / `dynamic-select` field. */
@@ -4161,8 +4163,10 @@ class IosContainer private constructor() {
         pluginUsesFieldEditor(id) && pluginManager.plugins.value.firstOrNull { it.id == id }?.requiresAuth == true
 
     /** The field editor's fields, in manifest order, with the control each gets (#398). */
-    fun pluginConfigFields(id: String): List<IosPluginField> =
-        pluginUserConfig.fields(id).map {
+    fun pluginConfigFields(id: String): List<IosPluginField> {
+        val fields = pluginUserConfig.fields(id)
+        val modelKey = com.parachord.shared.plugin.PluginFields.modelField(fields)?.key
+        return fields.map {
             IosPluginField(
                 key = it.key,
                 secret = it.type == "password",
@@ -4177,8 +4181,10 @@ class IosContainer private constructor() {
                     com.parachord.shared.plugin.PluginFields.Control.CHOICE,
                 number = com.parachord.shared.plugin.PluginFields.control(it) ==
                     com.parachord.shared.plugin.PluginFields.Control.NUMBER,
+                model = it.key == modelKey,
             )
         }
+    }
 
     /**
      * The values the editor shows (passwords from the Keychain), keyed by
@@ -4195,21 +4201,9 @@ class IosContainer private constructor() {
      * throws or lists nothing leaves the manifest choices.
      */
     @Throws(Throwable::class)
-    suspend fun pluginModelOptions(id: String): List<IosPluginOption> {
-        val field = com.parachord.shared.plugin.PluginFields.modelField(pluginUserConfig.fields(id))
-            ?: return emptyList()
-        val raw = try {
-            pluginManager.listModels(id, pluginUserConfig.configJson(id))
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            com.parachord.shared.platform.Log.w("IosContainer", "Failed to read $id's model list: ${e.message}")
-            null
-        }
-        return com.parachord.shared.plugin.PluginFields
-            .options(field, com.parachord.shared.plugin.PluginFields.parseModelOptions(raw))
+    suspend fun pluginModelOptions(id: String): List<IosPluginOption> =
+        pluginManager.modelChoices(id, pluginUserConfig.configJson(id))
             .map { IosPluginOption(it.value, it.label) }
-    }
 
     /**
      * Whether saving these field values should refetch the model list (shared
@@ -5644,11 +5638,11 @@ class IosContainer private constructor() {
     // Flat Swift-facing API (mirrors Android's ChatViewModel calls).
     @Throws(Throwable::class)
     suspend fun chatSend(providerId: String, userMessage: String, onProgress: (String) -> Unit): String {
-        val provider = chatProviderFor(providerId) ?: return "That AI provider isn't available."
+        val provider = chatProviderFor(providerId) ?: return com.parachord.shared.ai.AiProviderErrors.UNAVAILABLE
         // No explicit model picked → use the plugin's `default` (marketplace-driven),
         // not the provider's hardcoded fallback (desktop parity).
         val model = settingsStore.getAiProviderModel(providerId)
-            .ifBlank { runCatching { resolverRuntime.aiModelDefault(providerId) }.getOrDefault("") }
+            .ifBlank { pluginManager.modelDefault(providerId) }
         val config = AiProviderConfig(
             apiKey = settingsStore.getAiProviderApiKey(providerId) ?: "",
             model = model,
@@ -5657,8 +5651,7 @@ class IosContainer private constructor() {
     }
     /** The plugin's default model id — the Settings picker seeds its selection with this. */
     @Throws(Throwable::class)
-    suspend fun chatModelDefault(providerId: String): String =
-        try { resolverRuntime.aiModelDefault(providerId) } catch (e: Exception) { "" }
+    suspend fun chatModelDefault(providerId: String): String = pluginManager.modelDefault(providerId)
     @Throws(Throwable::class)
     suspend fun chatMessages(providerId: String): List<IosChatMessage> =
         aiChatService.getDisplayMessages(providerId).map { IosChatMessage(it.role.name.lowercase(), it.content) }
@@ -5788,7 +5781,13 @@ class IosContainer private constructor() {
      *  `dynamic-select`) — desktop parity, nothing reimplemented natively. */
     @Throws(Throwable::class)
     suspend fun chatListModels(providerId: String, apiKey: String): List<String> =
-        try { resolverRuntime.aiModels(providerId, apiKey) } catch (e: Exception) { emptyList() }
+        try {
+            // The plug-in's own settings where it has any (a base URL, a dialect),
+            // else the key the app holds for it — one path for every AI plug-in.
+            pluginManager.modelChoices(providerId, pluginUserConfig.aiConfig(providerId, apiKey)).map { it.value }
+        } catch (e: Exception) {
+            emptyList()
+        }
     @Throws(Throwable::class)
     suspend fun chatTrackArtwork(title: String, artist: String, album: String): String? =
         chatCardEnricher.getTrackArtwork(title, artist, album)

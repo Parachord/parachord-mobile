@@ -83,22 +83,22 @@ object PluginFields {
         isDynamicSelect(field) && field.allowCustom
 
     /**
-     * The field holding the key the service needs: its first `password` field
-     * (desktop's AI-settings block picks that way), else the first field that
-     * isn't the model (desktop's `authFieldOf` — a client id or a username can
-     * be the key), else null and [aiServiceSwitchState] reads a plain `apiKey`.
+     * The field the sheet calls the key: the first `password` field, else — for
+     * a plug-in that authenticates with a key (`authType` `apikey`) — the first
+     * field that isn't the model (desktop's AI-settings `authFieldKey`).
+     * [hasKey] is the wider test: a service can carry its key under any field.
      */
-    fun authFieldKey(fields: List<PluginManager.PluginConfigField>): String? =
+    fun authFieldKey(fields: List<PluginManager.PluginConfigField>, authType: String? = null): String? =
         fields.firstOrNull { it.type == PASSWORD }?.key
-            ?: fields.firstOrNull { it.key != "model" }?.key
+            ?: if (authType == "apikey") fields.firstOrNull { it.key != "model" }?.key else null
 
     /**
      * That field's label, for "Add your API key below first": desktop's
      * `keyLabel` — its manifest label, `api` and `id` upper-cased, the first
      * letter capitalized, "API key" when the manifest gives none.
      */
-    fun authFieldLabel(fields: List<PluginManager.PluginConfigField>): String {
-        val key = authFieldKey(fields)
+    fun authFieldLabel(fields: List<PluginManager.PluginConfigField>, authType: String? = null): String {
+        val key = authFieldKey(fields, authType)
         val label = fields.firstOrNull { it.key == key }?.label?.takeIf { it.isNotBlank() } ?: "API key"
         val words = label.lowercase().split(' ', '\t', '\n').filter { it.isNotEmpty() }.map {
             when (it) {
@@ -137,6 +137,18 @@ object PluginFields {
     /** The label of [value] among [options], else the value itself. */
     fun labelOf(options: List<PluginManager.PluginConfigOption>, value: String): String =
         options.firstOrNull { it.value == value }?.label ?: value
+
+    /**
+     * Whether a stored config holds the key a service needs. Desktop's
+     * `hasKey`: `config[authFieldOf(plugin)] || config.apiKey`, where
+     * `authFieldOf` is the first field that isn't the model — so a key a
+     * plug-in files under another name still unlocks it.
+     */
+    fun hasKey(plugin: PluginManager.PluginInfo, configJson: String?): Boolean {
+        val firstNonModel = plugin.configFields.firstOrNull { it.key != "model" }?.key
+        return listOfNotNull(authFieldKey(plugin.configFields, plugin.authType), firstNonModel, "apiKey")
+            .any { storedValue(configJson, it).isNotBlank() }
+    }
 
     /**
      * A plug-in's `listModels(config)` answer: `[{ value, label }]` (customllm)
@@ -215,11 +227,14 @@ object PluginFields {
     ): PluginSwitchState {
         if (!isAiService(plugin)) return PluginSwitchState(shown = false, checked = false, disabled = true, hint = "")
         val hint = enableSwitchHint(plugin)
-        val authKey = authFieldKey(plugin.configFields) ?: "apiKey"
-        val stored = storedValue(configJson, authKey)
         return when {
-            plugin.requiresAuth && stored.isBlank() ->
-                PluginSwitchState(shown = true, checked = false, disabled = true, hint = "Add your ${authFieldLabel(plugin.configFields)} below first")
+            plugin.requiresAuth && !hasKey(plugin, configJson) ->
+                PluginSwitchState(
+                    shown = true,
+                    checked = false,
+                    disabled = true,
+                    hint = "Add your ${authFieldLabel(plugin.configFields, plugin.authType)} below first",
+                )
             plugin.requiresAuth -> PluginSwitchState(shown = true, checked = enabled != false, disabled = false, hint = hint)
             else -> PluginSwitchState(shown = true, checked = enabled == true, disabled = false, hint = hint)
         }

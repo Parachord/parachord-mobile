@@ -119,6 +119,7 @@ class PluginUserConfig(
             configCache = null
             configGeneration++
         }
+        bumpRevision()
         onConfigSaved(pluginId)
     }
 
@@ -167,11 +168,26 @@ class PluginUserConfig(
             configCache = null
             configGeneration++
         }
+        bumpRevision()
         onConfigSaved(pluginId)
         configJson(pluginId)
     }
 
     private val saveMutex = Mutex()
+
+    private val _revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    /**
+     * Bumped after every write (a field save, a patch, the AI switch), so a
+     * screen that must follow a plug-in's settings — the chat's provider list —
+     * recomputes instead of showing what it read before the change.
+     */
+    val revision: kotlinx.coroutines.flow.StateFlow<Long> = _revision
+
+    /** Marks the settings as changed; called by every write above. */
+    private fun bumpRevision() {
+        _revision.value = _revision.value + 1
+    }
 
     /**
      * A chat/generate meta-service's on switch: desktop's `config.enabled`
@@ -186,8 +202,9 @@ class PluginUserConfig(
         val saved = mergeConfigPatch(savedValues(pluginId), buildJsonObject { put(PluginFields.ENABLED_KEY, enabled) })
         secureStore.set(savedKey(pluginId), saved.toString())
         dropConfigCache()
-        // The running plug-in's own config follows at once, as after a save: a
-        // plug-in reading `getConfig()` sees the switch.
+        bumpRevision()
+        // The running plug-in's config is written on the next plug-in call
+        // (`applyResolverConfigs`, from `ensureInitialized`), as after a save.
         onConfigSaved(pluginId)
     }
 

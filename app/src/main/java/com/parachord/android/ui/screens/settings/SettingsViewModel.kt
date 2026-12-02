@@ -281,18 +281,23 @@ class SettingsViewModel constructor(
      * endpoint or the dialect, which decide what its server serves.
      */
     fun loadPluginModels(pluginId: String) {
-        if (com.parachord.shared.plugin.PluginFields.modelField(pluginUserConfig.fields(pluginId)) == null) return
+        if (pluginManager.plugins.value.firstOrNull { it.id == pluginId }?.let {
+                com.parachord.shared.plugin.PluginFields.modelField(it.configFields)
+            } == null
+        ) {
+            return
+        }
         viewModelScope.launch {
             _pluginModels.value = _pluginModels.value + (pluginId to PluginModels(loading = true))
-            val raw = try {
-                pluginManager.listModels(pluginId, pluginUserConfig.configJson(pluginId))
+            val options = try {
+                // Its live list, else its manifest's own choices (shared precedence).
+                pluginManager.modelChoices(pluginId, pluginUserConfig.configJson(pluginId))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w("SettingsVM", "Failed to load models for $pluginId: ${e.message}")
-                null
+                emptyList()
             }
-            val options = com.parachord.shared.plugin.PluginFields.parseModelOptions(raw)
             _pluginModels.value = _pluginModels.value + (pluginId to PluginModels(loading = false, options = options))
         }
     }

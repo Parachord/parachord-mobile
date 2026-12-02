@@ -91,9 +91,10 @@ class PluginFieldsTest {
     fun `the API key is the password field — and its label reads as a key`() {
         assertEquals("apiKey", PluginFields.authFieldKey(listOf(apiKey, dialect, baseUrl, model)))
         assertEquals("token", PluginFields.authFieldKey(listOf(field("token", "password"))))
-        // No password field: the first field that isn't the model is the key
-        // (desktop's authFieldOf), here the endpoint the plug-in needs.
-        assertEquals("baseUrl", PluginFields.authFieldKey(listOf(baseUrl, dialect, model)))
+        // No password field: only a plug-in that says it authenticates with a
+        // key names its first non-model field (desktop's apikey branch).
+        assertNull(PluginFields.authFieldKey(listOf(baseUrl, dialect, model)))
+        assertEquals("baseUrl", PluginFields.authFieldKey(listOf(baseUrl, dialect, model), authType = "apikey"))
         // Desktop's keyLabel: the manifest's own label, `api`/`id` upper-cased
         // ("API key" stays "API key", "api token" becomes "API token").
         assertEquals("API key", PluginFields.authFieldLabel(listOf(apiKey)))
@@ -223,12 +224,31 @@ class PluginFieldsTest {
 
     @Test
     fun `a client id or username can be the key field — never the model`() {
-        // Desktop's authFieldOf: the first field that isn't the model.
-        assertEquals("clientId", PluginFields.authFieldKey(listOf(field("clientId"), field("model", "dynamic-select"))))
+        val fields = listOf(field("clientId"), field("model", "dynamic-select"))
+        // Desktop's apikey branch: the first field that isn't the model.
+        assertEquals("clientId", PluginFields.authFieldKey(fields, authType = "apikey"))
         assertEquals("API key", PluginFields.authFieldLabel(listOf(field("clientId").copy(label = "API key"))))
         // A password field still wins over an earlier text field.
-        assertEquals("token", PluginFields.authFieldKey(listOf(field("clientId"), field("token", "password"))))
-        assertNull(PluginFields.authFieldKey(listOf(field("model", "dynamic-select"))))
+        assertEquals("token", PluginFields.authFieldKey(listOf(field("clientId"), field("token", "password")), "apikey"))
+        assertNull(PluginFields.authFieldKey(listOf(field("model", "dynamic-select")), "apikey"))
+    }
+
+    @Test
+    fun `a key filed under any name still unlocks the service`() {
+        val needsKey = customLlm(requiresAuth = true)
+        // Desktop's hasKey: the plug-in's own key field, the first field that
+        // isn't the model, or a plain apiKey.
+        assertTrue(PluginFields.hasKey(needsKey, """{"apiKey":"sk-1"}"""))
+        assertFalse(PluginFields.hasKey(needsKey, """{"api":"openai"}"""))
+        assertFalse(PluginFields.hasKey(needsKey, "{}"))
+        // A plug-in whose first field is its endpoint (no key of its own) reads
+        // a saved endpoint as the thing it needed, as desktop's authFieldOf does.
+        val endpointFirst = customLlm(fields = listOf(baseUrl, model), requiresAuth = true)
+        assertTrue(PluginFields.hasKey(endpointFirst, """{"baseUrl":"http://localhost:1234/v1"}"""))
+        // A key the manifest files elsewhere (`clientId`) is found too.
+        val withClientId = customLlm(fields = listOf(field("clientId"), baseUrl, model), requiresAuth = true)
+        assertTrue(PluginFields.hasKey(withClientId, """{"clientId":"abc"}"""))
+        assertFalse(PluginFields.aiServiceSwitchState(withClientId, """{"clientId":"abc"}""").disabled)
     }
 
     @Test

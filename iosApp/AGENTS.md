@@ -1691,6 +1691,26 @@ and a locked Play from (shared `hostCannotPlay`, `HostPlayback.IOS`). A purchase
 `AppBootstrap` sets; root `CLAUDE.md` → "A plan that plays only what the
 account owns").
 
+A meta-service that edits its own settings in the sheet and answers a chat
+(customllm, #398) does **not** use that `disabled_plugins` toggle: `usesAiSwitch`
+picks desktop's `config.enabled` instead, drawn as `AiServiceSwitchRow`, which
+reads the state when the row appears (`IosContainer.pluginAiSwitch`) and again
+whenever the saved fields change (`pluginFieldFingerprint`) — a key just entered
+unlocks it. A late read is dropped by a generation counter, since cancelling the
+row's Swift `Task` doesn't cancel the Kotlin suspend behind it.
+
+The sheet's generic field editor (root `CLAUDE.md` → "Plugin settings") draws
+each field by the shared `PluginFields.control`: a `Picker` for a closed list, a
+free-text model id with its models as a `Menu` of suggestions when the manifest
+allows custom, `.numberPad` for a number, password fields with Show/Hide. Its
+model list comes from `IosContainer.pluginModelOptions` (the plug-in's
+`listModels`, else its `fallbackOptions`); **Save awaits the save before
+refetching** (`savePluginFieldsAwait`, then `loadModels()`) — refetching from a
+fire-and-forget save listed models from the old base URL. The chat offers the
+`.axe` AI plug-ins beside the native three (`IosContainer.aiChatProviders`, the
+shared `AiPluginProviders`), re-read every time the screen opens, and sends
+through the shared `AxeAiProvider` with the plug-in's own config.
+
 Under the switches, while Enable is on, a music plug-in's sheet shows a
 **Playback quality** line (`IosPluginSheet.qualityTitle` / `qualityDetail`, the
 shared `PlaybackQualityLine` with `PlaybackPlatform.IOS`). On iOS it always says

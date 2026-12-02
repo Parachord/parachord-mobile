@@ -51,8 +51,8 @@ final class ChatViewModel {
     private var providersLoaded = false
 
     func start() async {
-        // Re-read while none is configured, so a key added in Settings shows up.
-        if providers.contains(where: { $0.configured }) { return }
+        // Read every time the screen opens: a key added in Settings, or a plug-in
+        // switched on there, must show up (customllm's Enable switch, #398).
         // The native three, then every `.axe` AI plug-in beside them (customllm,
         // ollama): one shared list, and one shared rule for whether each can
         // answer (a plug-in follows its sheet's "Enable X" switch, #398).

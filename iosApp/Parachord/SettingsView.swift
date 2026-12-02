@@ -2048,6 +2048,8 @@ private struct AiServiceSwitchRow: View {
     let label: String
     let hint: String
     @State private var state: PluginSwitchState?
+    /// Bumped per read: an older read that settles late must not overwrite a newer one.
+    @State private var read = 0
 
     var body: some View {
         let shown = state
@@ -2069,7 +2071,10 @@ private struct AiServiceSwitchRow: View {
         .disabled(shown?.disabled ?? false)
         // Re-read after a save: a plug-in that needed a key is unlocked by it.
         .task(id: model.pluginFieldFingerprint(service.id)) {
-            state = await model.loadPluginAiSwitch(service.id)
+            read += 1
+            let mine = read
+            let answer = await model.loadPluginAiSwitch(service.id)
+            if mine == read { state = answer }
         }
     }
 }
@@ -2083,9 +2088,10 @@ private struct PluginFieldsSection: View {
     @State private var fetchedModels: [IosPluginOption] = []
     @State private var loadingModels = false
 
-    /// The field a `dynamic-select` model list belongs to (customllm's model).
+    /// The field a `dynamic-select` model list belongs to (customllm's model),
+    /// decided by the manifest (shared `PluginFields.modelField`).
     private var modelField: IosPluginField? {
-        model.fields(service.id).first { $0.key == "model" && $0.type == "dynamic-select" }
+        model.fields(service.id).first { $0.model }
     }
 
     /// A field's choices: the plug-in's live model list, else its own

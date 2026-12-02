@@ -27,6 +27,9 @@ object AiProviderErrors {
     const val MODEL_NOT_FOUND = "AI model not found. Check your settings or try a different model."
     const val CONTENT_POLICY = "Request was blocked by content policy. Try rephrasing."
 
+    /** The chosen provider isn't one this app can send through (a plug-in that was turned off or never loaded). */
+    const val UNAVAILABLE = "That AI provider isn't available."
+
     /**
      * Desktop matches the browser's "Failed to fetch"; on the phones a
      * connection failure is a JVM or Darwin exception with its own words, so

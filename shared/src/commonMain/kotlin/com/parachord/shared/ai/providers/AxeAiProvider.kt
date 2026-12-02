@@ -5,8 +5,6 @@ import com.parachord.shared.ai.AiChatResponse
 import com.parachord.shared.ai.AiProviderConfig
 import com.parachord.shared.ai.ChatMessage
 import com.parachord.shared.ai.DjToolDefinition
-import com.parachord.shared.ai.ToolCall
-import com.parachord.shared.ai.jsonElementToMap
 import com.parachord.shared.ai.mapToJsonElement
 import com.parachord.shared.platform.Log
 import com.parachord.shared.plugin.PluginManager
@@ -14,7 +12,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -49,28 +46,10 @@ class AxeAiProvider(
         tools: List<DjToolDefinition>,
         config: AiProviderConfig,
     ): AiChatResponse {
-        val messagesJson = buildJsonArray {
-            for (msg in messages) {
-                add(buildJsonObject {
-                    put("role", msg.role.name.lowercase())
-                    put("content", msg.content)
-                    val toolCalls = msg.toolCalls
-                    if (toolCalls != null) {
-                        put("toolCalls", buildJsonArray {
-                            for (tc in toolCalls) {
-                                add(buildJsonObject {
-                                    put("id", tc.id)
-                                    put("name", tc.name)
-                                    put("arguments", mapToJsonElement(tc.arguments))
-                                })
-                            }
-                        })
-                    }
-                    if (msg.toolCallId != null) put("toolCallId", msg.toolCallId)
-                    if (msg.toolName != null) put("toolName", msg.toolName)
-                })
-            }
-        }.toString()
+        // The plug-in forwards these to its own endpoint, so they are the
+        // OpenAI-style objects desktop sends (snake_case `tool_calls` /
+        // `tool_call_id`): a camelCase key drops the tool round entirely.
+        val messagesJson = openAiMessages(messages, json).toString()
 
         val toolsJson = buildJsonArray {
             for (tool in tools) {
@@ -91,14 +70,8 @@ class AxeAiProvider(
                 content = result["content"]?.jsonPrimitive?.contentOrNull ?: "",
                 // A tool call's arguments are what makes it do anything: without
                 // them the DJ's play/queue_add/search would run with nothing.
-                toolCalls = result["toolCalls"]?.jsonArray?.map { tc ->
-                    val obj = tc.jsonObject
-                    ToolCall(
-                        id = obj["id"]?.jsonPrimitive?.contentOrNull ?: "",
-                        name = obj["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                        arguments = obj["arguments"]?.let { jsonElementToMap(it) } ?: emptyMap(),
-                    )
-                },
+                // Both reply shapes are read (`toolCalls` and OpenAI's `tool_calls`).
+                toolCalls = toolCallsFromReply(result),
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse $name response: ${e.message}")
