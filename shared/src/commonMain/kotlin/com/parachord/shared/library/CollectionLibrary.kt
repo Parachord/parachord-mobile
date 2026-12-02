@@ -163,7 +163,8 @@ object CollectionLibrary {
 
     // ── internals ────────────────────────────────────────────────────
 
-    private fun albumArtistOf(track: Track): String =
+    /** A track's album artist: its file's tag, else its track artist. */
+    internal fun albumArtistOf(track: Track): String =
         track.fileAlbumArtist?.trim()?.takeIf { it.isNotEmpty() } ?: track.artist.trim()
 
     private fun isJunkArtistName(name: String?): Boolean {
@@ -171,9 +172,9 @@ object CollectionLibrary {
         return n.isEmpty() || n in PLACEHOLDER_ARTISTS
     }
 
-    // The artist a file is listed under on the Artists tab: its album artist,
-    // else its track artist; null when neither names anyone.
-    private fun trackArtistNameOf(track: Track): String? {
+    /** The artist a track is listed under on the Artists tab: its album artist, else its track
+     *  artist; null when neither names anyone. Shared with the car's Artists folder. */
+    internal fun trackArtistNameOf(track: Track): String? {
         for (name in listOf(track.fileAlbumArtist, track.artist)) {
             if (name != null && !isJunkArtistName(name)) return name.trim()
         }
@@ -191,7 +192,8 @@ object CollectionLibrary {
     private fun hasPlaceholderAlbum(track: Track, albumKey: String): Boolean =
         albumKey == UNKNOWN_ALBUM || AlbumCover.isPlaceholderAlbum(track.album, listOf(track.resolver))
 
-    private val byDiscAndTrack = compareBy<Track>({ it.discNumber?.takeIf { d -> d > 0 } ?: 1 }, { it.trackNumber ?: 0 })
+    /** Album order: disc, then track number. Shared with the car's album and artist folders. */
+    internal val byDiscAndTrack = compareBy<Track>({ it.discNumber?.takeIf { d -> d > 0 } ?: 1 }, { it.trackNumber ?: 0 })
 
     private fun earliest(current: Long, candidate: Long): Long =
         if (candidate > 0 && (current <= 0 || candidate < current)) candidate else current

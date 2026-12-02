@@ -1060,7 +1060,44 @@ val androidModule = module {
     }
 
     // The car browse tree (Android Auto, and CarPlay through the same logic).
-    single { com.parachord.shared.car.CarBrowse(com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get())) }
+    single {
+        com.parachord.shared.car.CarBrowse(
+            source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
+            // For You, on the car: the phone Recommendations page's own cached
+            // snapshot, played through the same shared `recommendationItemPlay`.
+            recommendations = run {
+                val recommendationsRepository: com.parachord.shared.repository.RecommendationsRepository = get()
+                val catalogQueues =
+                    com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
+                com.parachord.shared.car.RepositoryCarRecommendations(
+                    pageSnapshot = { recommendationsRepository.page.value },
+                    onCardShown = { item -> recommendationsRepository.cardShown(item) },
+                    onImageFor = { item -> recommendationsRepository.images.imageFor(item) },
+                    load = { recommendationsRepository.load(force = false) },
+                    playQueue = { row, item, rowItems ->
+                        when (
+                            val result = com.parachord.shared.recommendations.recommendationItemPlay(
+                                row = row,
+                                item = item,
+                                rowItems = rowItems,
+                                albumQueue = { title, artist -> catalogQueues.album(title, artist) },
+                                artistTopSongs = { artist -> catalogQueues.artistTopSongs(artist) },
+                                weeklyTracksLoader = { id ->
+                                    get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(id)
+                                },
+                                servicePlaylistResolver = { url ->
+                                    get<com.parachord.shared.deeplink.ProviderPlaylistResolver>().resolve(url)
+                                },
+                            )
+                        ) {
+                            is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
+                            is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
+                        }
+                    },
+                )
+            },
+        )
+    }
     // ChartsRepository takes `lastFmApiKey` as a constructor parameter
     // (sourced here from BuildConfig). Apple Music marketing-tools RSS
     // feeds + Last.fm chart endpoints all flow through shared Ktor clients
@@ -1728,26 +1765,6 @@ val androidModule = module {
     viewModelOf(::PopOfTheTopsViewModel)
     viewModelOf(::ConcertsViewModel)
     viewModelOf(::SyncViewModel)
-
-    // ── Android Automotive (AAOS) ───────────────────────────────────
-
-    // Cover art for the CAL rows, loaded through the app's Coil ImageLoader.
-    single { com.parachord.android.car.cal.CalArt() }
-
-    // The CAL media templates bridge: every template tap plays through it (the
-    // shared queues), and it registers the Media3 session token with the host.
-    single {
-        com.parachord.android.car.cal.CalPlaybackBridge(
-            playbackController = get(),
-            stateHolder = get(),
-            carBrowse = get(),
-            libraryRepository = get(),
-            collectionRepository = get(),
-            metadataService = get(),
-            weeklyPlaylistsRepository = get(),
-            providerPlaylistResolver = get(),
-        )
-    }
     viewModelOf(::PlaylistSyncChannelsViewModel)
     single { com.parachord.android.deeplink.LockedLinkNotifier(androidContext()) }
     viewModelOf(::DeepLinkViewModel)

@@ -56,49 +56,4 @@ class CarNowPlayingButtonsTest {
             carNowPlayingButtons(loved = true, spinoffMode = false, spinoffAvailable = true, spinoffLoading = true),
         )
     }
-
-    @Test
-    fun `carNowPlayingTitle appends non blank quality label`() {
-        assertEquals("Now Playing", carNowPlayingTitle(null))
-        assertEquals("Now Playing", carNowPlayingTitle("   "))
-        assertEquals("Now Playing · Dolby Atmos", carNowPlayingTitle("Dolby Atmos"))
-        assertEquals("Now Playing · Lossless", carNowPlayingTitle("Lossless"))
-    }
-
-    @Test
-    fun `carNowPlayingStatus includes quality badge beside resolver and mode`() {
-        assertEquals(
-            "Playing · Amazon Music · Dolby Atmos",
-            carNowPlayingStatus(
-                isPlaying = true,
-                showsLoading = false,
-                resolverName = "Amazon Music",
-                qualityLabel = "Dolby Atmos",
-                spinoffMode = false,
-                shuffleEnabled = false,
-            ),
-        )
-        assertEquals(
-            "Paused · Amazon Music · Lossless · Shuffle",
-            carNowPlayingStatus(
-                isPlaying = false,
-                showsLoading = false,
-                resolverName = "Amazon Music",
-                qualityLabel = "Lossless",
-                spinoffMode = false,
-                shuffleEnabled = true,
-            ),
-        )
-        assertEquals(
-            "Loading… · Spinoff",
-            carNowPlayingStatus(
-                isPlaying = false,
-                showsLoading = true,
-                resolverName = null,
-                qualityLabel = null,
-                spinoffMode = true,
-                shuffleEnabled = true,
-            ),
-        )
-    }
 }

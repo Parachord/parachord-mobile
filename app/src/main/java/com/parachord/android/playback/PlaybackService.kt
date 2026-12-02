@@ -186,17 +186,6 @@ class PlaybackService : MediaLibraryService() {
     private val sessionArtworkData = kotlinx.coroutines.flow.MutableStateFlow<Pair<String?, ByteArray?>>(null to null)
 
     companion object {
-        private val _sessionCompatTokenFlow =
-            kotlinx.coroutines.flow.MutableStateFlow<android.support.v4.media.session.MediaSessionCompat.Token?>(null)
-
-        /**
-         * Reactive stream of the service's compat session token. Observed by
-         * `CalMediaSession` so session recreation or service restarts always
-         * re-register the active token with `MediaPlaybackManager`.
-         */
-        val sessionCompatTokenFlow: kotlinx.coroutines.flow.StateFlow<android.support.v4.media.session.MediaSessionCompat.Token?> =
-            _sessionCompatTokenFlow
-
         /**
          * The service's session as a compat token — set when the session is
          * built and cleared in [onDestroy].
@@ -378,9 +367,7 @@ class PlaybackService : MediaLibraryService() {
 
         mediaSession = MediaLibrarySession.Builder(this, wrapper, LibraryCallback())
             .build()
-        val compatToken = mediaSession?.sessionCompatToken
-        sessionCompatToken = compatToken
-        _sessionCompatTokenFlow.value = compatToken
+        sessionCompatToken = mediaSession?.sessionCompatToken
 
         // Unified notification provider — same look for ExoPlayer and external playback.
         setMediaNotificationProvider(UnifiedMediaNotificationProvider())
@@ -842,9 +829,7 @@ class PlaybackService : MediaLibraryService() {
             serviceScope.launch {
                 try {
                     val tiles = carBrowse.children(parentId).map { carItemToMediaItem(it) }
-                    val isPlaylistTracklist = parentId != CarIds.ROOT &&
-                        parentId != CarIds.PLAYLISTS && parentId != CarIds.LOVED
-                    val shown = if (isPlaylistTracklist) pageOf(tiles, page, pageSize) else tiles
+                    val shown = if (CarIds.isPaged(parentId)) pageOf(tiles, page, pageSize) else tiles
                     grantArtworkUriPermissions(shown, browserPackage)
                     future.set(LibraryResult.ofItemList(ImmutableList.copyOf(shown), params))
                 } catch (e: Exception) {
@@ -920,6 +905,7 @@ class PlaybackService : MediaLibraryService() {
                                 request.tracks,
                                 startIndex = request.startIndex,
                                 shuffle = request.shuffle ?: queueManager.shuffleEnabled,
+                                context = request.context,
                             )
                         }
                     }
@@ -1137,8 +1123,24 @@ class PlaybackService : MediaLibraryService() {
             item.subtitle?.let { builder.setSubtitle(it) }
             when (item.kind) {
                 CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                CarItemKind.ALBUM -> {
+                    item.subtitle?.let { builder.setArtist(it) }
+                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
+                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+                }
+                CarItemKind.ARTIST -> {
+                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
+                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+                }
                 CarItemKind.ACTION -> {
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                    browseTileMetadata[item.id] = item.title to item.subtitle
+                }
+                CarItemKind.RECOMMENDATION -> {
+                    item.subtitle?.let { builder.setArtist(it) }
+                    item.album?.let { builder.setAlbumTitle(it) }
+                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
                 CarItemKind.PLAYLIST -> {
@@ -1155,6 +1157,10 @@ class PlaybackService : MediaLibraryService() {
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
             }
+            // How the car should draw this folder's children (grids for albums
+            // and artists), carried as the standard browse content-style hint.
+            val layoutExtras = com.parachord.android.playback.carLayoutExtras(item.layout)
+            if (!layoutExtras.isEmpty) builder.setExtras(layoutExtras)
             val md = builder
                 .setIsBrowsable(item.isBrowsable)
                 .setIsPlayable(item.isPlayable)
@@ -1224,7 +1230,6 @@ class PlaybackService : MediaLibraryService() {
         spotifyHandler.disconnect()
         isExternalForeground = false
         sessionCompatToken = null
-        _sessionCompatTokenFlow.value = null
         mediaSession?.run {
             player.release()
             release()

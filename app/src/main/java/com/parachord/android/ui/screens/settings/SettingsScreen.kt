@@ -4487,6 +4487,31 @@ private fun AboutTab() {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // Short line about the car this runs on, when it is one: which
+                // media UI draws Parachord's browse tree, and whether a Car App
+                // Library templates host is present (Parachord no longer drives
+                // its car UI through one — templated media apps are beta-only).
+                val carHost = remember { com.parachord.android.car.CarHostInfo.of(context) }
+                if (carHost.isCar) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = buildString {
+                            append("Android Automotive")
+                            carHost.mediaCenter?.let { append(" · Media Center $it") }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tertiary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = carHost.templatesHost
+                            ?.let { "Templates host $it · not used" }
+                            ?: "No templates host",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tertiary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // Tagline + Tomahawk link — mirrors desktop exactly. Built

@@ -33,10 +33,10 @@ class ParachordApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(CurrentActivityHolder)
-        // On a car with the media templates host, make the CAL drive app the
-        // launcher entry (and the home-screen media card's tap-out). No-op on
-        // phones and older AAOS cars. Runs every start; idempotent.
-        com.parachord.android.car.cal.CarLauncherMode.apply(this)
+        // Undoes the launcher swap the deleted CAL drive UI did on cars (#922):
+        // its PackageManager state outlives the update, and would otherwise
+        // leave an upgraded car with no Parachord icon.
+        com.parachord.android.car.CarLauncherRestore.apply(this)
         startKoin {
             androidContext(this@ParachordApplication)
             modules(sharedModule, androidModule)
