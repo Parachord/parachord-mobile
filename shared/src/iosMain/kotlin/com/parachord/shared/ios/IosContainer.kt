@@ -2779,6 +2779,7 @@ class IosContainer private constructor() {
             library = libraryRepository,
             settings = settingsStore,
             pluginManager = pluginManager,
+            pluginUserConfig = pluginUserConfig,
             announcementsRepository = announcementsRepository,
             historyMixesRepository = historyMixesRepository,
             recommendationsRepository = recommendationsRepository,
@@ -5756,7 +5757,7 @@ class IosContainer private constructor() {
      */
     @Throws(Throwable::class)
     suspend fun aiChatProviders(): List<com.parachord.shared.ai.AiProviderInfo> =
-        com.parachord.shared.ai.AiPluginProviders.providers(pluginManager.plugins.value, pluginUserConfig) {
+        com.parachord.shared.ai.AiPluginProviders.providers(pluginManager, pluginUserConfig) {
             settingsStore.getAiProviderApiKey(it)
         }
 

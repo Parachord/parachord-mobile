@@ -80,7 +80,7 @@ class ChatViewModel constructor(
         // The three key flows only trigger a recompute: the list reads the keys
         // itself. The native three, then each `.axe` AI provider beside them,
         // with the shared rule for whether each can answer (`AiPluginProviders`).
-        com.parachord.shared.ai.AiPluginProviders.providers(plugins, pluginUserConfig) {
+        com.parachord.shared.ai.AiPluginProviders.providers(pluginManager, pluginUserConfig) {
             settingsStore.getAiProviderApiKey(it)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

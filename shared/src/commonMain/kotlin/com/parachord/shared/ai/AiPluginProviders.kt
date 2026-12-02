@@ -26,6 +26,29 @@ object AiPluginProviders {
     val NATIVE_PROVIDER_IDS: Set<String> = NATIVE.map { it.first }.toSet()
 
     /**
+     * [providers] for a caller holding the manager rather than a plugin list: it
+     * waits for the plug-ins to load first, since Home (and a chat opened on a
+     * cold start) asks before the plug-in host has finished reading them — an
+     * empty list there read as "no AI provider", which put "Set up
+     * Shuffleupagus" back on Home for anyone using an `.axe` AI plug-in.
+     */
+    suspend fun providers(
+        pluginManager: PluginManager,
+        config: PluginUserConfig,
+        apiKeyOf: suspend (String) -> String?,
+    ): List<AiProviderInfo> {
+        try {
+            pluginManager.ensureInitialized()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Not ready: the list is what it can be now, and the caller reads it
+            // again on the next visit / settings change.
+        }
+        return providers(pluginManager.plugins.value, config, apiKeyOf)
+    }
+
+    /**
      * Everything a chat's provider picker lists, in order: the native three,
      * available once the app has each one's key ([apiKeyOf]), then the `.axe`
      * providers. One list for both apps, so the picker never differs by phone.
