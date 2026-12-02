@@ -34,6 +34,9 @@ const val CAR_PLAYLIST_CAP = 500
 /** Max albums in the car's "Albums" folder. */
 const val CAR_ALBUMS_CAP = 200
 
+/** The Collection's Tracks folder: how many songs it lists. Playing one plays the whole list. */
+const val CAR_TRACKS_CAP = 500
+
 /** Max tiles the car's "For You" tab shows. */
 const val CAR_FOR_YOU_CAP = 20
 
@@ -96,6 +99,10 @@ object CarIds {
     const val ARTISTS = "browse:artists"
     const val PLAYLISTS = "browse:playlists"
     const val LOVED = "browse:loved"
+    const val TRACKS = "browse:tracks"
+    const val FRIENDS = "browse:friends"
+    const val TRACKS_SHUFFLE = "action:tracks-shuffle"
+    private const val TRACK_PREFIX = "track:"
     const val COLLECTION_RADIO = "action:collection-radio"
 
     private const val FOR_YOU_ITEM_PREFIX = "for-you:"
@@ -205,6 +212,11 @@ object CarIds {
     fun playlistTrack(playlistId: String, position: Int) = "$PLAYLIST_TRACK_PREFIX$position:$playlistId"
     fun lovedTrack(id: String) = "$LOVED_TRACK_PREFIX$id"
 
+    /** A row in the Collection's Tracks folder. */
+    fun track(id: String) = "$TRACK_PREFIX$id"
+    internal fun trackIdOrNull(id: String) =
+        id.takeIf { it.startsWith(TRACK_PREFIX) }?.removePrefix(TRACK_PREFIX)?.takeIf { it.isNotEmpty() }
+
     /** (playlistId, position) from [playlistTrack], or null for any other id. */
     fun parsePlaylistTrack(id: String): Pair<String, Int>? {
         if (!id.startsWith(PLAYLIST_TRACK_PREFIX)) return null
@@ -220,7 +232,8 @@ object CarIds {
      * folders are returned whole.
      */
     fun isPaged(id: String): Boolean =
-        albumKeyOrNull(id) != null ||
+        id == TRACKS ||
+            albumKeyOrNull(id) != null ||
             artistKeyOrNull(id) != null ||
             playlistIdOrNull(id) != null
 
@@ -608,7 +621,15 @@ class CarBrowse(
             )
             CarIds.HOME, CarIds.FOR_YOU -> homeChildren()
             CarIds.RECOMMENDATIONS -> recommendationChildren()
-            CarIds.COLLECTION -> emptyList() // Task 2 fills the Collection's folders
+            CarIds.COLLECTION -> listOf(
+                collectionRadio(), artistsFolder(), albumsFolder(), tracksFolder(), friendsFolder(),
+            )
+            CarIds.TRACKS -> tracksList().let { songs ->
+                if (songs.isEmpty()) emptyList()
+                else listOf(shuffleRow(CarIds.TRACKS_SHUFFLE, countOf(songs.size, "track"))) +
+                    songs.map { songItem(it, CarIds.track(it.id)) }
+            }
+            CarIds.FRIENDS -> emptyList() // Task 3 fills the friends
             CarIds.ALBUMS -> albumGroups().take(CAR_ALBUMS_CAP).map { albumItem(it) }
             CarIds.ARTISTS -> withArtistPhotos(artistGroups().take(CAR_ARTISTS_CAP).map { artistItem(it) })
             CarIds.PLAYLISTS -> buildList {
@@ -633,6 +654,8 @@ class CarBrowse(
             CarIds.ARTISTS -> return artistsFolder()
             CarIds.PLAYLISTS -> return playlistsFolder()
             CarIds.LOVED -> return lovedFolder()
+            CarIds.TRACKS -> return tracksFolder()
+            CarIds.FRIENDS -> return friendsFolder()
             CarIds.COLLECTION_RADIO -> return collectionRadio()
         }
         CarIds.forYouItemKeyOrNull(id)?.let {
@@ -668,6 +691,8 @@ class CarBrowse(
                 PlaybackContext(type = COLLECTION_CONTEXT, name = HomeCopy.PLAY_COLLECTION_RADIO),
             )
         }
+        if (id == CarIds.TRACKS_SHUFFLE) return tracksRequest(null, true)
+        CarIds.trackIdOrNull(id)?.let { return tracksRequest(it, null) }
         CarIds.forYouItemKeyOrNull(id)?.let { return forYouRequest(id) }
         if (id == CarIds.HOME_LOVES) return home?.let { homeRequest { it.playLoves() } }
         CarIds.jumpKeyOrNull(id)?.let { key ->
@@ -710,6 +735,8 @@ class CarBrowse(
 
     fun isBrowseTreeId(id: String): Boolean =
         id == CarIds.COLLECTION_RADIO ||
+            id == CarIds.TRACKS_SHUFFLE ||
+            CarIds.trackIdOrNull(id) != null ||
             CarIds.forYouItemKeyOrNull(id) != null ||
             id == CarIds.HOME_LOVES ||
             CarIds.jumpKeyOrNull(id) != null ||
@@ -1253,6 +1280,22 @@ class CarBrowse(
             layout = CarItemLayout.ICON_GRID,
         )
 
+    private fun tracksFolder() =
+        CarItem(CarIds.TRACKS, "Tracks", null, null, null, true, false, CarItemKind.FOLDER)
+
+    private fun friendsFolder() =
+        CarItem(CarIds.FRIENDS, "Friends", null, null, null, true, false, CarItemKind.FOLDER)
+
+    /** The Collection's songs A-Z by title: what the Tracks folder lists, and what a tap plays. */
+    private suspend fun tracksList(): List<Track> =
+        songs().sortedBy { it.title.lowercase() }.take(CAR_TRACKS_CAP)
+
+    private suspend fun tracksRequest(fromTrackId: String?, shuffle: Boolean?): CarPlayRequest? {
+        val list = tracksList()
+        val start = fromTrackId?.let { id -> list.indexOfFirst { it.id == id }.also { if (it < 0) return null } } ?: 0
+        return groupRequest(list, shuffle, start, PlaybackContext(type = COLLECTION_CONTEXT, name = "Tracks"))
+    }
+
     private fun playlistsFolder() =
         CarItem(CarIds.PLAYLISTS, "Playlists", null, null, null, true, false, CarItemKind.FOLDER)
 
@@ -1359,7 +1402,7 @@ else if (CarIds.listenAlongFriendIdOrNull(item.id) != null) CarArt.ARTIST else w
     CarItemKind.ACTION ->
         when {
             item.id == CarIds.COLLECTION_RADIO -> CarArt.RADIO
-            item.id.contains("-shuffle:") -> CarArt.SHUFFLE
+            item.id.contains("-shuffle:") || item.id == CarIds.TRACKS_SHUFFLE -> CarArt.SHUFFLE
             else -> CarArt.PLAY
         }
     CarItemKind.ARTIST -> CarArt.ARTIST

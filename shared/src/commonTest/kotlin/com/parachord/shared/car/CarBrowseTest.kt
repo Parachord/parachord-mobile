@@ -892,3 +892,61 @@ class CarTabIconTest {
         assertEquals(null, carTabIcon(CarIds.LOVED))
     }
 }
+
+class CarCollectionTabTest {
+    private fun song(id: String, title: String) = Track(id = id, title = title, artist = "Artist", album = "Album")
+
+    @Test
+    fun `Collection lists radio then Artists Albums Tracks Friends`() = runTest {
+        val items = CarBrowse(FakeSource(collection = listOf(song("a", "A")))).children(CarIds.COLLECTION)
+        assertEquals(
+            listOf(CarIds.COLLECTION_RADIO, CarIds.ARTISTS, CarIds.ALBUMS, CarIds.TRACKS, CarIds.FRIENDS),
+            items.map { it.id },
+        )
+        assertTrue(items.none { it.id == CarIds.LOVED })
+        assertEquals(listOf("Artists", "Albums", "Tracks", "Friends"), items.drop(1).map { it.title })
+        assertEquals(CarItemLayout.LIST, CarBrowse(FakeSource()).item(CarIds.COLLECTION)?.layout)
+        assertEquals(CarItemLayout.LIST, items.first { it.id == CarIds.TRACKS }.layout)
+        assertEquals(CarIds.FRIENDS, CarBrowse(FakeSource()).item(CarIds.FRIENDS)?.id)
+        assertTrue(CarBrowse(FakeSource()).children(CarIds.FRIENDS).isEmpty())
+    }
+
+    @Test
+    fun `Tracks is Shuffle then songs A-Z`() = runTest {
+        val src = FakeSource(library = listOf(song("1", "banana"), song("2", "Apple"), song("3", "cherry")))
+        val items = CarBrowse(src).children(CarIds.TRACKS)
+        assertEquals(CarIds.TRACKS_SHUFFLE, items[0].id)
+        assertEquals(CarItemKind.ACTION, items[0].kind)
+        assertEquals(listOf("Apple", "banana", "cherry"), items.drop(1).map { it.title })
+        assertEquals(listOf("track:2", "track:1", "track:3"), items.drop(1).map { it.id })
+        assertTrue(CarIds.isPaged(CarIds.TRACKS))
+        assertTrue(CarBrowse(src).isBrowseTreeId("track:1"))
+        assertTrue(CarBrowse(src).isBrowseTreeId(CarIds.TRACKS_SHUFFLE))
+        assertEquals(CarArt.SHUFFLE, carPlaceholderArt(items[0]))
+    }
+
+    @Test
+    fun `Tracks is capped`() = runTest {
+        val many = (0 until CAR_TRACKS_CAP + 20).map { song("s$it", "t${it.toString().padStart(4, '0')}") }
+        val items = CarBrowse(FakeSource(library = many)).children(CarIds.TRACKS)
+        assertEquals(CAR_TRACKS_CAP, items.size - 1)
+    }
+
+    @Test
+    fun `a track tap plays the list from that song`() = runTest {
+        val src = FakeSource(library = listOf(song("1", "banana"), song("2", "Apple"), song("3", "cherry")))
+        val browse = CarBrowse(src)
+        val req = browse.playRequest(CarIds.track("1"))!!
+        assertEquals(listOf("2", "1", "3"), req.tracks.map { it.id })
+        assertEquals(1, req.startIndex)
+        assertEquals("Tracks", req.context?.name)
+        val shuffle = browse.playRequest(CarIds.TRACKS_SHUFFLE)!!
+        assertEquals(true, shuffle.shuffle)
+        assertEquals(3, shuffle.tracks.size)
+    }
+
+    @Test
+    fun `an unknown track id plays nothing`() = runTest {
+        assertNull(CarBrowse(FakeSource(library = listOf(song("1", "A")))).playRequest(CarIds.track("nope")))
+    }
+}
