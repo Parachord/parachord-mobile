@@ -11,4 +11,6 @@ object SettingsTab {
     const val SYNC = "sync"
     const val GENERAL = "general"
     const val ABOUT = "about"
+    /** Backup and restore of everything the app stores. */
+    const val BACKUP = "backup"
 }

@@ -239,6 +239,7 @@ internal fun settingsTabIndex(tab: String?): Int = when (tab) {
     com.parachord.shared.settings.SettingsTab.SYNC -> 1
     com.parachord.shared.settings.SettingsTab.GENERAL -> 2
     com.parachord.shared.settings.SettingsTab.ABOUT -> 3
+    com.parachord.shared.settings.SettingsTab.BACKUP -> 4
     else -> 0
 }
 
@@ -347,7 +348,7 @@ fun SettingsScreen(
         // A plug-in sheet's quality line opens General's Playback Quality.
         var tabRequest by remember { mutableStateOf<Int?>(null) }
         SwipeableTabLayout(
-            tabs = listOf("Plug-Ins", "Sync", "General", "About"),
+            tabs = listOf("Plug-Ins", "Sync", "General", "About", "Backup"),
             initialPage = settingsTabIndex(initialTab),
             requestedPage = tabRequest,
             onPageRequestHandled = { tabRequest = null },
@@ -450,6 +451,7 @@ fun SettingsScreen(
                     onResolverVolumeOffsetChanged = viewModel::setResolverVolumeOffset,
                 )
                 3 -> AboutTab()
+                4 -> BackupTab()
             }
         }
     }

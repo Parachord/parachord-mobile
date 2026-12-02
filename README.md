@@ -156,6 +156,9 @@ Apple Music's API can't delete or rename playlists or remove tracks from them, s
 - **Playlists** share as Achordion playlist links through their ListenBrainz copy, so a playlist has to be synced to ListenBrainz first. ListenBrainz copies are private; if the one you share is, Parachord asks whether to make it public, and shares nothing if you say no.
 - **iOS share extension**: send a Spotify or Apple Music link to Parachord from any app.
 
+### Backup and restore
+Settings → **Backup** writes everything the app stores to one file: the collection, playlists and their tracks, friends, AI chats, search history, the whole sync state, every setting, every sign-in and API key, and your downloaded plug-in updates. The file is compressed and encrypted with a passphrase you choose, and the app never uploads it anywhere. Restore replaces all of it on this device — or on the other phone, since Android and iOS read the same file — after a confirmation that names exactly what is deleted. Nothing survives a restore that the file doesn't hold: the playback queue and the caches derived from your library (resolver results, artwork, charts) are dropped. Android restarts itself when it's done; on iOS, close and reopen Parachord.
+
 ### .axe plugin system
 Both apps run the same plugins as desktop. Most are bundled as `.axe` files, and all are updated at runtime from the [`parachord-plugins`](https://github.com/Parachord/parachord-plugins) marketplace, checked at most once a day. Android hosts them in a headless WebView and iOS in JavaScriptCore, and both run desktop's `resolver-loader.js` unchanged. A plugin can name the oldest app version it works with, and a plugin that needs something the app doesn't provide isn't loaded.
 
@@ -230,7 +233,7 @@ Release builds require a keystore; the CI workflow handles signing and publishin
 - **`installDebug` keeps the app's data** (collection, playlists, settings, sign-ins). You lose it only in two cases:
   - you uninstall the app;
   - the signing key changes. Debug builds are signed with your machine's `~/.android/debug.keystore`, and Android refuses an update signed with another key, so you'd have to uninstall. If you build on more than one machine, copy the same `debug.keystore` to each.
-- **There's no backup.** `allowBackup="false"` keeps sign-in tokens out of cloud backup and `adb backup`. Your playlists and collection come back through sync (Spotify, Apple Music, ListenBrainz) after a fresh install. Settings and sign-ins don't.
+- **Your own backup is in the app.** Settings → Backup writes everything — collection, playlists, friends, sync state, settings, sign-ins, downloaded plug-ins — to one passphrase-encrypted file, and restores it onto the same or another phone (Android or iOS). The app never uploads it; keep the file (and its passphrase) safe. Cloud backup of the app's data stays off: `allowBackup="false"` keeps sign-in tokens out of Google's backup and `adb backup`. Without a backup file, your playlists and collection come back through sync (Spotify, Apple Music, ListenBrainz) after a fresh install; settings and sign-ins don't.
 - **You can snapshot and restore the debug build's data.** It's debuggable, so `run-as` can read and write its data folder. Force-stop the app first, so the database isn't mid-write:
 
   ```bash

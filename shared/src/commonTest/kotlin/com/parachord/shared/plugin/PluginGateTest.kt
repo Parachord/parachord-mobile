@@ -26,6 +26,7 @@ class PluginGateTest {
         override fun set(key: String, value: String) { m[key] = value }
         override fun remove(key: String) { m.remove(key) }
         override fun contains(key: String): Boolean = m.containsKey(key)
+        override fun keys(): Set<String> = m.keys.toSet()
         override fun observe(key: String): Flow<String?> = flowOf(m[key])
     }
 

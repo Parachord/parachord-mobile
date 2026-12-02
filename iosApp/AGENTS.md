@@ -1794,6 +1794,40 @@ adds only the web view:
   Sign in, Sign in opens the sheet on Amazon's page, and closing it answers
   "Could not sign in to Amazon Music".
 
+## Settings › Backup (the Swift side)
+
+The tab is `BackupTab` in `iosApp/Parachord/BackupSettingsView.swift`, over
+`IosContainer.backupExport` / `backupOpen` / `backupRestore` (which wrap
+`shared/iosMain/.../IosBackup.kt` over the shared `BackupService`). Everything
+that decides what a file holds, what it's called, how it's encrypted and what
+the confirmation says is shared with Android — see `AGENTS.md` in the repo root,
+"Backup & Restore". What's Swift's here:
+
+- **The passphrase sheet** (`SecureField` twice for a backup, once to open one),
+  with the shared copy and the shared minimum length (`BackupFormat`).
+- **Files**: `.fileImporter` (`allowedContentTypes: [.data]`) copies the picked
+  file into `tmp` while the security-scoped grant is live, then Kotlin reads it;
+  `.fileExporter` with `BackupFileDocument` writes the backup where the person
+  chooses (Kotlin stages it in `tmp` first and Swift deletes that copy).
+- **`open()` keeps the bytes** in `IosBackup` between the passphrase and the
+  confirmation, so the warning can state what the file holds before anything is
+  written. `backupDiscardPending()` drops them when the sheet is cancelled.
+- **After a restore the app is blocked.** `IosBackup.restartPending` goes true;
+  `RootView` watches it, covers the app with `BackupRestoreCompleteCover`
+  ("close and reopen Parachord"), and its three periodic loops (friend refresh,
+  sync, hosted polling) return rather than writing the pre-restore library back
+  over the restored rows. A fresh launch starts with the flag clear, so nothing
+  is persisted. **iOS doesn't restart itself** — Android does (`AppRestart`) —
+  and this is the one behavioural difference between the two tabs.
+- The shell also drops the caches it owns: `IosTrackResolverCache.resetAll()`
+  (the in-memory map too — it rewrites the whole blob on its next save, so
+  deleting the file alone would let the old sources come back) and the
+  `imgcache` / `localart` directories. The JSON caches in `Caches` are cleared
+  by `IosBackupCaches`.
+- The Kotlin bridge methods carry `@Throws(Throwable::class)` (enforced by
+  `SwiftSuspendThrowsTest`), so Swift uses `try await` and shows the shared
+  failure line.
+
 ## Loved tracks: Import, Push and Send (#861)
 
 Every love provider's sheet (Last.fm, ListenBrainz, and a plug-in with its own

@@ -195,6 +195,17 @@ final class IosTrackResolverCache {
         }
     }
 
+    /// Throw away every resolved source, in memory and on disk.
+    ///
+    /// Called after a restore: the cache holds what the *old* library resolved
+    /// to, and this object rewrites the whole blob on its next save, so deleting
+    /// the file alone would let those sources come straight back.
+    func resetAll() {
+        saveScheduled = false
+        cache.removeAll()
+        try? FileManager.default.removeItem(at: persistURL)
+    }
+
     /// Write any pending save immediately. Called when the app goes to the
     /// background: a process suspended and killed inside the 2s debounce
     /// otherwise lost every resolve since the last save.

@@ -1313,6 +1313,138 @@ The "On Tour" teal dot (`#10C9B4`) appears next to the artist name in the mini p
 
 **Key files:** `ConcertsRepository.kt`, `MainViewModel.kt`, `NowPlayingViewModel.kt`, `MiniPlayer.kt`, `NowPlayingScreen.kt`
 
+### Backup & Restore (Settings › Backup)
+
+One tab, two buttons, both through the system file picker, and **one file that holds
+everything this app stores**. A backup is a single passphrase-encrypted,
+compressed file; a restore replaces all of it, behind a confirmation that says
+so plainly. The rules and the format are shared (`shared/.../backup/`), so a
+file made on a phone restores on another phone and on an iPad; only the
+encryption/compression primitives are platform code, and their test vectors
+pin both to the same standard.
+
+**What a backup holds** — every database table (`sqlite_master` is the list, not
+code, so a table added later is carried without touching the exporter): the
+collection, playlists and their tracks, friends, AI chats, search history, and
+the whole sync state (links, sources, baselines, N-way tokens, the hydration
+cache). Then every settings key with its type, every sign-in and API key
+([`SecureTokenStore.keys`](shared/src/commonMain/kotlin/com/parachord/shared/store/SecureTokenStore.kt),
+added for this), the track-removal tombstones, and the downloaded `.axe`
+plug-in updates. **The playback queue is deliberately left out** — it names
+files and streams this device may not have (`BackupRules.notBackedUpKeys`).
+Caches (resolver results, covers, charts, recommendations, a server's library)
+are never in a file; a restore **clears** them (`BackupRules.derivedCacheFiles`,
+Android `BackupCaches`, iOS `IosBackupCaches` plus the shell's image caches), or
+the restored library would come back wearing the old one's artwork.
+
+**The file.** `.pcbackup`, magic `PCBK`, one short header then frames
+(`BackupFormat`). Each frame is zlib-compressed then encrypted with
+AES-256-CTR and authenticated with HMAC-SHA256 over the frame name, both
+length fields, the nonce and the ciphertext, under a key from
+PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt, recorded in the file so a
+higher future work factor still opens old files; a work factor above
+`MAX_ITERATIONS` is refused, since no tag can police a number read before the
+key exists, and a corrupt one would hang the open for hours). The frame's name is authenticated with it, so frames can't be
+reordered or relabelled, and the last frame ("end") carries the frame and row
+counts, so a dropped or duplicated frame is a refusal rather than a smaller
+restore than the file holds. Desktop's migration plan
+(`parachord/docs/plans/2026-06-28-legacy-to-nway-sync-migration.md`) wants the
+same versioned JSON; the plain fixed layout is what it can adopt.
+
+- **Android** uses JCE (`PBKDF2WithHmacSHA256`, `AES/CTR/NoPadding`, `HmacSHA256`)
+  and `java.util.zip`. **iOS** uses CommonCrypto (`CCKeyDerivationPBKDF`,
+  `CCCryptorCreateWithMode` in CTR mode, `CCHmac`, `CCRandomGenerateBytes`) and
+  zlib's `compress2`/`uncompress2` — **not** Foundation's
+  `NSData.compressedDataUsingAlgorithm`, whose "zlib" is a bare DEFLATE stream
+  Android couldn't read. CommonCrypto as bridged into Kotlin/Native has no GCM,
+  which is why the construction is encrypt-then-MAC.
+- **`BackupArchiveTest` pins every primitive to its published vector** (RFC
+  7914's PBKDF2, RFC 4231's HMAC, NIST SP 800-38A's CTR-AES-256) and inflates a
+  zlib stream written by Android — that's what makes a file portable. It runs
+  on the JVM and on iOS.
+
+**A restore replaces, in this order:** validate the manifest (format version,
+and refuse a *newer* database schema than this build's), then empty every table
+and insert the file's rows **inside one SQLDelight transaction**
+(`ParachordDb.transactionWithResult`, not a raw `BEGIN`, so it can't collide
+with a transaction another thread holds on the same connection), then commit;
+only after the commit do the settings, sign-ins, tombstones and plug-ins get
+applied. Anything that fails before the commit rolls back and leaves the app as
+it was — a truncated file, a wrong passphrase (caught by the first frame's MAC
+before anything is touched) and a `db/<table>` this build doesn't have (its rows
+would otherwise be dropped without a word). **After the commit it is no longer
+all-or-nothing:** each later step is tried on its own and a failure comes back
+as `BackupRestoreResult.incomplete`, shown as "your library was restored, but
+not all of the settings could be saved", never as a failed restore.
+
+**A restore is the one thing that writes over the running app**, so both apps
+first stop what belongs to the library being replaced: the queue is emptied
+and playback stops (Android `PlaybackController.stopAndClear` + `clearQueue`
+before the service runs, iOS `QueuePlaybackCoordinator.stopAndClear` +
+`clearQueue`) — clearing the queue alone left the old track playing and being
+re-saved by `QueuePersistence`,
+because `QueuePersistenceStore` would otherwise keep saving the old queue and
+bring it back on the next launch. Android then restarts immediately; iOS can't
+restart itself, so `IosBackup.restartPending` goes true, `RootView` dismisses
+Settings and covers the app with `BackupRestoreCompleteCover` (an overlay, not a
+second `fullScreenCover` — that one is ignored when Settings is already
+presented) and its three periodic loops (friend refresh, sync, hosted polling)
+return instead of writing the old in-memory library back over the restored rows.
+Android's dialog offers "Later" too, and then the tab keeps saying to reopen.
+
+**Settings a restore must not touch** (`BackupRules.keptKeys` / `keptPrefixes`):
+one-time repair markers (`_migration_v1`, `migration_*`,
+`local_album_rows_dropped_713`, `local_tags_rescan_713`, the purge markers,
+`sync_data_version` — restoring an older one would re-run a repair over the
+restored rows), the sync engine's mode (`sync_engine_mode`, `nway_enabled`,
+`nway_propagate` — desktop's rule: a restore never switches engines), this
+device's Spotify Connect id, and the persisted Spotify rate-limit cooldown
+(another device's cooldown would silence Spotify here for hours).
+Also kept: iOS's `plugin_active_seeded_<id>` (losing it re-seeds a plug-in the
+person had turned off) and `keychain_accessibility_v2`.
+`KvStore.replaceAll` writes the file's values key by key (so observers re-emit)
+and removes what this device has that the file doesn't, except those keys. On
+Android the restore's writes use `commit()`, not `apply()` — the app exits a
+moment later and a queued write would go with it.
+
+**A full restore is not a reliable undo for playlist damage that sync caused**
+(#925). It puts the sync state back too — links, sources, baselines, tokens — so
+the next sync pulls or merges the damaged remote copies straight back in. That
+is why the backup tool is described as "everything this app stores", never as a
+rollback; a real rollback for playlists needs the per-playlist restore #925
+asks for, which reuses this file's reader and saves the playlist as a local
+edit so the fix syncs out.
+
+**After a restore the app has to start over.** A running process holds the
+playback engine's track, each repository's lists and the plug-in manager's
+configs, none of which a swap of the database can update. Android restarts
+itself (`AppRestart`: a fresh task then exit); **iOS has no sanctioned way for
+an app to restart**, so the tab says to close and reopen Parachord. This is the
+platform difference to know about.
+
+**Everything both apps show comes from `BackupCopy`** — every string, the
+suggested file name (`suggestedFileName`), the passphrase rule
+(`canUsePassphrase`), the backup's own date (`madeOn`) and the line for a failed
+open or restore (`messageFor`, off typed reasons: `BackupPassphraseException`,
+`BackupFileException.reason`). Neither app sniffs an exception's message.
+
+**Where it lives:** `shared/.../backup/` (`BackupFormat`, `BackupArchive`,
+`BackupCrypto` expect/actual, `BackupDatabase`, `BackupService`,
+`BackupPluginFiles`, `BackupRules`, `BackupCopy` — every word), plus
+`shared/.../store/KvSnapshot.kt` (`KvSnapshotter`, the typed whole-store read a
+backup needs and `ObservableSettings` can't give). Android: `BackupSettingsTab`
++ `BackupViewModel` (`Settings › Backup`, `ActivityResultContracts.CreateDocument`
+/ `OpenDocument`), `BackupCaches` and `AppRestart`. iOS: `BackupTab`
+(`iosApp/Parachord/BackupSettingsView.swift`) over `IosBackup`
+(`shared/iosMain`), `.fileExporter` / `.fileImporter`.
+`BackupServiceRestoreTest` (`shared/src/androidUnitTest`) runs a whole export →
+wipe → restore over a real SQLite database, and — being inside the module, where
+the archive's writer is visible — forges the files a restore must refuse (a
+dropped frame, a table this build lacks, a newer schema). It lives there rather
+than in `:app` for that reason. `BackupSettingsTest` covers the settings
+encoding, the page/column rules, the kept keys and the shared copy helpers;
+`BackupArchiveTest` the format and the crypto vectors.
+
 ## Design System & Theming
 
 **The full design system is [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)**: tokens, page and service colours, scales, the shared components (section titles, filter chips, source icons, cards, states), Home, copy and accessibility. It translates desktop's rules (desktop `CLAUDE.md` "Design system: don't let it drift", #1380) to Compose and SwiftUI; when desktop changes a rule, change it there in the same piece of work. Where the apps stand against it: [docs/plans/2026-11-15-mobile-design-audit.md](docs/plans/2026-11-15-mobile-design-audit.md). The rules most often broken:

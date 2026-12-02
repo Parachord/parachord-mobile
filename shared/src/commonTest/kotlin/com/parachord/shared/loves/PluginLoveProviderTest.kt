@@ -124,6 +124,7 @@ class PluginLoveProviderTest {
                     override fun set(key: String, value: String) {}
                     override fun remove(key: String) {}
                     override fun contains(key: String) = false
+                    override fun keys(): Set<String> = emptySet()
                     override fun observe(key: String) = kotlinx.coroutines.flow.flowOf<String?>(null)
                 },
                 com.parachord.shared.store.KvStore(com.russhwolf.settings.MapSettings()),

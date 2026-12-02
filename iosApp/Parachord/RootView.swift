@@ -26,6 +26,10 @@ struct ContentView: View {
     @State private var showNowPlaying = false
     /// Settings, presented with the values it opens on (a nil one is the first page).
     @State private var settings: SettingsDestination?
+    /// A restore has landed: the data on disk is new, everything this process
+    /// still holds is old. Block the UI and stop the periodic work writing it
+    /// back (see `BackupRestoreCompleteCover`).
+    @State private var restorePending = false
     @State private var showChat = false
     @State private var pendingChat = false
     // Deep-link prefills (#256): seed the Search query / Shuffleupagus prompt.
@@ -412,6 +416,7 @@ struct ContentView: View {
             let container = IosContainer.companion.shared
             container.syncFriends()   // import LB following + Last.fm friends on launch
             while !Task.isCancelled {
+                if container.isBackupRestartPending() { return }
                 container.refreshFriendsAndAutoPin()
                 try? await Task.sleep(nanoseconds: 120_000_000_000)
             }
@@ -426,6 +431,7 @@ struct ContentView: View {
             try? await container.migrateDurationUnitsOnLaunch()  // #349
             try? await container.repairAppleMusicLibraryIdsOnLaunch()  // #265
             while !Task.isCancelled {
+                if container.isBackupRestartPending() { return }
                 _ = try? await container.syncNow()
                 try? await Task.sleep(nanoseconds: 900_000_000_000)   // 15 min
             }
@@ -437,9 +443,28 @@ struct ContentView: View {
         .task {
             let container = IosContainer.companion.shared
             while !Task.isCancelled {
+                if container.isBackupRestartPending() { return }
                 _ = try? await container.pollHostedPlaylists()
                 try? await Task.sleep(nanoseconds: 300_000_000_000)   // 5 min
             }
+        }
+        // Settings › Backup: once a restore lands, cover the app and ask for a
+        // reopen. A fresh launch starts with the flag clear. Shown as an
+        // overlay rather than a second `fullScreenCover`: Settings is already
+        // presented that way, and a cover presented from a presenter that is
+        // already presenting is simply ignored.
+        .task {
+            let watcher = FlowWatcher(scope: IosContainer.companion.shared.appScope)
+            _ = watcher.watch(flow: IosContainer.companion.shared.backupRestartPending) { value in
+                guard let pending = value as? Bool, pending else { return }
+                Task { @MainActor in
+                    settings = nil
+                    restorePending = true
+                }
+            }
+        }
+        .overlay {
+            if restorePending { BackupRestoreCompleteCover() }
         }
         .sheet(isPresented: $showAdd, onDismiss: {
             // Slide the chat in AFTER the add sheet finishes dismissing.

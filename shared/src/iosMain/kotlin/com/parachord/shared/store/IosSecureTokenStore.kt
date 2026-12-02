@@ -319,6 +319,9 @@ class IosSecureTokenStore(
         false
     }
 
+    /** Account names of every item under the service (never a value). */
+    override fun keys(): Set<String> = accountNames().toSet()
+
     override fun observe(key: String): Flow<String?> =
         changes
             .filter { it == key }

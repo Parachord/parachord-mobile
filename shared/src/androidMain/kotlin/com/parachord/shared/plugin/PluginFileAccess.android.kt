@@ -70,6 +70,10 @@ actual class PluginFileAccess(private val context: Context) {
         safeChildFile(pluginsCacheDir, filename).writeText(content)
     }
 
+    actual fun deleteCachedPlugin(filename: String) {
+        safeChildFile(pluginsCacheDir, filename).delete()
+    }
+
     actual val cacheDir: String
         get() = pluginsCacheDir.absolutePath
 }

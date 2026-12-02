@@ -1,5 +1,7 @@
 package com.parachord.shared.store
 
+import com.parachord.shared.platform.Log
+
 import com.russhwolf.settings.ExperimentalSettingsApi
 import com.russhwolf.settings.ObservableSettings
 import com.russhwolf.settings.coroutines.getBooleanFlow
@@ -49,14 +51,28 @@ import kotlinx.coroutines.flow.Flow
  *   without an Android context.
  */
 @OptIn(ExperimentalSettingsApi::class)
-class KvStore(private val backing: ObservableSettings) {
+class KvStore(
+    private val backing: ObservableSettings,
+    /**
+     * Typed whole-store access, for a backup/restore. Supplied by the
+     * platform factory; null in tests that only need typed reads.
+     */
+    private val snapshotter: KvSnapshotter? = null,
+) {
 
     // ── String ──────────────────────────────────────────────────────
 
-    fun getString(key: String, default: String = ""): String =
+    fun getString(key: String, default: String = ""): String = try {
         backing.getString(key, default)
+    } catch (e: Exception) {
+        textValue(key) ?: default
+    }
 
-    fun getStringOrNull(key: String): String? = backing.getStringOrNull(key)
+    fun getStringOrNull(key: String): String? = try {
+        backing.getStringOrNull(key)
+    } catch (e: Exception) {
+        textValue(key)
+    }
 
     suspend fun setString(key: String, value: String) {
         backing.putString(key, value)
@@ -75,7 +91,17 @@ class KvStore(private val backing: ObservableSettings) {
 
     // ── Int ─────────────────────────────────────────────────────────
 
-    fun getInt(key: String, default: Int = 0): Int = backing.getInt(key, default)
+    /**
+     * A number read tolerates a nearby numeric type: a restore from another
+     * platform can land a whole number as a `Long` where this device stored an
+     * `Int`, and Android's `SharedPreferences` throws on the mismatch rather
+     * than converting. Only that failure path touches the [snapshotter].
+     */
+    fun getInt(key: String, default: Int = 0): Int = try {
+        backing.getInt(key, default)
+    } catch (e: Exception) {
+        coerceLong(key)?.toInt() ?: default
+    }
 
     suspend fun setInt(key: String, value: Int) {
         backing.putInt(key, value)
@@ -86,8 +112,11 @@ class KvStore(private val backing: ObservableSettings) {
 
     // ── Long ────────────────────────────────────────────────────────
 
-    fun getLong(key: String, default: Long = 0L): Long =
+    fun getLong(key: String, default: Long = 0L): Long = try {
         backing.getLong(key, default)
+    } catch (e: Exception) {
+        coerceLong(key) ?: default
+    }
 
     suspend fun setLong(key: String, value: Long) {
         backing.putLong(key, value)
@@ -96,10 +125,43 @@ class KvStore(private val backing: ObservableSettings) {
     fun observeLong(key: String, default: Long = 0L): Flow<Long> =
         backing.getLongFlow(key, default)
 
+    /**
+     * A value read as text whatever the backing store holds it as. A restore
+     * from the other platform can leave a whole number where this device stored
+     * a string (or the reverse), and Android's `SharedPreferences` throws
+     * rather than converting.
+     */
+    private fun textValue(key: String): String? = when (val value = snapshotter?.get(key)) {
+        is KvValue.Text -> value.value
+        is KvValue.IntValue -> value.value.toString()
+        is KvValue.LongValue -> value.value.toString()
+        is KvValue.FloatValue -> value.value.toString()
+        is KvValue.DoubleValue -> value.value.toString()
+        is KvValue.Flag -> value.value.toString()
+        is KvValue.Texts -> value.value.joinToString(",")
+        null -> null
+    }.also { if (it != null) Log.w(TAG, "\"$key\" had an unexpected type; read as text") }
+
+    private fun coerceLong(key: String): Long? = when (val value = snapshotter?.get(key)) {
+        is KvValue.IntValue -> value.value.toLong()
+        is KvValue.LongValue -> value.value
+        is KvValue.FloatValue -> value.value.toLong()
+        is KvValue.DoubleValue -> value.value.toLong()
+        else -> null
+    }
+
     // ── Boolean ─────────────────────────────────────────────────────
 
-    fun getBoolean(key: String, default: Boolean = false): Boolean =
+    fun getBoolean(key: String, default: Boolean = false): Boolean = try {
         backing.getBoolean(key, default)
+    } catch (e: Exception) {
+        when (val value = snapshotter?.get(key)) {
+            is KvValue.Flag -> value.value
+            is KvValue.IntValue -> value.value != 0
+            is KvValue.LongValue -> value.value != 0L
+            else -> default
+        }
+    }
 
     suspend fun setBoolean(key: String, value: Boolean) {
         backing.putBoolean(key, value)
@@ -118,7 +180,12 @@ class KvStore(private val backing: ObservableSettings) {
      * store, not the wire format. Empty / missing → empty set.
      */
     fun getStringSetCsv(key: String): Set<String> {
-        val raw = backing.getStringOrNull(key) ?: return emptySet()
+        val stored = try {
+            backing.getStringOrNull(key)
+        } catch (e: Exception) {
+            textValue(key)
+        }
+        val raw = stored ?: return emptySet()
         return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
@@ -144,4 +211,41 @@ class KvStore(private val backing: ObservableSettings) {
      * Stage 2 migration to verify a successful DataStore → KvStore copy.
      */
     val keys: Set<String> get() = backing.keys
+
+    // ── Whole-store access (backup / restore) ───────────────────────
+
+    /** True when this store was built with a [KvSnapshotter]. */
+    val canSnapshot: Boolean get() = snapshotter != null
+
+    /**
+     * Every stored value with its type. Empty when this store has no
+     * snapshotter (a test store), never a partial answer.
+     */
+    fun snapshot(): Map<String, KvValue> = snapshotter?.snapshot() ?: emptyMap()
+
+    /**
+     * Replace the whole store with [values], keeping every key [keep] names
+     * as the device already has it.
+     *
+     * Written key by key rather than clearing first, so each write fires the
+     * backing store's own change notification and the typed observers
+     * ([observeString] and friends) re-emit. Keys the device holds that the
+     * backup doesn't are removed last.
+     */
+    suspend fun replaceAll(values: Map<String, KvValue>, keep: (String) -> Boolean = { false }) {
+        val store = requireNotNull(snapshotter) { "KvStore was built without a snapshotter" }
+        val before = store.snapshot()
+        for ((key, value) in values) {
+            if (keep(key)) continue
+            store.put(key, value)
+        }
+        for (key in before.keys) {
+            if (key in values || keep(key)) continue
+            store.remove(key)
+        }
+    }
+
+    private companion object {
+        const val TAG = "KvStore"
+    }
 }

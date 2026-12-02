@@ -497,6 +497,56 @@ class IosContainer private constructor() {
     // DriverFactory → ParachordDb → DAO wiring.
     val sqlDriver by lazy { DriverFactory().createDriver() }
     val database: ParachordDb by lazy { ParachordDb(sqlDriver) }
+    // ── Backup & restore (Settings › Backup) ──────────────────────────
+    // Everything the app stores, in one passphrase-encrypted file. The engine is
+    // shared with Android; [IosBackup] is the Swift-facing side of it.
+    private val backupTombstones: com.parachord.shared.sync.TombstoneStore by lazy {
+        com.parachord.shared.sync.KvTombstoneStore(
+            loadBlob = { IosFileCache.read("track_tombstones.json") },
+            saveBlob = { IosFileCache.write("track_tombstones.json", it) },
+        )
+    }
+
+    val backupService: com.parachord.shared.backup.BackupService by lazy {
+        com.parachord.shared.backup.BackupService(
+            driver = sqlDriver,
+            kv = kvStore,
+            secrets = secureTokenStore,
+            plugins = com.parachord.shared.backup.backupPluginFiles(PluginFileAccess()),
+            tombstones = backupTombstones,
+            appVersion = appVersionString(),
+            platform = "ios",
+            clearDerivedCaches = { IosBackupCaches.clear() },
+        )
+    }
+
+    val backup: IosBackup by lazy { IosBackup(backupService) }
+
+    /** Settings › Backup, for Swift: flat calls over [backup]. */
+    fun backupAvailable(): Boolean = backup.isAvailable()
+
+    fun backupSuggestedFileName(): String = backup.suggestedFileName()
+
+    @Throws(Throwable::class)
+    suspend fun backupExport(passphrase: String): IosBackupExport = backup.export(passphrase)
+
+    @Throws(Throwable::class)
+    suspend fun backupOpen(path: String, passphrase: String): IosBackupSummary =
+        backup.open(path, passphrase)
+
+    @Throws(Throwable::class)
+    suspend fun backupRestore(): IosBackupResult = backup.restore()
+
+    fun backupDiscardPending() = backup.discardPending()
+
+    /** The progress line while a backup or restore runs. */
+    val backupProgress: kotlinx.coroutines.flow.StateFlow<String> get() = backup.progress
+
+    /** True once a restore has landed: the shell blocks itself and asks for a reopen. */
+    val backupRestartPending: kotlinx.coroutines.flow.StateFlow<Boolean> get() = backup.restartPending
+
+    fun isBackupRestartPending(): Boolean = backup.isRestartPending()
+
     val trackDao: TrackDao by lazy { TrackDao(database, sqlDriver) }
     val albumDao: AlbumDao by lazy { AlbumDao(database) }
     val artistDao: ArtistDao by lazy { ArtistDao(database) }

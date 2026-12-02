@@ -70,6 +70,7 @@ import com.parachord.android.ui.screens.library.LibraryViewModel
 import com.parachord.android.ui.screens.nowplaying.NowPlayingViewModel
 import com.parachord.android.ui.screens.playlists.*
 import com.parachord.android.ui.screens.search.SearchViewModel
+import com.parachord.android.ui.screens.settings.BackupViewModel
 import com.parachord.android.ui.screens.settings.SettingsViewModel
 import com.parachord.android.ui.screens.sync.PlaylistSyncChannelsViewModel
 import com.parachord.android.ui.screens.sync.SyncViewModel
@@ -81,6 +82,7 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.singleOf
+import org.koin.androidx.viewmodel.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.bind
 import org.koin.dsl.module
@@ -444,6 +446,21 @@ val androidModule = module {
         )
     }
     single { com.parachord.shared.sync.TrackTombstoneService(get()) }
+    // Backup & restore (Settings › Backup): everything the app stores, in one
+    // encrypted file. The service is shared; only the derived-cache cleaner is
+    // Android's (iOS clears its own caches on its side).
+    single {
+        com.parachord.shared.backup.BackupService(
+            driver = get(),
+            kv = get(),
+            secrets = get(),
+            plugins = com.parachord.shared.backup.backupPluginFiles(get()),
+            tombstones = get(),
+            appVersion = get<com.parachord.shared.config.AppConfig>().appVersion,
+            platform = get<com.parachord.shared.config.AppConfig>().parachordClient,
+            clearDerivedCaches = { com.parachord.android.backup.BackupCaches.clear(androidContext()) },
+        )
+    }
     // One-shot DataStore→KvStore migration (Phase 9B Stage 3). Runs the first
     // time SettingsStore accesses KvStore on an upgraded install; subsequent
     // launches see the `_migration_v1` marker and skip the copy.
@@ -1744,6 +1761,24 @@ val androidModule = module {
 
     viewModelOf(::MainViewModel)
     viewModelOf(::SettingsViewModel)
+    // Settings › Backup: before the library is replaced, the old queue has to go.
+    // `QueuePersistence` keeps saving the in-memory queue, so leaving it would
+    // write it back over the restored library and bring it back on the next
+    // launch. Called on the main thread, as `PlaybackController` requires.
+    viewModel {
+        val playback = get<PlaybackController>()
+        BackupViewModel(
+            backupService = get(),
+            beforeRestore = {
+                // `stopAndClear` takes the current track off screen and off the
+                // speakers; `clearQueue` then empties Up Next. Clearing the
+                // queue alone left the track playing (and being scrobbled, and
+                // re-saved by QueuePersistence) across the swap.
+                runCatching { playback.stopAndClear() }
+                runCatching { playback.clearQueue() }
+            },
+        )
+    }
     viewModelOf(::HomeViewModel)
     viewModelOf(::LibraryViewModel)
     viewModelOf(::SearchViewModel)
