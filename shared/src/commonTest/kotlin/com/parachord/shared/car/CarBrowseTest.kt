@@ -1108,6 +1108,27 @@ class CarFriendsTest {
     }
 
     @Test
+    fun `a lookup cancelled by someone else's timeout leaves the friend page working and is asked again`() = runTest {
+        var calls = 0
+        val b = browse(
+            recent = {
+                calls++
+                if (calls == 1) kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000); listOf(song("R1")) }
+                else listOf(song("R1"))
+            },
+            scope = backgroundScope,
+        )
+        val first = b.children(CarIds.friend("ann"))
+        assertTrue(first.none { it.title == "Play recent listens" })
+        assertEquals(3, first.count { it.group == CarGroups.TOP_TRACKS })
+        assertNull(b.playRequest(CarIds.friendRecent("ann")).takeIf { false })
+        val second = b.children(CarIds.friend("ann"))
+        assertTrue(second.any { it.title == "Play recent listens" })
+        assertEquals(2, calls)
+        assertEquals(1, b.playRequest(CarIds.friendRecent("ann"))?.tracks?.size)
+    }
+
+    @Test
     fun `a second source that answers inside the 2 s is on the page`() = runTest {
         val rows = browse(recent = { kotlinx.coroutines.delay(1_500); listOf(song("R1")) }, scope = backgroundScope)
             .children(CarIds.friend("ann"))

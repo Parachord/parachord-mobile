@@ -20,6 +20,9 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.repository.LibraryRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 
@@ -1033,17 +1036,26 @@ class CarBrowse(
             friendLists[key]?.takeIf { nowMs() - it.at < FRIEND_LIST_TTL_MS }
                 ?.let { return@withLock kotlinx.coroutines.CompletableDeferred(it.tracks) }
             friendInflight[key] ?: run { friendPageDone.remove(key); null } ?: backgroundScope.async {
-                val answer = try {
-                    kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) { lookup(f) }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-                val pageGone = friendListsLock.withLock {
-                    friendInflight.remove(key)
-                    if (answer != null) friendLists[key] = FriendList(nowMs(), answer)
-                    friendPageDone.remove(key)
+                var answer: List<Track>? = null
+                var pageGone = false
+                try {
+                    answer = try {
+                        kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) { lookup(f) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        // Our own scope going away ends this; anyone else's cancellation is no answer.
+                        if (!currentCoroutineContext().isActive) throw e
+                        null
+                    } catch (_: Exception) {
+                        null
+                    }
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        friendListsLock.withLock {
+                            friendInflight.remove(key)
+                            if (answer != null) friendLists[key] = FriendList(nowMs(), answer)
+                            pageGone = friendPageDone.remove(key)
+                        }
+                    }
                 }
                 if (pageGone && !answer.isNullOrEmpty()) onChildrenChanged(CarIds.friend(f.id))
                 answer.orEmpty()
@@ -1051,12 +1063,21 @@ class CarBrowse(
         }
     }
 
+    /** [d]'s list, or none when it was cancelled; only our own cancellation propagates. */
+    private suspend fun settled(d: kotlinx.coroutines.Deferred<List<Track>>): List<Track> =
+        try {
+            d.await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            emptyList()
+        }
+
     /** A friend's tracks from [lookup], or none when there's no source, it fails or is slow. */
     private suspend fun friendTracks(
         f: com.parachord.shared.model.Friend,
         lookup: (suspend (com.parachord.shared.model.Friend) -> List<Track>)?,
         kind: String,
-    ): List<Track> = friendSource(f, kind, lookup).await()
+    ): List<Track> = settled(friendSource(f, kind, lookup))
 
     private fun friendTrackKey(t: Track) = "${normalizeStr(t.artist)}|${normalizeStr(t.title)}"
 
@@ -1084,20 +1105,33 @@ class CarBrowse(
         val t = friendSource(f, "top", friendTopTracks)
         kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) {
             kotlinx.coroutines.selects.select<Unit> {
-                r.onAwait { }
-                t.onAwait { }
+                r.onJoin { }
+                t.onJoin { }
             }
             kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_SECOND_SOURCE_WAIT_MS) {
-                r.await()
-                t.await()
+                r.join()
+                t.join()
             }
         }
-        friendListsLock.withLock {
-            if (!r.isCompleted) friendPageDone.add("recent:${f.id}")
-            if (!t.isCompleted) friendPageDone.add("top:${f.id}")
+        // Decided from the stored state under the lock, the same lock a landing list takes: a list
+        // stored before this point is on the page, one still in flight tells the car when it lands.
+        return friendListsLock.withLock {
+            heldList("recent", f, r) to heldList("top", f, t)
         }
-        return (if (r.isCompleted) r.await() else emptyList()) to
-            (if (t.isCompleted) t.await() else emptyList())
+    }
+
+    private suspend fun heldList(
+        kind: String,
+        f: com.parachord.shared.model.Friend,
+        d: kotlinx.coroutines.Deferred<List<Track>>,
+    ): List<Track> {
+        val key = "$kind:${f.id}"
+        if (key in friendInflight) {
+            friendPageDone.add(key)
+            return emptyList()
+        }
+        friendLists[key]?.let { return it.tracks }
+        return if (d.isCompleted && !d.isCancelled) d.await() else emptyList()
     }
 
     /** Covers looked up this session by [friendTrackKey]; null is a lookup that answered with none. */
