@@ -61,8 +61,6 @@ class AiChatService(
         /** 30 days in milliseconds. */
         private const val RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
 
-        /** How much of a plug-in's own failure text the chat shows. */
-        private const val MAX_PLUGIN_ERROR_CHARS = 300
     }
 
     /**
@@ -443,9 +441,7 @@ class AiChatService(
     private fun formatProviderError(provider: AiChatProvider, e: Exception): String {
         logProviderFailure(provider.id, e)
         val message = e.message ?: "Unknown error"
-        if (provider.describesOwnErrors) {
-            return AiProviderErrors.redactSecrets(message).take(MAX_PLUGIN_ERROR_CHARS)
-        }
+        if (provider.describesOwnErrors) return AiProviderErrors.describePluginFailure(message)
         return AiProviderErrors.describe(message)
     }
 

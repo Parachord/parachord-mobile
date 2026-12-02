@@ -324,8 +324,18 @@ class SettingsViewModel constructor(
     /** Switch an AI plug-in on or off (its `config.enabled`); a chat offers it from then on. */
     fun setPluginAiEnabled(pluginId: String, enabled: Boolean) {
         viewModelScope.launch {
-            pluginUserConfig.setEnabled(pluginId, enabled)
-            _pluginAiEnabled.value = _pluginAiEnabled.value + (pluginId to enabled)
+            // The switch shows what the store holds: a write that fails (a
+            // locked keystore) leaves it reading as it was.
+            val stored = try {
+                pluginUserConfig.setEnabled(pluginId, enabled)
+                enabled
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("SettingsVM", "Couldn't switch $pluginId: ${e.message}")
+                pluginUserConfig.enabledFlag(pluginId) ?: false
+            }
+            _pluginAiEnabled.value = _pluginAiEnabled.value + (pluginId to stored)
         }
     }
 

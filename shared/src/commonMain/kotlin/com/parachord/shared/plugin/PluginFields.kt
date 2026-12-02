@@ -176,7 +176,12 @@ object PluginFields {
         }
     }
 
-    /** The model field of a plugin, when it declares one (the only field a `listModels` call serves). */
+    /**
+     * The `dynamic-select` model field — the only one a `listModels` call
+     * serves, and the one the editor fetches a list for. A static `select`
+     * model field (Claude's) is found by key alone: see
+     * [PluginManager.modelChoices].
+     */
     fun modelField(fields: List<PluginManager.PluginConfigField>): PluginManager.PluginConfigField? =
         fields.firstOrNull { it.key == "model" && isDynamicSelect(it) }
 

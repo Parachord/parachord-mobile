@@ -21,13 +21,18 @@ import org.junit.Test
  */
 class PluginFieldsManifestTest {
 
-    private class FakeRuntime : JsRuntime {
+    /** A runtime whose plug-in calls answer [listModels] (as the poll reads them). */
+    private class FakeRuntime(private val listModels: String? = null) : JsRuntime {
+        var listModelsAsked = false
         override val ready: StateFlow<Boolean> = MutableStateFlow(true)
         override suspend fun initialize() {}
         override fun teardown() {}
-        /** The loader's promise resolved: `loadResolver` parsed the `.axe`. */
-        override suspend fun evaluate(script: String): String? =
-            if (script.trim() == "window.__lastPluginResult") "\"ok\"" else null
+        override suspend fun evaluate(script: String): String? = when {
+            script.trim() == "window.__lastPluginResult" -> "\"ok\""
+            script.contains("listModels") -> { listModelsAsked = true; null }
+            script.startsWith("window.__resolveResults['") -> listModels?.let { "\"${it.replace("\"", "\\\"")}\"" }
+            else -> null
+        }
     }
 
     /** customllm's manifest as the marketplace ships it (1.1.6, `mobile` on). */
@@ -116,6 +121,50 @@ class PluginFieldsManifestTest {
         assertTrue(com.parachord.shared.plugin.PluginFields.isAiService(plugin))
         assertTrue(com.parachord.shared.plugin.PluginFields.usesAiSwitch(plugin))
         assertEquals(false, plugin.requiresAuth)
+    }
+
+    /** A plug-in whose model is a static `select` (Claude's shape): its own curated list. */
+    private val staticModel = """
+    {
+      "manifest": { "id": "claude", "name": "Claude", "type": "meta-service", "version": "1.0.0" },
+      "capabilities": { "chat": true, "generate": true, "mobile": true },
+      "settings": {
+        "requiresAuth": true,
+        "configurable": {
+          "apiKey": { "type": "password", "label": "API key" },
+          "model": {
+            "type": "select",
+            "label": "Model",
+            "default": "claude-sonnet-4-20250514",
+            "options": [
+              { "value": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4" },
+              { "value": "claude-3-5-haiku-20241022", "label": "Claude 3.5 Haiku" }
+            ]
+          }
+        }
+      },
+      "implementation": { "chat": "function () {}", "listModels": "function () {}" }
+    }
+    """.trimIndent()
+
+    @Test
+    fun `a static select model lists the manifest's choices without asking the plug-in`() = runBlocking {
+        val runtime = FakeRuntime()
+        val files = mockk<PluginFileAccess>(relaxed = true) {
+            every { listBundledPlugins() } returns emptyList()
+            every { listCachedPlugins() } returns listOf("claude.axe")
+            every { readCachedPlugin(any()) } returns staticModel
+        }
+        val pm = PluginManager(files, runtime, appVersion = "0.9.15", platform = "android")
+        pm.ensureInitialized()
+        assertEquals(
+            listOf("claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"),
+            pm.modelChoices("claude", "{}").map { it.value },
+        )
+        // Its `select` needs no live read: the picker shows the curated list.
+        assertEquals(false, runtime.listModelsAsked)
+        // The seed the picker starts from is the manifest's default.
+        assertEquals("claude-sonnet-4-20250514", pm.modelDefault("claude"))
     }
 
     @Test
