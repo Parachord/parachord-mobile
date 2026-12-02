@@ -82,4 +82,37 @@ class LoadOnPlayTest {
         // Everything else is the shared rule.
         assertTrue(failedPlayAwaitsLoadAfterCarStop(PlayFailure.NO_SOURCE, advancing = false, spinoffMode = false, stoppedByCar = false))
     }
+
+    @Test fun `only a known external controller's play inside the window is swallowed`() {
+        assertEquals(true, voiceMissSwallowsPlay(nowMs = 100, untilMs = 200, fromExternalController = true))
+        assertEquals(false, voiceMissSwallowsPlay(nowMs = 100, untilMs = 200, fromExternalController = false))
+        assertEquals(false, voiceMissSwallowsPlay(nowMs = 300, untilMs = 200, fromExternalController = true))
+    }
+
+    @Test fun `no controller for the request is not an external one`() {
+        assertEquals(false, callerIsExternal(controllerPackage = null, ownPackage = "p"))
+        assertEquals(false, callerIsExternal(controllerPackage = "p", ownPackage = "p"))
+        assertEquals(true, callerIsExternal(controllerPackage = "com.google.android.projection.gearhead", ownPackage = "p"))
+    }
+
+    @Test fun `only the play-from-search path arms the voice echo`() {
+        val none = VoiceEchoArming(ignoreItems = false, swallowPlay = false)
+        for (kind in VoiceAnswerKind.entries) {
+            assertEquals(none, voiceEchoArming(kind, mediaFollowsWithPlay = false, isPlaying = true))
+        }
+    }
+
+    @Test fun `a miss ignores the answered items and swallows the play`() {
+        assertEquals(VoiceEchoArming(true, true), voiceEchoArming(VoiceAnswerKind.MISS, true, isPlaying = false))
+        assertEquals(VoiceEchoArming(true, true), voiceEchoArming(VoiceAnswerKind.MISS, true, isPlaying = true))
+    }
+
+    @Test fun `a resume ignores the items and swallows the play only while something plays`() {
+        assertEquals(VoiceEchoArming(true, false), voiceEchoArming(VoiceAnswerKind.RESUME, true, isPlaying = false))
+        assertEquals(VoiceEchoArming(true, true), voiceEchoArming(VoiceAnswerKind.RESUME, true, isPlaying = true))
+    }
+
+    @Test fun `a hit arms nothing`() {
+        assertEquals(VoiceEchoArming(false, false), voiceEchoArming(VoiceAnswerKind.PLAY, true, isPlaying = true))
+    }
 }

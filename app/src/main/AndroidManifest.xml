@@ -115,6 +115,11 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.Parachord">
+            <!-- "Play X on Parachord" from an assistant: forwarded to the voice path. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!--
                 Deep links for all Parachord protocol URLs. Hosts are listed
                 explicitly (rather than a catch-all scheme match) so that the

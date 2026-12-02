@@ -34,6 +34,7 @@ import com.parachord.android.data.metadata.SpotifyProvider
 import com.parachord.shared.metadata.WikipediaProvider
 import com.parachord.android.data.network.NetworkMonitor
 import com.parachord.android.data.repository.*
+import com.parachord.shared.repository.trackArtwork
 import com.parachord.android.data.scanner.MediaScanner
 import com.parachord.android.data.store.SettingsStore
 import com.parachord.android.deeplink.DeepLinkHandler
@@ -1076,9 +1077,12 @@ val androidModule = module {
         )
     }
 
+    single { com.parachord.shared.car.CarChildrenChanges() }
     // The car browse tree (Android Auto, and CarPlay through the same logic).
     single {
         com.parachord.shared.car.CarBrowse(
+            // A friend's list that landed after their page was built: the car reads the page again.
+            onChildrenChanged = get<com.parachord.shared.car.CarChildrenChanges>()::notify,
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
             // The artist page's Top 10: the phone's artist menu's own list.
             artistTopSongs = { name ->
@@ -1088,9 +1092,16 @@ val androidModule = module {
             // Artist rows show the artist's photo, as the phone's artist cards do.
             artistImage = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistImage(name) },
             artistAlbums = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistAlbums(name) },
-            // For You's On air now: the saved friends' cached now-playing.
+            // Home's On air now and Collection › Friends: the saved friends' cached now-playing.
             friends = { get<com.parachord.shared.db.dao.FriendDao>().getAllFriendsSync() },
-            // Home's Jump back in and Made from your listening, at the top of For You.
+            // A friend's page: their recent listens and top tracks (the phone's friend page sources).
+            friendRecentTracks = { f ->
+                com.parachord.shared.repository.firstRecentTracks(get<com.parachord.shared.repository.FriendsRepository>(), f)
+            },
+            friendTopTracks = { f -> get<com.parachord.shared.repository.FriendsRepository>().listenerTopTracksWithPeriod(f.service, f.username) },
+            // Covers for a friend's tracks, as the phone's friend page fills them.
+            trackCover = { t -> com.parachord.shared.api.inBackgroundLane { get<com.parachord.shared.metadata.MetadataService>().trackArtwork(t.artist, t.title) } },
+            // The Home tab's rows: Jump back in, Made from your listening, Fresh Drops, Critical Darlings.
             home = run {
                 val trackDao: com.parachord.shared.db.dao.TrackDao = get()
                 val playlistDao: com.parachord.shared.db.dao.PlaylistDao = get()
@@ -1532,6 +1543,18 @@ val androidModule = module {
         )
     }
     singleOf(::DjToolExecutor)
+    // "Hey Google, play X on Parachord": the shared voice rules over the
+    // streaming search, the catalog queues and the Collection's songs.
+    single {
+        val resolverSearch: com.parachord.shared.resolver.ResolverSearch = get()
+        val catalogQueues = com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
+        com.parachord.shared.car.CarVoice(
+            search = { query, limit -> resolverSearch.search(query, limit) },
+            artistTopSongs = { name -> catalogQueues.artistTopSongs(name) },
+            album = { title, artist -> catalogQueues.album(title, artist) },
+            songs = { get<com.parachord.shared.library.CollectionRepository>().awaitSongs() },
+        )
+    }
 
     // ── Plugins ──────────────────────────────────────────────────────
 

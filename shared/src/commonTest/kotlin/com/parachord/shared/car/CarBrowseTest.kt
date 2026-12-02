@@ -1,12 +1,15 @@
 package com.parachord.shared.car
 
+import com.parachord.shared.home.HomeCopy
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -51,14 +54,14 @@ private fun tr(id: String) = Track(id = id, title = "Title $id", artist = "Artis
 class CarBrowseTest {
 
     @Test
-    fun `root lists Albums — Artists — Playlists and the layouts the car draws them with`() = runTest {
+    fun `root lists Home — Collection — Playlists and the layouts the car draws them with`() = runTest {
         val items = CarBrowse(FakeSource()).children(CarIds.ROOT)
-        assertEquals(listOf("browse:albums", "browse:artists", "browse:playlists"), items.map { it.id })
-        assertEquals(listOf("Albums", "Artists", "Playlists"), items.map { it.title })
+        assertEquals(listOf("browse:home", "browse:collection", "browse:playlists"), items.map { it.id })
+        assertEquals(listOf("Home", "Collection", "Playlists"), items.map { it.title })
         assertTrue(items.all { it.isBrowsable && !it.isPlayable })
         // A folder of album covers is a grid; of artists, a grid of round icons.
         assertEquals(
-            listOf(CarItemLayout.GRID, CarItemLayout.ICON_GRID, CarItemLayout.LIST),
+            listOf(CarItemLayout.GRID, CarItemLayout.LIST, CarItemLayout.LIST),
             items.map { it.layout },
         )
     }
@@ -411,7 +414,7 @@ class CarBrowseTest {
         assertEquals("http://a", album.artworkUrl)
         assertEquals("http://a", artist.artworkUrl)
         // A folder with no art of its own stays FOLDER, on every platform.
-        assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.ALBUMS }.kind)
+        assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.COLLECTION }.kind)
     }
 
     @Test
@@ -596,10 +599,10 @@ class CarForYouHomeRowsTest {
     }
 
     @Test
-    fun `for you opens with the radio — then Jump back in — then Made from your listening`() = runTest {
+    fun `Home opens with the radio — then Jump back in — then Made from your listening`() = runTest {
         val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
-        assertEquals(listOf("browse:for-you", "browse:albums", "browse:artists", "browse:playlists"), b.children(CarIds.ROOT).map { it.id })
-        val items = b.children(CarIds.FOR_YOU)
+        assertEquals(listOf("browse:home", "browse:collection", "browse:playlists"), b.children(CarIds.ROOT).map { it.id })
+        val items = b.children(CarIds.HOME)
         assertEquals(CarIds.COLLECTION_RADIO, items[0].id)
         // Collection Radio leads the Jump back in row rather than sitting alone.
         assertEquals(listOf("Collection Radio", "Road Trip"), items.filter { it.group == "Jump back in" }.map { it.title })
@@ -610,6 +613,53 @@ class CarForYouHomeRowsTest {
         assertEquals(null, items[0].artworkUrl) // the purple radio tile
         assertEquals("https://art/p1", items[1].artworkUrl)
         assertEquals("ListenBrainz", items.first { it.title == "Daily Jams" }.subtitle)
+    }
+
+    @Test
+    fun `Home lists Collection Radio then Jump back in then mixes then playlists then feeds then on air`() = runTest {
+        val feeds = object : CarHomeSource by home {
+            override suspend fun rows() = CarHomeRows(
+                jump = listOf(com.parachord.shared.home.JumpTile.Playlist(playlist, "Playlist")),
+                loves = listOf(love),
+                mixes = listOf(mix),
+                freshDrops = listOf(CarAlbumCard("Fresh", "Artist F", null, "2026")),
+                criticalDarlings = listOf(CarAlbumCard("Darling", "Artist D", null, "2026")),
+            )
+        }
+        val playlists = (1..8).map { pl("q$it", tracksChangedAt = NOW - it * HOUR) } + pl("old", tracksChangedAt = 1)
+        val friend = com.parachord.shared.model.Friend(
+            id = "f1", username = "kutx", service = "listenbrainz", displayName = "KUTX", addedAt = 0,
+            cachedTrackName = "Song", cachedTrackArtist = "Band",
+            cachedTrackTimestamp = com.parachord.shared.platform.currentTimeMillis() / 1000 - 30,
+        )
+        val b = CarBrowse(FakeSource(playlists = playlists), home = feeds, friends = { listOf(friend) }, nowMs = { NOW }, backgroundScope = backgroundScope)
+        val items = b.children(CarIds.HOME)
+        assertEquals(
+            listOf(
+                "Jump back in", "Made from your listening", HomeCopy.PLAYLISTS_TITLE,
+                CarGroups.FRESH_DROPS, CarGroups.CRITICAL_DARLINGS, CarGroups.ON_AIR,
+            ),
+            items.mapNotNull { it.group }.distinct(),
+        )
+        val yours = items.filter { it.group == HomeCopy.PLAYLISTS_TITLE }
+        assertEquals(6, yours.size)
+        assertEquals((1..6).map { "playlist:q$it" }, yours.map { it.id })
+    }
+
+    @Test
+    fun `Recommendations holds no Home rows`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        val items = b.children(CarIds.RECOMMENDATIONS)
+        assertTrue(items.none { it.id.startsWith("jump:") || it.id.startsWith("home-album:") || it.id.startsWith("listen-along:") })
+        assertTrue(items.none { it.id == CarIds.COLLECTION_RADIO })
+        assertTrue(items.all { it.id.startsWith("for-you:") })
+    }
+
+    @Test
+    fun `a cached For You id gives Home's children`() = runTest {
+        val b = CarBrowse(FakeSource(collection = listOf(love)), home = home)
+        assertEquals(b.children(CarIds.HOME), b.children(CarIds.FOR_YOU))
+        assertNotNull(b.item(CarIds.FOR_YOU))
     }
 
     @Test
@@ -728,10 +778,10 @@ class CarOnAirFriendsTest {
             friend("hidden", "Secret", 10, hides = true),
             friend("newer", "Spin Our Wheels", 5),
         )
-        val b = CarBrowse(FakeSource(), home = null, friends = { list }, recommendations = null)
+        val b = CarBrowse(FakeSource(), home = null, friends = { list }, recommendations = null, backgroundScope = backgroundScope)
         assertEquals(listOf("kutx", "newer").sorted(), carOnAirFriends(list).map { it.id }.sorted())
         assertEquals("newer", carOnAirFriends(list).first().id)
-        val items = b.children(CarIds.FOR_YOU).filter { it.group == CarGroups.ON_AIR }
+        val items = b.children(CarIds.HOME).filter { it.group == CarGroups.ON_AIR }
         assertEquals(listOf("NEWER", "KUTX"), items.map { it.title })
         assertEquals("Spin Our Wheels · Artist newer", items[0].subtitle)
         assertEquals("kutx", b.listenAlongFriend(items[1].id)?.id)
@@ -835,8 +885,506 @@ class CarArtistsFromCollectionTest {
 class CarTabIconTest {
     @Test
     fun `each root tab has its icon — nothing else does`() {
-        assertEquals(CarTabIcon.FOR_YOU, carTabIcon(CarIds.FOR_YOU))
+        assertEquals(CarTabIcon.HOME, carTabIcon(CarIds.HOME))
+        assertEquals(CarTabIcon.RECOMMENDATIONS, carTabIcon(CarIds.RECOMMENDATIONS))
+        assertEquals(CarTabIcon.COLLECTION, carTabIcon(CarIds.COLLECTION))
+        assertEquals(null, carTabIcon(CarIds.FOR_YOU))
         assertEquals(CarTabIcon.PLAYLISTS, carTabIcon(CarIds.PLAYLISTS))
         assertEquals(null, carTabIcon(CarIds.LOVED))
+    }
+}
+
+class CarCollectionTabTest {
+    private fun song(id: String, title: String) = Track(id = id, title = title, artist = "Artist", album = "Album")
+
+    @Test
+    fun `Collection lists radio then Artists Albums Tracks Friends`() = runTest {
+        val items = CarBrowse(FakeSource(collection = listOf(song("a", "A")))).children(CarIds.COLLECTION)
+        assertEquals(
+            listOf(CarIds.COLLECTION_RADIO, CarIds.ARTISTS, CarIds.ALBUMS, CarIds.TRACKS, CarIds.FRIENDS),
+            items.map { it.id },
+        )
+        assertTrue(items.none { it.id == CarIds.LOVED })
+        assertEquals(listOf("Artists", "Albums", "Tracks", "Friends"), items.drop(1).map { it.title })
+        assertEquals(CarItemLayout.LIST, CarBrowse(FakeSource()).item(CarIds.COLLECTION)?.layout)
+        assertEquals(CarItemLayout.LIST, items.first { it.id == CarIds.TRACKS }.layout)
+        assertEquals(CarIds.FRIENDS, CarBrowse(FakeSource()).item(CarIds.FRIENDS)?.id)
+        assertTrue(CarBrowse(FakeSource()).children(CarIds.FRIENDS).isEmpty())
+    }
+
+    @Test
+    fun `Tracks is Shuffle then songs A-Z`() = runTest {
+        val src = FakeSource(library = listOf(song("1", "banana"), song("2", "Apple"), song("3", "cherry")))
+        val items = CarBrowse(src).children(CarIds.TRACKS)
+        assertEquals(CarIds.TRACKS_SHUFFLE, items[0].id)
+        assertEquals(CarItemKind.ACTION, items[0].kind)
+        assertEquals(listOf("Apple", "banana", "cherry"), items.drop(1).map { it.title })
+        assertEquals(listOf("track:2", "track:1", "track:3"), items.drop(1).map { it.id })
+        assertTrue(CarIds.isPaged(CarIds.TRACKS))
+        assertTrue(CarBrowse(src).isBrowseTreeId("track:1"))
+        assertTrue(CarBrowse(src).isBrowseTreeId(CarIds.TRACKS_SHUFFLE))
+        assertEquals(CarArt.SHUFFLE, carPlaceholderArt(items[0]))
+    }
+
+    @Test
+    fun `Tracks is capped`() = runTest {
+        val many = (0 until CAR_TRACKS_CAP + 20).map { song("s$it", "t${it.toString().padStart(4, '0')}") }
+        val items = CarBrowse(FakeSource(library = many)).children(CarIds.TRACKS)
+        assertEquals(CAR_TRACKS_CAP, items.size - 1)
+    }
+
+    @Test
+    fun `a track tap plays the list from that song`() = runTest {
+        val src = FakeSource(library = listOf(song("1", "banana"), song("2", "Apple"), song("3", "cherry")))
+        val browse = CarBrowse(src)
+        val req = browse.playRequest(CarIds.track("1"))!!
+        assertEquals(listOf("2", "1", "3"), req.tracks.map { it.id })
+        assertEquals(1, req.startIndex)
+        assertEquals("Tracks", req.context?.name)
+        val shuffle = browse.playRequest(CarIds.TRACKS_SHUFFLE)!!
+        assertEquals(true, shuffle.shuffle)
+        assertEquals(3, shuffle.tracks.size)
+    }
+
+    @Test
+    fun `an unknown track id plays nothing`() = runTest {
+        assertNull(CarBrowse(FakeSource(library = listOf(song("1", "A")))).playRequest(CarIds.track("nope")))
+    }
+}
+
+class CarFriendsTest {
+    private val nowSec = com.parachord.shared.platform.currentTimeMillis() / 1000
+
+    private fun friend(id: String, name: String, onAir: Boolean = false, playedSecondsAgo: Long? = 3_600) =
+        com.parachord.shared.model.Friend(
+            id = id, username = id, service = "listenbrainz", displayName = name, addedAt = 0,
+            cachedTrackName = if (onAir) "Song" else null,
+            cachedTrackArtist = if (onAir) "Band" else null,
+            cachedTrackTimestamp = if (onAir) nowSec - 30 else playedSecondsAgo?.let { nowSec - it } ?: 0,
+        )
+
+    private val kutx = friend("kutx", "kutx", onAir = true)
+    private val ann = friend("ann", "Ann", playedSecondsAgo = 3_600)
+    private val zed = friend("zed", "Zed", playedSecondsAgo = 7_200)
+    private val olga = friend("olga", "Olga", playedSecondsAgo = 20L * 24 * 60 * 60)
+    private val nil = friend("nil", "Nil", playedSecondsAgo = null)
+
+    private fun isTop(i: CarItem) = i.group?.startsWith(CarGroups.TOP_TRACKS) == true
+    private fun song(title: String, artist: String = "Band") = Track(id = "x-$title", title = title, artist = artist)
+
+    private fun kotlinx.coroutines.test.TestScope.browse(
+        recent: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("R1"), song("R2")) },
+        top: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("T1"), song("T2"), song("T3")) },
+        cover: (suspend (Track) -> String?)? = null,
+        friends: List<com.parachord.shared.model.Friend> = listOf(zed, kutx, ann, olga, nil),
+        scope: kotlinx.coroutines.CoroutineScope? = null,
+        changed: (String) -> Unit = {},
+        topPeriod: String = "7day",
+    ) = CarBrowse(
+        FakeSource(), friends = { friends },
+        friendRecentTracks = recent,
+        friendTopTracks = top?.let { t -> { f -> com.parachord.shared.repository.ListenerTopTracks(t(f), topPeriod) } },
+        trackCover = cover,
+        onChildrenChanged = changed,
+        backgroundScope = scope ?: this.backgroundScope,
+    )
+
+    private fun lastFm(id: String, name: String, onAir: Boolean) =
+        friend(id, name, onAir).copy(service = "lastfm")
+
+    @Test
+    fun `the Friends list names each service off air and on air`() = runTest {
+        val fred = lastFm("fred", "Fred McIntyre", onAir = false)
+        val lucy = lastFm("lucy", "Lucy", onAir = true).copy(
+            cachedTrackName = "Fruits Of My Labor", cachedTrackArtist = "Lucinda Williams",
+        )
+        val items = browse(friends = listOf(fred, lucy, ann, kutx)).children(CarIds.FRIENDS)
+        val bySub = items.associate { CarIds.friendIdOrNull(it.id) to it.subtitle }
+        assertEquals("Last.fm", bySub["fred"])
+        assertEquals("Last.fm · Fruits Of My Labor · Lucinda Williams", bySub["lucy"])
+        assertEquals("ListenBrainz", bySub["ann"])
+        assertEquals("ListenBrainz · Song · Band", bySub["kutx"])
+    }
+
+    @Test
+    fun `On air now keeps the track and artist line`() = runTest {
+        assertEquals("Song · Band", carFriendSubtitle(kutx))
+    }
+
+    @Test
+    fun `a friend's top tracks get covers within the wait`() = runTest {
+        val rows = browse(cover = { t -> "https://art/${t.title}" }).children(CarIds.friend("ann"))
+        val top = rows.filter { isTop(it) }
+        assertEquals(listOf("https://art/T1", "https://art/T2", "https://art/T3"), top.map { it.artworkUrl })
+    }
+
+    @Test
+    fun `a slow cover lookup keeps the placeholder and does not hold the page`() = runTest {
+        val rows = browse(cover = { kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS + 1); "https://late" })
+            .children(CarIds.friend("ann"))
+        val top = rows.filter { isTop(it) }
+        assertEquals(3, top.size)
+        assertTrue(top.all { it.artworkUrl == null })
+    }
+
+    @Test
+    fun `a cover lookup that throws or finds nothing keeps that track's placeholder`() = runTest {
+        val rows = browse(cover = { t ->
+            when (t.title) { "T1" -> error("boom"); "T2" -> null; else -> "https://art/T3" }
+        }).children(CarIds.friend("ann"))
+        assertEquals(listOf(null, null, "https://art/T3"), rows.filter { isTop(it) }.map { it.artworkUrl })
+    }
+
+    @Test
+    fun `only the first fifteen tracks are looked up`() = runTest {
+        var asked = 0
+        val many = (1..60).map { song("S$it") }
+        browse(top = { many }, cover = { asked++; "u" }).children(CarIds.friend("ann"))
+        assertEquals(CAR_FRIEND_TRACK_COVERS, asked)
+        assertEquals(15, CAR_FRIEND_TRACK_COVERS)
+    }
+
+    @Test
+    fun `a second visit to a friend asks no cover again — hits and misses are kept`() = runTest {
+        var asked = 0
+        val b = browse(cover = { t -> asked++; if (t.title == "T2") null else "https://art/${t.title}" })
+        val first = b.children(CarIds.friend("ann")).filter { isTop(it) }
+        assertEquals(3, asked)
+        val second = b.children(CarIds.friend("ann")).filter { isTop(it) }
+        assertEquals(3, asked)
+        assertEquals(first.map { it.artworkUrl }, second.map { it.artworkUrl })
+    }
+
+    @Test
+    fun `a cover lookup that threw is asked again next time`() = runTest {
+        var asked = 0
+        val b = browse(cover = { asked++; error("down") })
+        b.children(CarIds.friend("ann"))
+        b.children(CarIds.friend("ann"))
+        assertEquals(6, asked)
+    }
+
+    @Test
+    fun `concurrent cover lookups all land`() = runTest {
+        val many = (1..15).map { song("S$it") }
+        val rows = browse(top = { many }, cover = { t -> kotlinx.coroutines.delay(10); "u-${t.title}" })
+            .children(CarIds.friend("ann")).filter { isTop(it) }
+        assertEquals(15, rows.count { it.artworkUrl != null })
+    }
+
+    @Test
+    fun `top tracks show within 2 s of the first answer when recent listens are slow`() = runTest {
+        val rows = browse(recent = { kotlinx.coroutines.delay(6_000); listOf(song("R1")) }, scope = backgroundScope)
+            .children(CarIds.friend("ann"))
+        assertEquals(CAR_FRIEND_SECOND_SOURCE_WAIT_MS, currentTime)
+        assertEquals(3, rows.count { isTop(it) })
+        assertTrue(rows.none { it.title == "Play recent listens" })
+    }
+
+    @Test
+    fun `recent listens slower than the wait appear later and the car is told`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        val first = b.children(CarIds.friend("ann"))
+        assertTrue(first.none { it.title == "Play recent listens" })
+        assertEquals(3, first.count { isTop(it) })
+        assertTrue(changed.isEmpty())
+        kotlinx.coroutines.delay(4_000)
+        assertEquals(listOf(CarIds.friend("ann")), changed)
+        val next = b.children(CarIds.friend("ann"))
+        assertEquals("Play recent listens", next.first { it.id == CarIds.friendRecent("ann") }.title)
+        val req = b.playRequest(CarIds.friendRecent("ann"))
+        assertEquals(1, req?.tracks?.size)
+        assertEquals(1, changed.size)
+    }
+
+    @Test
+    fun `a source slower than 8 s never lands and nobody is told`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            recent = { kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS + 1_000); listOf(song("R1")) },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        b.children(CarIds.friend("ann"))
+        kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS * 2)
+        assertTrue(changed.isEmpty())
+        assertTrue(b.children(CarIds.friend("ann")).none { it.title == "Play recent listens" })
+    }
+
+    @Test
+    fun `a lookup cancelled by someone else's timeout leaves the friend page working and is asked again`() = runTest {
+        var calls = 0
+        val b = browse(
+            recent = {
+                calls++
+                if (calls == 1) kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000); listOf(song("R1")) }
+                else listOf(song("R1"))
+            },
+            scope = backgroundScope,
+        )
+        val first = b.children(CarIds.friend("ann"))
+        assertTrue(first.none { it.title == "Play recent listens" })
+        assertEquals(3, first.count { isTop(it) })
+        // A play asks again (the failed answer kept nothing) and keeps what it gets for the page.
+        assertEquals(1, b.playRequest(CarIds.friendRecent("ann"))?.tracks?.size)
+        val second = b.children(CarIds.friend("ann"))
+        assertTrue(second.any { it.title == "Play recent listens" })
+        assertEquals(2, calls)
+        assertEquals(1, b.playRequest(CarIds.friendRecent("ann"))?.tracks?.size)
+    }
+
+    @Test
+    fun `a second source that answers inside the 2 s is on the page`() = runTest {
+        val rows = browse(recent = { kotlinx.coroutines.delay(1_500); listOf(song("R1")) }, scope = backgroundScope)
+            .children(CarIds.friend("ann"))
+        assertTrue(rows.any { it.title == "Play recent listens" })
+        assertEquals(1_500L, currentTime)
+    }
+
+    @Test
+    fun `a Last_fm friend's recent listens that take 5 s still get the Play recent listens row`() = runTest {
+        val fred = lastFm("fred", "Fred McIntyre", onAir = false)
+        // The Last.fm gate is shared with the friends' activity refresh: the request queues behind it.
+        val rows = browse(friends = listOf(fred), top = { kotlinx.coroutines.delay(5_000); listOf(song("T1")) }, recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) }, scope = backgroundScope)
+            .children(CarIds.friend("fred"))
+        assertEquals("Play recent listens", rows.first().title)
+        val req = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) }, scope = backgroundScope)
+            .playRequest(CarIds.friendRecent("fred"))
+        assertEquals(1, req?.tracks?.size)
+    }
+
+    @Test
+    fun `recents slower than the wait leave no row but top tracks still show`() = runTest {
+        val fred = lastFm("fred", "Fred McIntyre", onAir = false)
+        val rows = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS + 1); listOf(song("R1")) })
+            .children(CarIds.friend("fred"))
+        assertTrue(rows.none { it.title == "Play recent listens" })
+        assertEquals(3, rows.count { isTop(it) })
+    }
+
+    @Test
+    fun `the friend wait is at most 8 s`() {
+        assertTrue(CAR_FRIEND_TRACKS_WAIT_MS in 5_000L..8_000L)
+    }
+
+    @Test
+    fun `Friends lists the recently active friends newest first with on-air subtitles`() = runTest {
+        val items = browse().children(CarIds.FRIENDS)
+        assertEquals(listOf(CarIds.friend("kutx"), CarIds.friend("ann"), CarIds.friend("zed")), items.map { it.id })
+        assertEquals(listOf("ListenBrainz · Song · Band", "ListenBrainz", "ListenBrainz"), items.map { it.subtitle })
+        assertTrue(items.all { it.isBrowsable && !it.isPlayable })
+        assertEquals(CarArt.ARTIST, carPlaceholderArt(items[0]))
+        assertEquals("kutx", CarIds.friendIdOrNull(items[0].id))
+    }
+
+    @Test
+    fun `Friends leaves out a friend quiet for over 14 days or never heard from`() = runTest {
+        val ids = browse().children(CarIds.FRIENDS).map { CarIds.friendIdOrNull(it.id) }
+        assertTrue("olga" !in ids)
+        assertTrue("nil" !in ids)
+        val justInside = friend("in", "In", playedSecondsAgo = com.parachord.shared.library.CollectionSort.ACTIVE_WITHIN_SECONDS - 60)
+        assertEquals(listOf("in"), browse(friends = listOf(justInside, olga)).children(CarIds.FRIENDS).map { CarIds.friendIdOrNull(it.id) })
+    }
+
+    @Test
+    fun `a Friends row carries the friend's avatar and service line`() = runTest {
+        val adam = friend("adam", "Adam").copy(service = "lastfm", avatarUrl = "https://lastfm-img/adam.png")
+        val row = browse(friends = listOf(adam)).children(CarIds.FRIENDS).single()
+        assertEquals("https://lastfm-img/adam.png", row.artworkUrl)
+        assertEquals("Last.fm", row.subtitle)
+        assertEquals(CarItemKind.FOLDER, row.kind)
+        assertEquals(row, browse(friends = listOf(adam)).item(CarIds.friend("adam")))
+    }
+
+    @Test
+    fun `two Friends rows with one name add each username after the service`() = runTest {
+        val a1 = friend("a1", "Adam Reyer").copy(service = "lastfm", username = "adamreyer")
+        val a2 = friend("a2", "Adam Reyer", onAir = true).copy(service = "lastfm", username = "areyer2")
+        val subs = browse(friends = listOf(a1, a2, ann)).children(CarIds.FRIENDS)
+            .associate { CarIds.friendIdOrNull(it.id) to it.subtitle }
+        assertEquals("Last.fm · adamreyer", subs["a1"])
+        assertEquals("Last.fm · areyer2 · Song · Band", subs["a2"])
+        assertEquals("ListenBrainz", subs["ann"])
+        assertEquals("Last.fm · adamreyer", browse(friends = listOf(a1, a2)).item(CarIds.friend("a1"))?.subtitle)
+    }
+
+    @Test
+    fun `a page whose late covers all find none is no longer waited on`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            cover = { kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS + 1_000); null },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        b.children(CarIds.friend("ann"))
+        assertEquals(setOf(CarIds.friend("ann")), b.pagesWaitingOnCovers())
+        kotlinx.coroutines.delay(2_000)
+        assertTrue(changed.isEmpty())
+        assertTrue(b.pagesWaitingOnCovers().isEmpty())
+    }
+
+    @Test
+    fun `at most four cover lookups run at once`() = runTest {
+        var running = 0
+        var most = 0
+        val many = (1..15).map { song("S$it") }
+        browse(top = { many }, cover = {
+            running++; most = maxOf(most, running)
+            kotlinx.coroutines.delay(100); running--; "u"
+        }, scope = backgroundScope).children(CarIds.friend("ann"))
+        kotlinx.coroutines.delay(5_000)
+        assertEquals(4, most)
+    }
+
+    @Test
+    fun `an on-air friend is always in Friends`() = runTest {
+        val ids = browse(friends = listOf(kutx, olga)).children(CarIds.FRIENDS).map { CarIds.friendIdOrNull(it.id) }
+        assertEquals(listOf("kutx"), ids)
+    }
+
+    @Test
+    fun `an old friend's page still opens by its id`() = runTest {
+        val b = browse()
+        assertEquals("Olga", b.item(CarIds.friend("olga"))?.title)
+        val rows = b.children(CarIds.friend("olga"))
+        assertEquals(3, rows.count { isTop(it) })
+        assertNotNull(b.playRequest(CarIds.friendRecent("olga")))
+    }
+
+    @Test
+    fun `top tracks name the week they cover`() = runTest {
+        val rows = browse(topPeriod = "7day").children(CarIds.friend("ann")).filter { isTop(it) }
+        assertEquals(3, rows.size)
+        assertTrue(rows.all { it.group == "Top tracks · This week" })
+    }
+
+    @Test
+    fun `top tracks name the month when the week was empty`() = runTest {
+        val rows = browse(topPeriod = "1month").children(CarIds.friend("ann")).filter { isTop(it) }
+        assertTrue(rows.all { it.group == "Top tracks · This month" })
+        assertEquals("Top tracks", carTopTracksTitle("overall"))
+    }
+
+    @Test
+    fun `covers that land after the wait tell the car and show on the next read`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            cover = { t -> kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS + 1_000); "https://late/${t.title}" },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        val first = b.children(CarIds.friend("ann")).filter { isTop(it) }
+        assertTrue(first.all { it.artworkUrl == null })
+        assertTrue(changed.isEmpty())
+        kotlinx.coroutines.delay(2_000)
+        assertEquals(listOf(CarIds.friend("ann")), changed)
+        val next = b.children(CarIds.friend("ann")).filter { isTop(it) }
+        assertEquals(listOf("https://late/T1", "https://late/T2", "https://late/T3"), next.map { it.artworkUrl })
+        kotlinx.coroutines.delay(CAR_TRACK_COVER_LATE_MS)
+        assertEquals(1, changed.size)
+    }
+
+    @Test
+    fun `a late cover lookup is not asked twice while it runs`() = runTest {
+        var asked = 0
+        val b = browse(cover = { asked++; kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS * 3); "u" }, scope = backgroundScope)
+        b.children(CarIds.friend("ann"))
+        b.children(CarIds.friend("ann"))
+        assertEquals(3, asked)
+    }
+
+    @Test
+    fun `a cover lookup that timed out is not kept and is asked again next time`() = runTest {
+        var asked = 0
+        val changed = mutableListOf<String>()
+        val b = browse(
+            cover = { asked++; kotlinx.coroutines.delay(CAR_TRACK_COVER_LATE_MS + 1_000); "u" },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        b.children(CarIds.friend("ann"))
+        kotlinx.coroutines.delay(CAR_TRACK_COVER_LATE_MS * 2)
+        assertEquals(3, asked)
+        assertTrue(changed.isEmpty())
+        b.children(CarIds.friend("ann"))
+        assertEquals(6, asked)
+    }
+
+    @Test
+    fun `a friend on air leads with Listen Along`() = runTest {
+        val rows = browse().children(CarIds.friend("kutx"))
+        assertEquals(CarIds.listenAlong("kutx"), rows[0].id)
+        assertEquals("Listen Along", rows[0].title)
+        assertEquals(CarIds.friendRecent("kutx"), rows[1].id)
+        assertEquals("Play recent listens", rows[1].title)
+        assertTrue(rows[0].isPlayable && rows[1].isPlayable)
+        val top = rows.drop(2)
+        assertEquals(listOf("T1", "T2", "T3"), top.map { it.title })
+        assertTrue(top.all { isTop(it) && it.isPlayable })
+    }
+
+    @Test
+    fun `a friend off air has no Listen Along row`() = runTest {
+        val rows = browse().children(CarIds.friend("ann"))
+        assertTrue(rows.none { CarIds.listenAlongFriendIdOrNull(it.id) != null })
+        assertEquals(CarIds.friendRecent("ann"), rows[0].id)
+    }
+
+    @Test
+    fun `a top track tap plays their top tracks from it`() = runTest {
+        val b = browse()
+        val id = b.children(CarIds.friend("ann")).first { it.title == "T2" }.id
+        val req = assertNotNull(b.playRequest(id))
+        assertEquals(listOf("T1", "T2", "T3"), req.tracks.map { it.title })
+        assertEquals(1, req.startIndex)
+        assertEquals("friend", req.context?.type)
+        assertEquals("Ann", req.context?.name)
+        assertEquals("ann", CarIds.parseFriendTrack(id)?.first)
+    }
+
+    @Test
+    fun `Play recent listens plays the recent tracks from the first`() = runTest {
+        val req = assertNotNull(browse().playRequest(CarIds.friendRecent("ann")))
+        assertEquals(listOf("R1", "R2"), req.tracks.map { it.title })
+        assertEquals(0, req.startIndex)
+        assertEquals("Ann", req.context?.name)
+    }
+
+    @Test
+    fun `a failing or slow friend source still gives Listen Along`() = runTest {
+        val b = browse(recent = { error("down") }, top = { kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS * 2); listOf(song("T")) })
+        val rows = b.children(CarIds.friend("kutx"))
+        assertEquals(listOf(CarIds.listenAlong("kutx")), rows.map { it.id })
+        assertNull(b.playRequest(CarIds.friendRecent("kutx")))
+        assertNull(browse(recent = { emptyList() }).playRequest(CarIds.friendRecent("kutx")))
+    }
+
+    @Test
+    fun `friend ids are browse tree ids and the friend item resolves`() = runTest {
+        val b = browse()
+        assertTrue(b.isBrowseTreeId(CarIds.friend("ann")))
+        assertTrue(b.isBrowseTreeId(CarIds.friendRecent("ann")))
+        assertEquals("Ann", b.item(CarIds.friend("ann"))?.title)
+        val t = CarIds.friendTrack("a:b", "x|y")
+        assertEquals("a:b" to "x|y", CarIds.parseFriendTrack(t))
+    }
+
+    @Test
+    fun `every row but a Play or Shuffle row shows its own picture`() {
+        for (kind in CarItemKind.entries) {
+            assertEquals(kind != CarItemKind.ACTION, carRowShowsOwnArtwork(kind), kind.name)
+        }
+        assertTrue(carRowShowsOwnArtwork(CarItemKind.RECOMMENDATION))
+        assertTrue(carRowShowsOwnArtwork(CarItemKind.FOLDER))
+    }
+
+    @Test
+    fun `a song listened to twice is two recent tracks with their own ids`() {
+        val listens = listOf(
+            com.parachord.shared.model.RecentTrack(title = "Creep", artist = "Radiohead", timestamp = 2),
+            com.parachord.shared.model.RecentTrack(title = "Creep", artist = "Radiohead", timestamp = 1),
+        )
+        val ids = listens.mapIndexed { i, t -> t.toTrack(i).id }
+        assertEquals(2, ids.toSet().size)
     }
 }

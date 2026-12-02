@@ -42,6 +42,7 @@ import com.parachord.shared.db.dao.SyncSourceDao
 import com.parachord.shared.db.dao.SyncPlaylistLinkDao
 import com.parachord.shared.db.dao.SyncPlaylistSourceDao
 import com.parachord.shared.repository.LibraryRepository
+import com.parachord.shared.repository.trackArtwork
 import com.parachord.shared.sync.AppleMusicSyncProvider
 import com.parachord.shared.sync.KvTombstoneStore
 import com.parachord.shared.sync.ListenBrainzSyncProvider
@@ -2070,17 +2071,34 @@ class IosContainer private constructor() {
     // `CarBrowse` (commonMain) owns the ids, rows, sort orders and caps; the
     // CarPlay screens (iosApp/Parachord/CarPlay/) only render it. Built exactly
     // as Android's Koin binding builds it (AndroidModule: CarBrowse(daoCarLibrarySource(...))).
+    /** Parent ids whose rows changed after they were drawn (a friend's late list or cover). */
+    val carChildrenChanges: com.parachord.shared.car.CarChildrenChanges by lazy {
+        com.parachord.shared.car.CarChildrenChanges()
+    }
+
+    /** CarPlay's side of [carChildrenChanges]: each parent id whose list should be read again. */
+    fun watchCarChildrenChanges(onChange: (String) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(carChildrenChanges.changes) { id -> (id as? String)?.let(onChange) }
+
     val carBrowse: com.parachord.shared.car.CarBrowse by lazy {
         com.parachord.shared.car.CarBrowse(
+            // A friend's late recent or top list, or a cover found after the page was
+            // drawn: CarPlay rebuilds that list if it's on screen (CarBrowseTemplates).
+            onChildrenChanged = carChildrenChanges::notify,
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
             artistTopSongs = { name -> artistTopSongsQueue(name) },
             // Artist rows show the artist's photo, as the phone's artist cards do.
             artistImage = { name -> metadataService.getArtistImage(name) },
             artistAlbums = { name -> metadataService.getArtistAlbums(name) },
-            // For You's On air now: the saved friends' cached now-playing.
+            // Home's On air now and Collection › Friends: the saved friends' cached now-playing.
             friends = { friendDao.getAllFriendsSync() },
-            // Home's Jump back in and Made from your listening, at the top of For You.
+            // A friend's page: their recent listens and top tracks (the phone's friend page sources).
+            friendRecentTracks = { f -> com.parachord.shared.repository.firstRecentTracks(friendsRepository, f) },
+            friendTopTracks = { f -> friendsRepository.listenerTopTracksWithPeriod(f.service, f.username) },
+            // Covers for a friend's tracks, as the phone's friend page fills them.
+            trackCover = { t -> com.parachord.shared.api.inBackgroundLane { metadataService.trackArtwork(t.artist, t.title) } },
+            // The Home tab's rows: Jump back in, Made from your listening, Fresh Drops, Critical Darlings.
             home = com.parachord.shared.car.RepositoryCarHome(
                 playlists = { playlistDao.getAllSync() },
                 collectionTracks = { trackDao.getAll().first() },

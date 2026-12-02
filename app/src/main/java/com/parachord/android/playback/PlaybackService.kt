@@ -99,6 +99,9 @@ class PlaybackService : MediaLibraryService() {
     private val stateHolder: PlaybackStateHolder by inject()
     private val queueManager: QueueManager by inject()
     private val carBrowse: CarBrowse by inject()
+    private val carVoice: com.parachord.shared.car.CarVoice by inject()
+    private val SWALLOW_PLAY_WINDOW_MS = 1_500L
+    private val pluginManager: com.parachord.shared.plugin.PluginManager by inject()
     private val libraryRepository: com.parachord.shared.repository.LibraryRepository by inject()
     private val metadataService: com.parachord.shared.metadata.MetadataService by inject()
     private val trackResolverCache: com.parachord.android.resolver.TrackResolverCache by inject()
@@ -230,6 +233,11 @@ class PlaybackService : MediaLibraryService() {
 
         /** Notification action intents for playback controls. */
         const val ACTION_PLAY_PAUSE = "com.parachord.android.ACTION_PLAY_PAUSE"
+
+        /** A MEDIA_PLAY_FROM_SEARCH intent the app's activity received: the voice request's query and extras ride along. */
+        const val ACTION_VOICE_SEARCH = "com.parachord.android.ACTION_VOICE_SEARCH"
+        const val EXTRA_VOICE_QUERY = "voice_query"
+        const val EXTRA_VOICE_EXTRAS = "voice_extras"
         const val ACTION_SKIP_NEXT = "com.parachord.android.ACTION_SKIP_NEXT"
         const val ACTION_SKIP_PREVIOUS = "com.parachord.android.ACTION_SKIP_PREVIOUS"
 
@@ -419,6 +427,7 @@ class PlaybackService : MediaLibraryService() {
             playbackController = playbackController,
             stateHolder = stateHolder,
             artworkUriMapper = { url -> MediaArtworkProvider.uriFor(packageName, url) },
+            callerIsExternalController = { callerIsExternal(mediaSession?.controllerForCurrentRequest?.packageName, packageName) },
         )
         forwardingPlayer = wrapper
 
@@ -488,11 +497,18 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        // For You is read once when the car opens it, and on a cold start its
+        // A friend's recent or top list that landed after their page was built.
+        serviceScope.launch {
+            org.koin.java.KoinJavaComponent.get<com.parachord.shared.car.CarChildrenChanges>(
+                com.parachord.shared.car.CarChildrenChanges::class.java,
+            ).changes.collect { mediaSession?.notifyChildrenChanged(it, Int.MAX_VALUE, null) }
+        }
+
+        // Home and Recommendations are read once when the car opens them, and on a cold start its
         // sources (the recommendations page, the history mixes, Home's feeds,
         // friends' now playing) arrive after that, so the car kept a short tab.
-        // Tell it to read For You again whenever one of them changes, at most
-        // every 2 s.
+        // Tell it to read Home and Recommendations again whenever one of them
+        // changes, at most every 2 s.
         serviceScope.launch {
             val recs: com.parachord.shared.repository.RecommendationsRepository = org.koin.java.KoinJavaComponent.get(
                 com.parachord.shared.repository.RecommendationsRepository::class.java,
@@ -506,8 +522,12 @@ class PlaybackService : MediaLibraryService() {
             val friends: com.parachord.shared.db.dao.FriendDao = org.koin.java.KoinJavaComponent.get(
                 com.parachord.shared.db.dao.FriendDao::class.java,
             )
+            launch {
+                recs.page.map { it.sections.size }
+                    .debounceForCar()
+                    .collect { mediaSession?.notifyChildrenChanged(CarIds.RECOMMENDATIONS, 50, null) }
+            }
             kotlinx.coroutines.flow.merge(
-                recs.page.map { it.sections.size },
                 mixes.mixes.map { it.flat.size },
                 home.freshDrops.map { it.items.size },
                 home.criticalDarlings.map { it.items.size },
@@ -515,7 +535,7 @@ class PlaybackService : MediaLibraryService() {
             )
                 .debounceForCar()
                 .collect {
-                    mediaSession?.notifyChildrenChanged(CarIds.FOR_YOU, 50, null)
+                    mediaSession?.notifyChildrenChanged(CarIds.HOME, 50, null)
                 }
         }
 
@@ -667,6 +687,14 @@ class PlaybackService : MediaLibraryService() {
             ACTION_SILENCE_RESUME -> {
                 player?.play()
             }
+            ACTION_VOICE_SEARCH -> {
+                // Only the mark, as a parachord:// link (#604): the search runs
+                // first, and a track waiting to be loaded on play stays unless it
+                // finds something (notePlayRequested on a Play outcome).
+                playbackController.noteLinkPlayRequested()
+                val extras = intent.getBundleExtra(EXTRA_VOICE_EXTRAS)
+                serviceScope.launch { dispatchVoiceRequest(intent.getStringExtra(EXTRA_VOICE_QUERY) ?: "", extras) }
+            }
             ACTION_PLAY_PAUSE -> {
                 playbackController.togglePlayPause()
             }
@@ -701,6 +729,164 @@ class PlaybackService : MediaLibraryService() {
         if (systemPrefixes.any { pkg.startsWith(it) }) return mediaSession
         Log.w(TAG, "Rejected MediaSession connection from untrusted package: $pkg")
         return null
+    }
+
+    /** What a browse tap or a voice request asked to play: the shared [CarPlayRequest]. */
+    internal fun playCarRequest(request: com.parachord.shared.car.CarPlayRequest) {
+        playbackController.playQueue(
+            request.tracks,
+            startIndex = request.startIndex,
+            shuffle = request.shuffle ?: queueManager.shuffleEnabled,
+            context = request.context,
+        )
+    }
+
+    /** What a voice request comes to, decided before anything is handed to the media session. */
+    private sealed interface VoiceOutcome {
+        /** Carry on with what's queued: the session's own play does it. */
+        data object Resume : VoiceOutcome
+        data class Play(val request: com.parachord.shared.car.CarPlayRequest) : VoiceOutcome
+        data object NotFound : VoiceOutcome
+        data object NotReady : VoiceOutcome
+    }
+
+    private suspend fun voiceOutcome(query: String?, extras: android.os.Bundle?): VoiceOutcome {
+        val request = com.parachord.shared.car.carVoiceRequest(
+            query = query,
+            focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS),
+            artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST),
+            album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
+            title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
+        )
+        // Start-up (the controller, the plug-in host) has its own cap, outside the
+        // search's clock: a cold car is "not ready", never "not found".
+        val plan = kotlinx.coroutines.withTimeoutOrNull(com.parachord.shared.car.CAR_VOICE_START_WAIT_MS) {
+            playbackController.awaitConnected()
+            com.parachord.shared.car.carVoicePlan(request, stateHolder.state.value.currentTrack != null).also {
+                if (it == com.parachord.shared.car.CarVoicePlan.SEARCH) pluginManager.ensureInitialized()
+            }
+        } ?: run {
+            Log.w(TAG, "Voice: app not ready for $request")
+            return VoiceOutcome.NotReady
+        }
+        return try {
+            when (plan) {
+                com.parachord.shared.car.CarVoicePlan.RESUME_CURRENT -> VoiceOutcome.Resume
+                com.parachord.shared.car.CarVoicePlan.COLLECTION_RADIO ->
+                    carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO)
+                        ?.let { VoiceOutcome.Play(it) } ?: VoiceOutcome.NotFound
+                com.parachord.shared.car.CarVoicePlan.SEARCH -> when (val answer = carVoice.answer(request)) {
+                    is com.parachord.shared.car.CarVoiceAnswer.Play -> VoiceOutcome.Play(answer.request)
+                    com.parachord.shared.car.CarVoiceAnswer.NotFound -> VoiceOutcome.NotFound
+                    com.parachord.shared.car.CarVoiceAnswer.NotReady -> VoiceOutcome.NotReady
+                }
+            }.also { Log.d(TAG, "Voice: $request -> $it") }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Voice: lookup failed for $request", e)
+            VoiceOutcome.NotReady
+        }
+    }
+
+    /** A miss or a not-ready changes nothing that plays; it only tells the car. */
+    private fun announceVoiceFailure(outcome: VoiceOutcome) {
+        val message = if (outcome == VoiceOutcome.NotReady) {
+            com.parachord.shared.car.CarMessages.VOICE_NOT_READY
+        } else {
+            com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE
+        }
+        stateHolder.update { copy(playbackError = message) }
+    }
+
+    /**
+     * Media3 runs a sequence after answering a play-from-search
+     * (MediaSessionLegacyStub: once the set-items future succeeds it sets the
+     * answered items on the session's player, prepares, seeks, then plays), even
+     * when we answered with nothing new. [voiceEchoArming] says which of it is an
+     * echo: the items, prepare and seek are ignored for anything but a hit (so
+     * ExoPlayer never receives the forwarding player's queue snapshot), and the
+     * play is swallowed after a miss, a not-ready, or a resume while something
+     * already plays. Must run before the future completes.
+     */
+    private fun armVoiceEcho(arming: VoiceEchoArming) {
+        val until = android.os.SystemClock.elapsedRealtime() + SWALLOW_PLAY_WINDOW_MS
+        val fp = forwardingPlayer ?: return
+        if (arming.ignoreItems) fp.ignoreItemsUntilMs = until
+        if (arming.swallowPlay) fp.swallowPlayUntilMs = until
+    }
+
+    /** ExoPlayer's own items, index and position, for an answer that must change nothing. */
+    private fun voiceUnchangedAnswer(exo: androidx.media3.common.Player?): MediaSession.MediaItemsWithStartPosition {
+        val count = exo?.mediaItemCount ?: 0
+        return MediaSession.MediaItemsWithStartPosition(
+            List(count) { exo!!.getMediaItemAt(it) },
+            if (count > 0) exo!!.currentMediaItemIndex else androidx.media3.common.C.INDEX_UNSET,
+            if (count > 0) exo!!.currentPosition else androidx.media3.common.C.TIME_UNSET,
+        )
+    }
+
+    /** The assistant intent path (no media session callback to answer): carry the outcome out. */
+    private suspend fun dispatchVoiceRequest(query: String?, extras: android.os.Bundle?) {
+        try {
+            when (val outcome = voiceOutcome(query, extras)) {
+                VoiceOutcome.Resume ->
+                    if (!stateHolder.state.value.isPlaying) playbackController.togglePlayPause()
+                VoiceOutcome.NotFound, VoiceOutcome.NotReady -> announceVoiceFailure(outcome)
+                is VoiceOutcome.Play -> {
+                    playbackController.notePlayRequested()
+                    playCarRequest(outcome.request)
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "dispatchVoiceRequest failed", e)
+        }
+    }
+
+    /**
+     * Answers Media3's setMediaItems / addMediaItems for a voice request once the
+     * request is decided (the future is what Media3 waits on): a hit hands over the
+     * silence placeholder and starts the play; a resume or a miss leaves the items
+     * as they are, so what plays isn't replaced. [complete] gets what to answer.
+     */
+    private fun answerVoiceRequest(
+        first: MediaItem,
+        unchanged: () -> List<MediaItem>,
+        complete: (List<MediaItem>) -> Unit,
+        cancel: () -> Unit,
+        placeholder: () -> MediaItem,
+        /** Media3 sends a play after this answer (play-from-search's set path), not after an add. */
+        mediaFollowsWithPlay: Boolean,
+    ) {
+        serviceScope.launch {
+            var done = false
+            try {
+                when (val outcome = voiceOutcome(first.requestMetadata.searchQuery, first.requestMetadata.extras)) {
+                    VoiceOutcome.Resume -> armVoiceEcho(
+                        voiceEchoArming(VoiceAnswerKind.RESUME, mediaFollowsWithPlay, stateHolder.state.value.isPlaying),
+                    )
+                    VoiceOutcome.NotFound, VoiceOutcome.NotReady -> {
+                        armVoiceEcho(voiceEchoArming(VoiceAnswerKind.MISS, mediaFollowsWithPlay, stateHolder.state.value.isPlaying))
+                        announceVoiceFailure(outcome)
+                    }
+                    is VoiceOutcome.Play -> {
+                        // Once per real play, before Media3's own play() follows.
+                        playbackController.notePlayRequested()
+                        complete(listOf(placeholder()))
+                        done = true
+                        playCarRequest(outcome.request)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (!done) cancel()
+                done = true
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "voice request failed", e)
+            } finally {
+                if (!done) complete(unchanged())
+            }
+        }
     }
 
     /**
@@ -830,6 +1016,19 @@ class PlaybackService : MediaLibraryService() {
 
             val first = mediaItems.firstOrNull()
             val firstId = first?.mediaId
+            if (first != null && isVoiceRequest(first)) {
+                Log.d(TAG, "onAddMediaItems: voice request from ${controller.packageName}")
+                val future = SettableFuture.create<List<MediaItem>>()
+                answerVoiceRequest(
+                    first,
+                    unchanged = { emptyList() },
+                    complete = { future.set(it) },
+                    cancel = { future.cancel(false) },
+                    placeholder = { silencePlaceholderFor(first) },
+                    mediaFollowsWithPlay = false,
+                )
+                return future
+            }
             if (firstId != null && isBrowseTreeMediaId(firstId)) {
                 Log.d(TAG, "onAddMediaItems: dispatching browse-tree action mediaId=$firstId from ${controller.packageName}")
                 // Now, not in the launched dispatch: Media3 calls prepare()
@@ -837,6 +1036,7 @@ class PlaybackService : MediaLibraryService() {
                 // waiting to be loaded on play (a restored queue) would
                 // otherwise start too and race the tap.
                 playbackController.notePlayRequested()
+                forwardingPlayer?.endVoiceEchoWindow()
                 serviceScope.launch { dispatchBrowseTreeAction(firstId) }
                 // Return a silence-loop placeholder so Media3 can complete
                 // its setMediaItems → play() sequence without erroring out.
@@ -876,6 +1076,32 @@ class PlaybackService : MediaLibraryService() {
             }
             val first = mediaItems.firstOrNull()
             val firstId = first?.mediaId
+            if (first != null && isVoiceRequest(first)) {
+                Log.d(TAG, "onSetMediaItems: voice request from ${controller.packageName}")
+                val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                answerVoiceRequest(
+                    first,
+                    unchanged = { emptyList() },
+                    complete = { items ->
+                        future.set(
+                            if (items.isNotEmpty()) {
+                                MediaSession.MediaItemsWithStartPosition(items, 0, 0L)
+                            } else {
+                                // A resume or a miss: Media3 sets whatever we answer, and
+                                // the forwarding player ignores that set (armVoiceEcho ran
+                                // first). Answer ExoPlayer's own items, never the forwarding
+                                // player's queue snapshot, so even an unarmed set can't
+                                // hand ExoPlayer the car's queue.
+                                voiceUnchangedAnswer(forwardingPlayer?.wrappedPlayer ?: player)
+                            }
+                        )
+                    },
+                    cancel = { future.cancel(false) },
+                    placeholder = { silencePlaceholderFor(first) },
+                    mediaFollowsWithPlay = true,
+                )
+                return future
+            }
             if (firstId != null && isBrowseTreeMediaId(firstId)) {
                 Log.d(TAG, "onSetMediaItems: dispatching browse-tree action mediaId=$firstId from ${controller.packageName}")
                 // Now, not in the launched dispatch: Media3 calls prepare()
@@ -883,6 +1109,7 @@ class PlaybackService : MediaLibraryService() {
                 // waiting to be loaded on play (a restored queue) would
                 // otherwise start too and race the tap.
                 playbackController.notePlayRequested()
+                forwardingPlayer?.endVoiceEchoWindow()
                 serviceScope.launch { dispatchBrowseTreeAction(firstId) }
                 return Futures.immediateFuture(
                     MediaSession.MediaItemsWithStartPosition(
@@ -1028,12 +1255,7 @@ class PlaybackService : MediaLibraryService() {
                             Log.w(TAG, "dispatchBrowseTreeAction: nothing to play for mediaId=$mediaId")
                         } else {
                             Log.d(TAG, "Browse: $mediaId (${request.tracks.size} tracks) from index ${request.startIndex}, shuffle=${request.shuffle}")
-                            playbackController.playQueue(
-                                request.tracks,
-                                startIndex = request.startIndex,
-                                shuffle = request.shuffle ?: queueManager.shuffleEnabled,
-                                context = request.context,
-                            )
+                            playCarRequest(request)
                         }
                     }
                 }
@@ -1041,6 +1263,10 @@ class PlaybackService : MediaLibraryService() {
                 Log.e(TAG, "dispatchBrowseTreeAction failed for $mediaId", e)
             }
         }
+
+        /** A voice request: no media id, and a search query (blank for a bare "play Parachord"). */
+        private fun isVoiceRequest(item: MediaItem): Boolean =
+            item.mediaId.isBlank() && item.requestMetadata.searchQuery != null
 
         private fun isBrowseTreeMediaId(mediaId: String): Boolean =
             carBrowse.isBrowseTreeId(mediaId) || mediaId.startsWith(SEARCH_TRACK_PREFIX)
@@ -1268,92 +1494,17 @@ class PlaybackService : MediaLibraryService() {
         }
 
         /**
-         * A shared [CarItem] as a Media3 item. Every tile's artwork goes through
+         * A shared [CarItem] as a Media3 item ([carItemMediaItem]), artwork through
          * [autoArtworkUri] so AAOS / Android Auto receive local `content://` URIs.
          * Records [browseTileMetadata] for playable and playlist tiles so the
          * now-playing card shows the real title/artist on dispatch (Auto sends
          * back a bare mediaId).
          */
-        private fun carArtDrawable(art: com.parachord.shared.car.CarArt): String = when (art) {
-            com.parachord.shared.car.CarArt.MUSIC -> "ic_car_art_music"
-            com.parachord.shared.car.CarArt.ARTIST -> "ic_car_art_artist"
-            com.parachord.shared.car.CarArt.PLAYLIST -> "ic_car_art_playlist"
-            com.parachord.shared.car.CarArt.PLAY -> "ic_car_art_play"
-            com.parachord.shared.car.CarArt.SHUFFLE -> "ic_car_art_shuffle"
-            com.parachord.shared.car.CarArt.RADIO -> "ic_car_art_radio"
-            com.parachord.shared.car.CarArt.LOVED -> "ic_car_art_loved"
-        }
-
         private fun carItemToMediaItem(item: CarItem): MediaItem {
-            val builder = MediaMetadata.Builder().setTitle(item.title)
-            item.subtitle?.let { builder.setSubtitle(it) }
-            item.description?.let { builder.setDescription(it) }
-            when (item.kind) {
-                CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                CarItemKind.ALBUM -> {
-                    item.subtitle?.let { builder.setArtist(it) }
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
-                }
-                CarItemKind.ARTIST -> {
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
-                }
-                CarItemKind.ACTION -> {
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
-                CarItemKind.RECOMMENDATION -> {
-                    item.subtitle?.let { builder.setArtist(it) }
-                    item.album?.let { builder.setAlbumTitle(it) }
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
-                CarItemKind.PLAYLIST -> {
-                    item.subtitle?.let { builder.setArtist(it) }
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
-                CarItemKind.TRACK -> {
-                    item.subtitle?.let { builder.setArtist(it) }
-                    item.album?.let { builder.setAlbumTitle(it) }
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
-                    browseTileMetadata[item.id] = item.title to item.subtitle
-                }
+            if (item.kind != CarItemKind.FOLDER && item.kind != CarItemKind.ALBUM && item.kind != CarItemKind.ARTIST) {
+                browseTileMetadata[item.id] = item.title to item.subtitle
             }
-            // A root tab: desktop's icon, as a vector the car tints (android.resource).
-            com.parachord.shared.car.carTabIcon(item.id)?.let { tab ->
-                val name = when (tab) {
-                    com.parachord.shared.car.CarTabIcon.FOR_YOU -> "ic_auto_tab_for_you"
-                    com.parachord.shared.car.CarTabIcon.ALBUMS -> "ic_auto_tab_albums"
-                    com.parachord.shared.car.CarTabIcon.ARTISTS -> "ic_auto_tab_artists"
-                    com.parachord.shared.car.CarTabIcon.PLAYLISTS -> "ic_auto_tab_playlists"
-                }
-                builder.setArtworkUri(Uri.parse("android.resource://$packageName/drawable/$name"))
-            }
-            // No cover we can serve (none, or a URL the provider won't take):
-            // desktop's icon on a square, so nothing is a blank tile and a Play
-            // or Shuffle row reads as a button. A cover that fails to load
-            // falls back to the same placeholder inside the provider.
-            val placeholder = com.parachord.shared.car.carPlaceholderArt(item)?.let { carArtDrawable(it) }
-            if (builder.build().artworkUri == null && placeholder != null) {
-                MediaArtworkProvider.uriFor(packageName, MediaArtworkProvider.placeholderUrl(placeholder))
-                    ?.let { builder.setArtworkUri(it) }
-            } else if (placeholder != null) {
-                item.artworkUrl?.let { MediaArtworkProvider.setFallback(it, placeholder) }
-            }
-            // How the car should draw this folder's children (grids for albums
-            // and artists), carried as the standard browse content-style hint.
-            val layoutExtras = com.parachord.android.playback.carLayoutExtras(item.layout, item.group, item.itemLayout)
-            if (!layoutExtras.isEmpty) builder.setExtras(layoutExtras)
-            val md = builder
-                .setIsBrowsable(item.isBrowsable)
-                .setIsPlayable(item.isPlayable)
-                .build()
-            return MediaItem.Builder().setMediaId(item.id).setMediaMetadata(md).build()
+            return carItemMediaItem(item, packageName) { autoArtworkUri(it) }
         }
     }
 
@@ -1894,10 +2045,77 @@ class PlaybackService : MediaLibraryService() {
         private val playbackController: PlaybackController,
         private val stateHolder: PlaybackStateHolder,
         private val artworkUriMapper: (String) -> Uri? = { Uri.parse(it) },
+        /** Whether the command being handled came from a known external controller (the car or an assistant); false for our own or an unidentified one. */
+        private val callerIsExternalController: () -> Boolean = { false },
+        private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     ) : ForwardingPlayer(delegate) {
 
         /** When true, next/prev commands are available and routed to PlaybackController. */
         var externalMode = false
+
+        /** Until this elapsed-realtime, the next play() is Media3's echo after a voice miss (see armPlaySwallow). */
+        @Volatile var swallowPlayUntilMs = 0L
+
+        /**
+         * Until this elapsed-realtime, the set-items, prepare and default-position
+         * seek Media3 runs after answering a voice request are its echo (see
+         * armVoiceEcho): ignored, so ExoPlayer keeps what it holds. The play that
+         * ends the sequence closes it.
+         */
+        @Volatile var ignoreItemsUntilMs = 0L
+
+        /** Any other command ends the voice-miss window: the play that follows isn't Media3's echo. */
+        private fun endVoiceMissWindow() { swallowPlayUntilMs = 0L; ignoreItemsUntilMs = 0L }
+
+        /** A browse tap or anything else that isn't the echo: nothing more is ignored. */
+        fun endVoiceEchoWindow() = endVoiceMissWindow()
+
+        /** Whether this call is part of Media3's echo after a voice answer that changes nothing. */
+        private fun inVoiceItemsEcho(): Boolean {
+            val until = ignoreItemsUntilMs
+            return until != 0L && voiceMissSwallowsPlay(nowMs(), until, callerIsExternalController())
+        }
+
+        private fun ignoredVoiceEcho(what: String): Boolean {
+            if (!inVoiceItemsEcho()) return false
+            Log.d(TAG, "Voice: ignoring Media3's $what after an answer that changes nothing")
+            return true
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>) {
+            if (ignoredVoiceEcho("setMediaItems")) return
+            super.setMediaItems(mediaItems)
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
+            if (ignoredVoiceEcho("setMediaItems")) return
+            super.setMediaItems(mediaItems, resetPosition)
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
+            if (ignoredVoiceEcho("setMediaItems")) return
+            super.setMediaItems(mediaItems, startIndex, startPositionMs)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem) {
+            if (ignoredVoiceEcho("setMediaItem")) return
+            super.setMediaItem(mediaItem)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+            if (ignoredVoiceEcho("setMediaItem")) return
+            super.setMediaItem(mediaItem, startPositionMs)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) {
+            if (ignoredVoiceEcho("setMediaItem")) return
+            super.setMediaItem(mediaItem, resetPosition)
+        }
+
+        override fun seekToDefaultPosition() {
+            if (ignoredVoiceEcho("seekToDefaultPosition")) return
+            super.seekToDefaultPosition()
+        }
 
         /**
          * The session's play or pause goes to the controller's
@@ -2186,6 +2404,18 @@ class PlaybackService : MediaLibraryService() {
             // goes to ExoPlayer: a backstop only, the routing below never
             // sends the controller's own play back to it.
             if (inControllerPlayPause) { super.play(); return }
+            // The play ends Media3's echo sequence: later sets and prepares are real.
+            ignoreItemsUntilMs = 0L
+            // The play Media3 sends after a voice miss (or a resume while
+            // something plays, which the external toggle would pause): nothing starts.
+            val swallowUntil = swallowPlayUntilMs
+            if (swallowUntil != 0L) {
+                swallowPlayUntilMs = 0L // one-shot
+                if (voiceMissSwallowsPlay(nowMs(), swallowUntil, callerIsExternalController())) {
+                    Log.d(TAG, "Voice: swallowing the play that follows a miss")
+                    return
+                }
+            }
             val external = playPauseGoesToController()
             if (external && playbackController.wasRecentlyUserPaused()) {
                 Log.w(TAG, "Suppressing wrapper.play() — recent user pause (sincePauseMs=${playbackController.msSinceLastUserPause()})")
@@ -2217,10 +2447,12 @@ class PlaybackService : MediaLibraryService() {
                 Log.d(TAG, "Not preparing ExoPlayer: the controller loads the current track on play")
                 return
             }
+            if (ignoredVoiceEcho("prepare")) return
             super.prepare()
         }
 
         override fun pause() {
+            endVoiceMissWindow() // any other command ends the voice-miss window
             // External-mode togglePlayPause is SYMMETRIC: pause-when-playing,
             // resume-when-paused. So a wrapper.pause() that arrives while
             // we're already paused (e.g. spurious MediaSession command during
@@ -2244,13 +2476,13 @@ class PlaybackService : MediaLibraryService() {
         // no next item, so the lock screen, a headset and the car did nothing;
         // its Previous restarted the track by ExoPlayer's rule, not the shared
         // one, and Listen Along never heard about either.
-        override fun seekToNext() = playbackController.skipNext()
+        override fun seekToNext() { endVoiceMissWindow(); playbackController.skipNext() }
 
-        override fun seekToPrevious() = playbackController.skipPrevious()
+        override fun seekToPrevious() { endVoiceMissWindow(); playbackController.skipPrevious() }
 
-        override fun seekToNextMediaItem() = playbackController.skipNext()
+        override fun seekToNextMediaItem() { endVoiceMissWindow(); playbackController.skipNext() }
 
-        override fun seekToPreviousMediaItem() = playbackController.skipPrevious()
+        override fun seekToPreviousMediaItem() { endVoiceMissWindow(); playbackController.skipPrevious() }
 
         // ── Repeat ──────────────────────────────────────────────────────
         // Parachord's repeat (PlaybackState.repeatMode), applied by the
@@ -2263,6 +2495,7 @@ class PlaybackService : MediaLibraryService() {
         override fun getRepeatMode(): Int = stateHolder.state.value.repeatMode.toPlayerRepeatMode()
 
         override fun setRepeatMode(repeatMode: Int) {
+            endVoiceMissWindow()
             // Refused (Listen Along): re-publish the real value, as for shuffle.
             if (!playbackController.setRepeatMode(repeatModeFromPlayer(repeatMode))) publishRepeatMode()
         }
@@ -2273,6 +2506,7 @@ class PlaybackService : MediaLibraryService() {
         override fun getShuffleModeEnabled(): Boolean = stateHolder.state.value.shuffleEnabled
 
         override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+            endVoiceMissWindow()
             // Refused (spinoff / Listen Along): Parachord's shuffle didn't
             // change, so no state event follows. A MediaController has already
             // shown the requested value locally; re-publish the real one so the
@@ -2355,6 +2589,7 @@ class PlaybackService : MediaLibraryService() {
          * where Play starts.
          */
         override fun seekTo(positionMs: Long) {
+            endVoiceMissWindow()
             if (playbackController.ownsSessionSeek) {
                 playbackController.seekTo(positionMs)
                 return
@@ -2363,6 +2598,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+            endVoiceMissWindow()
             if (mediaItemIndex == 0) {
                 // No-op for tapping the current track. Don't forward to the
                 // delegate because that would seek inside the silence loop.
@@ -2379,6 +2615,7 @@ class PlaybackService : MediaLibraryService() {
         // ── Auto reorder / remove ───────────────────────────────────────
 
         override fun moveMediaItem(currentIndex: Int, newIndex: Int) {
+            endVoiceMissWindow()
             // Both indices include the current track at slot 0; queue
             // mutations operate on upNext, so subtract 1.
             val from = currentIndex - 1
@@ -2389,6 +2626,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun removeMediaItem(index: Int) {
+            endVoiceMissWindow()
             val queueIndex = index - 1
             if (queueIndex >= 0) {
                 playbackController.removeFromQueue(queueIndex)
@@ -2396,10 +2634,11 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) {
-            Log.w(TAG, "addMediaItems ignored — Auto voice search not yet wired (got ${mediaItems.size} items at index $index)")
-            // No-op for v1 — Auto only invokes this for voice search, and we
-            // don't have a browse tree resolved from MediaItem to our
-            // resolver pipeline yet.
+            endVoiceMissWindow()
+            // Voice search is answered in the library callback's onAddMediaItems /
+            // onSetMediaItems (CarVoice), before the session adds anything; items
+            // added straight to the player are not ours to take.
+            Log.w(TAG, "addMediaItems ignored (got ${mediaItems.size} items at index $index)")
         }
 
         // ── Listener registry ───────────────────────────────────────────

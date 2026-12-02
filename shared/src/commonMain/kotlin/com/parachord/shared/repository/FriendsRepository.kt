@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -684,17 +685,30 @@ class FriendsRepository(
      * tracks that resolve when they play. Empty when they have neither;
      * throws when the service couldn't answer.
      */
-    suspend fun listenerTopTracks(service: String, username: String): List<Track> = withContext(Dispatchers.Default) {
+    suspend fun listenerTopTracks(service: String, username: String): List<Track> =
+        listenerTopTracksWithPeriod(service, username).tracks
+
+    /**
+     * [listenerTopTracks] with the period they cover: `7day`, or `1month` when the
+     * week was empty (the month's answer, empty or not).
+     */
+    suspend fun listenerTopTracksWithPeriod(service: String, username: String): ListenerTopTracks = withContext(Dispatchers.Default) {
         val week = topTracksOrThrow(service, username, "7day", LISTENER_TOP_TRACKS)
+        val period = if (week.isEmpty()) "1month" else "7day"
         val tracks = week.ifEmpty { topTracksOrThrow(service, username, "1month", LISTENER_TOP_TRACKS) }
-        tracks.map { (title, artist, album) ->
-            Track(
-                id = "friend-${title.hashCode()}-${artist.hashCode()}",
-                title = title,
-                artist = artist,
-                album = album,
-            )
-        }
+        ListenerTopTracks(
+            tracks.mapIndexed { position, (title, artist, album) ->
+                Track(
+                    // The position keeps ids apart when one song is listed twice (a service
+                    // can list a song under two credits that normalize alike).
+                    id = "friend-$position-${title.hashCode()}-${artist.hashCode()}",
+                    title = title,
+                    artist = artist,
+                    album = album,
+                )
+            },
+            period,
+        )
     }
 
     private suspend fun topTracksOrThrow(service: String, username: String, period: String, limit: Int): List<Triple<String, String, String?>> =
@@ -981,3 +995,21 @@ fun chooseProfileFriend(id: String, savedById: Friend?, allSaved: List<Friend>):
         transient = true,
     )
 }
+
+/**
+ * A friend's recent listens as metadata-only tracks: the first answer of
+ * [FriendsRepository.getFriendRecentTracks] (not its Loading), none on an error.
+ * Shared so both cars read it the same way.
+ */
+suspend fun firstRecentTracks(
+    repository: FriendsRepository,
+    friend: com.parachord.shared.model.Friend,
+): List<com.parachord.shared.model.Track> =
+    when (val r = repository.getFriendRecentTracks(friend.username, friend.service)
+        .first { it !is Resource.Loading }) {
+        is Resource.Success -> r.data.mapIndexed { i, t -> t.toTrack(i) }
+        else -> emptyList()
+    }
+
+/** A person's top tracks and the period they cover (a `HISTORY_PERIODS` key: `7day` or `1month`). */
+data class ListenerTopTracks(val tracks: List<Track>, val period: String)

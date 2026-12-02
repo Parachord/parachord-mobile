@@ -10,6 +10,7 @@ import com.parachord.shared.home.HomeCopy
 import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.playback.PlaybackContext
 import com.parachord.shared.recommendations.RecommendationItem
+import com.parachord.shared.resolver.normalizeStr
 import com.parachord.shared.recommendations.RecommendationRow
 import com.parachord.shared.repository.RecommendationPageState
 import com.parachord.shared.recommendations.RecommendationType
@@ -19,7 +20,13 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.repository.LibraryRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 /** "Playing from" types the car's own queues use (`PlaybackContext.type`). */
 const val ALBUM_CONTEXT = "album"
@@ -33,6 +40,9 @@ const val CAR_PLAYLIST_CAP = 500
 
 /** Max albums in the car's "Albums" folder. */
 const val CAR_ALBUMS_CAP = 200
+
+/** The Collection's Tracks folder: how many songs it lists. Playing one plays the whole list. */
+const val CAR_TRACKS_CAP = 500
 
 /** Max tiles the car's "For You" tab shows. */
 const val CAR_FOR_YOU_CAP = 20
@@ -78,6 +88,54 @@ object CarGroups {
     const val ON_AIR = "On air now"
     const val ARTISTS = "Artists"
     const val IN_YOUR_LIBRARY = "In your library"
+    const val TOP_TRACKS = "Top tracks"
+}
+
+/**
+ * How long a friend's page waits for their recent or top tracks before it shows what it has.
+ * Last.fm's gate (two requests at a time, 150 ms apart) is shared with the friends' activity
+ * refresh, which queues one request per friend, so a page's own request can wait seconds
+ * behind it: 4 s dropped "Play recent listens" for a friend whose answer was merely queued.
+ */
+const val CAR_FRIEND_TRACKS_WAIT_MS = 8_000L
+
+/** Once one of a friend's recent and top lists has answered, the other gets this much longer. */
+const val CAR_FRIEND_SECOND_SOURCE_WAIT_MS = 2_000L
+
+/**
+ * Tells a car which parent ids to read again ([CarBrowse]'s `onChildrenChanged`). Android's
+ * playback service collects [changes] and notifies its media session.
+ */
+class CarChildrenChanges {
+    private val flow = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val changes: kotlinx.coroutines.flow.SharedFlow<String> get() = flow
+    fun notify(parentId: String) {
+        flow.tryEmit(parentId)
+    }
+}
+
+/** How long a friend's recent or top list is reused before it is asked for again. */
+const val FRIEND_LIST_TTL_MS = 5 * 60_000L
+
+/** Rows of a friend's page that get a cover lookup (the phone's `ARTWORK_LOOKUP_LIMIT`). */
+const val CAR_FRIEND_TRACK_COVERS = 15
+
+/**
+ * How long a friend-track cover lookup may keep running after its page stopped waiting
+ * ([CAR_ARTIST_PHOTO_WAIT_MS]). One that lands tells the car; one that runs out keeps nothing
+ * and is asked again on the next visit.
+ */
+const val CAR_TRACK_COVER_LATE_MS = 30_000L
+
+/**
+ * A friend page's top-tracks section, naming the period the list covers
+ * (`FriendsRepository.listenerTopTracksWithPeriod`): "Top tracks · This week" for `7day`,
+ * "Top tracks · This month" for `1month`, else plain "Top tracks".
+ */
+fun carTopTracksTitle(period: String): String = when (period) {
+    "7day" -> "${CarGroups.TOP_TRACKS} · This week"
+    "1month" -> "${CarGroups.TOP_TRACKS} · This month"
+    else -> CarGroups.TOP_TRACKS
 }
 
 /**
@@ -86,11 +144,20 @@ object CarGroups {
  */
 object CarIds {
     const val ROOT = "parachord_root"
+    const val HOME = "browse:home"
+    const val RECOMMENDATIONS = "browse:recommendations"
+    const val COLLECTION = "browse:collection"
+
+    /** The old first tab: Home's rows and the recommendations together. Still resolves, for a car's cached id. */
     const val FOR_YOU = "browse:for-you"
     const val ALBUMS = "browse:albums"
     const val ARTISTS = "browse:artists"
     const val PLAYLISTS = "browse:playlists"
     const val LOVED = "browse:loved"
+    const val TRACKS = "browse:tracks"
+    const val FRIENDS = "browse:friends"
+    const val TRACKS_SHUFFLE = "action:tracks-shuffle"
+    private const val TRACK_PREFIX = "track:"
     const val COLLECTION_RADIO = "action:collection-radio"
 
     private const val FOR_YOU_ITEM_PREFIX = "for-you:"
@@ -98,6 +165,9 @@ object CarIds {
     private const val MIX_PREFIX = "mix:"
     private const val HOME_ALBUM_PREFIX = "home-album:"
     private const val LISTEN_ALONG_PREFIX = "listen-along:"
+    private const val FRIEND_PREFIX = "friend:"
+    private const val FRIEND_RECENT_PREFIX = "friend-recent:"
+    private const val FRIEND_TRACK_PREFIX = "friend-track:"
     const val HOME_LOVES = "home:recent-loves"
     private const val ALBUM_PREFIX = "album:"
     private const val ALBUM_SHUFFLE_PREFIX = "album-shuffle:"
@@ -153,6 +223,26 @@ object CarIds {
     fun listenAlongFriendIdOrNull(id: String) =
         id.takeIf { it.startsWith(LISTEN_ALONG_PREFIX) }?.removePrefix(LISTEN_ALONG_PREFIX)?.takeIf { it.isNotEmpty() }
 
+    /** A saved friend's page in Collection › Friends. */
+    fun friend(id: String) = "$FRIEND_PREFIX$id"
+    fun friendIdOrNull(id: String) =
+        id.takeIf { it.startsWith(FRIEND_PREFIX) }?.removePrefix(FRIEND_PREFIX)?.takeIf { it.isNotEmpty() }
+
+    /** The friend page's Play recent listens row. */
+    fun friendRecent(id: String) = "$FRIEND_RECENT_PREFIX$id"
+    internal fun friendRecentIdOrNull(id: String) =
+        id.takeIf { it.startsWith(FRIEND_RECENT_PREFIX) }?.removePrefix(FRIEND_RECENT_PREFIX)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * A top track on a friend's page: the friend's id then [trackKey]
+     * (`normalizeStr(artist)|normalizeStr(title)`), escaped like [albumTrack].
+     */
+    fun friendTrack(friendId: String, trackKey: String) =
+        "$FRIEND_TRACK_PREFIX${escapeIdPart(friendId)}:${escapeIdPart(trackKey)}"
+
+    /** (friend id, track key) from [friendTrack], or null for any other id. */
+    fun parseFriendTrack(id: String): Pair<String, String>? = parseScopedTrack(id, FRIEND_TRACK_PREFIX)
+
     /** A history mix in Made from your listening, keyed by the mix's id. */
     fun mix(mixId: String) = "$MIX_PREFIX$mixId"
     internal fun mixIdOrNull(id: String) = id.takeIf { it.startsWith(MIX_PREFIX) }?.removePrefix(MIX_PREFIX)
@@ -200,6 +290,11 @@ object CarIds {
     fun playlistTrack(playlistId: String, position: Int) = "$PLAYLIST_TRACK_PREFIX$position:$playlistId"
     fun lovedTrack(id: String) = "$LOVED_TRACK_PREFIX$id"
 
+    /** A row in the Collection's Tracks folder. */
+    fun track(id: String) = "$TRACK_PREFIX$id"
+    internal fun trackIdOrNull(id: String) =
+        id.takeIf { it.startsWith(TRACK_PREFIX) }?.removePrefix(TRACK_PREFIX)?.takeIf { it.isNotEmpty() }
+
     /** (playlistId, position) from [playlistTrack], or null for any other id. */
     fun parsePlaylistTrack(id: String): Pair<String, Int>? {
         if (!id.startsWith(PLAYLIST_TRACK_PREFIX)) return null
@@ -215,7 +310,8 @@ object CarIds {
      * folders are returned whole.
      */
     fun isPaged(id: String): Boolean =
-        albumKeyOrNull(id) != null ||
+        id == TRACKS ||
+            albumKeyOrNull(id) != null ||
             artistKeyOrNull(id) != null ||
             playlistIdOrNull(id) != null
 
@@ -310,9 +406,19 @@ data class CarItem(
     /**
      * A third line under [subtitle], where the car draws one (an on-air
      * friend's artist, under their track). CarPlay joins it onto the detail line.
+     * Not named `description`: Swift would read NSObject's description (the
+     * data class's toString) in its place.
      */
-    val description: String? = null,
+    val detailLine: String? = null,
 )
+
+/**
+ * Whether a row of this kind shows its own picture (a cover, a photo, a friend's
+ * avatar, a recommendation's cover) rather than only its placeholder. A Play or
+ * Shuffle row ([CarItemKind.ACTION]) is drawn as a button. Android's mapping and
+ * CarPlay's rows both ask this.
+ */
+fun carRowShowsOwnArtwork(kind: CarItemKind): Boolean = kind != CarItemKind.ACTION
 
 /**
  * What tapping an item plays. [shuffle] null keeps the current shuffle setting.
@@ -586,7 +692,25 @@ class CarBrowse(
     private val artistAlbums: (suspend (String) -> List<com.parachord.shared.metadata.AlbumSearchResult>)? = null,
     /** The saved friends (their cached now-playing): For You's "On air now" row. */
     private val friends: (suspend () -> List<com.parachord.shared.model.Friend>)? = null,
+    /** A friend's recent listens as tracks (the phone's friend page, Recent tab); the page waits at most [CAR_FRIEND_TRACKS_WAIT_MS]. */
+    private val friendRecentTracks: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = null,
+    /** A friend's top tracks (the Listeners row's, `FriendsRepository.listenerTopTracks`). */
+    private val friendTopTracks: (suspend (com.parachord.shared.model.Friend) -> com.parachord.shared.repository.ListenerTopTracks)? = null,
+    /**
+     * A track's cover (the phone's friend page fill, `MetadataService.trackArtwork`) for a
+     * friend's track that came without one. A page waits at most [CAR_ARTIST_PHOTO_WAIT_MS]
+     * for the first [CAR_ARTIST_PHOTOS] together; a track with none in time keeps its placeholder.
+     */
+    private val trackCover: (suspend (Track) -> String?)? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
+    /**
+     * Called with a parent id (`CarIds.friend(id)`) when a list that arrived after its page was
+     * built has landed, so the car can ask for that page again.
+     */
+    private val onChildrenChanged: (parentId: String) -> Unit = {},
+    /** Where a friend's lists keep loading after their page was built. */
+    private val backgroundScope: kotlinx.coroutines.CoroutineScope =
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
 ) {
 
     suspend fun children(parentId: String): List<CarItem> {
@@ -594,11 +718,25 @@ class CarBrowse(
         CarIds.albumKeyOrNull(parentId)?.let { return albumChildren(it) }
         CarIds.artistKeyOrNull(parentId)?.let { return artistChildren(it) }
         CarIds.artistNamedOrNull(parentId)?.let { return artistChildren(CollectionLibrary.nameOf(it), it) }
+        CarIds.friendIdOrNull(parentId)?.let { return friendChildren(it) }
         return when (parentId) {
             CarIds.ROOT -> listOfNotNull(
-                (recommendations ?: home)?.let { forYouFolder() }, albumsFolder(), artistsFolder(), playlistsFolder(),
+                homeFolder(),
+                recommendations?.let { recommendationsFolder() },
+                collectionFolder(),
+                playlistsFolder(),
             )
-            CarIds.FOR_YOU -> forYouChildren()
+            CarIds.HOME, CarIds.FOR_YOU -> homeChildren()
+            CarIds.RECOMMENDATIONS -> recommendationChildren()
+            CarIds.COLLECTION -> listOf(
+                collectionRadio(), artistsFolder(), albumsFolder(), tracksFolder(), friendsFolder(),
+            )
+            CarIds.TRACKS -> tracksList().let { songs ->
+                if (songs.isEmpty()) emptyList()
+                else listOf(shuffleRow(CarIds.TRACKS_SHUFFLE, countOf(songs.size, "track"))) +
+                    songs.map { songItem(it, CarIds.track(it.id)) }
+            }
+            CarIds.FRIENDS -> friendItems()
             CarIds.ALBUMS -> albumGroups().take(CAR_ALBUMS_CAP).map { albumItem(it) }
             CarIds.ARTISTS -> withArtistPhotos(artistGroups().take(CAR_ARTISTS_CAP).map { artistItem(it) })
             CarIds.PLAYLISTS -> buildList {
@@ -615,12 +753,21 @@ class CarBrowse(
     suspend fun item(id: String): CarItem? {
         when (id) {
             CarIds.ROOT -> return CarItem(CarIds.ROOT, "Parachord", null, null, null, true, false, CarItemKind.FOLDER)
-            CarIds.FOR_YOU -> return forYouFolder()
+            CarIds.HOME -> return homeFolder()
+            CarIds.RECOMMENDATIONS -> return recommendationsFolder()
+            CarIds.COLLECTION -> return collectionFolder()
+            CarIds.FOR_YOU -> return homeFolder()
             CarIds.ALBUMS -> return albumsFolder()
             CarIds.ARTISTS -> return artistsFolder()
             CarIds.PLAYLISTS -> return playlistsFolder()
             CarIds.LOVED -> return lovedFolder()
+            CarIds.TRACKS -> return tracksFolder()
+            CarIds.FRIENDS -> return friendsFolder()
             CarIds.COLLECTION_RADIO -> return collectionRadio()
+        }
+        CarIds.friendIdOrNull(id)?.let { friendId ->
+            return friendItems().firstOrNull { it.id == id }
+                ?: savedFriends().firstOrNull { it.id == friendId }?.let { friendItem(it) }
         }
         CarIds.forYouItemKeyOrNull(id)?.let {
             return forYouEntry(id)?.let { entry -> forYouTile(entry, id) }
@@ -655,6 +802,10 @@ class CarBrowse(
                 PlaybackContext(type = COLLECTION_CONTEXT, name = HomeCopy.PLAY_COLLECTION_RADIO),
             )
         }
+        if (id == CarIds.TRACKS_SHUFFLE) return tracksRequest(null, true)
+        CarIds.friendRecentIdOrNull(id)?.let { return friendRecentRequest(it) }
+        CarIds.parseFriendTrack(id)?.let { (friendId, key) -> return friendTopRequest(friendId, key) }
+        CarIds.trackIdOrNull(id)?.let { return tracksRequest(it, null) }
         CarIds.forYouItemKeyOrNull(id)?.let { return forYouRequest(id) }
         if (id == CarIds.HOME_LOVES) return home?.let { homeRequest { it.playLoves() } }
         CarIds.jumpKeyOrNull(id)?.let { key ->
@@ -697,12 +848,17 @@ class CarBrowse(
 
     fun isBrowseTreeId(id: String): Boolean =
         id == CarIds.COLLECTION_RADIO ||
+            id == CarIds.TRACKS_SHUFFLE ||
+            CarIds.trackIdOrNull(id) != null ||
             CarIds.forYouItemKeyOrNull(id) != null ||
             id == CarIds.HOME_LOVES ||
             CarIds.jumpKeyOrNull(id) != null ||
             CarIds.mixIdOrNull(id) != null ||
             CarIds.parseHomeAlbum(id) != null ||
             CarIds.listenAlongFriendIdOrNull(id) != null ||
+            CarIds.friendIdOrNull(id) != null ||
+            CarIds.friendRecentIdOrNull(id) != null ||
+            CarIds.parseFriendTrack(id) != null ||
             CarIds.albumKeyOrNull(id) != null ||
             CarIds.albumShuffleKeyOrNull(id) != null ||
             CarIds.albumPlayKeyOrNull(id) != null ||
@@ -718,10 +874,36 @@ class CarBrowse(
             CarIds.lovedTrackIdOrNull(id) != null
 
     /**
-     * For You's children: the shuffle-all tile first (it needs no network, so the
-     * tab always has something to play on a cold car), then the page's items.
+     * Home's children: the shuffle-all tile first (it needs no network, so the
+     * tab always has something to play on a cold car), then Home's rows in the
+     * phone's order: Jump back in, Made from your listening, Your playlists,
+     * Fresh Drops, Critical Darlings, On air now.
      */
-    private suspend fun forYouChildren(): List<CarItem> {
+    private suspend fun homeChildren(): List<CarItem> {
+        val rows = homeRows()
+        return buildList {
+            // In the Jump back in row, so it doesn't sit alone on a row of its own.
+            add(
+                // Always the purple radio tile, so it reads as the button it is.
+                collectionRadio().copy(
+                    title = HomeCopy.COLLECTION_RADIO,
+                    group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
+                ),
+            )
+            if (rows != null) addAll(homeItems(rows))
+            if (rows != null) {
+                com.parachord.shared.home.freshestPlaylists(source.playlists()).forEach {
+                    add(playlistItem(it).copy(group = HomeCopy.PLAYLISTS_TITLE))
+                }
+                addAll(homeAlbumItems(rows.freshDrops, CarGroups.FRESH_DROPS))
+                addAll(homeAlbumItems(rows.criticalDarlings, CarGroups.CRITICAL_DARLINGS))
+            }
+            addAll(onAirFriendItems())
+        }.distinctBy { it.id } // a car keeps one tile per id: an album in two rows stays in the first
+    }
+
+    /** The recommendation tiles only: albums, artists, playlists, in the budgeted order. */
+    private suspend fun recommendationChildren(): List<CarItem> {
         val page = recommendations?.page()
         val tiles = carForYouTiles(page)
         // A tile's cover comes from the repository's lookup map (which the page's
@@ -746,17 +928,7 @@ class CarBrowse(
         val order = tiles.indices.sortedWith(
             compareBy({ rank[tiles[it].item.type] ?: rank.size }, { arts[it] == null }),
         )
-        val rows = homeRows()
         return buildList {
-            // In the Jump back in row, so it doesn't sit alone on a row of its own.
-            add(
-                // Always the purple radio tile, so it reads as the button it is.
-                collectionRadio(null).copy(
-                    title = HomeCopy.COLLECTION_RADIO,
-                    group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
-                ),
-            )
-            if (rows != null) addAll(homeItems(rows))
             order.forEach { index ->
                 recommendations?.cardShown(tiles[index].item)
                 add(
@@ -767,12 +939,7 @@ class CarBrowse(
                     ).copy(group = carForYouGroup(tiles[index].item.type)),
                 )
             }
-            if (rows != null) {
-                addAll(homeAlbumItems(rows.freshDrops, CarGroups.FRESH_DROPS))
-                addAll(homeAlbumItems(rows.criticalDarlings, CarGroups.CRITICAL_DARLINGS))
-            }
-            addAll(onAirFriendItems())
-        }.distinctBy { it.id } // a car keeps one tile per id: an album in two rows stays in the first
+        }.distinctBy { it.id }
     }
 
     private suspend fun homeRows(): CarHomeRows? {
@@ -846,13 +1013,285 @@ class CarBrowse(
             id = CarIds.listenAlong(f.id),
             title = f.displayName,
             // A car's grid tile draws two lines: their name, then the track and its artist.
-            subtitle = listOfNotNull(f.cachedTrackName, f.cachedTrackArtist)
-                .filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null },
+            subtitle = carFriendSubtitle(f),
             // Their avatar, else the avatar placeholder (carPlaceholderArt): the tile is the person.
             artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
             album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
             group = CarGroups.ON_AIR,
         )
+    }
+
+    private suspend fun savedFriends(): List<com.parachord.shared.model.Friend> {
+        val read = friends ?: return emptyList()
+        return try {
+            read()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Collection › Friends: the phone's "Recently Active" friends (`CollectionSort`'s `ACTIVE`:
+     * played something in the last 14 days, newest first), plus any on air; an on-air one says
+     * what they're playing. A quieter friend's page still opens by its id.
+     */
+    private suspend fun friendItems(): List<CarItem> {
+        val saved = savedFriends()
+        val active = com.parachord.shared.library.CollectionSort.friends(
+            saved, com.parachord.shared.library.FriendSort.ACTIVE, "", nowMs(),
+        )
+        val onAirMissing = saved.filter { it.isOnAir && active.none { a -> a.id == it.id } }
+        val shown = onAirMissing + active
+        // Two rows with one name (one person's two profiles) say whose is whose.
+        val shared = shown.groupBy { it.displayName.trim().lowercase() }.filterValues { it.size > 1 }.keys
+        return shown.map { friendItem(it, withUsername = it.displayName.trim().lowercase() in shared) }
+    }
+
+    private fun friendItem(f: com.parachord.shared.model.Friend, withUsername: Boolean = false) = CarItem(
+        id = CarIds.friend(f.id), title = f.displayName,
+        subtitle = carFriendListSubtitle(f, withUsername),
+        artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
+        album = null, isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
+    )
+
+    /** A friend's list and, for top tracks, the period it covers. */
+    private class FriendTracks(val tracks: List<Track>, val period: String? = null)
+
+    private class FriendList(val at: Long, val list: FriendTracks)
+
+    private val friendLists = HashMap<String, FriendList>()
+    private val friendInflight = HashMap<String, kotlinx.coroutines.Deferred<FriendTracks>>()
+
+    private val recentLookup: (suspend (com.parachord.shared.model.Friend) -> FriendTracks)? =
+        friendRecentTracks?.let { r -> { f -> FriendTracks(r(f)) } }
+    private val topLookup: (suspend (com.parachord.shared.model.Friend) -> FriendTracks)? =
+        friendTopTracks?.let { t -> { f -> t(f).let { FriendTracks(it.tracks, it.period) } } }
+    private val friendListsLock = kotlinx.coroutines.sync.Mutex()
+
+    /** Requests whose page has stopped waiting: only their landing tells the car. */
+    private val friendPageDone = HashSet<String>()
+
+    /**
+     * A friend's list from [lookup]: the answer kept for [FRIEND_LIST_TTL_MS], else one shared
+     * request that keeps running in [backgroundScope] for up to [CAR_FRIEND_TRACKS_WAIT_MS]
+     * whoever stopped waiting for it. An answer that lands after a page was built tells the car
+     * the friend's page changed. A failed or slow request keeps nothing and is asked again.
+     */
+    private suspend fun friendSource(
+        f: com.parachord.shared.model.Friend,
+        kind: String,
+        lookup: (suspend (com.parachord.shared.model.Friend) -> FriendTracks)?,
+    ): kotlinx.coroutines.Deferred<FriendTracks> {
+        if (lookup == null) return kotlinx.coroutines.CompletableDeferred(FriendTracks(emptyList()))
+        val key = "$kind:${f.id}"
+        return friendListsLock.withLock {
+            friendLists[key]?.takeIf { nowMs() - it.at < FRIEND_LIST_TTL_MS }
+                ?.let { return@withLock kotlinx.coroutines.CompletableDeferred(it.list) }
+            friendInflight[key] ?: run { friendPageDone.remove(key); null } ?: backgroundScope.async {
+                var answer: FriendTracks? = null
+                var pageGone = false
+                try {
+                    answer = try {
+                        kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) { lookup(f) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        // Our own scope going away ends this; anyone else's cancellation is no answer.
+                        if (!currentCoroutineContext().isActive) throw e
+                        null
+                    } catch (_: Exception) {
+                        null
+                    }
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        friendListsLock.withLock {
+                            friendInflight.remove(key)
+                            if (answer != null) friendLists[key] = FriendList(nowMs(), answer)
+                            pageGone = friendPageDone.remove(key)
+                        }
+                    }
+                }
+                if (pageGone && !answer?.tracks.isNullOrEmpty()) onChildrenChanged(CarIds.friend(f.id))
+                answer ?: FriendTracks(emptyList())
+            }.also { friendInflight[key] = it }
+        }
+    }
+
+    /** [d]'s list, or none when it was cancelled; only our own cancellation propagates. */
+    private suspend fun settled(d: kotlinx.coroutines.Deferred<FriendTracks>): FriendTracks =
+        try {
+            d.await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            FriendTracks(emptyList())
+        }
+
+    /** A friend's tracks from [lookup], or none when there's no source, it fails or is slow. */
+    private suspend fun friendTracks(
+        f: com.parachord.shared.model.Friend,
+        lookup: (suspend (com.parachord.shared.model.Friend) -> FriendTracks)?,
+        kind: String,
+    ): List<Track> = settled(friendSource(f, kind, lookup)).tracks
+
+    private fun friendTrackKey(t: Track) = "${normalizeStr(t.artist)}|${normalizeStr(t.title)}"
+
+    private suspend fun friendChildren(friendId: String): List<CarItem> {
+        val f = savedFriends().firstOrNull { it.id == friendId } ?: return emptyList()
+        val (recent, top) = friendRecentAndTop(f)
+        return buildList {
+            if (carIsOnAir(f)) add(playRow(CarIds.listenAlong(f.id), "Listen Along", carFriendSubtitle(f) ?: f.displayName))
+            if (recent.tracks.isNotEmpty()) add(playRow(CarIds.friendRecent(f.id), "Play recent listens", countOf(recent.tracks.size, "track")))
+            val topGroup = carTopTracksTitle(top.period.orEmpty())
+            withTrackCovers(top.tracks.distinctBy { friendTrackKey(it) }, CarIds.friend(f.id)).forEach { t ->
+                add(songItem(t, CarIds.friendTrack(f.id, friendTrackKey(t))).copy(group = topGroup))
+            }
+        }
+    }
+
+    /**
+     * A friend's recent and top lists, asked at once. Once one has answered the other gets
+     * [CAR_FRIEND_SECOND_SOURCE_WAIT_MS] more, all within [CAR_FRIEND_TRACKS_WAIT_MS]; a list
+     * that answers later is absent from this page.
+     */
+    private suspend fun friendRecentAndTop(
+        f: com.parachord.shared.model.Friend,
+    ): Pair<FriendTracks, FriendTracks> {
+        val r = friendSource(f, "recent", recentLookup)
+        val t = friendSource(f, "top", topLookup)
+        kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) {
+            kotlinx.coroutines.selects.select<Unit> {
+                r.onJoin { }
+                t.onJoin { }
+            }
+            kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_SECOND_SOURCE_WAIT_MS) {
+                r.join()
+                t.join()
+            }
+        }
+        // Decided from the stored state under the lock, the same lock a landing list takes: a list
+        // stored before this point is on the page, one still in flight tells the car when it lands.
+        return friendListsLock.withLock {
+            heldList("recent", f, r) to heldList("top", f, t)
+        }
+    }
+
+    private suspend fun heldList(
+        kind: String,
+        f: com.parachord.shared.model.Friend,
+        d: kotlinx.coroutines.Deferred<FriendTracks>,
+    ): FriendTracks {
+        val key = "$kind:${f.id}"
+        if (key in friendInflight) {
+            friendPageDone.add(key)
+            return FriendTracks(emptyList())
+        }
+        friendLists[key]?.let { return it.list }
+        return if (d.isCompleted && !d.isCancelled) d.await() else FriendTracks(emptyList())
+    }
+
+    /** Covers looked up this session by [friendTrackKey]; null is a lookup that answered with none. */
+    private val trackCoverCache = HashMap<String, String?>()
+    private val trackCoverInflight = HashMap<String, kotlinx.coroutines.Deferred<Unit>>()
+    /** Pages (parent ids) built while these covers were still being looked up. */
+    private val trackCoverWaiting = HashMap<String, Set<String>>()
+    private val trackCoverLock = kotlinx.coroutines.sync.Mutex()
+    /** At most four cover lookups run at once; the rest wait their turn (their timeout runs meanwhile). */
+    private val trackCoverSlots = kotlinx.coroutines.sync.Semaphore(4)
+
+    /** The pages (parent ids) still waiting to be told a cover landed. */
+    internal suspend fun pagesWaitingOnCovers(): Set<String> = trackCoverLock.withLock { trackCoverWaiting.keys.toSet() }
+
+    /** One shared lookup per track, running in [backgroundScope] up to [CAR_TRACK_COVER_LATE_MS]. */
+    private fun coverLookupLocked(t: Track, lookup: suspend (Track) -> String?): kotlinx.coroutines.Deferred<Unit> {
+        val key = friendTrackKey(t)
+        trackCoverInflight[key]?.let { return it }
+        return backgroundScope.async {
+            var answered = false
+            var url: String? = null
+            try {
+                val got = kotlinx.coroutines.withTimeoutOrNull(CAR_TRACK_COVER_LATE_MS) {
+                    try {
+                        Result.success(trackCoverSlots.withPermit { lookup(t) }?.takeIf { it.isNotBlank() })
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        // Our own scope or the timeout ends this; anyone else's cancellation is no answer.
+                        if (!currentCoroutineContext().isActive) throw e
+                        null
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (got != null) { answered = true; url = got.getOrNull() }
+            } finally {
+                val tell = withContext(kotlinx.coroutines.NonCancellable) {
+                    trackCoverLock.withLock {
+                        trackCoverInflight.remove(key)
+                        if (answered) trackCoverCache[key] = url
+                        val pages = trackCoverWaiting.filterValues { key in it }.keys.toList()
+                        if (url != null) {
+                            // The page reloads with this cover and registers what's still running.
+                            pages.forEach { trackCoverWaiting.remove(it) }
+                            pages
+                        } else {
+                            // No cover: the page stops waiting on this one, and on nothing once all are done.
+                            pages.forEach { page ->
+                                val left = trackCoverWaiting.getValue(page) - key
+                                if (left.isEmpty()) trackCoverWaiting.remove(page) else trackCoverWaiting[page] = left
+                            }
+                            emptyList()
+                        }
+                    }
+                }
+                tell.forEach { onChildrenChanged(it) }
+            }
+        }.also { trackCoverInflight[key] = it }
+    }
+
+    /**
+     * [tracks] with covers for the first [CAR_FRIEND_TRACK_COVERS] that have none, looked up at
+     * once and waited for together at most [CAR_ARTIST_PHOTO_WAIT_MS]; the rest keep their
+     * placeholder. A lookup still running then keeps going in [backgroundScope] (up to
+     * [CAR_TRACK_COVER_LATE_MS]) and, when it finds a cover, tells the car [parentId] changed,
+     * once per page build. Hits and misses are kept for the session, so reopening a page asks
+     * nothing again; a lookup that threw or ran out of time isn't kept and is asked again.
+     */
+    internal suspend fun withTrackCovers(tracks: List<Track>, parentId: String? = null): List<Track> {
+        val lookup = trackCover ?: return tracks
+        val wanted = tracks.take(CAR_FRIEND_TRACK_COVERS)
+            .filter { it.artworkUrl.isNullOrBlank() }
+            .distinctBy { friendTrackKey(it) }
+        val running = trackCoverLock.withLock {
+            wanted.filter { friendTrackKey(it) !in trackCoverCache }.map { coverLookupLocked(it, lookup) }
+        }
+        if (running.isNotEmpty()) {
+            kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) { running.forEach { it.join() } }
+        }
+        // Decided under the lock a landing cover takes: one cached now is on this page, one still
+        // in flight tells the car when it lands.
+        val known = trackCoverLock.withLock {
+            if (parentId != null) {
+                val pending = wanted.map { friendTrackKey(it) }.filter { it in trackCoverInflight }.toSet()
+                if (pending.isEmpty()) trackCoverWaiting.remove(parentId) else trackCoverWaiting[parentId] = pending
+            }
+            HashMap(trackCoverCache)
+        }
+        return tracks.map { t ->
+            if (!t.artworkUrl.isNullOrBlank()) t else known[friendTrackKey(t)]?.let { t.copy(artworkUrl = it) } ?: t
+        }
+    }
+
+    private fun friendContext(f: com.parachord.shared.model.Friend) =
+        PlaybackContext(type = "friend", name = f.displayName, id = "${f.service}:${f.username}")
+
+    private suspend fun friendRecentRequest(friendId: String): CarPlayRequest? {
+        val f = savedFriends().firstOrNull { it.id == friendId } ?: return null
+        return groupRequest(friendTracks(f, recentLookup, "recent"), null, 0, friendContext(f))
+    }
+
+    private suspend fun friendTopRequest(friendId: String, key: String): CarPlayRequest? {
+        val f = savedFriends().firstOrNull { it.id == friendId } ?: return null
+        val top = friendTracks(f, topLookup, "top").distinctBy { friendTrackKey(it) }
+        val start = top.indexOfFirst { friendTrackKey(it) == key }.takeIf { it >= 0 } ?: return null
+        return groupRequest(top, null, start, friendContext(f))
     }
 
     /**
@@ -1164,22 +1603,25 @@ class CarBrowse(
         val lookup = artistImage ?: return items
         val names = items.filter { it.kind == CarItemKind.ARTIST }.take(CAR_ARTIST_PHOTOS).map { it.title }.distinct()
         if (names.isEmpty()) return items
-        val found = HashMap<String, String>()
-        kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) {
-            kotlinx.coroutines.coroutineScope {
-                names.map { name ->
-                    launch {
-                        val url = try {
-                            lookup(name)
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                        url?.takeIf { it.isNotBlank() }?.let { found[name] = it }
+        // Each lookup answers its own value (no map written from concurrent coroutines);
+        // what has answered when the wait ends is used, the rest are cancelled.
+        val found: Map<String, String> = kotlinx.coroutines.coroutineScope {
+            val lookups = names.map { name ->
+                async {
+                    val url = try {
+                        lookup(name)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
                     }
+                    url?.takeIf { it.isNotBlank() }?.let { name to it }
                 }
             }
+            kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) { lookups.awaitAll() }
+            val done = lookups.filter { it.isCompleted && !it.isCancelled }.mapNotNull { it.await() }.toMap()
+            lookups.forEach { it.cancel() }
+            done
         }
         return items.map { item ->
             if (item.kind != CarItemKind.ARTIST) item
@@ -1187,11 +1629,20 @@ class CarBrowse(
         }
     }
 
-    private fun forYouFolder() =
+    private fun homeFolder() =
         CarItem(
-            CarIds.FOR_YOU, "For You", null, null, null, true, false, CarItemKind.FOLDER,
+            CarIds.HOME, "Home", null, null, null, true, false, CarItemKind.FOLDER,
             layout = CarItemLayout.GRID,
         )
+
+    private fun recommendationsFolder() =
+        CarItem(
+            CarIds.RECOMMENDATIONS, "Recommendations", null, null, null, true, false, CarItemKind.FOLDER,
+            layout = CarItemLayout.GRID,
+        )
+
+    private fun collectionFolder() =
+        CarItem(CarIds.COLLECTION, "Collection", null, null, null, true, false, CarItemKind.FOLDER)
 
     /** One For You tile: a playable card carrying the service's cover. */
     private fun forYouTile(entry: CarForYouEntry, id: String, art: String? = null): CarItem {
@@ -1220,6 +1671,22 @@ class CarBrowse(
             layout = CarItemLayout.ICON_GRID,
         )
 
+    private fun tracksFolder() =
+        CarItem(CarIds.TRACKS, "Tracks", null, null, null, true, false, CarItemKind.FOLDER)
+
+    private fun friendsFolder() =
+        CarItem(CarIds.FRIENDS, "Friends", null, null, null, true, false, CarItemKind.FOLDER)
+
+    /** The Collection's songs A-Z by title: what the Tracks folder lists, and what a tap plays. */
+    private suspend fun tracksList(): List<Track> =
+        songs().sortedBy { it.title.lowercase() }.take(CAR_TRACKS_CAP)
+
+    private suspend fun tracksRequest(fromTrackId: String?, shuffle: Boolean?): CarPlayRequest? {
+        val list = tracksList()
+        val start = fromTrackId?.let { id -> list.indexOfFirst { it.id == id }.also { if (it < 0) return null } } ?: 0
+        return groupRequest(list, shuffle, start, PlaybackContext(type = COLLECTION_CONTEXT, name = "Tracks"))
+    }
+
     private fun playlistsFolder() =
         CarItem(CarIds.PLAYLISTS, "Playlists", null, null, null, true, false, CarItemKind.FOLDER)
 
@@ -1227,15 +1694,16 @@ class CarBrowse(
         CarItem(CarIds.LOVED, "Loved Songs", null, null, null, true, false, CarItemKind.FOLDER)
 
     /**
-     * Play Collection Radio — desktop's name for it. Its cover is the first cover
-     * the library has, so the tile doesn't sit among album art as a blank square.
+     * Play Collection Radio — desktop's name for it. It has no cover of its own:
+     * it's an action, drawn as desktop's purple radio tile ([carPlaceholderArt]
+     * gives [CarArt.RADIO]), so it reads as the button it is.
      */
-    private fun collectionRadio(art: String? = null) =
+    private fun collectionRadio() =
         CarItem(
             CarIds.COLLECTION_RADIO,
             com.parachord.shared.home.HomeCopy.PLAY_COLLECTION_RADIO,
             "Shuffle everything in your library",
-            art, null,
+            null, null,
             false, true, CarItemKind.ACTION,
         )
 
@@ -1321,12 +1789,12 @@ enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE, RADIO, LOVED }
  * action plays, a person (an artist, an on-air friend) is the avatar. Null for a folder.
  */
 fun carPlaceholderArt(item: CarItem): CarArt? = if (item.id == CarIds.LOVED) CarArt.LOVED
-else if (CarIds.listenAlongFriendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
+else if (CarIds.listenAlongFriendIdOrNull(item.id) != null || CarIds.friendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
     CarItemKind.FOLDER -> null
     CarItemKind.ACTION ->
         when {
             item.id == CarIds.COLLECTION_RADIO -> CarArt.RADIO
-            item.id.contains("-shuffle:") -> CarArt.SHUFFLE
+            item.id.contains("-shuffle:") || item.id == CarIds.TRACKS_SHUFFLE -> CarArt.SHUFFLE
             else -> CarArt.PLAY
         }
     CarItemKind.ARTIST -> CarArt.ARTIST
@@ -1446,6 +1914,28 @@ internal fun carArtistPageAlbums(
     ).map { it.second }.take(CAR_ARTIST_ALBUMS_CAP)
 }
 
+/** Whether [f] counts as on air in the car: playing now, not hiding it, with a track to show. */
+fun carIsOnAir(f: com.parachord.shared.model.Friend): Boolean =
+    f.isOnAir && !f.hidesListening && !f.cachedTrackName.isNullOrBlank()
+
+/** "track · artist" for a friend's cached now-playing, or null with none. */
+fun carFriendSubtitle(f: com.parachord.shared.model.Friend): String? =
+    listOfNotNull(f.cachedTrackName, f.cachedTrackArtist).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null }
+
+/**
+ * A friend's line on Collection › Friends: their service ("Last.fm", "ListenBrainz"),
+ * then, while they're on air, what they're playing ("Last.fm · Fruits Of My Labor · Lucinda Williams").
+ * [withUsername] (two rows share a display name) puts their username after the service:
+ * "Last.fm · adamreyer", or "Last.fm · adamreyer · <track> · <artist>" on air.
+ * For You's On air now row keeps [carFriendSubtitle] (the track alone).
+ */
+fun carFriendListSubtitle(f: com.parachord.shared.model.Friend, withUsername: Boolean = false): String {
+    val service = com.parachord.shared.playback.resolverDisplayName(f.service)
+    val username = f.username.takeIf { withUsername && it.isNotBlank() }
+    val playing = if (carIsOnAir(f)) carFriendSubtitle(f) else null
+    return listOfNotNull(service, username, playing).joinToString(" · ")
+}
+
 /** Most on-air friends For You lists. */
 const val CAR_ON_AIR_CAP = 10
 
@@ -1454,7 +1944,7 @@ const val CAR_ON_AIR_CAP = 10
  * not hiding their listening, with a track to show; most recent first.
  */
 fun carOnAirFriends(friends: List<com.parachord.shared.model.Friend>): List<com.parachord.shared.model.Friend> =
-    friends.filter { it.isOnAir && !it.hidesListening && !it.cachedTrackName.isNullOrBlank() }
+    friends.filter { carIsOnAir(it) }
         .sortedByDescending { it.cachedTrackTimestamp }
         .take(CAR_ON_AIR_CAP)
 
@@ -1483,16 +1973,25 @@ fun carForYouSubtitle(item: RecommendationItem): String? {
 }
 
 /** A root tab's icon in a car that draws the root as tabs (Android Auto, Media Center). */
-enum class CarTabIcon { FOR_YOU, ALBUMS, ARTISTS, PLAYLISTS }
+enum class CarTabIcon { HOME, RECOMMENDATIONS, COLLECTION, PLAYLISTS }
 
 /**
- * The icon for a root tab, by desktop's icons: For You sparkles, Albums the
- * library, Artists a person, Playlists the playlist icon. Null for any other item.
+ * The icon for a root tab, by desktop's icons: Home the house, Recommendations
+ * the radar, Collection the library, Playlists the playlist icon. Null for any
+ * other item.
  */
 fun carTabIcon(id: String): CarTabIcon? = when (id) {
-    CarIds.FOR_YOU -> CarTabIcon.FOR_YOU
-    CarIds.ALBUMS -> CarTabIcon.ALBUMS
-    CarIds.ARTISTS -> CarTabIcon.ARTISTS
+    CarIds.HOME -> CarTabIcon.HOME
+    CarIds.RECOMMENDATIONS -> CarTabIcon.RECOMMENDATIONS
+    CarIds.COLLECTION -> CarTabIcon.COLLECTION
     CarIds.PLAYLISTS -> CarTabIcon.PLAYLISTS
     else -> null
+}
+
+/** The shared desktop icon a tab draws. */
+fun carTabAppIcon(tab: CarTabIcon): com.parachord.shared.ui.icons.AppIcon = when (tab) {
+    CarTabIcon.HOME -> com.parachord.shared.ui.icons.AppIcon.Home
+    CarTabIcon.RECOMMENDATIONS -> com.parachord.shared.ui.icons.AppIcon.Radar
+    CarTabIcon.COLLECTION -> com.parachord.shared.ui.icons.AppIcon.Library
+    CarTabIcon.PLAYLISTS -> com.parachord.shared.ui.icons.AppIcon.ListMusic
 }

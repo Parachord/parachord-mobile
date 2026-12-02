@@ -56,3 +56,80 @@ class MediaItemMappingTest {
         assertEquals("content", item.mediaMetadata.artworkUri?.scheme)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class CarRowMetadataTest {
+    private fun friendRow() = com.parachord.shared.car.CarItem(
+        id = "friend:adam", title = "Adam Reyer", subtitle = "Last.fm",
+        artworkUrl = "https://lastfm-img.freetls.fastly.net/i/u/300x300/a.png",
+        album = null, isBrowsable = true, isPlayable = false,
+        kind = com.parachord.shared.car.CarItemKind.FOLDER,
+    )
+
+    // Media3 builds the legacy description Android Auto draws from title, artist, album… and
+    // reads `subtitle` only with a display title, so a row's second line has to be the artist.
+    @Test fun `a Friends row carries its service line as the artist the car draws`() {
+        val md = MediaMetadata.Builder().setCarRowText(friendRow()).build()
+        assertEquals("Adam Reyer", md.title)
+        assertEquals("Last.fm", md.subtitle)
+        assertEquals("Last.fm", md.artist)
+    }
+
+    @Test fun `a row with no second line sets no artist`() {
+        val md = MediaMetadata.Builder().setCarRowText(friendRow().copy(subtitle = null)).build()
+        assertNull(md.artist)
+    }
+
+    @Test fun `a folder row shows its own picture`() {
+        org.junit.Assert.assertTrue(com.parachord.shared.car.carRowShowsOwnArtwork(com.parachord.shared.car.CarItemKind.FOLDER))
+        org.junit.Assert.assertTrue(com.parachord.shared.car.carRowShowsOwnArtwork(com.parachord.shared.car.CarItemKind.ARTIST))
+    }
+}
+
+/** The Friends folder's rows, from the shared tree through the service's real mapping. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class CarFriendsMediaItemTest {
+    private val pkg = "com.parachord.android.debug"
+    private val avatar = "https://lastfm-img.freetls.fastly.net/i/u/300x300/adam.png"
+
+    private fun browse() = com.parachord.shared.car.CarBrowse(
+        object : com.parachord.shared.car.CarLibrarySource {
+            override suspend fun playlists() = emptyList<com.parachord.shared.model.Playlist>()
+            override suspend fun playlist(id: String): com.parachord.shared.model.Playlist? = null
+            override suspend fun playlistTracks(playlistId: String) = emptyList<com.parachord.shared.model.PlaylistTrack>()
+            override suspend fun collectionTracks() = emptyList<Track>()
+            override suspend fun songs() = emptyList<Track>()
+            override suspend fun collectionRadioTracks() = emptyList<Track>()
+            override fun toTrack(row: com.parachord.shared.model.PlaylistTrack) = Track(id = "x", title = "", artist = "")
+        },
+        friends = {
+            listOf(
+                com.parachord.shared.model.Friend(
+                    id = "adam", username = "adamreyer", service = "lastfm", displayName = "Adam Reyer",
+                    addedAt = 0, avatarUrl = avatar,
+                    cachedTrackTimestamp = System.currentTimeMillis() / 1000 - 3_600,
+                ),
+            )
+        },
+    )
+
+    @Test fun `a Friends row reaches the car with its service line and avatar`() {
+        val row = kotlinx.coroutines.runBlocking { browse().children(com.parachord.shared.car.CarIds.FRIENDS) }.single()
+        val md = carItemMediaItem(row, pkg) { MediaArtworkProvider.uriFor(pkg, it) }.mediaMetadata
+        assertEquals("Adam Reyer", md.title)
+        assertEquals("Last.fm", md.artist)
+        val placeholder = MediaArtworkProvider.uriFor(pkg, MediaArtworkProvider.placeholderUrl("ic_car_art_artist"))
+        org.junit.Assert.assertNotNull(md.artworkUri)
+        assertEquals(MediaArtworkProvider.uriFor(pkg, avatar), md.artworkUri)
+        org.junit.Assert.assertNotEquals(placeholder, md.artworkUri)
+    }
+
+    @Test fun `a Friends row with no avatar gets the artist placeholder`() {
+        val row = kotlinx.coroutines.runBlocking { browse().children(com.parachord.shared.car.CarIds.FRIENDS) }.single()
+            .copy(artworkUrl = null)
+        val md = carItemMediaItem(row, pkg) { MediaArtworkProvider.uriFor(pkg, it) }.mediaMetadata
+        assertEquals(MediaArtworkProvider.uriFor(pkg, MediaArtworkProvider.placeholderUrl("ic_car_art_artist")), md.artworkUri)
+    }
+}

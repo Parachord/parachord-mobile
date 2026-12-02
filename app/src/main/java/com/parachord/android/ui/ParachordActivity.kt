@@ -101,6 +101,7 @@ import kotlinx.coroutines.launch
 class ParachordActivity : ComponentActivity() {
 
     private val oAuthManager: OAuthManager by inject()
+    private val lockedLinkNotifier: com.parachord.android.deeplink.LockedLinkNotifier by inject()
     private val musicKitBridge: MusicKitWebBridge by inject()
     private val settingsStore: SettingsStore by inject()
     private val announcementsRepository: com.parachord.shared.repository.AnnouncementsRepository by inject()
@@ -240,6 +241,25 @@ class ParachordActivity : ComponentActivity() {
     }
 
     private fun handleDeepLink(intent: Intent?) {
+        // "Play X on Parachord" from an assistant: the same voice path as Android Auto's.
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            // Locked, Android treats Parachord as a background app (no playback
+            // foreground, no network, no audio focus), as for a play link: ask to
+            // unlock instead (LockedLinkNotifier). The car's own voice path is the
+            // media session, which is unaffected.
+            if (lockedLinkNotifier.isLocked()) {
+                lockedLinkNotifier.notifyUnlockToPlayVoice(intent)
+                return
+            }
+            startService(
+                Intent(this, com.parachord.android.playback.PlaybackService::class.java).apply {
+                    action = com.parachord.android.playback.PlaybackService.ACTION_VOICE_SEARCH
+                    putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_QUERY, intent.getStringExtra(android.app.SearchManager.QUERY) ?: "")
+                    putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_EXTRAS, intent.extras)
+                }
+            )
+            return
+        }
         val uri = resolveLaunchUri(intent) ?: return
         // Auth callbacks go directly to OAuthManager (fast path)
         if (uri.scheme == "parachord" && uri.host == "auth") {
