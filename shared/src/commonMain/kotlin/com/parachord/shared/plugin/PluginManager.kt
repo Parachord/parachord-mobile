@@ -8,11 +8,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import com.parachord.shared.ui.ServiceColors
 import kotlin.io.encoding.Base64
@@ -134,7 +142,10 @@ class PluginManager constructor(
     @Serializable
     data class PluginConfigField(
         val key: String,
-        /** `text` or `password`. Passwords go to the secure store, never prefs. */
+        /**
+         * The manifest's `type`: `text`, `password`, `select`, `dynamic-select`
+         * or `number`. Passwords go to the secure store, never prefs.
+         */
         val type: String,
         val label: String,
         val description: String? = null,
@@ -145,7 +156,25 @@ class PluginManager constructor(
         val advanced: Boolean = false,
         /** The manifest gives the field a default (the key is present, even as `''`). */
         val hasDefault: Boolean = false,
+        /** That default as text ("openai", "auto"); "" when none or not a string. */
+        val defaultValue: String = "",
+        /** A `select`'s choices, in manifest order (empty for every other type). */
+        val options: List<PluginConfigOption> = emptyList(),
+        /**
+         * A `dynamic-select` whose value may be typed freely (`allowCustom`, the
+         * customllm model field): its fetched models are suggestions, not a
+         * closed list, so an id the endpoint doesn't list still saves.
+         */
+        val allowCustom: Boolean = false,
+        /** A `dynamic-select`'s own choices, shown when a live fetch answers nothing. */
+        val fallbackOptions: List<PluginConfigOption> = emptyList(),
+        /** Where to get the value (desktop's `helpUrl`), for a key's "Get your API key" link. */
+        val helpUrl: String? = null,
     )
+
+    /** One choice of a `select` / `dynamic-select` field (the manifest's `{ value, label }`). */
+    @Serializable
+    data class PluginConfigOption(val value: String, val label: String)
 
     private val _plugins = MutableStateFlow<List<PluginInfo>>(emptyList())
     /** Plugins loaded and active on this platform — filtered by capabilities.mobile. */
@@ -1346,6 +1375,11 @@ class PluginManager constructor(
                         required = field.required,
                         advanced = field.advanced,
                         hasDefault = field.default != null,
+                        defaultValue = (field.default as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "",
+                        options = field.options.map { it.toPublic() },
+                        allowCustom = field.allowCustom,
+                        fallbackOptions = field.fallbackOptions.map { it.toPublic() },
+                        helpUrl = field.helpUrl,
                     )
                 } ?: emptyList(),
                 requiresAuth = axe.settings?.requiresAuth ?: false,
@@ -1453,5 +1487,45 @@ class PluginManager constructor(
         val required: Boolean = false,
         val advanced: Boolean = false,
         val default: JsonElement? = null,
+        val options: List<AxeConfigOption> = emptyList(),
+        val allowCustom: Boolean = false,
+        val fallbackOptions: List<AxeConfigOption> = emptyList(),
+        val helpUrl: String? = null,
     )
+
+}
+
+/** A `select` / `dynamic-select` choice of a manifest. An `.axe` may write a bare string. */
+@Serializable(with = AxeConfigOptionSerializer::class)
+private data class AxeConfigOption(val value: String, val label: String) {
+    fun toPublic(): PluginManager.PluginConfigOption = PluginManager.PluginConfigOption(value, label)
+}
+
+/**
+ * A manifest's `options` / `fallbackOptions` entry. Every bundled `.axe` writes
+ * `{ value, label }`; a bare string is accepted as both (desktop's Select reads
+ * either).
+ */
+private object AxeConfigOptionSerializer : KSerializer<AxeConfigOption> {
+    override val descriptor: SerialDescriptor = buildClassSerialDescriptor("AxeConfigOption")
+
+    override fun deserialize(decoder: Decoder): AxeConfigOption {
+        val input = decoder as? JsonDecoder ?: throw IllegalArgumentException("A manifest field expects a JSON value")
+        val element = input.decodeJsonElement()
+        (element as? JsonPrimitive)?.takeIf { it.isString }?.let {
+            return AxeConfigOption(it.content, it.content)
+        }
+        val obj = element.jsonObject
+        val value = obj["value"]?.jsonPrimitive?.contentOrNull
+            ?: obj["id"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+        val label = obj["label"]?.jsonPrimitive?.contentOrNull
+            ?: obj["name"]?.jsonPrimitive?.contentOrNull
+            ?: value
+        return AxeConfigOption(value, label)
+    }
+
+    override fun serialize(encoder: Encoder, value: AxeConfigOption) {
+        throw UnsupportedOperationException("A manifest is only read")
+    }
 }

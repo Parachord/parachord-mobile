@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FolderOpen
@@ -51,6 +52,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -540,8 +542,15 @@ private fun PlugInsTab(
     val pluginConfigured by settingsViewModel.pluginConfigured.collectAsStateWithLifecycle()
     val pluginConnectionTests by settingsViewModel.pluginConnectionTests.collectAsStateWithLifecycle()
     LaunchedEffect(selectedPlugin?.id) {
-        selectedPlugin?.id?.takeIf { it.isNotEmpty() }?.let { settingsViewModel.loadPluginConfig(it) }
+        selectedPlugin?.id?.takeIf { it.isNotEmpty() }?.let {
+            settingsViewModel.loadPluginConfig(it)
+            // #398: a chat/generate meta-service's own on switch. Its model list
+            // is asked for by the field editor, which is the only thing that shows one.
+            settingsViewModel.loadPluginAiEnabled(it)
+        }
     }
+    val pluginAiEnabled by settingsViewModel.pluginAiEnabled.collectAsStateWithLifecycle()
+    val pluginModels by settingsViewModel.pluginModels.collectAsStateWithLifecycle()
     // The "Set up" tile state needs the configured answers before any sheet opens.
     LaunchedEffect(axePlugins) {
         settingsViewModel.refreshPluginConfiguredStates()
@@ -1122,6 +1131,10 @@ private fun PlugInsTab(
                 }
             },
             importingPlaylistUrl = importingPlaylistUrl,
+            pluginAiEnabled = pluginAiEnabled[plugin.id],
+            onPluginAiEnabled = { settingsViewModel.setPluginAiEnabled(plugin.id, it) },
+            pluginModels = pluginModels[plugin.id],
+            onLoadPluginModels = { settingsViewModel.loadPluginModels(plugin.id) },
         )
     }
 }
@@ -1464,6 +1477,12 @@ private fun PluginConfigSheet(
     onImportPluginPlaylist: (url: String) -> Unit = {},
     /** The link whose import is running, so its row shows progress. */
     importingPlaylistUrl: String? = null,
+    /** A chat/generate meta-service's own on switch (#398, its `config.enabled`); null until read. */
+    pluginAiEnabled: Boolean? = null,
+    onPluginAiEnabled: (Boolean) -> Unit = {},
+    /** Its fetched `dynamic-select` models (#398). */
+    pluginModels: SettingsViewModel.PluginModels? = null,
+    onLoadPluginModels: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1644,6 +1663,8 @@ private fun PluginConfigSheet(
                         savedValues = pluginConfigValues[plugin.id] ?: emptyMap(),
                         configured = pluginConfigured[plugin.id] ?: !plugin.requiresAuth,
                         connectionTest = pluginConnectionTests[plugin.id],
+                        models = pluginModels,
+                        onRefreshModels = onLoadPluginModels,
                         onSave = { values -> onSavePluginConfig(plugin.id, values) },
                         onTestConnection = { onTestPluginConnection(plugin.id) },
                     )
@@ -1780,13 +1801,38 @@ private fun PluginConfigSheet(
                     // Generic .axe plugin: a music plug-in's "Enable X" is above
                     // (#707: it used to get a second "Enabled" switch here); a
                     // meta-service keeps this one as its "Enable X".
-                    else -> if (!isResolver) ToggleableMetaConfig(
-                        isEnabled = isConnected,
-                        onToggle = onToggleConnection,
-                        title = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
-                        enabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "${plugin.name} is enabled" },
-                        disabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "Enable ${plugin.name}" },
-                    )
+                    else -> if (!isResolver) {
+                        // A chat/generate meta-service with fields of its own
+                        // (#398): desktop turns it on only by its config's
+                        // `enabled`, so a saved base URL or key doesn't offer it
+                        // to the DJ chat on its own. Others keep the old switch.
+                        if (com.parachord.shared.plugin.PluginFields.usesAiSwitch(plugin.sharedInfo)) {
+                            // Its saved fields decide whether a needed key is there;
+                            // the switch itself is the config's `enabled`.
+                            val aiState = com.parachord.shared.plugin.PluginFields.aiServiceSwitchState(
+                                plugin.sharedInfo,
+                                configJson = com.parachord.shared.plugin.PluginFields.configJsonOf(
+                                    pluginConfigValues[plugin.id].orEmpty(),
+                                ),
+                                enabled = pluginAiEnabled,
+                            )
+                            PluginSwitchRow(
+                                label = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
+                                hint = aiState.hint,
+                                checked = aiState.checked,
+                                enabled = !aiState.disabled,
+                                onCheckedChange = onPluginAiEnabled,
+                            )
+                        } else {
+                            ToggleableMetaConfig(
+                                isEnabled = isConnected,
+                                onToggle = onToggleConnection,
+                                title = com.parachord.shared.plugin.enableSwitchLabel(plugin.name),
+                                enabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "${plugin.name} is enabled" },
+                                disabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "Enable ${plugin.name}" },
+                            )
+                        }
+                    }
                 }
                 // A plug-in's own loves (#861: Subsonic's stars, Apple Music's
                 // favourites, Plex's likes): the same rows as Last.fm's and
@@ -2692,17 +2738,99 @@ private fun ConcertProviderConfig(
 // ── Plugin configurable fields (Subsonic; plan parachord-mobile#664) ──
 
 /**
- * The generic editor for a plugin's `settings.configurable` fields — text and
- * password fields straight from the manifest, a Save button, and the plugin's
- * own search as a Test connection. Passwords go to the secure store via the
- * ViewModel; nothing here names a service.
+ * One `select` / closed `dynamic-select` field (#398): the listed choices, read
+ * as a picker because the value has to be one of them (desktop's Select). While
+ * a model list reads, the field says so; a saved id the list no longer offers
+ * stays shown rather than silently changing the person's choice.
  */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PluginChoiceField(
+    label: String,
+    description: String?,
+    value: String,
+    options: List<com.parachord.shared.plugin.PluginManager.PluginConfigOption>,
+    loading: Boolean = false,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val shown = when {
+        loading -> "Loading\u2026"
+        options.isNotEmpty() -> com.parachord.shared.plugin.PluginFields.labelOf(options, value)
+        else -> value
+    }
+    Column {
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { if (options.isNotEmpty()) expanded = it },
+        ) {
+            OutlinedTextField(
+                value = shown,
+                onValueChange = {},
+                readOnly = true,
+                enabled = options.isNotEmpty() || loading,
+                label = { Text(label) },
+                supportingText = description?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+            )
+            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (option in options) {
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = { onSelect(option.value); expanded = false },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The model list's refresh (#398): the plugin answers with the models its
+ * endpoint serves; one that answers nothing keeps its own `fallbackOptions` and
+ * can be asked again.
+ */
+@Composable
+private fun PluginRefreshModelsRow(loading: Boolean, found: Boolean, onRefresh: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = when {
+                loading -> "Reading the model list\u2026"
+                found -> "Models from the plugin"
+                else -> "No model list from the plugin"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRefresh, enabled = !loading) {
+            Text(if (loading) "Refreshing\u2026" else "Refresh models", color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+/**
+ * The generic editor for a plugin's `settings.configurable` fields, by the
+ * manifest's field type (desktop's rendering, parachord#1003 / #398): a text
+ * field, a password (secure store), a `select`'s choices, a `dynamic-select`'s
+ * model list — refreshed on demand, falling back to the plugin's own
+ * `fallbackOptions` — or, with `allowCustom`, a free-text model id whose
+ * suggestions are that list. A Save button, and the plugin's own search as a
+ * Test connection. Nothing here names a service.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PluginFieldsConfig(
     plugin: PluginInfo,
     savedValues: Map<String, String>,
     configured: Boolean,
     connectionTest: SettingsViewModel.PluginConnectionTest?,
+    /** The plugin's fetched `dynamic-select` models (#398); null before it answers. */
+    models: SettingsViewModel.PluginModels? = null,
+    onRefreshModels: () -> Unit = {},
     onSave: (Map<String, String>) -> Unit,
     onTestConnection: () -> Unit,
 ) {
@@ -2720,45 +2848,110 @@ private fun PluginFieldsConfig(
     }
 
     val fields = plugin.configFields
-    // Local edit state seeded from the saved values; the field key maps to
-    // its manifest entry, so an unknown field can't reach the store.
-    var editValues by remember(plugin.id) {
-        mutableStateOf(fields.associate { it.key to (savedValues[it.key] ?: "") })
-    }
+    // Seed each field with its saved value, else the manifest's `default`, else a
+    // `select`'s first choice (shared `PluginFields.effectiveValue`), so an
+    // untouched form shows what the plugin falls back to anyway — and saving it
+    // writes it, as desktop's on-change save does.
+    fun seeded(): Map<String, String> =
+        fields.associate { it.key to com.parachord.shared.plugin.PluginFields.effectiveValue(savedValues[it.key] ?: "", it) }
+    var editValues by remember(plugin.id) { mutableStateOf(seeded()) }
     // Re-seed when the saved values change under us (a save, a reload).
     val savedFingerprint = savedValues.entries.joinToString("|") { "${it.key}=${it.value}" }
-    LaunchedEffect(plugin.id, savedFingerprint) {
-        editValues = fields.associate { it.key to (savedValues[it.key] ?: "") }
-    }
+    LaunchedEffect(plugin.id, savedFingerprint) { editValues = seeded() }
+
+    // The model field's choices: the plugin's live answer, else its own
+    // fallbackOptions (desktop's precedence).
+    val modelField = com.parachord.shared.plugin.PluginFields.modelField(fields)
+    val modelOptions = modelField?.let { com.parachord.shared.plugin.PluginFields.options(it, models?.options.orEmpty()) }.orEmpty()
+    // Ask for the list once the sheet shows a dynamic model field.
+    LaunchedEffect(plugin.id, modelField?.key) { if (modelField != null) onRefreshModels() }
 
     for (field in fields) {
-        var showPassword by remember(field.key) { mutableStateOf(false) }
-        OutlinedTextField(
-            value = editValues[field.key] ?: "",
-            onValueChange = { editValues = editValues + (field.key to it) },
-            label = { Text(field.label) },
-            placeholder = field.placeholder?.let { { Text(it) } },
-            supportingText = field.description?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
-            singleLine = true,
-            visualTransformation = if (field.type == "password" && !showPassword) {
-                PasswordVisualTransformation()
-            } else {
-                VisualTransformation.None
-            },
-            trailingIcon = if (field.type == "password") {
-                {
-                    IconButton(onClick = { showPassword = !showPassword }) {
-                        Icon(
-                            if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (showPassword) "Hide password" else "Show password",
-                        )
+        val isModel = field.key == modelField?.key
+        val choices = if (isModel) modelOptions else field.options
+        val value = editValues[field.key] ?: ""
+        val onValue: (String) -> Unit = { editValues = editValues + (field.key to it) }
+
+        // A `select`, or a `dynamic-select` that takes only the listed models: a
+        // closed list, so it reads as a picker (desktop's Select).
+        if (com.parachord.shared.plugin.PluginFields.isSelect(field) ||
+            (com.parachord.shared.plugin.PluginFields.isDynamicSelect(field) &&
+                !com.parachord.shared.plugin.PluginFields.allowsCustom(field))
+        ) {
+            PluginChoiceField(
+                label = field.label,
+                description = field.description,
+                value = value,
+                options = choices,
+                loading = isModel && models?.loading == true,
+                onSelect = onValue,
+            )
+        } else {
+            var showPassword by remember(field.key) { mutableStateOf(false) }
+            val isPassword = com.parachord.shared.plugin.PluginFields.isPassword(field)
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValue,
+                label = { Text(field.label) },
+                placeholder = field.placeholder?.let { { Text(it) } },
+                supportingText = field.description?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
+                singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = if (com.parachord.shared.plugin.PluginFields.isNumber(field)) {
+                        androidx.compose.ui.text.input.KeyboardType.Number
+                    } else {
+                        androidx.compose.ui.text.input.KeyboardType.Text
+                    },
+                ),
+                visualTransformation = if (isPassword && !showPassword) {
+                    PasswordVisualTransformation()
+                } else {
+                    VisualTransformation.None
+                },
+                trailingIcon = when {
+                    isPassword -> {
+                        {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password",
+                                )
+                            }
+                        }
                     }
-                }
-            } else {
-                null
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
+                    // A free-text model id whose endpoint lists models: the list
+                    // as suggestions, an id it doesn't list still saves.
+                    isModel && choices.isNotEmpty() -> {
+                        {
+                            var open by remember(field.key) { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { open = true }, enabled = !(models?.loading == true)) {
+                                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "Suggested models")
+                                }
+                                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                                    for (option in choices) {
+                                        DropdownMenuItem(
+                                            text = { Text(option.label) },
+                                            onClick = { onValue(option.value); open = false },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        // Its list is the plugin's to give: ask again (desktop's Refresh models).
+        if (isModel) {
+            PluginRefreshModelsRow(
+                loading = models?.loading == true,
+                found = choices.isNotEmpty(),
+                onRefresh = onRefreshModels,
+            )
+        }
         Spacer(modifier = Modifier.height(10.dp))
     }
 

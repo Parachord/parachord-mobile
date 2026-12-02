@@ -99,7 +99,10 @@ class ChatViewModelPendingPromptTest {
         val plugins = mockk<com.parachord.android.plugin.PluginManager>(relaxed = true)
         every { plugins.plugins } returns MutableStateFlow(emptyList())
 
-        return ChatViewModel(chatService, settings, chatGpt, claude, gemini, mockk(relaxed = true), plugins, mockk(relaxed = true))
+        return ChatViewModel(
+            chatService, settings, chatGpt, claude, gemini, mockk(relaxed = true), plugins, mockk(relaxed = true),
+            mockk(relaxed = true),
+        )
     }
 
     @Test

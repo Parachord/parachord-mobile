@@ -33,17 +33,25 @@ class ChatViewModel constructor(
     val cardEnricher: ChatCardEnricher,
     private val pluginManager: com.parachord.android.plugin.PluginManager,
     private val libraryRepository: com.parachord.shared.repository.LibraryRepository,
+    private val pluginUserConfig: com.parachord.shared.plugin.PluginUserConfig,
 ) : ViewModel() {
 
-    // Native providers + .axe-only AI providers (e.g., Ollama)
+    // The native providers, plus every `.axe` AI provider beside them (customllm,
+    // ollama): one shared list and one shared rule for whether each can answer
+    // (#398, `AiPluginProviders`).
     private val providers: List<AiChatProvider> by lazy {
         val native = listOf(chatGptProvider, claudeProvider, geminiProvider)
-        val nativeIds = native.map { it.id }.toSet()
-        // Add AxeAiProvider wrappers for .axe AI plugins not already covered natively
-        val axeProviders = pluginManager.plugins.value
-            .filter { it.capabilities["chat"] == true || it.capabilities["generate"] == true }
-            .filter { it.id !in nativeIds }
-            .map { com.parachord.android.ai.providers.AxeAiProvider(it.id, it.name, pluginManager) }
+        val axeProviders = com.parachord.shared.ai.AiPluginProviders.candidates(pluginManager.plugins.value)
+            .map {
+                com.parachord.shared.ai.providers.AxeAiProvider(
+                    id = it.id,
+                    name = it.name,
+                    pluginManager = pluginManager,
+                    // The plug-in's own settings when its sheet edits them
+                    // (base URL, dialect, model), else the app's key and model.
+                    configJson = { cfg -> pluginUserConfig.aiConfig(it.id, cfg.apiKey, cfg.model, cfg.endpoint) },
+                )
+            }
         native + axeProviders
     }
 
@@ -63,23 +71,37 @@ class ChatViewModel constructor(
         settingsStore.getAiProviderApiKeyFlow("chatgpt"),
         settingsStore.getAiProviderApiKeyFlow("claude"),
         settingsStore.getAiProviderApiKeyFlow("gemini"),
-    ) { chatGptKey, claudeKey, geminiKey ->
+        pluginManager.plugins,
+    ) { chatGptKey, claudeKey, geminiKey, plugins ->
         val native = listOf(
             AiProviderInfo("chatgpt", "ChatGPT", chatGptKey != null, ""),
             AiProviderInfo("claude", "Claude", claudeKey != null, ""),
             AiProviderInfo("gemini", "Google Gemini", geminiKey != null, ""),
         )
-        // Add .axe-only AI providers (Ollama, etc.) — they don't require API keys
-        // (configured = true when no auth required, or when key is stored)
-        val nativeIds = native.map { it.id }.toSet()
-        val axeProviders = pluginManager.plugins.value
-            .filter { (it.capabilities["chat"] == true || it.capabilities["generate"] == true) && it.id !in nativeIds }
-            .map { plugin ->
-                val requiresAuth = plugin.capabilities["requiresAuth"] == true
-                AiProviderInfo(plugin.id, plugin.name, isConfigured = !requiresAuth, currentModel = "")
-            }
-        native + axeProviders
+        native + axePluginProviders(plugins)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * The `.axe` AI providers beside the native ones, each with whether it can
+     * answer: the shared rule (`AiPluginProviders.isAvailable`) — a plug-in whose
+     * sheet edits its settings follows its "Enable X" switch, so filling in an
+     * endpoint doesn't by itself offer it to the DJ chat.
+     */
+    private suspend fun axePluginProviders(
+        plugins: List<com.parachord.shared.plugin.PluginManager.PluginInfo>,
+    ): List<AiProviderInfo> =
+        com.parachord.shared.ai.AiPluginProviders.candidates(plugins).map { plugin ->
+            AiProviderInfo(
+                id = plugin.id,
+                name = plugin.name,
+                isConfigured = com.parachord.shared.ai.AiPluginProviders.isAvailable(
+                    plugin,
+                    pluginUserConfig,
+                    settingsStore.getAiProviderApiKey(plugin.id),
+                ),
+                currentModel = "",
+            )
+        }
 
     /**
      * The provider whose saved messages are in [messages]. A queued prompt

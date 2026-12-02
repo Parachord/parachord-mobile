@@ -89,6 +89,13 @@ class PluginUserConfig(
         }
 
     /**
+     * What the editor shows for one field: its saved value, else the manifest's
+     * `default`, else a `select`'s first option ([PluginFields.effectiveValue]).
+     */
+    suspend fun editorValue(pluginId: String, field: PluginManager.PluginConfigField): String =
+        PluginFields.effectiveValue(value(pluginId, field), field)
+
+    /**
      * Save [values] for the plugin's fields (unknown keys ignored; a blank
      * password clears the secret). Every save refreshes the plugin's
      * `isConfigured` answer.
@@ -165,6 +172,37 @@ class PluginUserConfig(
     }
 
     private val saveMutex = Mutex()
+
+    /**
+     * A chat/generate meta-service's on switch: desktop's `config.enabled`
+     * (parachord#1003 / parachord-mobile#398). Kept beside what the plug-in
+     * saved itself, since it is part of the config that plug-in reads.
+     */
+    suspend fun enabledFlag(pluginId: String): Boolean? =
+        PluginFields.enabledFlag(savedValues(pluginId).toString())
+
+    /** Switch a chat/generate meta-service on or off (its `config.enabled`). */
+    suspend fun setEnabled(pluginId: String, enabled: Boolean) = saveMutex.withLock {
+        val saved = mergeConfigPatch(savedValues(pluginId), buildJsonObject { put(PluginFields.ENABLED_KEY, enabled) })
+        secureStore.set(savedKey(pluginId), saved.toString())
+        dropConfigCache()
+    }
+
+    /**
+     * The `config` an `.axe` AI provider is called with: the plug-in's own
+     * settings when its sheet edits them (customllm's base URL, dialect and
+     * model — desktop's `metaServiceConfigs[id]`), else the API key and model
+     * the app saved for it (ollama, a plug-in the app sets up itself).
+     */
+    suspend fun aiConfig(pluginId: String, apiKey: String = "", model: String = "", endpoint: String = ""): String =
+        if (usesGenericSettings(pluginId)) configJson(pluginId) else aiCallConfig(apiKey, model, endpoint)
+
+    private suspend fun dropConfigCache() {
+        configCacheMutex.withLock {
+            configCache = null
+            configGeneration++
+        }
+    }
 
     /** What the plugin saved itself ([savePatch]); empty when nothing or unreadable. */
     private fun savedValues(pluginId: String): JsonObject = try {
