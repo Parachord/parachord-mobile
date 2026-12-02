@@ -735,7 +735,9 @@ class CarOnAirFriendsTest {
         assertEquals(listOf("NEWER", "KUTX"), items.map { it.title })
         assertEquals("Spin Our Wheels · Artist newer", items[0].subtitle)
         assertEquals("kutx", b.listenAlongFriend(items[1].id)?.id)
-        assertNull(b.listenAlongFriend(CarIds.listenAlong("old")))
+        // A tile tapped after its friend went quiet still follows them.
+        assertEquals("old", b.listenAlongFriend(CarIds.listenAlong("old"))?.id)
+        assertNull(b.listenAlongFriend(CarIds.listenAlong("nobody")))
         assertNull(b.playRequest(items[0].id))
         assertTrue(b.isBrowseTreeId(items[0].id))
     }
@@ -827,5 +829,14 @@ class CarArtistsFromCollectionTest {
         val items = CarBrowse(source).children(CarIds.ARTISTS)
         assertEquals(listOf("Pinegrove"), items.map { it.title })
         assertEquals("https://photo/pg", items[0].artworkUrl)
+    }
+}
+
+class CarTabIconTest {
+    @Test
+    fun `each root tab has its icon — nothing else does`() {
+        assertEquals(CarTabIcon.FOR_YOU, carTabIcon(CarIds.FOR_YOU))
+        assertEquals(CarTabIcon.PLAYLISTS, carTabIcon(CarIds.PLAYLISTS))
+        assertEquals(null, carTabIcon(CarIds.LOVED))
     }
 }

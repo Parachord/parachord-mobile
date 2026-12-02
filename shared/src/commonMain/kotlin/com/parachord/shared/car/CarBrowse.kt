@@ -857,12 +857,21 @@ class CarBrowse(
 
     /**
      * The friend a For You tile listens along with, or null for any other id or
-     * a friend no longer on air. The platform starts its own Listen Along with
+     * a friend no longer saved. The platform starts its own Listen Along with
      * them ([playRequest] has nothing to play for it).
      */
     suspend fun listenAlongFriend(id: String): com.parachord.shared.model.Friend? {
         val friendId = CarIds.listenAlongFriendIdOrNull(id) ?: return null
-        return onAirFriends().firstOrNull { it.id == friendId }
+        val read = friends ?: return null
+        // Any saved friend by that id, not only one still on air: the tile was on
+        // screen a while, and Listen Along itself says when they've stopped.
+        return try {
+            read().firstOrNull { it.id == friendId }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun homeAlbumItems(cards: List<CarAlbumCard>, group: String): List<CarItem> = cards.map { card ->
@@ -1471,4 +1480,19 @@ fun carForYouSubtitle(item: RecommendationItem): String? {
         if (service != null) return service
     }
     return item.artist?.takeIf { it.isNotBlank() } ?: item.reason
+}
+
+/** A root tab's icon in a car that draws the root as tabs (Android Auto, Media Center). */
+enum class CarTabIcon { FOR_YOU, ALBUMS, ARTISTS, PLAYLISTS }
+
+/**
+ * The icon for a root tab, by desktop's icons: For You sparkles, Albums the
+ * library, Artists a person, Playlists the playlist icon. Null for any other item.
+ */
+fun carTabIcon(id: String): CarTabIcon? = when (id) {
+    CarIds.FOR_YOU -> CarTabIcon.FOR_YOU
+    CarIds.ALBUMS -> CarTabIcon.ALBUMS
+    CarIds.ARTISTS -> CarTabIcon.ARTISTS
+    CarIds.PLAYLISTS -> CarTabIcon.PLAYLISTS
+    else -> null
 }
