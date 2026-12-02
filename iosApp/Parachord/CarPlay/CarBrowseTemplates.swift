@@ -92,6 +92,8 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
     /// Recommendations fill in after a cold start). Its artwork loads restart.
     func refresh(_ template: CPListTemplate, for parentId: String, title: String) async {
         let (sections, artwork) = await buildSections(for: parentId, title: title)
+        // The car disconnected (or the tabs were rebuilt) while this loaded.
+        guard tabLists.contains(where: { $0.template === template }) else { return }
         if let old = template.userInfo as? UUID {
             artworkTasks[old]?.cancel()
             artworkTasks[old] = nil
@@ -271,10 +273,12 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
 
     // MARK: CPTabBarTemplateDelegate
 
-    func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) {
-        guard let tab = tabLists.first(where: { $0.template === selectedTemplate }) else { return }
-        Task { @MainActor [weak self] in
-            await self?.refresh(tab.template, for: tab.id, title: tab.title)
+    nonisolated func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) {
+        MainActor.assumeIsolated {
+            guard let tab = tabLists.first(where: { $0.template === selectedTemplate }) else { return }
+            Task { @MainActor [weak self] in
+                await self?.refresh(tab.template, for: tab.id, title: tab.title)
+            }
         }
     }
 
