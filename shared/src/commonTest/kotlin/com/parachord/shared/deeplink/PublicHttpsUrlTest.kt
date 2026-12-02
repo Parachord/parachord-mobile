@@ -13,6 +13,22 @@ class PublicHttpsUrlTest {
     }
 
     @Test
+    fun accepts_fourLabelHostnames() {
+        // Four dot-separated labels is a hostname, not an IPv4 address, unless
+        // every label is a number: the Cover Art Archive redirects to
+        // archive.org mirrors like these, and the car refused every such cover.
+        validatePublicHttpsUrl("https://dn720803.ca.archive.org/0/items/x/front.jpg")
+        validatePublicHttpsUrl("https://ia801401.us.archive.org/x")
+        validatePublicHttpsUrl("https://www.example.co.uk/playlist.xspf")
+        validatePublicHttpsUrl("https://1.2.3.example/x")
+    }
+
+    @Test
+    fun rejects_hexIpv4() {
+        assertFailsWith<IllegalArgumentException> { validatePublicHttpsUrl("https://0x7f.0.0.1/x") }
+    }
+
+    @Test
     fun accepts_publicIpv4() {
         validatePublicHttpsUrl("https://1.2.3.4/x")
     }
