@@ -54,6 +54,14 @@ interface AiChatProvider {
     val id: String
     val name: String
 
+    /**
+     * The provider names its own failures: its message is shown as it said it,
+     * instead of being mapped through [AiProviderErrors.describe]'s keyword
+     * table. True for an `.axe` AI plug-in, which knows its endpoint's errors
+     * better than a generic table does (desktop's `describeError` hook).
+     */
+    val describesOwnErrors: Boolean get() = false
+
     suspend fun chat(
         messages: List<ChatMessage>,
         tools: List<DjToolDefinition>,

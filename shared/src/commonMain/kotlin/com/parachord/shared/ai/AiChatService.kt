@@ -60,6 +60,9 @@ class AiChatService(
         private const val MAX_TOOL_ITERATIONS = 5
         /** 30 days in milliseconds. */
         private const val RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
+
+        /** How much of a plug-in's own failure text the chat shows. */
+        private const val MAX_PLUGIN_ERROR_CHARS = 300
     }
 
     /**
@@ -210,7 +213,7 @@ class AiChatService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val errorMessage = formatProviderError(provider.id, e)
+            val errorMessage = formatProviderError(provider, e)
             // Add error as assistant message so it's visible in the UI
             append(provider.id, history, ChatMessage(role = ChatRole.ASSISTANT, content = errorMessage))
             return errorMessage
@@ -432,11 +435,18 @@ class AiChatService(
     /**
      * What the chat says for a failed provider call (shared
      * [AiProviderErrors.describe], desktop's `describeProviderError`), after
-     * logging the failure.
+     * logging the failure. A provider that describes its own errors (an `.axe`
+     * AI plug-in, desktop's `describeError` hook) has its words shown instead of
+     * a keyword match: the table maps a plug-in's own "404, include the /v1
+     * path" to "AI model not found".
      */
-    private fun formatProviderError(providerId: String, e: Exception): String {
-        logProviderFailure(providerId, e)
-        return AiProviderErrors.describe(e.message ?: "Unknown error")
+    private fun formatProviderError(provider: AiChatProvider, e: Exception): String {
+        logProviderFailure(provider.id, e)
+        val message = e.message ?: "Unknown error"
+        if (provider.describesOwnErrors) {
+            return AiProviderErrors.redactSecrets(message).take(MAX_PLUGIN_ERROR_CHARS)
+        }
+        return AiProviderErrors.describe(message)
     }
 
     /**

@@ -76,12 +76,10 @@ class ChatViewModel constructor(
         pluginManager.plugins,
         // A plug-in's settings changed (its sheet's Enable switch, a base URL).
         pluginUserConfig.revision,
-    ) { chatGptKey, claudeKey, geminiKey, plugins, _ ->
-        // Unused here: the keys come through the shared list below, which reads
-        // them again (the flows are only the trigger to recompute).
-        @Suppress("UNUSED_VARIABLE") val keys = listOf(chatGptKey, claudeKey, geminiKey)
-        // The native three, then each `.axe` AI provider beside them, with the
-        // shared rule for whether each can answer (`AiPluginProviders`).
+    ) { _, _, _, plugins, _ ->
+        // The three key flows only trigger a recompute: the list reads the keys
+        // itself. The native three, then each `.axe` AI provider beside them,
+        // with the shared rule for whether each can answer (`AiPluginProviders`).
         com.parachord.shared.ai.AiPluginProviders.providers(plugins, pluginUserConfig) {
             settingsStore.getAiProviderApiKey(it)
         }

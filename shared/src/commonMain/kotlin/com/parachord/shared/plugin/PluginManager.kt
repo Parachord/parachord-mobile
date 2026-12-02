@@ -1375,15 +1375,21 @@ class PluginManager constructor(
     }
 
     /**
-     * The models a plug-in's `model` field offers (#398): its `listModels(config)`
-     * answer, else its manifest's own choices (shared `PluginFields.options`).
-     * Empty for a plug-in with no model field, or one that couldn't answer.
+     * The models a plug-in's `model` field offers (#398): a `dynamic-select`
+     * asks its `listModels(config)` and falls back to the manifest's own
+     * choices; a static `select` (Claude's) shows those choices as they are.
+     * Empty for a plug-in with no model field.
      */
     suspend fun modelChoices(pluginId: String, configJson: String): List<PluginConfigOption> {
         val field = plugins.value.firstOrNull { it.id == pluginId }
-            ?.let { PluginFields.modelField(it.configFields) }
+            ?.configFields?.firstOrNull { it.key == "model" }
             ?: return emptyList()
-        return PluginFields.options(field, PluginFields.parseModelOptions(listModels(pluginId, configJson)))
+        val fetched = if (PluginFields.isDynamicSelect(field)) {
+            PluginFields.parseModelOptions(listModels(pluginId, configJson))
+        } else {
+            emptyList()
+        }
+        return PluginFields.options(field, fetched)
     }
 
     /**

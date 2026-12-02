@@ -5,13 +5,14 @@ import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.plugin.PluginUserConfig
 
 /**
- * The `.axe` AI providers both apps offer beside the native ones (#398). One
- * rule set, so Android's chat and iOS's chat list the same providers and agree
- * on which of them can answer.
+ * What a chat's provider picker lists (#398): the native three, then the `.axe`
+ * AI providers. One rule set, so Android's chat and iOS's list the same
+ * providers in the same order and agree on which can answer.
  *
- * A provider is a loaded meta-service with `capabilities.chat` or `generate`.
- * The three the apps call natively (ChatGPT, Claude, Gemini) are left out by
- * their ids — a plug-in never replaces a native provider, as before.
+ * A `.axe` provider is a loaded meta-service with `capabilities.chat` (a
+ * `generate`-only plug-in writes AI playlists and can't chat, so it's offered
+ * nowhere). The three the apps call natively are left out by their ids — a
+ * plug-in never replaces a native provider.
  */
 object AiPluginProviders {
     /** The three the apps call natively, as (id, the name a picker shows). */

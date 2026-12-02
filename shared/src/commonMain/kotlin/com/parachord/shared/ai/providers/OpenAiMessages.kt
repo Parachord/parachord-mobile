@@ -37,14 +37,14 @@ fun openAiMessages(messages: List<ChatMessage>, json: Json): JsonArray = buildJs
                     }
                 }
             } else {
-                messageJson(msg, json)
+                messageJson(msg)
             },
         )
     }
 }
 
 /** A user, system or tool turn: the rows both shapes spell the same way. */
-private fun messageJson(msg: ChatMessage, json: Json): JsonObject = buildJsonObject {
+private fun messageJson(msg: ChatMessage): JsonObject = buildJsonObject {
     when (msg.role) {
         ChatRole.USER -> {
             put("role", "user")
@@ -99,7 +99,7 @@ fun pluginMessages(messages: List<ChatMessage>, json: Json): JsonArray = buildJs
                         put("content", msg.content)
                     }
                 }
-                else -> messageJson(msg, json)
+                else -> messageJson(msg)
             },
         )
     }

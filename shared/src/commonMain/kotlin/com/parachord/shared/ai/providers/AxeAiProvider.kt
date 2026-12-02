@@ -5,7 +5,6 @@ import com.parachord.shared.ai.AiChatResponse
 import com.parachord.shared.ai.AiProviderConfig
 import com.parachord.shared.ai.ChatMessage
 import com.parachord.shared.ai.DjToolDefinition
-import com.parachord.shared.ai.mapToJsonElement
 import com.parachord.shared.platform.Log
 import com.parachord.shared.plugin.PluginManager
 import kotlinx.serialization.json.Json
@@ -41,6 +40,9 @@ class AxeAiProvider(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Its endpoint's errors are its own to describe (a missing base URL, a 404 path). */
+    override val describesOwnErrors: Boolean = true
+
     override suspend fun chat(
         messages: List<ChatMessage>,
         tools: List<DjToolDefinition>,
@@ -61,8 +63,18 @@ class AxeAiProvider(
             }
         }.toString()
 
-        val resultJson = pluginManager.aiChat(id, messagesJson, toolsJson, configJson(config))
-            ?: throw IllegalStateException("$name returned no response")
+        val resultJson = try {
+            pluginManager.aiChat(id, messagesJson, toolsJson, configJson(config))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The host prefixes its poll's failures; the plug-in's own words are
+            // what the person needs ("Set a Base URL first").
+            throw IllegalStateException(
+                e.message.orEmpty().removePrefix("Plugin call failed: ").trim()
+                    .ifBlank { "$name didn't answer." },
+            )
+        } ?: throw IllegalStateException("$name returned no response")
 
         return try {
             val result = json.parseToJsonElement(resultJson).jsonObject

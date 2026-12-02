@@ -4196,14 +4196,21 @@ class IosContainer private constructor() {
         pluginUserConfig.fields(id).associate { it.key to pluginUserConfig.editorValue(id, it) }
 
     /**
-     * A plug-in's `dynamic-select` model choices (#398): its `listModels(config)`
-     * answer, else its own `fallbackOptions` (desktop's precedence). One that
-     * throws or lists nothing leaves the manifest choices.
+     * A plug-in's model choices (#398, shared `modelChoices`): a `dynamic-select`
+     * asks its `listModels` with [values] — the sheet's own, so a base URL typed
+     * but not saved still finds the list — else the stored config; a static
+     * `select` shows its manifest options. A read that fails leaves the manifest
+     * choices in place.
      */
     @Throws(Throwable::class)
-    suspend fun pluginModelOptions(id: String): List<IosPluginOption> =
-        pluginManager.modelChoices(id, pluginUserConfig.configJson(id))
-            .map { IosPluginOption(it.value, it.label) }
+    suspend fun pluginModelOptions(id: String, values: Map<String, String>): List<IosPluginOption> {
+        val config = if (values.isEmpty()) {
+            pluginUserConfig.configJson(id)
+        } else {
+            com.parachord.shared.plugin.PluginFields.configJsonOf(values)
+        }
+        return pluginManager.modelChoices(id, config).map { IosPluginOption(it.value, it.label) }
+    }
 
     /**
      * Whether saving these field values should refetch the model list (shared

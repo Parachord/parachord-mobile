@@ -198,8 +198,8 @@ final class SettingsViewModel {
     }
     /// A `dynamic-select` model list, read from the plug-in (#398); its own
     /// `fallbackOptions` stand in when the plug-in answers nothing.
-    func pluginModelOptions(_ id: String) async -> [IosPluginOption] {
-        (try? await container.pluginModelOptions(id: id)) ?? []
+    func pluginModelOptions(_ id: String, values: [String: String]) async -> [IosPluginOption] {
+        (try? await container.pluginModelOptions(id: id, values: values)) ?? []
     }
     /// The saved field values as one stable string, for a view that must re-read
     /// after a save (`AiServiceSwitchRow`).
@@ -2052,36 +2052,41 @@ private struct AiServiceSwitchRow: View {
     @State private var read = 0
 
     var body: some View {
-        let shown = state
-        Toggle(isOn: Binding(
-            get: { shown?.checked ?? false },
-            set: { on in
-                // The row shows what the config holds once the write lands, read
-                // again here: a refused write must not leave it reading on.
-                Task { @MainActor in
-                    await model.setPluginAiEnabled(service.id, on)
-                    read += 1
-                    let mine = read
-                    let answer = await model.loadPluginAiSwitch(service.id)
-                    if mine == read { state = answer }
+        // The row waits for its read (never a false "off"), and the read runs
+        // whenever the saved fields change: `.task(id:)` fires on appear too.
+        Group {
+            if let shown = state {
+                Toggle(isOn: Binding(
+                    get: { shown.checked },
+                    set: { on in
+                        // The row shows what the config holds once the write lands,
+                        // read again here: a refused write must not leave it on.
+                        Task { @MainActor in
+                            await model.setPluginAiEnabled(service.id, on)
+                            await reload()
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label).font(.system(size: 16))
+                        Text(shown.hint.isEmpty ? hint : shown.hint)
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
                 }
-            }
-        )) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.system(size: 16))
-                Text(shown?.hint ?? hint)
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                .tint(PC.accent)
+                .disabled(shown.disabled)
             }
         }
-        .tint(PC.accent)
-        .disabled(shown?.disabled ?? false)
-        // Re-read after a save: a plug-in that needed a key is unlocked by it.
-        .task(id: model.pluginFieldFingerprint(service.id)) {
-            read += 1
-            let mine = read
-            let answer = await model.loadPluginAiSwitch(service.id)
-            if mine == read { state = answer }
-        }
+        .task(id: model.pluginFieldFingerprint(service.id)) { await reload() }
+    }
+
+    /// One read, dropped if a newer one started (cancelling this Task doesn't
+    /// cancel the Kotlin suspend behind it).
+    private func reload() async {
+        read += 1
+        let mine = read
+        let answer = await model.loadPluginAiSwitch(service.id)
+        if mine == read { state = answer }
     }
 }
 
@@ -2231,7 +2236,7 @@ private struct PluginFieldsSection: View {
         guard modelField != nil else { return }
         loadingModels = true
         Task { @MainActor in
-            fetchedModels = await model.pluginModelOptions(service.id)
+            fetchedModels = await model.pluginModelOptions(service.id, values: drafts)
             loadingModels = false
         }
     }

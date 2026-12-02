@@ -280,7 +280,7 @@ class SettingsViewModel constructor(
      * `fetchDynamicModels`): the sheet's first open, and after a change to the
      * endpoint or the dialect, which decide what its server serves.
      */
-    fun loadPluginModels(pluginId: String) {
+    fun loadPluginModels(pluginId: String, values: Map<String, String>? = null) {
         if (pluginManager.plugins.value.firstOrNull { it.id == pluginId }?.let {
                 com.parachord.shared.plugin.PluginFields.modelField(it.configFields)
             } == null
@@ -290,8 +290,14 @@ class SettingsViewModel constructor(
         viewModelScope.launch {
             _pluginModels.value = _pluginModels.value + (pluginId to PluginModels(loading = true))
             val options = try {
-                // Its live list, else its manifest's own choices (shared precedence).
-                pluginManager.modelChoices(pluginId, pluginUserConfig.configJson(pluginId))
+                // The sheet's own values when it has them (a base URL typed but
+                // not yet saved), else the stored ones — then its live list, else
+                // its manifest's own choices (shared precedence).
+                pluginManager.modelChoices(
+                    pluginId,
+                    values?.let { com.parachord.shared.plugin.PluginFields.configJsonOf(it) }
+                        ?: pluginUserConfig.configJson(pluginId),
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

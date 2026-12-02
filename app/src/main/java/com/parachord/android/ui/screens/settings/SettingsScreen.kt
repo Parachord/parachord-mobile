@@ -1132,9 +1132,10 @@ private fun PlugInsTab(
             },
             importingPlaylistUrl = importingPlaylistUrl,
             pluginAiEnabled = pluginAiEnabled[plugin.id],
+            pluginAiEnabledKnown = pluginAiEnabled.containsKey(plugin.id),
             onPluginAiEnabled = { settingsViewModel.setPluginAiEnabled(plugin.id, it) },
             pluginModels = pluginModels[plugin.id],
-            onLoadPluginModels = { settingsViewModel.loadPluginModels(plugin.id) },
+            onLoadPluginModels = { values -> settingsViewModel.loadPluginModels(plugin.id, values) },
         )
     }
 }
@@ -1479,10 +1480,12 @@ private fun PluginConfigSheet(
     importingPlaylistUrl: String? = null,
     /** A chat/generate meta-service's own on switch (#398, its `config.enabled`); null until read. */
     pluginAiEnabled: Boolean? = null,
+    /** Whether that value was read: the switch waits for it rather than showing a false "off". */
+    pluginAiEnabledKnown: Boolean = false,
     onPluginAiEnabled: (Boolean) -> Unit = {},
     /** Its fetched `dynamic-select` models (#398). */
     pluginModels: SettingsViewModel.PluginModels? = null,
-    onLoadPluginModels: () -> Unit = {},
+    onLoadPluginModels: (Map<String, String>) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1655,7 +1658,9 @@ private fun PluginConfigSheet(
                 // desktop turns it on only by its config's `enabled`, so a saved
                 // base URL or key doesn't offer it to the DJ chat on its own.
                 // Above its fields, which the hint points at.
-                if (com.parachord.shared.plugin.PluginFields.usesAiSwitch(plugin.sharedInfo)) {
+                if (com.parachord.shared.plugin.PluginFields.usesAiSwitch(plugin.sharedInfo) &&
+                    pluginAiEnabledKnown
+                ) {
                     val aiState = com.parachord.shared.plugin.PluginFields.aiServiceSwitchState(
                         plugin.sharedInfo,
                         // Its saved fields decide whether a needed key is there;
@@ -2828,7 +2833,8 @@ private fun PluginFieldsConfig(
     connectionTest: SettingsViewModel.PluginConnectionTest?,
     /** The plugin's fetched `dynamic-select` models (#398); null before it answers. */
     models: SettingsViewModel.PluginModels? = null,
-    onRefreshModels: () -> Unit = {},
+    /** Ask for the model list again, with the form's values (a base URL typed but not saved). */
+    onRefreshModels: (Map<String, String>) -> Unit = {},
     onSave: (Map<String, String>) -> Unit,
     onTestConnection: () -> Unit,
 ) {
@@ -2862,7 +2868,7 @@ private fun PluginFieldsConfig(
     val modelField = com.parachord.shared.plugin.PluginFields.modelField(fields)
     val modelOptions = modelField?.let { com.parachord.shared.plugin.PluginFields.options(it, models?.options.orEmpty()) }.orEmpty()
     // Ask for the list once the sheet shows a dynamic model field.
-    LaunchedEffect(plugin.id, modelField?.key) { if (modelField != null) onRefreshModels() }
+    LaunchedEffect(plugin.id, modelField?.key) { if (modelField != null) onRefreshModels(editValues) }
 
     for (field in fields) {
         val isModel = field.key == modelField?.key
@@ -2948,7 +2954,7 @@ private fun PluginFieldsConfig(
             PluginRefreshModelsRow(
                 loading = models?.loading == true,
                 found = choices.isNotEmpty(),
-                onRefresh = onRefreshModels,
+                onRefresh = { onRefreshModels(editValues) },
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
