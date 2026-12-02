@@ -488,7 +488,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        // For You is read once when the car opens it, and on a cold start its
+        // Home and Recommendations are read once when the car opens them, and on a cold start its
         // sources (the recommendations page, the history mixes, Home's feeds,
         // friends' now playing) arrive after that, so the car kept a short tab.
         // Tell it to read For You again whenever one of them changes, at most
@@ -506,8 +506,12 @@ class PlaybackService : MediaLibraryService() {
             val friends: com.parachord.shared.db.dao.FriendDao = org.koin.java.KoinJavaComponent.get(
                 com.parachord.shared.db.dao.FriendDao::class.java,
             )
+            launch {
+                recs.page.map { it.sections.size }
+                    .debounceForCar()
+                    .collect { mediaSession?.notifyChildrenChanged(CarIds.RECOMMENDATIONS, 50, null) }
+            }
             kotlinx.coroutines.flow.merge(
-                recs.page.map { it.sections.size },
                 mixes.mixes.map { it.flat.size },
                 home.freshDrops.map { it.items.size },
                 home.criticalDarlings.map { it.items.size },
@@ -515,7 +519,7 @@ class PlaybackService : MediaLibraryService() {
             )
                 .debounceForCar()
                 .collect {
-                    mediaSession?.notifyChildrenChanged(CarIds.FOR_YOU, 50, null)
+                    mediaSession?.notifyChildrenChanged(CarIds.HOME, 50, null)
                 }
         }
 
@@ -1327,9 +1331,9 @@ class PlaybackService : MediaLibraryService() {
             // A root tab: desktop's icon, as a vector the car tints (android.resource).
             com.parachord.shared.car.carTabIcon(item.id)?.let { tab ->
                 val name = when (tab) {
-                    com.parachord.shared.car.CarTabIcon.HOME -> "ic_auto_tab_for_you"
-                    com.parachord.shared.car.CarTabIcon.RECOMMENDATIONS -> "ic_auto_tab_for_you"
-                    com.parachord.shared.car.CarTabIcon.COLLECTION -> "ic_auto_tab_albums"
+                    com.parachord.shared.car.CarTabIcon.HOME -> "ic_auto_tab_home"
+                    com.parachord.shared.car.CarTabIcon.RECOMMENDATIONS -> "ic_auto_tab_recommendations"
+                    com.parachord.shared.car.CarTabIcon.COLLECTION -> "ic_auto_tab_collection"
                     com.parachord.shared.car.CarTabIcon.PLAYLISTS -> "ic_auto_tab_playlists"
                 }
                 builder.setArtworkUri(Uri.parse("android.resource://$packageName/drawable/$name"))
