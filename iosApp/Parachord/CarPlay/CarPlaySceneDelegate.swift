@@ -38,8 +38,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 nowPlaying?.templateDidDisappear(template)
             }
             Task { @MainActor in await nowPlaying.start() }
-            // The root is read from the database only, so it doesn't wait for
-            // the plugin host; a tap awaits the bootstrap before it plays.
+            // The tabs are built from what's already cached (the database, the
+            // repositories' last answers) and never wait for the plug-in host;
+            // a tap awaits the bootstrap before it plays.
             Task { @MainActor [weak self] in
                 let tabs = await browse.rootTabs(for: CarIds.shared.ROOT)
                 guard let self, self.interfaceController === interfaceController else { return }

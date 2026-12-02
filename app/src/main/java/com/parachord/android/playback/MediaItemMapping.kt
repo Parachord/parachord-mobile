@@ -179,16 +179,9 @@ internal fun carArtworkFor(track: TrackEntity, trackArtwork: Map<String, String>
 internal fun MediaMetadata.Builder.setCarRowText(item: com.parachord.shared.car.CarItem): MediaMetadata.Builder {
     setTitle(item.title)
     item.subtitle?.let { setSubtitle(it); setArtist(it) }
-    item.description?.let { setDescription(it) }
+    item.detailLine?.let { setDescription(it) }
     return this
 }
-
-/**
- * Whether a row of this kind shows its own picture (a cover, a photo, a friend's avatar);
- * otherwise only its placeholder. A Play or Shuffle row ([ACTION]) is drawn as a button.
- */
-internal fun carRowShowsOwnArtwork(kind: com.parachord.shared.car.CarItemKind): Boolean =
-    kind != com.parachord.shared.car.CarItemKind.ACTION
 
 /** The `ic_car_art_*` drawable for a shared placeholder. */
 internal fun carArtDrawable(art: com.parachord.shared.car.CarArt): String = when (art) {
@@ -205,7 +198,7 @@ internal fun carArtDrawable(art: com.parachord.shared.car.CarArt): String = when
  * A shared car browse row as the Media3 item `PlaybackService` serves: its text
  * ([setCarRowText]), its own picture through [artworkUri] (the service's
  * `autoArtworkUri`: [MediaArtworkProvider] or a mosaic through its FileProvider) for
- * every row but a Play or Shuffle row ([carRowShowsOwnArtwork]), a root tab's icon,
+ * every row but a Play or Shuffle row (shared [com.parachord.shared.car.carRowShowsOwnArtwork]), a root tab's icon,
  * else desktop's placeholder on a square, the media type, and the layout hints.
  */
 internal fun carItemMediaItem(
@@ -214,7 +207,7 @@ internal fun carItemMediaItem(
     artworkUri: (String?) -> Uri?,
 ): MediaItem {
     val builder = MediaMetadata.Builder().setCarRowText(item)
-    if (carRowShowsOwnArtwork(item.kind)) artworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+    if (com.parachord.shared.car.carRowShowsOwnArtwork(item.kind)) artworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
     when (item.kind) {
         com.parachord.shared.car.CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
         com.parachord.shared.car.CarItemKind.ALBUM -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)

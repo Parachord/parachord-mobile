@@ -37,8 +37,26 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
 
     private static let maxArtworkLoads = 4
 
+    /// Lists pushed onto the stack (not the tabs), by parent id, so a change the
+    /// shared tree announces (a friend's late list or cover) can rebuild one on screen.
+    private var pushedLists: [(template: CPListTemplate, id: String, title: String)] = []
+    private var childrenWatch: Cancellable?
+
     init(interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
+        super.init()
+        // The shared tree's onChildrenChanged (Android notifies its media session the same way).
+        childrenWatch = container.watchCarChildrenChanges { [weak self] parentId in
+            Task { @MainActor in await self?.childrenChanged(parentId) }
+        }
+    }
+
+    /// Rebuilds every list on screen for [parentId], a tab or a pushed list.
+    private func childrenChanged(_ parentId: String) async {
+        let lists = tabLists.filter { $0.id == parentId } + pushedLists.filter { $0.id == parentId }
+        for list in lists {
+            await refresh(list.template, for: list.id, title: list.title)
+        }
     }
 
     /// The list of [parentId]'s children, titled [title].
@@ -92,8 +110,9 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
     /// Recommendations fill in after a cold start). Its artwork loads restart.
     func refresh(_ template: CPListTemplate, for parentId: String, title: String) async {
         let (sections, artwork) = await buildSections(for: parentId, title: title)
-        // The car disconnected (or the tabs were rebuilt) while this loaded.
-        guard tabLists.contains(where: { $0.template === template }) else { return }
+        // The car disconnected, the tabs were rebuilt or the list was popped while this loaded.
+        guard tabLists.contains(where: { $0.template === template })
+            || pushedLists.contains(where: { $0.template === template }) else { return }
         if let old = template.userInfo as? UUID {
             artworkTasks[old]?.cancel()
             artworkTasks[old] = nil
@@ -138,7 +157,9 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             }
             let row = makeRow(item, parentId: parentId, listTitle: title)
             run.append(row)
-            if item.kind == .album || item.kind == .artist || item.kind == .playlist || item.kind == .track {
+            // Every row but a Play or Shuffle row loads its own picture (shared rule):
+            // friends' avatars and recommendation covers included.
+            if CarBrowseKt.carRowShowsOwnArtwork(kind: item.kind) {
                 artwork.append((row, item))
             }
         }
@@ -155,6 +176,9 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
     /// Stop every artwork load and a pending play (the car disconnected).
     func cancelAll() {
         tabLists = []
+        pushedLists = []
+        childrenWatch?.cancel()
+        childrenWatch = nil
         artworkTasks.values.forEach { $0.cancel() }
         artworkTasks.removeAll()
         playTask?.cancel()
@@ -165,7 +189,7 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
 
     private func makeRow(_ item: CarItem, parentId: String, listTitle: String) -> CPListItem {
         // A third line (a friend's artist) joins the detail line: a CarPlay row has two.
-        let detail = [item.subtitle, item.description].compactMap { $0 }.joined(separator: " · ")
+        let detail = [item.subtitle, item.detailLine].compactMap { $0 }.joined(separator: " · ")
         let row = CPListItem(text: item.title, detailText: detail.isEmpty ? nil : detail,
                              image: CarArtwork.placeholder(for: item))
         if item.isBrowsable { row.accessoryType = .disclosureIndicator }
@@ -192,6 +216,7 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
     private func open(_ item: CarItem) async {
         let child = await list(for: item.id, title: item.title)
         guard CarPlaySession.shared.isConnected else { return }
+        pushedLists.append((child, item.id, item.title))
         interfaceController?.pushTemplate(child, animated: true, completion: nil)
     }
 
@@ -290,6 +315,7 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             // Covered by a pushed list it's still on the stack; popped, it isn't.
             guard let ic = interfaceController,
                   !ic.templates.contains(where: { $0 === aTemplate }) else { return }
+            pushedLists.removeAll { $0.template === aTemplate }
             guard let key = aTemplate.userInfo as? UUID else { return }
             artworkTasks[key]?.cancel()
             artworkTasks[key] = nil

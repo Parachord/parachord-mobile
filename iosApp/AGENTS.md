@@ -1537,7 +1537,7 @@ when two rows share a name, shared `carFriendListSubtitle`), with their avatar.
 A friend's page offers Listen Along (while on air), Play recent listens and a
 "Top tracks · This week" section ("Top tracks · This month" when their week was
 empty, shared `carTopTracksTitle`); a cover found after the page was drawn shows
-when the list is read again (CarPlay passes no `onChildrenChanged`). Playlists
+at once while the page is on screen (`CarBrowseTemplates` watches the shared `onChildrenChanged` through `IosContainer.watchCarChildrenChanges` and rebuilds that tab or pushed list). Playlists
 lead with Loved Songs. Album and artist
 pages are the same too. The rows, their order and caps, and what a tap plays all
 come from the shared `CarBrowse` (`shared/.../car/CarBrowse.kt`), which Android
@@ -1610,7 +1610,7 @@ it.
     Auto shows only errors.
   - **The heart acts only on the track whose state it shows**: a tap between a
     track change and the new track's collection answer does nothing.
-- **Artwork** (`CarArtwork`). Loaded after the list shows, four at a time.
+- **Artwork** (`CarArtwork`). Every row but a Play or Shuffle row loads its own picture (shared `carRowShowsOwnArtwork`: covers, artist photos, friends' avatars, Recommendations tiles). Loaded after the list shows, four at a time.
   Once the list is popped no new loads start; ones already in flight finish.
   http(s) and `file://` URLs go through `PCImageStore`, then a car-sized copy
   is kept in memory. A track whose own URL fails falls back to its resolved

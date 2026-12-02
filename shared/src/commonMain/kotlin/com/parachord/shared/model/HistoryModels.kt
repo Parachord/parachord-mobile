@@ -40,9 +40,13 @@ data class RecentTrack(
     val source: String = "",
     val nowPlaying: Boolean = false,
 ) {
-    /** A metadata-only track (it resolves when it plays), as the friend page plays a recent listen. */
-    fun toTrack() = Track(
-        id = "friend-recent-${title.hashCode()}-${artist.hashCode()}",
+    /**
+     * A metadata-only track (it resolves when it plays), as the friend page plays a recent
+     * listen. [position] is its place in the list: the same song listened to twice is two
+     * rows, and a queue (and its list keys) needs each to have its own id.
+     */
+    fun toTrack(position: Int = 0) = Track(
+        id = "friend-recent-$position-${title.hashCode()}-${artist.hashCode()}",
         title = title, artist = artist, album = album, artworkUrl = artworkUrl,
     )
 }

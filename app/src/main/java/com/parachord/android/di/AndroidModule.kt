@@ -1092,7 +1092,7 @@ val androidModule = module {
             // Artist rows show the artist's photo, as the phone's artist cards do.
             artistImage = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistImage(name) },
             artistAlbums = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistAlbums(name) },
-            // For You's On air now: the saved friends' cached now-playing.
+            // Home's On air now and Collection › Friends: the saved friends' cached now-playing.
             friends = { get<com.parachord.shared.db.dao.FriendDao>().getAllFriendsSync() },
             // A friend's page: their recent listens and top tracks (the phone's friend page sources).
             friendRecentTracks = { f ->
@@ -1101,7 +1101,7 @@ val androidModule = module {
             friendTopTracks = { f -> get<com.parachord.shared.repository.FriendsRepository>().listenerTopTracksWithPeriod(f.service, f.username) },
             // Covers for a friend's tracks, as the phone's friend page fills them.
             trackCover = { t -> com.parachord.shared.api.inBackgroundLane { get<com.parachord.shared.metadata.MetadataService>().trackArtwork(t.artist, t.title) } },
-            // Home's Jump back in and Made from your listening, at the top of For You.
+            // The Home tab's rows: Jump back in, Made from your listening, Fresh Drops, Critical Darlings.
             home = run {
                 val trackDao: com.parachord.shared.db.dao.TrackDao = get()
                 val playlistDao: com.parachord.shared.db.dao.PlaylistDao = get()

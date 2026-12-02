@@ -697,9 +697,11 @@ class FriendsRepository(
         val period = if (week.isEmpty()) "1month" else "7day"
         val tracks = week.ifEmpty { topTracksOrThrow(service, username, "1month", LISTENER_TOP_TRACKS) }
         ListenerTopTracks(
-            tracks.map { (title, artist, album) ->
+            tracks.mapIndexed { position, (title, artist, album) ->
                 Track(
-                    id = "friend-${title.hashCode()}-${artist.hashCode()}",
+                    // The position keeps ids apart when one song is listed twice (a service
+                    // can list a song under two credits that normalize alike).
+                    id = "friend-$position-${title.hashCode()}-${artist.hashCode()}",
                     title = title,
                     artist = artist,
                     album = album,
@@ -1005,7 +1007,7 @@ suspend fun firstRecentTracks(
 ): List<com.parachord.shared.model.Track> =
     when (val r = repository.getFriendRecentTracks(friend.username, friend.service)
         .first { it !is Resource.Loading }) {
-        is Resource.Success -> r.data.map { it.toTrack() }
+        is Resource.Success -> r.data.mapIndexed { i, t -> t.toTrack(i) }
         else -> emptyList()
     }
 

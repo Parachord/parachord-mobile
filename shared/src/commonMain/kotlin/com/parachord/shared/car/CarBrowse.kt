@@ -20,6 +20,7 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.repository.LibraryRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -405,9 +406,19 @@ data class CarItem(
     /**
      * A third line under [subtitle], where the car draws one (an on-air
      * friend's artist, under their track). CarPlay joins it onto the detail line.
+     * Not named `description`: Swift would read NSObject's description (the
+     * data class's toString) in its place.
      */
-    val description: String? = null,
+    val detailLine: String? = null,
 )
+
+/**
+ * Whether a row of this kind shows its own picture (a cover, a photo, a friend's
+ * avatar, a recommendation's cover) rather than only its placeholder. A Play or
+ * Shuffle row ([CarItemKind.ACTION]) is drawn as a button. Android's mapping and
+ * CarPlay's rows both ask this.
+ */
+fun carRowShowsOwnArtwork(kind: CarItemKind): Boolean = kind != CarItemKind.ACTION
 
 /**
  * What tapping an item plays. [shuffle] null keeps the current shuffle setting.
@@ -874,7 +885,7 @@ class CarBrowse(
             // In the Jump back in row, so it doesn't sit alone on a row of its own.
             add(
                 // Always the purple radio tile, so it reads as the button it is.
-                collectionRadio(null).copy(
+                collectionRadio().copy(
                     title = HomeCopy.COLLECTION_RADIO,
                     group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
                 ),
@@ -1592,22 +1603,25 @@ class CarBrowse(
         val lookup = artistImage ?: return items
         val names = items.filter { it.kind == CarItemKind.ARTIST }.take(CAR_ARTIST_PHOTOS).map { it.title }.distinct()
         if (names.isEmpty()) return items
-        val found = HashMap<String, String>()
-        kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) {
-            kotlinx.coroutines.coroutineScope {
-                names.map { name ->
-                    launch {
-                        val url = try {
-                            lookup(name)
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                        url?.takeIf { it.isNotBlank() }?.let { found[name] = it }
+        // Each lookup answers its own value (no map written from concurrent coroutines);
+        // what has answered when the wait ends is used, the rest are cancelled.
+        val found: Map<String, String> = kotlinx.coroutines.coroutineScope {
+            val lookups = names.map { name ->
+                async {
+                    val url = try {
+                        lookup(name)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
                     }
+                    url?.takeIf { it.isNotBlank() }?.let { name to it }
                 }
             }
+            kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) { lookups.awaitAll() }
+            val done = lookups.filter { it.isCompleted && !it.isCancelled }.mapNotNull { it.await() }.toMap()
+            lookups.forEach { it.cancel() }
+            done
         }
         return items.map { item ->
             if (item.kind != CarItemKind.ARTIST) item
@@ -1680,15 +1694,16 @@ class CarBrowse(
         CarItem(CarIds.LOVED, "Loved Songs", null, null, null, true, false, CarItemKind.FOLDER)
 
     /**
-     * Play Collection Radio — desktop's name for it. Its cover is the first cover
-     * the library has, so the tile doesn't sit among album art as a blank square.
+     * Play Collection Radio — desktop's name for it. It has no cover of its own:
+     * it's an action, drawn as desktop's purple radio tile ([carPlaceholderArt]
+     * gives [CarArt.RADIO]), so it reads as the button it is.
      */
-    private fun collectionRadio(art: String? = null) =
+    private fun collectionRadio() =
         CarItem(
             CarIds.COLLECTION_RADIO,
             com.parachord.shared.home.HomeCopy.PLAY_COLLECTION_RADIO,
             "Shuffle everything in your library",
-            art, null,
+            null, null,
             false, true, CarItemKind.ACTION,
         )
 

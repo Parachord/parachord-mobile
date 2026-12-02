@@ -82,8 +82,8 @@ class CarRowMetadataTest {
     }
 
     @Test fun `a folder row shows its own picture`() {
-        org.junit.Assert.assertTrue(carRowShowsOwnArtwork(com.parachord.shared.car.CarItemKind.FOLDER))
-        org.junit.Assert.assertTrue(carRowShowsOwnArtwork(com.parachord.shared.car.CarItemKind.ARTIST))
+        org.junit.Assert.assertTrue(com.parachord.shared.car.carRowShowsOwnArtwork(com.parachord.shared.car.CarItemKind.FOLDER))
+        org.junit.Assert.assertTrue(com.parachord.shared.car.carRowShowsOwnArtwork(com.parachord.shared.car.CarItemKind.ARTIST))
     }
 }
 

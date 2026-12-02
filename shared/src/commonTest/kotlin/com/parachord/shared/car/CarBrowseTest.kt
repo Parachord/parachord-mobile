@@ -632,7 +632,7 @@ class CarForYouHomeRowsTest {
             cachedTrackName = "Song", cachedTrackArtist = "Band",
             cachedTrackTimestamp = com.parachord.shared.platform.currentTimeMillis() / 1000 - 30,
         )
-        val b = CarBrowse(FakeSource(playlists = playlists), home = feeds, friends = { listOf(friend) }, nowMs = { NOW })
+        val b = CarBrowse(FakeSource(playlists = playlists), home = feeds, friends = { listOf(friend) }, nowMs = { NOW }, backgroundScope = backgroundScope)
         val items = b.children(CarIds.HOME)
         assertEquals(
             listOf(
@@ -778,7 +778,7 @@ class CarOnAirFriendsTest {
             friend("hidden", "Secret", 10, hides = true),
             friend("newer", "Spin Our Wheels", 5),
         )
-        val b = CarBrowse(FakeSource(), home = null, friends = { list }, recommendations = null)
+        val b = CarBrowse(FakeSource(), home = null, friends = { list }, recommendations = null, backgroundScope = backgroundScope)
         assertEquals(listOf("kutx", "newer").sorted(), carOnAirFriends(list).map { it.id }.sorted())
         assertEquals("newer", carOnAirFriends(list).first().id)
         val items = b.children(CarIds.HOME).filter { it.group == CarGroups.ON_AIR }
@@ -1128,7 +1128,8 @@ class CarFriendsTest {
         val first = b.children(CarIds.friend("ann"))
         assertTrue(first.none { it.title == "Play recent listens" })
         assertEquals(3, first.count { isTop(it) })
-        assertNull(b.playRequest(CarIds.friendRecent("ann")).takeIf { false })
+        // A play asks again (the failed answer kept nothing) and keeps what it gets for the page.
+        assertEquals(1, b.playRequest(CarIds.friendRecent("ann"))?.tracks?.size)
         val second = b.children(CarIds.friend("ann"))
         assertTrue(second.any { it.title == "Play recent listens" })
         assertEquals(2, calls)
@@ -1366,5 +1367,24 @@ class CarFriendsTest {
         assertEquals("Ann", b.item(CarIds.friend("ann"))?.title)
         val t = CarIds.friendTrack("a:b", "x|y")
         assertEquals("a:b" to "x|y", CarIds.parseFriendTrack(t))
+    }
+
+    @Test
+    fun `every row but a Play or Shuffle row shows its own picture`() {
+        for (kind in CarItemKind.entries) {
+            assertEquals(kind != CarItemKind.ACTION, carRowShowsOwnArtwork(kind), kind.name)
+        }
+        assertTrue(carRowShowsOwnArtwork(CarItemKind.RECOMMENDATION))
+        assertTrue(carRowShowsOwnArtwork(CarItemKind.FOLDER))
+    }
+
+    @Test
+    fun `a song listened to twice is two recent tracks with their own ids`() {
+        val listens = listOf(
+            com.parachord.shared.model.RecentTrack(title = "Creep", artist = "Radiohead", timestamp = 2),
+            com.parachord.shared.model.RecentTrack(title = "Creep", artist = "Radiohead", timestamp = 1),
+        )
+        val ids = listens.mapIndexed { i, t -> t.toTrack(i).id }
+        assertEquals(2, ids.toSet().size)
     }
 }
