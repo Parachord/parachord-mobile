@@ -100,6 +100,7 @@ class PlaybackService : MediaLibraryService() {
     private val queueManager: QueueManager by inject()
     private val carBrowse: CarBrowse by inject()
     private val carVoice: com.parachord.shared.car.CarVoice by inject()
+    private val VOICE_SEARCH_TIMEOUT_MS = 8_000L
     private val libraryRepository: com.parachord.shared.repository.LibraryRepository by inject()
     private val metadataService: com.parachord.shared.metadata.MetadataService by inject()
     private val trackResolverCache: com.parachord.android.resolver.TrackResolverCache by inject()
@@ -728,43 +729,109 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
-    private suspend fun dispatchVoiceRequest(query: String?, extras: android.os.Bundle?) {
-        try {
-            playbackController.notePlayRequested()
-            playbackController.awaitConnected()
-            val request = com.parachord.shared.car.carVoiceRequest(
-                query = query,
-                focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS),
-                artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST),
-                album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
-                title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
-            )
-            val play = if (request == com.parachord.shared.car.CarVoiceRequest.Resume) {
-                val state = stateHolder.state.value
-                if (state.currentTrack != null) {
-                    // Something is queued: carry on where it was.
-                    if (!state.isPlaying) playbackController.togglePlayPause()
-                    return
-                }
-                carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO)
-            } else {
-                carVoice.play(request)
+    /** What a voice request comes to, decided before anything is handed to the media session. */
+    private sealed interface VoiceOutcome {
+        /** Carry on with what's queued: the session's own play does it. */
+        data object Resume : VoiceOutcome
+        data class Play(val request: com.parachord.shared.car.CarPlayRequest) : VoiceOutcome
+        data object NotFound : VoiceOutcome
+    }
+
+    private suspend fun voiceOutcome(query: String?, extras: android.os.Bundle?): VoiceOutcome {
+        playbackController.awaitConnected()
+        val request = com.parachord.shared.car.carVoiceRequest(
+            query = query,
+            focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS),
+            artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST),
+            album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
+            title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
+        )
+        val plan = com.parachord.shared.car.carVoicePlan(request, stateHolder.state.value.currentTrack != null)
+        return try {
+            val play = when (plan) {
+                com.parachord.shared.car.CarVoicePlan.RESUME_CURRENT -> return VoiceOutcome.Resume
+                com.parachord.shared.car.CarVoicePlan.COLLECTION_RADIO ->
+                    carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO)
+                com.parachord.shared.car.CarVoicePlan.SEARCH ->
+                    kotlinx.coroutines.withTimeoutOrNull(VOICE_SEARCH_TIMEOUT_MS) { carVoice.play(request) }
             }
             if (play == null) {
                 Log.w(TAG, "Voice: nothing found for $request")
-                stateHolder.update {
-                    copy(playbackError = com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE)
-                }
-                return
+                VoiceOutcome.NotFound
+            } else {
+                Log.d(TAG, "Voice: $request (${play.tracks.size} tracks)")
+                VoiceOutcome.Play(play)
             }
-            Log.d(TAG, "Voice: $request (${play.tracks.size} tracks)")
-            playCarRequest(play)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Voice: lookup failed for $request", e)
+            VoiceOutcome.NotFound
+        }
+    }
+
+    /** A miss changes nothing that plays; it only tells the car. */
+    private fun announceVoiceNotFound() {
+        stateHolder.update {
+            copy(playbackError = com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE)
+        }
+    }
+
+    /** The assistant intent path (no media session callback to answer): carry the outcome out. */
+    private suspend fun dispatchVoiceRequest(query: String?, extras: android.os.Bundle?) {
+        try {
+            when (val outcome = voiceOutcome(query, extras)) {
+                VoiceOutcome.Resume ->
+                    if (!stateHolder.state.value.isPlaying) playbackController.togglePlayPause()
+                VoiceOutcome.NotFound -> announceVoiceNotFound()
+                is VoiceOutcome.Play -> {
+                    playbackController.notePlayRequested()
+                    playCarRequest(outcome.request)
+                }
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "dispatchVoiceRequest failed", e)
         }
     }
 
+    /**
+     * Answers Media3's setMediaItems / addMediaItems for a voice request once the
+     * request is decided (the future is what Media3 waits on): a hit hands over the
+     * silence placeholder and starts the play; a resume or a miss leaves the items
+     * as they are, so what plays isn't replaced. [complete] gets what to answer.
+     */
+    private fun answerVoiceRequest(
+        first: MediaItem,
+        unchanged: () -> List<MediaItem>,
+        complete: (List<MediaItem>) -> Unit,
+        cancel: () -> Unit,
+        placeholder: () -> MediaItem,
+    ) {
+        serviceScope.launch {
+            var done = false
+            try {
+                when (val outcome = voiceOutcome(first.requestMetadata.searchQuery, first.requestMetadata.extras)) {
+                    VoiceOutcome.Resume -> Unit
+                    VoiceOutcome.NotFound -> announceVoiceNotFound()
+                    is VoiceOutcome.Play -> {
+                        // Once per real play, before Media3's own play() follows.
+                        playbackController.notePlayRequested()
+                        complete(listOf(placeholder()))
+                        done = true
+                        playCarRequest(outcome.request)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (!done) cancel()
+                done = true
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "voice request failed", e)
+            } finally {
+                if (!done) complete(unchanged())
+            }
+        }
+    }
 
     /**
      * [MediaLibrarySession.Callback] that serves the shared `CarBrowse` tree
@@ -895,9 +962,15 @@ class PlaybackService : MediaLibraryService() {
             val firstId = first?.mediaId
             if (first != null && isVoiceRequest(first)) {
                 Log.d(TAG, "onAddMediaItems: voice request from ${controller.packageName}")
-                playbackController.notePlayRequested()
-                serviceScope.launch { dispatchVoiceRequest(first.requestMetadata.searchQuery, first.requestMetadata.extras) }
-                return Futures.immediateFuture(listOf(silencePlaceholderFor(first)))
+                val future = SettableFuture.create<List<MediaItem>>()
+                answerVoiceRequest(
+                    first,
+                    unchanged = { emptyList() },
+                    complete = { future.set(it) },
+                    cancel = { future.cancel(false) },
+                    placeholder = { silencePlaceholderFor(first) },
+                )
+                return future
             }
             if (firstId != null && isBrowseTreeMediaId(firstId)) {
                 Log.d(TAG, "onAddMediaItems: dispatching browse-tree action mediaId=$firstId from ${controller.packageName}")
@@ -947,15 +1020,29 @@ class PlaybackService : MediaLibraryService() {
             val firstId = first?.mediaId
             if (first != null && isVoiceRequest(first)) {
                 Log.d(TAG, "onSetMediaItems: voice request from ${controller.packageName}")
-                playbackController.notePlayRequested()
-                serviceScope.launch { dispatchVoiceRequest(first.requestMetadata.searchQuery, first.requestMetadata.extras) }
-                return Futures.immediateFuture(
-                    MediaSession.MediaItemsWithStartPosition(
-                        listOf(silencePlaceholderFor(first)),
-                        /* startIndex = */ 0,
-                        /* startPositionMs = */ 0L,
-                    )
+                val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                val player = mediaSession.player
+                answerVoiceRequest(
+                    first,
+                    // A resume or a miss: what the session holds, where it is.
+                    unchanged = { emptyList() },
+                    complete = { items ->
+                        future.set(
+                            if (items.isNotEmpty()) {
+                                MediaSession.MediaItemsWithStartPosition(items, 0, 0L)
+                            } else {
+                                MediaSession.MediaItemsWithStartPosition(
+                                    List(player.mediaItemCount) { player.getMediaItemAt(it) },
+                                    if (player.mediaItemCount > 0) player.currentMediaItemIndex else androidx.media3.common.C.INDEX_UNSET,
+                                    if (player.mediaItemCount > 0) player.currentPosition else androidx.media3.common.C.TIME_UNSET,
+                                )
+                            }
+                        )
+                    },
+                    cancel = { future.cancel(false) },
+                    placeholder = { silencePlaceholderFor(first) },
                 )
+                return future
             }
             if (firstId != null && isBrowseTreeMediaId(firstId)) {
                 Log.d(TAG, "onSetMediaItems: dispatching browse-tree action mediaId=$firstId from ${controller.packageName}")
@@ -2476,10 +2563,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) {
-            Log.w(TAG, "addMediaItems ignored — Auto voice search not yet wired (got ${mediaItems.size} items at index $index)")
-            // No-op for v1 — Auto only invokes this for voice search, and we
-            // don't have a browse tree resolved from MediaItem to our
-            // resolver pipeline yet.
+            // Voice search is answered in the library callback's onAddMediaItems /
+            // onSetMediaItems (CarVoice), before the session adds anything; items
+            // added straight to the player are not ours to take.
+            Log.w(TAG, "addMediaItems ignored (got ${mediaItems.size} items at index $index)")
         }
 
         // ── Listener registry ───────────────────────────────────────────

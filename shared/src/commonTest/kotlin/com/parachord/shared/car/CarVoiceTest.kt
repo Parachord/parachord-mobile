@@ -56,7 +56,7 @@ class CarVoiceTest {
 
     @Test
     fun `X by Y is a track`() {
-        assertEquals(CarVoiceRequest.Track("Creep", "Radiohead"), carVoiceRequest("Creep by Radiohead", null, null, null, null))
+        assertEquals(CarVoiceRequest.Track("Creep", "Radiohead", "Creep by Radiohead"), carVoiceRequest("Creep by Radiohead", null, null, null, null))
     }
 
     @Test
@@ -100,5 +100,35 @@ class CarVoiceTest {
         val play = voice(songs = songs).play(CarVoiceRequest.Artist("radiohead"))
         assertNotNull(play)
         assertEquals(listOf("Mine"), play.tracks.map { it.title })
+    }
+
+    @Test
+    fun `Stand by Me plays the song through its words`() = runTest {
+        val request = carVoiceRequest("Stand by Me", null, null, null, null)
+        val results = listOf(TrackSearchResult(title = "Stand by Me", artist = "Ben E. King"))
+        val play = voice(results).play(request)
+        assertEquals(listOf("Stand by Me"), play?.tracks?.map { it.title })
+    }
+
+    @Test
+    fun `an unmatched X by Y does not take the first result`() = runTest {
+        val results = listOf(TrackSearchResult(title = "Unrelated", artist = "Nobody"))
+        assertNull(voice(results).play(CarVoiceRequest.Track("Foo", "Bar")))
+    }
+
+    @Test
+    fun `voice tracks have stable ids`() = runTest {
+        val results = listOf(TrackSearchResult(title = "Creep", artist = "Radiohead"))
+        val a = voice(results).play(CarVoiceRequest.Words("creep"))!!.tracks.single().id
+        val b = voice(results).play(CarVoiceRequest.Words("creep"))!!.tracks.single().id
+        assertEquals(a, b)
+    }
+
+    @Test
+    fun `the plan resumes only when something is queued`() {
+        assertEquals(CarVoicePlan.RESUME_CURRENT, carVoicePlan(CarVoiceRequest.Resume, hasCurrentTrack = true))
+        assertEquals(CarVoicePlan.COLLECTION_RADIO, carVoicePlan(CarVoiceRequest.Resume, hasCurrentTrack = false))
+        assertEquals(CarVoicePlan.SEARCH, carVoicePlan(CarVoiceRequest.Words("x"), hasCurrentTrack = true))
+        assertEquals(CarVoicePlan.SEARCH, carVoicePlan(CarVoiceRequest.Artist("x"), hasCurrentTrack = false))
     }
 }
