@@ -168,3 +168,24 @@ fun TrackEntity.toAutoMediaItem(
 internal fun carArtworkFor(track: TrackEntity, trackArtwork: Map<String, String>): String? =
     track.artworkUrl?.takeIf { it.isNotBlank() }
         ?: trackArtwork[com.parachord.android.resolver.trackKey(track.title, track.artist)]
+
+/**
+ * A car browse row's text. Media3 turns a [MediaItem] into the legacy description Android
+ * Auto and the AAOS Media Center draw by taking the title, then the artist, album, … in
+ * `MediaMetadataCompat`'s preferred order; it reads `subtitle` only when a display title is
+ * set. So a row's second line (a friend's service, "2 tracks" under Play recent listens) is
+ * also set as the artist, for every kind of row, or the car shows the title alone.
+ */
+internal fun MediaMetadata.Builder.setCarRowText(item: com.parachord.shared.car.CarItem): MediaMetadata.Builder {
+    setTitle(item.title)
+    item.subtitle?.let { setSubtitle(it); setArtist(it) }
+    item.description?.let { setDescription(it) }
+    return this
+}
+
+/**
+ * Whether a row of this kind shows its own picture (a cover, a photo, a friend's avatar);
+ * otherwise only its placeholder. A Play or Shuffle row ([ACTION]) is drawn as a button.
+ */
+internal fun carRowShowsOwnArtwork(kind: com.parachord.shared.car.CarItemKind): Boolean =
+    kind != com.parachord.shared.car.CarItemKind.ACTION

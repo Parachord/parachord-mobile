@@ -1,6 +1,12 @@
 package com.parachord.shared.repository
 
+import com.parachord.shared.metadata.AlbumSearchResult
+import com.parachord.shared.metadata.ArtistInfo
+import com.parachord.shared.metadata.MetadataProvider
+import com.parachord.shared.metadata.MetadataService
 import com.parachord.shared.metadata.TrackSearchResult
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -25,5 +31,46 @@ class TrackArtworkPickTest {
     @Test
     fun `a match with no cover gives none`() {
         assertNull(pickTrackArtwork(listOf(r("Song", "Band", null)), "Band", "Song"))
+    }
+
+    @Test
+    fun `a matching result with a cover wins over a matching one without`() {
+        val out = pickTrackArtwork(
+            listOf(r("Song", "Band", null), r("Song", "The Band", "https://art")),
+            "Band", "Song",
+        )
+        assertEquals("https://art", out)
+    }
+
+    private class Provider(override val name: String, val delayMs: Long, val art: String?) : MetadataProvider {
+        override val priority = 0
+        override suspend fun isAvailable() = true
+        override suspend fun searchTracks(query: String, limit: Int): List<TrackSearchResult> {
+            delay(delayMs)
+            return listOf(TrackSearchResult("Song", "Band", artworkUrl = art, provider = name))
+        }
+        override suspend fun searchAlbums(query: String, limit: Int): List<AlbumSearchResult> = emptyList()
+        override suspend fun searchArtists(query: String, limit: Int): List<ArtistInfo> = emptyList()
+        override suspend fun getArtistInfo(artistName: String): ArtistInfo? = null
+    }
+
+    @Test
+    fun `a cover from a fast provider does not wait for MusicBrainz`() = runTest {
+        val svc = MetadataService(
+            listOf(Provider("musicbrainz", 30_000, null), Provider("spotify", 300, "https://fast")),
+            getDisabledProviders = { emptySet() },
+        )
+        assertEquals("https://fast", svc.trackArtwork("Band", "Song"))
+        assertEquals(300L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `with no cover anywhere every provider is heard before giving none`() = runTest {
+        val svc = MetadataService(
+            listOf(Provider("musicbrainz", 3_000, null), Provider("spotify", 300, null)),
+            getDisabledProviders = { emptySet() },
+        )
+        assertNull(svc.trackArtwork("Band", "Song"))
+        assertEquals(3_000L, testScheduler.currentTime)
     }
 }

@@ -1098,7 +1098,7 @@ val androidModule = module {
             friendRecentTracks = { f ->
                 com.parachord.shared.repository.firstRecentTracks(get<com.parachord.shared.repository.FriendsRepository>(), f)
             },
-            friendTopTracks = { f -> get<com.parachord.shared.repository.FriendsRepository>().listenerTopTracks(f.service, f.username) },
+            friendTopTracks = { f -> get<com.parachord.shared.repository.FriendsRepository>().listenerTopTracksWithPeriod(f.service, f.username) },
             // Covers for a friend's tracks, as the phone's friend page fills them.
             trackCover = { t -> com.parachord.shared.api.inBackgroundLane { get<com.parachord.shared.metadata.MetadataService>().trackArtwork(t.artist, t.title) } },
             // Home's Jump back in and Made from your listening, at the top of For You.

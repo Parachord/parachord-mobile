@@ -111,6 +111,27 @@ class FriendsFollowTest {
     }
 
     @Test
+    fun `top tracks say they cover the month when the week was empty`() = runBlocking {
+        val r = rig { path, query ->
+            if ("recordings" in path && "range=week" in query) respond("""{"payload":{"recordings":[]}}""", HttpStatusCode.OK, json)
+            else respond("""{"payload":{"recordings":[{"track_name":"Roads","artist_name":"Portishead","listen_count":3}]}}""", HttpStatusCode.OK, json)
+        }
+        val top = r.repo.listenerTopTracksWithPeriod("listenbrainz", "ann")
+        assertEquals("1month", top.period)
+        assertEquals(listOf("Roads"), top.tracks.map { it.title })
+    }
+
+    @Test
+    fun `top tracks say they cover the week when it had some`() = runBlocking {
+        val r = rig { _, _ ->
+            respond("""{"payload":{"recordings":[{"track_name":"Roads","artist_name":"Portishead","listen_count":3}]}}""", HttpStatusCode.OK, json)
+        }
+        val top = r.repo.listenerTopTracksWithPeriod("listenbrainz", "ann")
+        assertEquals("7day", top.period)
+        assertTrue(r.requests.none { "range=month" in it })
+    }
+
+    @Test
     fun `top tracks throw when the service can't answer`() = runBlocking {
         val r = rig { _, _ -> respond("oops", HttpStatusCode.InternalServerError) }
         try {

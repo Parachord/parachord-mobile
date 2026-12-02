@@ -685,17 +685,28 @@ class FriendsRepository(
      * tracks that resolve when they play. Empty when they have neither;
      * throws when the service couldn't answer.
      */
-    suspend fun listenerTopTracks(service: String, username: String): List<Track> = withContext(Dispatchers.Default) {
+    suspend fun listenerTopTracks(service: String, username: String): List<Track> =
+        listenerTopTracksWithPeriod(service, username).tracks
+
+    /**
+     * [listenerTopTracks] with the period they cover: `7day`, or `1month` when the
+     * week was empty (the month's answer, empty or not).
+     */
+    suspend fun listenerTopTracksWithPeriod(service: String, username: String): ListenerTopTracks = withContext(Dispatchers.Default) {
         val week = topTracksOrThrow(service, username, "7day", LISTENER_TOP_TRACKS)
+        val period = if (week.isEmpty()) "1month" else "7day"
         val tracks = week.ifEmpty { topTracksOrThrow(service, username, "1month", LISTENER_TOP_TRACKS) }
-        tracks.map { (title, artist, album) ->
-            Track(
-                id = "friend-${title.hashCode()}-${artist.hashCode()}",
-                title = title,
-                artist = artist,
-                album = album,
-            )
-        }
+        ListenerTopTracks(
+            tracks.map { (title, artist, album) ->
+                Track(
+                    id = "friend-${title.hashCode()}-${artist.hashCode()}",
+                    title = title,
+                    artist = artist,
+                    album = album,
+                )
+            },
+            period,
+        )
     }
 
     private suspend fun topTracksOrThrow(service: String, username: String, period: String, limit: Int): List<Triple<String, String, String?>> =
@@ -997,3 +1008,6 @@ suspend fun firstRecentTracks(
         is Resource.Success -> r.data.map { it.toTrack() }
         else -> emptyList()
     }
+
+/** A person's top tracks and the period they cover (a `HISTORY_PERIODS` key: `7day` or `1month`). */
+data class ListenerTopTracks(val tracks: List<Track>, val period: String)

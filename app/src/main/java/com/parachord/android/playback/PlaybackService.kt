@@ -1488,42 +1488,30 @@ class PlaybackService : MediaLibraryService() {
         }
 
         private fun carItemToMediaItem(item: CarItem): MediaItem {
-            val builder = MediaMetadata.Builder().setTitle(item.title)
-            item.subtitle?.let { builder.setSubtitle(it) }
-            item.description?.let { builder.setDescription(it) }
+            val builder = MediaMetadata.Builder().setCarRowText(item)
+            if (com.parachord.android.playback.carRowShowsOwnArtwork(item.kind)) {
+                autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
+            }
             when (item.kind) {
                 CarItemKind.FOLDER -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                CarItemKind.ALBUM -> {
-                    item.subtitle?.let { builder.setArtist(it) }
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
-                }
-                CarItemKind.ARTIST -> {
-                    builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
-                }
+                CarItemKind.ALBUM -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
+                CarItemKind.ARTIST -> builder.setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
                 CarItemKind.ACTION -> {
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
                 CarItemKind.RECOMMENDATION -> {
-                    item.subtitle?.let { builder.setArtist(it) }
                     item.album?.let { builder.setAlbumTitle(it) }
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
                 CarItemKind.PLAYLIST -> {
-                    item.subtitle?.let { builder.setArtist(it) }
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
                 CarItemKind.TRACK -> {
-                    item.subtitle?.let { builder.setArtist(it) }
                     item.album?.let { builder.setAlbumTitle(it) }
                     builder.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    autoArtworkUri(item.artworkUrl)?.let { builder.setArtworkUri(it) }
                     browseTileMetadata[item.id] = item.title to item.subtitle
                 }
             }

@@ -955,29 +955,36 @@ class CarCollectionTabTest {
 class CarFriendsTest {
     private val nowSec = com.parachord.shared.platform.currentTimeMillis() / 1000
 
-    private fun friend(id: String, name: String, onAir: Boolean = false) =
+    private fun friend(id: String, name: String, onAir: Boolean = false, playedSecondsAgo: Long? = 3_600) =
         com.parachord.shared.model.Friend(
             id = id, username = id, service = "listenbrainz", displayName = name, addedAt = 0,
             cachedTrackName = if (onAir) "Song" else null,
             cachedTrackArtist = if (onAir) "Band" else null,
-            cachedTrackTimestamp = if (onAir) nowSec - 30 else 0,
+            cachedTrackTimestamp = if (onAir) nowSec - 30 else playedSecondsAgo?.let { nowSec - it } ?: 0,
         )
 
     private val kutx = friend("kutx", "kutx", onAir = true)
-    private val ann = friend("ann", "Ann")
-    private val zed = friend("zed", "Zed")
+    private val ann = friend("ann", "Ann", playedSecondsAgo = 3_600)
+    private val zed = friend("zed", "Zed", playedSecondsAgo = 7_200)
+    private val olga = friend("olga", "Olga", playedSecondsAgo = 20L * 24 * 60 * 60)
+    private val nil = friend("nil", "Nil", playedSecondsAgo = null)
+
+    private fun isTop(i: CarItem) = i.group?.startsWith(CarGroups.TOP_TRACKS) == true
     private fun song(title: String, artist: String = "Band") = Track(id = "x-$title", title = title, artist = artist)
 
     private fun kotlinx.coroutines.test.TestScope.browse(
         recent: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("R1"), song("R2")) },
         top: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("T1"), song("T2"), song("T3")) },
         cover: (suspend (Track) -> String?)? = null,
-        friends: List<com.parachord.shared.model.Friend> = listOf(zed, kutx, ann),
+        friends: List<com.parachord.shared.model.Friend> = listOf(zed, kutx, ann, olga, nil),
         scope: kotlinx.coroutines.CoroutineScope? = null,
         changed: (String) -> Unit = {},
+        topPeriod: String = "7day",
     ) = CarBrowse(
         FakeSource(), friends = { friends },
-        friendRecentTracks = recent, friendTopTracks = top, trackCover = cover,
+        friendRecentTracks = recent,
+        friendTopTracks = top?.let { t -> { f -> com.parachord.shared.repository.ListenerTopTracks(t(f), topPeriod) } },
+        trackCover = cover,
         onChildrenChanged = changed,
         backgroundScope = scope ?: this.backgroundScope,
     )
@@ -1007,7 +1014,7 @@ class CarFriendsTest {
     @Test
     fun `a friend's top tracks get covers within the wait`() = runTest {
         val rows = browse(cover = { t -> "https://art/${t.title}" }).children(CarIds.friend("ann"))
-        val top = rows.filter { it.group == CarGroups.TOP_TRACKS }
+        val top = rows.filter { isTop(it) }
         assertEquals(listOf("https://art/T1", "https://art/T2", "https://art/T3"), top.map { it.artworkUrl })
     }
 
@@ -1015,7 +1022,7 @@ class CarFriendsTest {
     fun `a slow cover lookup keeps the placeholder and does not hold the page`() = runTest {
         val rows = browse(cover = { kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS + 1); "https://late" })
             .children(CarIds.friend("ann"))
-        val top = rows.filter { it.group == CarGroups.TOP_TRACKS }
+        val top = rows.filter { isTop(it) }
         assertEquals(3, top.size)
         assertTrue(top.all { it.artworkUrl == null })
     }
@@ -1025,7 +1032,7 @@ class CarFriendsTest {
         val rows = browse(cover = { t ->
             when (t.title) { "T1" -> error("boom"); "T2" -> null; else -> "https://art/T3" }
         }).children(CarIds.friend("ann"))
-        assertEquals(listOf(null, null, "https://art/T3"), rows.filter { it.group == CarGroups.TOP_TRACKS }.map { it.artworkUrl })
+        assertEquals(listOf(null, null, "https://art/T3"), rows.filter { isTop(it) }.map { it.artworkUrl })
     }
 
     @Test
@@ -1041,9 +1048,9 @@ class CarFriendsTest {
     fun `a second visit to a friend asks no cover again — hits and misses are kept`() = runTest {
         var asked = 0
         val b = browse(cover = { t -> asked++; if (t.title == "T2") null else "https://art/${t.title}" })
-        val first = b.children(CarIds.friend("ann")).filter { it.group == CarGroups.TOP_TRACKS }
+        val first = b.children(CarIds.friend("ann")).filter { isTop(it) }
         assertEquals(3, asked)
-        val second = b.children(CarIds.friend("ann")).filter { it.group == CarGroups.TOP_TRACKS }
+        val second = b.children(CarIds.friend("ann")).filter { isTop(it) }
         assertEquals(3, asked)
         assertEquals(first.map { it.artworkUrl }, second.map { it.artworkUrl })
     }
@@ -1061,7 +1068,7 @@ class CarFriendsTest {
     fun `concurrent cover lookups all land`() = runTest {
         val many = (1..15).map { song("S$it") }
         val rows = browse(top = { many }, cover = { t -> kotlinx.coroutines.delay(10); "u-${t.title}" })
-            .children(CarIds.friend("ann")).filter { it.group == CarGroups.TOP_TRACKS }
+            .children(CarIds.friend("ann")).filter { isTop(it) }
         assertEquals(15, rows.count { it.artworkUrl != null })
     }
 
@@ -1070,7 +1077,7 @@ class CarFriendsTest {
         val rows = browse(recent = { kotlinx.coroutines.delay(6_000); listOf(song("R1")) }, scope = backgroundScope)
             .children(CarIds.friend("ann"))
         assertEquals(CAR_FRIEND_SECOND_SOURCE_WAIT_MS, currentTime)
-        assertEquals(3, rows.count { it.group == CarGroups.TOP_TRACKS })
+        assertEquals(3, rows.count { isTop(it) })
         assertTrue(rows.none { it.title == "Play recent listens" })
     }
 
@@ -1083,7 +1090,7 @@ class CarFriendsTest {
         )
         val first = b.children(CarIds.friend("ann"))
         assertTrue(first.none { it.title == "Play recent listens" })
-        assertEquals(3, first.count { it.group == CarGroups.TOP_TRACKS })
+        assertEquals(3, first.count { isTop(it) })
         assertTrue(changed.isEmpty())
         kotlinx.coroutines.delay(4_000)
         assertEquals(listOf(CarIds.friend("ann")), changed)
@@ -1120,7 +1127,7 @@ class CarFriendsTest {
         )
         val first = b.children(CarIds.friend("ann"))
         assertTrue(first.none { it.title == "Play recent listens" })
-        assertEquals(3, first.count { it.group == CarGroups.TOP_TRACKS })
+        assertEquals(3, first.count { isTop(it) })
         assertNull(b.playRequest(CarIds.friendRecent("ann")).takeIf { false })
         val second = b.children(CarIds.friend("ann"))
         assertTrue(second.any { it.title == "Play recent listens" })
@@ -1154,7 +1161,7 @@ class CarFriendsTest {
         val rows = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS + 1); listOf(song("R1")) })
             .children(CarIds.friend("fred"))
         assertTrue(rows.none { it.title == "Play recent listens" })
-        assertEquals(3, rows.count { it.group == CarGroups.TOP_TRACKS })
+        assertEquals(3, rows.count { isTop(it) })
     }
 
     @Test
@@ -1163,13 +1170,94 @@ class CarFriendsTest {
     }
 
     @Test
-    fun `Friends lists every friend A-Z with on-air subtitles`() = runTest {
+    fun `Friends lists the recently active friends newest first with on-air subtitles`() = runTest {
         val items = browse().children(CarIds.FRIENDS)
-        assertEquals(listOf(CarIds.friend("ann"), CarIds.friend("kutx"), CarIds.friend("zed")), items.map { it.id })
-        assertEquals(listOf("ListenBrainz", "ListenBrainz · Song · Band", "ListenBrainz"), items.map { it.subtitle })
+        assertEquals(listOf(CarIds.friend("kutx"), CarIds.friend("ann"), CarIds.friend("zed")), items.map { it.id })
+        assertEquals(listOf("ListenBrainz · Song · Band", "ListenBrainz", "ListenBrainz"), items.map { it.subtitle })
         assertTrue(items.all { it.isBrowsable && !it.isPlayable })
         assertEquals(CarArt.ARTIST, carPlaceholderArt(items[0]))
-        assertEquals("kutx", CarIds.friendIdOrNull(items[1].id))
+        assertEquals("kutx", CarIds.friendIdOrNull(items[0].id))
+    }
+
+    @Test
+    fun `Friends leaves out a friend quiet for over 14 days or never heard from`() = runTest {
+        val ids = browse().children(CarIds.FRIENDS).map { CarIds.friendIdOrNull(it.id) }
+        assertTrue("olga" !in ids)
+        assertTrue("nil" !in ids)
+        val justInside = friend("in", "In", playedSecondsAgo = com.parachord.shared.library.CollectionSort.ACTIVE_WITHIN_SECONDS - 60)
+        assertEquals(listOf("in"), browse(friends = listOf(justInside, olga)).children(CarIds.FRIENDS).map { CarIds.friendIdOrNull(it.id) })
+    }
+
+    @Test
+    fun `an on-air friend is always in Friends`() = runTest {
+        val ids = browse(friends = listOf(kutx, olga)).children(CarIds.FRIENDS).map { CarIds.friendIdOrNull(it.id) }
+        assertEquals(listOf("kutx"), ids)
+    }
+
+    @Test
+    fun `an old friend's page still opens by its id`() = runTest {
+        val b = browse()
+        assertEquals("Olga", b.item(CarIds.friend("olga"))?.title)
+        val rows = b.children(CarIds.friend("olga"))
+        assertEquals(3, rows.count { isTop(it) })
+        assertNotNull(b.playRequest(CarIds.friendRecent("olga")))
+    }
+
+    @Test
+    fun `top tracks name the week they cover`() = runTest {
+        val rows = browse(topPeriod = "7day").children(CarIds.friend("ann")).filter { isTop(it) }
+        assertEquals(3, rows.size)
+        assertTrue(rows.all { it.group == "Top tracks · This week" })
+    }
+
+    @Test
+    fun `top tracks name the month when the week was empty`() = runTest {
+        val rows = browse(topPeriod = "1month").children(CarIds.friend("ann")).filter { isTop(it) }
+        assertTrue(rows.all { it.group == "Top tracks · This month" })
+        assertEquals("Top tracks", carTopTracksTitle("overall"))
+    }
+
+    @Test
+    fun `covers that land after the wait tell the car and show on the next read`() = runTest {
+        val changed = mutableListOf<String>()
+        val b = browse(
+            cover = { t -> kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS + 1_000); "https://late/${t.title}" },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        val first = b.children(CarIds.friend("ann")).filter { isTop(it) }
+        assertTrue(first.all { it.artworkUrl == null })
+        assertTrue(changed.isEmpty())
+        kotlinx.coroutines.delay(2_000)
+        assertEquals(listOf(CarIds.friend("ann")), changed)
+        val next = b.children(CarIds.friend("ann")).filter { isTop(it) }
+        assertEquals(listOf("https://late/T1", "https://late/T2", "https://late/T3"), next.map { it.artworkUrl })
+        kotlinx.coroutines.delay(CAR_TRACK_COVER_LATE_MS)
+        assertEquals(1, changed.size)
+    }
+
+    @Test
+    fun `a late cover lookup is not asked twice while it runs`() = runTest {
+        var asked = 0
+        val b = browse(cover = { asked++; kotlinx.coroutines.delay(CAR_ARTIST_PHOTO_WAIT_MS * 3); "u" }, scope = backgroundScope)
+        b.children(CarIds.friend("ann"))
+        b.children(CarIds.friend("ann"))
+        assertEquals(3, asked)
+    }
+
+    @Test
+    fun `a cover lookup that timed out is not kept and is asked again next time`() = runTest {
+        var asked = 0
+        val changed = mutableListOf<String>()
+        val b = browse(
+            cover = { asked++; kotlinx.coroutines.delay(CAR_TRACK_COVER_LATE_MS + 1_000); "u" },
+            scope = backgroundScope, changed = { changed += it },
+        )
+        b.children(CarIds.friend("ann"))
+        kotlinx.coroutines.delay(CAR_TRACK_COVER_LATE_MS * 2)
+        assertEquals(3, asked)
+        assertTrue(changed.isEmpty())
+        b.children(CarIds.friend("ann"))
+        assertEquals(6, asked)
     }
 
     @Test
@@ -1182,7 +1270,7 @@ class CarFriendsTest {
         assertTrue(rows[0].isPlayable && rows[1].isPlayable)
         val top = rows.drop(2)
         assertEquals(listOf("T1", "T2", "T3"), top.map { it.title })
-        assertTrue(top.all { it.group == CarGroups.TOP_TRACKS && it.isPlayable })
+        assertTrue(top.all { isTop(it) && it.isPlayable })
     }
 
     @Test

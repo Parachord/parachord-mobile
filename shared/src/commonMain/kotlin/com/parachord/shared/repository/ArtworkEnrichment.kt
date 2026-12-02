@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 
 /**
  * The artwork fallback the history and friend lists share: items that came
@@ -64,14 +66,21 @@ internal suspend fun MetadataService.fillAlbumArtwork(albums: List<HistoryAlbum>
 
 /**
  * Track cover via the metadata cascade's track search: only the cover of a result that is this
- * song (title and artist match), never another song's first result.
+ * song (title and artist match), never another song's first result. It answers with the first
+ * provider whose results give one (Spotify and Last.fm answer in a few hundred ms); it waits for
+ * every provider, MusicBrainz's 1 req/s queue included, only when none has. Waiting for the
+ * whole search made every lookup queue behind MusicBrainz, so a car page's 2 s wait got none.
  */
 suspend fun MetadataService.trackArtwork(artist: String, title: String): String? =
-    pickTrackArtwork(searchTracks("$artist $title", limit = 5), artist, title)
+    searchTracksProgressively("$artist $title", limit = 5)
+        .map { pickTrackArtwork(it, artist, title) }
+        .firstOrNull { it != null }
 
+/** The cover of the best result that is this song and has one; another song's is never taken. */
 internal fun pickTrackArtwork(results: List<com.parachord.shared.metadata.TrackSearchResult>, artist: String, title: String): String? {
-    val best = com.parachord.shared.resolver.selectBestMatch(results, title, artist, { it.title }, { it.artist }) ?: return null
-    return best.artworkUrl?.takeIf { it.isNotBlank() }
+    val withArt = results.filter { !it.artworkUrl.isNullOrBlank() }
+    val best = com.parachord.shared.resolver.selectBestMatch(withArt, title, artist, { it.title }, { it.artist }) ?: return null
+    return best.artworkUrl
 }
 
 /** Album cover via the metadata cascade's album search, preferring an exact title + artist match. */
