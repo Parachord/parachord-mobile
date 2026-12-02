@@ -64,7 +64,9 @@
 
 ## In the car
 
-- **Android Automotive.** Cars that run Android themselves get Parachord's own screens: Library, For You, Now Playing and Search, built for driving, including cars like the Volvo EX90 whose launcher opens media apps its own way. Older Android Automotive cars (Android 10–13) show Parachord in their media app, with a Settings button while parked.
+- **The car's tabs match the phone.** Android Auto, Android Automotive and CarPlay open to Home, Recommendations, Collection and Playlists, with the phone's icons. Collection lists Collection Radio, Artists, Albums, Tracks and your recently active Friends; a friend's page offers Listen Along while they're on air, their recent listens and their top tracks.
+- **Play by voice on Android.** "Hey Google, play Radiohead on Parachord" plays from your services; "play Parachord" carries on, or starts Collection Radio. Siri on CarPlay comes later.
+- **Android Automotive.** Cars that run Android themselves show Parachord in their own media app, including cars like the Volvo EX90 whose launcher opens media apps its own way. Opening Parachord itself is for setup, settings and signing in, while parked.
 - **Android Auto stays on Now Playing between two tracks** instead of jumping back to browsing.
 
 ## Playback
