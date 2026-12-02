@@ -56,3 +56,11 @@ fun carNextSource(switchable: List<String>, current: String?): String? {
     val index = switchable.indexOf(current)
     return switchable[(index + 1) % switchable.size]
 }
+
+/**
+ * The playing source as a line under the artist on a car's Now Playing
+ * ("Playing from Apple Music"), where the car has no room for a Source button (Android Auto:
+ * three slots, and Shuffle needs one). Null when nothing names the source.
+ */
+fun carSourceLabel(resolver: String?): String? =
+    resolver?.takeIf { it.isNotBlank() }?.let { "Playing from ${com.parachord.shared.playback.resolverDisplayName(it)}" }

@@ -73,6 +73,8 @@ object CarGroups {
     const val FRESH_DROPS = "Fresh Drops"
     const val CRITICAL_DARLINGS = "Critical Darlings"
     const val TRACKS = "Tracks"
+    const val EPS = "EPs"
+    const val SINGLES = "Singles"
     const val ON_AIR = "On air now"
     const val ARTISTS = "Artists"
     const val IN_YOUR_LIBRARY = "In your library"
@@ -958,7 +960,7 @@ class CarBrowse(
                 }
             }
             carArtistPageAlbums(discography, libraryAlbums).forEach { album ->
-                add(album.copy(group = CarGroups.ALBUMS, itemLayout = CarItemLayout.GRID))
+                add(album.copy(itemLayout = CarItemLayout.GRID))
             }
         }
     }
@@ -1308,11 +1310,23 @@ fun carSearchExtras(
 const val CAR_ARTIST_ALBUMS_CAP = 40
 
 /**
- * An artist page's albums: their discography newest first (an album with no
- * year last), one card per album ([CollectionLibrary.albumKey], so "X" and
- * "X - EP" are one), then any album of theirs in the library the discography
- * didn't list. An album in the library opens its page; any other plays (the
- * catalog's tracks, [CarIds.homeAlbum]). The subtitle is the year.
+ * The section a release sits under on an artist page, by its type
+ * (MusicBrainz's or the service's, `releaseType`): EPs, Singles, else Albums
+ * (a compilation, a type nobody gave, an album of theirs only the library has).
+ */
+fun carReleaseGroup(releaseType: String?): String = when (releaseType?.trim()?.lowercase()) {
+    "ep" -> CarGroups.EPS
+    "single" -> CarGroups.SINGLES
+    else -> CarGroups.ALBUMS
+}
+
+/**
+ * An artist page's releases, in three sections: Albums, then EPs, then Singles
+ * ([carReleaseGroup]), each newest first (no year last). One card per release
+ * ([CollectionLibrary.albumKey], so "X" and "X - EP" are one); an album of
+ * theirs in the library the discography didn't list goes under Albums. A
+ * release in the library opens its page; any other plays (the catalog's
+ * tracks, [CarIds.homeAlbum]). The subtitle is the year.
  */
 internal fun carArtistPageAlbums(
     discography: List<com.parachord.shared.metadata.AlbumSearchResult>,
@@ -1320,35 +1334,41 @@ internal fun carArtistPageAlbums(
 ): List<CarItem> {
     val libraryByTitle = library.associateBy { CollectionLibrary.albumKey(it.title) }
     val seen = HashSet<String>()
-    val out = ArrayList<CarItem>()
-    val ordered = discography.sortedWith(compareBy<com.parachord.shared.metadata.AlbumSearchResult> { it.year == null }.thenByDescending { it.year ?: 0 })
-    for (a in ordered) {
+    val dated = ArrayList<Pair<Int?, CarItem>>()
+    for (a in discography) {
         val k = CollectionLibrary.albumKey(a.title)
         if (k.isEmpty() || !seen.add(k)) continue
         val owned = libraryByTitle[k]
-        out += if (owned != null) {
+        val group = carReleaseGroup(a.releaseType)
+        val year = a.year ?: owned?.year
+        dated += year to if (owned != null) {
             CarItem(
-                id = CarIds.album(owned.key), title = owned.title, subtitle = (a.year ?: owned.year)?.toString() ?: owned.artist,
+                id = CarIds.album(owned.key), title = owned.title, subtitle = year?.toString() ?: owned.artist,
                 artworkUrl = owned.artworkUrl ?: a.artworkUrl, album = owned.title,
-                isBrowsable = true, isPlayable = false, kind = CarItemKind.ALBUM,
+                isBrowsable = true, isPlayable = false, kind = CarItemKind.ALBUM, group = group,
             )
         } else {
             CarItem(
-                id = CarIds.homeAlbum(a.title, a.artist), title = a.title, subtitle = a.year?.toString() ?: a.artist,
+                id = CarIds.homeAlbum(a.title, a.artist), title = a.title, subtitle = year?.toString() ?: a.artist,
                 artworkUrl = a.artworkUrl, album = a.title,
-                isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+                isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION, group = group,
             )
         }
     }
     for (g in library) {
         if (!seen.add(CollectionLibrary.albumKey(g.title))) continue
-        out += CarItem(
+        dated += g.year to CarItem(
             id = CarIds.album(g.key), title = g.title, subtitle = g.year?.toString() ?: g.artist,
             artworkUrl = g.artworkUrl, album = g.title,
-            isBrowsable = true, isPlayable = false, kind = CarItemKind.ALBUM,
+            isBrowsable = true, isPlayable = false, kind = CarItemKind.ALBUM, group = CarGroups.ALBUMS,
         )
     }
-    return out.take(CAR_ARTIST_ALBUMS_CAP)
+    val sectionOrder = listOf(CarGroups.ALBUMS, CarGroups.EPS, CarGroups.SINGLES)
+    return dated.sortedWith(
+        compareBy<Pair<Int?, CarItem>> { sectionOrder.indexOf(it.second.group) }
+            .thenBy { it.first == null }
+            .thenByDescending { it.first ?: 0 },
+    ).map { it.second }.take(CAR_ARTIST_ALBUMS_CAP)
 }
 
 /** Most on-air friends For You lists. */

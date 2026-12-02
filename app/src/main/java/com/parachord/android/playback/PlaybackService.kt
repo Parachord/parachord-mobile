@@ -273,8 +273,10 @@ class PlaybackService : MediaLibraryService() {
      * controllers use the icon constant.
      */
     private fun customLayoutFor(state: MediaButtonsState): List<CommandButton> =
+        // No Source button here: Android Auto has three slots and Shuffle needs
+        // one; the playing source is a line under the artist instead.
         carNowPlayingButtons(
-            state.loved, state.spinoffMode, state.spinoffAvailable, state.spinoffLoading, state.switchable.size,
+            state.loved, state.spinoffMode, state.spinoffAvailable, state.spinoffLoading, switchableSources = 0,
         ).map { button ->
             when (button) {
                 CarNowPlayingButton.LOVE, CarNowPlayingButton.UNLOVE -> {
@@ -2460,6 +2462,7 @@ class PlaybackService : MediaLibraryService() {
                     t.toAutoMediaItem(
                         immersive = i == 0 && immersive,
                         artistLink = if (i == 0) com.parachord.shared.car.carArtistLink(t.artist) else null,
+                        sourceLabel = if (i == 0) com.parachord.shared.car.carSourceLabel(t.resolver) else null,
                         artworkData = data,
                         artworkUriMapper = artworkUriMapper,
                     )

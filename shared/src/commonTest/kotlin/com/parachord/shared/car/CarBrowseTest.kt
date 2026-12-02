@@ -740,3 +740,26 @@ class CarOnAirFriendsTest {
         assertTrue(b.isBrowseTreeId(items[0].id))
     }
 }
+
+class CarArtistReleaseSectionsTest {
+    @Test
+    fun `an artist page splits Albums — EPs — Singles — each newest first`() = runTest {
+        val disco = listOf(
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Steady", artist = "Sloan", year = 2022, releaseType = "album"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Spin Our Wheels", artist = "Sloan", year = 2018, releaseType = "single"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Peppermint", artist = "Sloan", year = 1992, releaseType = "EP"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Twice Removed", artist = "Sloan", year = 1994, releaseType = "album"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Live", artist = "Sloan", year = 2001, releaseType = "compilation"),
+            com.parachord.shared.metadata.AlbumSearchResult(title = "Unknown", artist = "Sloan"),
+        )
+        val items = carArtistPageAlbums(disco, emptyList())
+        assertEquals(
+            listOf("Steady", "Live", "Twice Removed", "Unknown", "Peppermint", "Spin Our Wheels"),
+            items.map { it.title },
+        )
+        assertEquals(
+            listOf(CarGroups.ALBUMS, CarGroups.ALBUMS, CarGroups.ALBUMS, CarGroups.ALBUMS, CarGroups.EPS, CarGroups.SINGLES),
+            items.map { it.group },
+        )
+    }
+}

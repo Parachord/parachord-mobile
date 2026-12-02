@@ -81,4 +81,11 @@ class CarNowPlayingButtonsTest {
         assertEquals(null, carNextSource(listOf("spotify"), "spotify"))
         assertEquals(null, carNextSource(emptyList(), null))
     }
+
+    @Test
+    fun `the source line names the playing service`() {
+        assertEquals("Playing from Apple Music", carSourceLabel("applemusic"))
+        assertEquals(null, carSourceLabel(null))
+        assertEquals(null, carSourceLabel(""))
+    }
 }
