@@ -4,6 +4,7 @@ import com.parachord.shared.home.HomeCopy
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1024,18 +1025,64 @@ class CarFriendsTest {
     }
 
     @Test
-    fun `only the first forty tracks are looked up`() = runTest {
+    fun `only the first fifteen tracks are looked up`() = runTest {
         var asked = 0
         val many = (1..60).map { song("S$it") }
         browse(top = { many }, cover = { asked++; "u" }).children(CarIds.friend("ann"))
-        assertEquals(CAR_ARTIST_PHOTOS, asked)
+        assertEquals(CAR_FRIEND_TRACK_COVERS, asked)
+        assertEquals(15, CAR_FRIEND_TRACK_COVERS)
+    }
+
+    @Test
+    fun `a second visit to a friend asks no cover again — hits and misses are kept`() = runTest {
+        var asked = 0
+        val b = browse(cover = { t -> asked++; if (t.title == "T2") null else "https://art/${t.title}" })
+        val first = b.children(CarIds.friend("ann")).filter { it.group == CarGroups.TOP_TRACKS }
+        assertEquals(3, asked)
+        val second = b.children(CarIds.friend("ann")).filter { it.group == CarGroups.TOP_TRACKS }
+        assertEquals(3, asked)
+        assertEquals(first.map { it.artworkUrl }, second.map { it.artworkUrl })
+    }
+
+    @Test
+    fun `a cover lookup that threw is asked again next time`() = runTest {
+        var asked = 0
+        val b = browse(cover = { asked++; error("down") })
+        b.children(CarIds.friend("ann"))
+        b.children(CarIds.friend("ann"))
+        assertEquals(6, asked)
+    }
+
+    @Test
+    fun `concurrent cover lookups all land`() = runTest {
+        val many = (1..15).map { song("S$it") }
+        val rows = browse(top = { many }, cover = { t -> kotlinx.coroutines.delay(10); "u-${t.title}" })
+            .children(CarIds.friend("ann")).filter { it.group == CarGroups.TOP_TRACKS }
+        assertEquals(15, rows.count { it.artworkUrl != null })
+    }
+
+    @Test
+    fun `top tracks show within 2 s of the first answer when recent listens are slow`() = runTest {
+        val rows = browse(recent = { kotlinx.coroutines.delay(6_000); listOf(song("R1")) })
+            .children(CarIds.friend("ann"))
+        assertEquals(CAR_FRIEND_SECOND_SOURCE_WAIT_MS, currentTime)
+        assertEquals(3, rows.count { it.group == CarGroups.TOP_TRACKS })
+        assertTrue(rows.none { it.title == "Play recent listens" })
+    }
+
+    @Test
+    fun `a second source that answers inside the 2 s is on the page`() = runTest {
+        val rows = browse(recent = { kotlinx.coroutines.delay(1_500); listOf(song("R1")) })
+            .children(CarIds.friend("ann"))
+        assertTrue(rows.any { it.title == "Play recent listens" })
+        assertEquals(1_500L, currentTime)
     }
 
     @Test
     fun `a Last_fm friend's recent listens that take 5 s still get the Play recent listens row`() = runTest {
         val fred = lastFm("fred", "Fred McIntyre", onAir = false)
         // The Last.fm gate is shared with the friends' activity refresh: the request queues behind it.
-        val rows = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) })
+        val rows = browse(friends = listOf(fred), top = { kotlinx.coroutines.delay(5_000); listOf(song("T1")) }, recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) })
             .children(CarIds.friend("fred"))
         assertEquals("Play recent listens", rows.first().title)
         val req = browse(friends = listOf(fred), recent = { kotlinx.coroutines.delay(5_000); listOf(song("R1")) })

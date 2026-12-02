@@ -2085,7 +2085,7 @@ class IosContainer private constructor() {
             friendRecentTracks = { f -> com.parachord.shared.repository.firstRecentTracks(friendsRepository, f) },
             friendTopTracks = { f -> friendsRepository.listenerTopTracks(f.service, f.username) },
             // Covers for a friend's tracks, as the phone's friend page fills them.
-            trackCover = { t -> metadataService.trackArtwork(t.artist, t.title) },
+            trackCover = { t -> com.parachord.shared.api.inBackgroundLane { metadataService.trackArtwork(t.artist, t.title) } },
             // Home's Jump back in and Made from your listening, at the top of For You.
             home = com.parachord.shared.car.RepositoryCarHome(
                 playlists = { playlistDao.getAllSync() },

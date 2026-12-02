@@ -62,9 +62,17 @@ internal suspend fun MetadataService.fillAlbumArtwork(albums: List<HistoryAlbum>
         { albumArtwork(it.artist, it.name) }, { a, url -> a.copy(artworkUrl = url) },
     )
 
-/** Track cover via the metadata cascade's track search. */
+/**
+ * Track cover via the metadata cascade's track search: only the cover of a result that is this
+ * song (title and artist match), never another song's first result.
+ */
 suspend fun MetadataService.trackArtwork(artist: String, title: String): String? =
-    searchTracks("$artist $title", limit = 1).firstOrNull()?.artworkUrl
+    pickTrackArtwork(searchTracks("$artist $title", limit = 5), artist, title)
+
+internal fun pickTrackArtwork(results: List<com.parachord.shared.metadata.TrackSearchResult>, artist: String, title: String): String? {
+    val best = com.parachord.shared.resolver.selectBestMatch(results, title, artist, { it.title }, { it.artist }) ?: return null
+    return best.artworkUrl?.takeIf { it.isNotBlank() }
+}
 
 /** Album cover via the metadata cascade's album search, preferring an exact title + artist match. */
 internal suspend fun MetadataService.albumArtwork(artist: String, album: String): String? {

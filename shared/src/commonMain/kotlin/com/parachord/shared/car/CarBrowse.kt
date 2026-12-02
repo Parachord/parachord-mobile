@@ -21,6 +21,7 @@ import com.parachord.shared.repository.LibraryRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 /** "Playing from" types the car's own queues use (`PlaybackContext.type`). */
 const val ALBUM_CONTEXT = "album"
@@ -92,6 +93,12 @@ object CarGroups {
  * behind it: 4 s dropped "Play recent listens" for a friend whose answer was merely queued.
  */
 const val CAR_FRIEND_TRACKS_WAIT_MS = 8_000L
+
+/** Once one of a friend's recent and top lists has answered, the other gets this much longer. */
+const val CAR_FRIEND_SECOND_SOURCE_WAIT_MS = 2_000L
+
+/** Rows of a friend's page that get a cover lookup (the phone's `ARTWORK_LOOKUP_LIMIT`). */
+const val CAR_FRIEND_TRACK_COVERS = 15
 
 /**
  * Ids of the car browse tree. Shared by the AAOS Media Center, Android Auto and
@@ -996,11 +1003,7 @@ class CarBrowse(
 
     private suspend fun friendChildren(friendId: String): List<CarItem> {
         val f = savedFriends().firstOrNull { it.id == friendId } ?: return emptyList()
-        val (recent, top) = kotlinx.coroutines.coroutineScope {
-            val r = async { friendTracks(f, friendRecentTracks) }
-            val t = async { friendTracks(f, friendTopTracks) }
-            r.await() to t.await()
-        }
+        val (recent, top) = friendRecentAndTop(f)
         return buildList {
             if (carIsOnAir(f)) add(playRow(CarIds.listenAlong(f.id), "Listen Along", carFriendSubtitle(f) ?: f.displayName))
             if (recent.isNotEmpty()) add(playRow(CarIds.friendRecent(f.id), "Play recent listens", countOf(recent.size, "track")))
@@ -1011,33 +1014,83 @@ class CarBrowse(
     }
 
     /**
-     * [tracks] with covers for the first [CAR_ARTIST_PHOTOS] that have none, looked up at once
-     * and waited for together at most [CAR_ARTIST_PHOTO_WAIT_MS]; the rest, and any that
-     * didn't answer, keep their placeholder.
+     * A friend's recent and top lists, asked at once. Once one has answered the other gets
+     * [CAR_FRIEND_SECOND_SOURCE_WAIT_MS] more, all within [CAR_FRIEND_TRACKS_WAIT_MS]; a list
+     * that answers later is absent from this page.
+     */
+    private suspend fun friendRecentAndTop(
+        f: com.parachord.shared.model.Friend,
+    ): Pair<List<Track>, List<Track>> = kotlinx.coroutines.coroutineScope {
+        val r = async { friendTracksOrEmpty(f, friendRecentTracks) }
+        val t = async { friendTracksOrEmpty(f, friendTopTracks) }
+        kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) {
+            kotlinx.coroutines.selects.select<Unit> {
+                r.onAwait { }
+                t.onAwait { }
+            }
+            kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_SECOND_SOURCE_WAIT_MS) {
+                r.await()
+                t.await()
+            }
+        }
+        val answered = (if (r.isCompleted) r.await() else emptyList()) to
+            (if (t.isCompleted) t.await() else emptyList())
+        r.cancel()
+        t.cancel()
+        answered
+    }
+
+    private suspend fun friendTracksOrEmpty(
+        f: com.parachord.shared.model.Friend,
+        lookup: (suspend (com.parachord.shared.model.Friend) -> List<Track>)?,
+    ): List<Track> {
+        lookup ?: return emptyList()
+        return try {
+            lookup(f)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Covers looked up this session by [friendTrackKey]; null is a lookup that answered with none. */
+    private val trackCoverCache = HashMap<String, String?>()
+    private val trackCoverLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * [tracks] with covers for the first [CAR_FRIEND_TRACK_COVERS] that have none, looked up at
+     * once and waited for together at most [CAR_ARTIST_PHOTO_WAIT_MS]; the rest, and any that
+     * didn't answer, keep their placeholder. Hits and misses are kept for the session, so
+     * reopening a page asks nothing again; a lookup that threw or ran out of time isn't kept.
      */
     internal suspend fun withTrackCovers(tracks: List<Track>): List<Track> {
         val lookup = trackCover ?: return tracks
-        val wanted = tracks.take(CAR_ARTIST_PHOTOS).filter { it.artworkUrl.isNullOrBlank() }
-        if (wanted.isEmpty()) return tracks
-        val found = HashMap<String, String>()
-        kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) {
-            kotlinx.coroutines.coroutineScope {
-                wanted.map { t ->
-                    launch {
-                        val url = try {
-                            lookup(t)
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
+        val wanted = tracks.take(CAR_FRIEND_TRACK_COVERS)
+            .filter { it.artworkUrl.isNullOrBlank() }
+            .distinctBy { friendTrackKey(it) }
+        val toAsk = trackCoverLock.withLock { wanted.filter { friendTrackKey(it) !in trackCoverCache } }
+        if (toAsk.isNotEmpty()) {
+            kotlinx.coroutines.withTimeoutOrNull(CAR_ARTIST_PHOTO_WAIT_MS) {
+                kotlinx.coroutines.coroutineScope {
+                    toAsk.forEach { t ->
+                        launch {
+                            val url = try {
+                                lookup(t)?.takeIf { it.isNotBlank() }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                return@launch
+                            }
+                            trackCoverLock.withLock { trackCoverCache[friendTrackKey(t)] = url }
                         }
-                        url?.takeIf { it.isNotBlank() }?.let { found[friendTrackKey(t)] = it }
                     }
                 }
             }
         }
+        val known = trackCoverLock.withLock { HashMap(trackCoverCache) }
         return tracks.map { t ->
-            if (!t.artworkUrl.isNullOrBlank()) t else found[friendTrackKey(t)]?.let { t.copy(artworkUrl = it) } ?: t
+            if (!t.artworkUrl.isNullOrBlank()) t else known[friendTrackKey(t)]?.let { t.copy(artworkUrl = it) } ?: t
         }
     }
 
