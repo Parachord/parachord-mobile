@@ -1522,13 +1522,20 @@ rules change; with it false every path is the phone's.
 
 ## The CarPlay screens (`iosApp/Parachord/CarPlay/`)
 
-CarPlay shows the same library as Android Auto: one root list ("Parachord")
-with For You (Play Collection Radio, Jump back in, Made from your listening,
-then the recommendations), Albums, Artists and Playlists (Loved Songs first in
-Playlists), and the same album and artist pages. The rows, their order and
-caps, and what a tap plays all come from the shared `CarBrowse`
-(`shared/.../car/CarBrowse.kt`), which Android Auto renders too. The Swift side
-only draws it.
+CarPlay shows the same library as Android Auto: the root is a
+`CPTabBarTemplate` of four tabs, Home, Recommendations, Collection and
+Playlists, drawn from the shared `CarBrowse` root with desktop's tab icons
+(shared `carTabIcon` / `carTabAppIcon`, rendered through `PCIcon`). Re-selecting
+a tab refreshes it. Home is Collection Radio, Jump back in, Made from your
+listening, Your playlists, Fresh Drops, Critical Darlings and On air now;
+Collection lists Collection Radio, Artists, Albums, Tracks (Shuffle, then every
+song A-Z) and Friends; a friend's page offers Listen Along (while on air), Play
+recent listens and Top tracks. Playlists lead with Loved Songs. Album and artist
+pages are the same too. The rows, their order and caps, and what a tap plays all
+come from the shared `CarBrowse` (`shared/.../car/CarBrowse.kt`), which Android
+Auto renders too. The Swift side only draws it. Siri voice requests ("play X on
+Parachord") are not built yet (#932); the shared `CarVoice` rules are ready for
+it.
 
 - **Scene.** `Info.plist` declares only the CarPlay role
   (`UISceneConfigurations` → `CPTemplateApplicationSceneSessionRoleApplication`

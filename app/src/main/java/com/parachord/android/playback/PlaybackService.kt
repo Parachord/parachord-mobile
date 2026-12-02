@@ -507,8 +507,8 @@ class PlaybackService : MediaLibraryService() {
         // Home and Recommendations are read once when the car opens them, and on a cold start its
         // sources (the recommendations page, the history mixes, Home's feeds,
         // friends' now playing) arrive after that, so the car kept a short tab.
-        // Tell it to read For You again whenever one of them changes, at most
-        // every 2 s.
+        // Tell it to read Home and Recommendations again whenever one of them
+        // changes, at most every 2 s.
         serviceScope.launch {
             val recs: com.parachord.shared.repository.RecommendationsRepository = org.koin.java.KoinJavaComponent.get(
                 com.parachord.shared.repository.RecommendationsRepository::class.java,
