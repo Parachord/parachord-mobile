@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -981,3 +982,18 @@ fun chooseProfileFriend(id: String, savedById: Friend?, allSaved: List<Friend>):
         transient = true,
     )
 }
+
+/**
+ * A friend's recent listens as metadata-only tracks: the first answer of
+ * [FriendsRepository.getFriendRecentTracks] (not its Loading), none on an error.
+ * Shared so both cars read it the same way.
+ */
+suspend fun firstRecentTracks(
+    repository: FriendsRepository,
+    friend: com.parachord.shared.model.Friend,
+): List<com.parachord.shared.model.Track> =
+    when (val r = repository.getFriendRecentTracks(friend.username, friend.service)
+        .first { it !is Resource.Loading }) {
+        is Resource.Success -> r.data.map { it.toTrack() }
+        else -> emptyList()
+    }

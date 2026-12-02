@@ -950,3 +950,97 @@ class CarCollectionTabTest {
         assertNull(CarBrowse(FakeSource(library = listOf(song("1", "A")))).playRequest(CarIds.track("nope")))
     }
 }
+
+class CarFriendsTest {
+    private val nowSec = com.parachord.shared.platform.currentTimeMillis() / 1000
+
+    private fun friend(id: String, name: String, onAir: Boolean = false) =
+        com.parachord.shared.model.Friend(
+            id = id, username = id, service = "listenbrainz", displayName = name, addedAt = 0,
+            cachedTrackName = if (onAir) "Song" else null,
+            cachedTrackArtist = if (onAir) "Band" else null,
+            cachedTrackTimestamp = if (onAir) nowSec - 30 else 0,
+        )
+
+    private val kutx = friend("kutx", "kutx", onAir = true)
+    private val ann = friend("ann", "Ann")
+    private val zed = friend("zed", "Zed")
+    private fun song(title: String, artist: String = "Band") = Track(id = "x-$title", title = title, artist = artist)
+
+    private fun browse(
+        recent: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("R1"), song("R2")) },
+        top: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = { listOf(song("T1"), song("T2"), song("T3")) },
+    ) = CarBrowse(
+        FakeSource(), friends = { listOf(zed, kutx, ann) },
+        friendRecentTracks = recent, friendTopTracks = top,
+    )
+
+    @Test
+    fun `Friends lists every friend A-Z with on-air subtitles`() = runTest {
+        val items = browse().children(CarIds.FRIENDS)
+        assertEquals(listOf(CarIds.friend("ann"), CarIds.friend("kutx"), CarIds.friend("zed")), items.map { it.id })
+        assertEquals(listOf(null, "Song · Band", null), items.map { it.subtitle })
+        assertTrue(items.all { it.isBrowsable && !it.isPlayable })
+        assertEquals(CarArt.ARTIST, carPlaceholderArt(items[0]))
+        assertEquals("kutx", CarIds.friendIdOrNull(items[1].id))
+    }
+
+    @Test
+    fun `a friend on air leads with Listen Along`() = runTest {
+        val rows = browse().children(CarIds.friend("kutx"))
+        assertEquals(CarIds.listenAlong("kutx"), rows[0].id)
+        assertEquals("Listen Along", rows[0].title)
+        assertEquals(CarIds.friendRecent("kutx"), rows[1].id)
+        assertEquals("Play recent listens", rows[1].title)
+        assertTrue(rows[0].isPlayable && rows[1].isPlayable)
+        val top = rows.drop(2)
+        assertEquals(listOf("T1", "T2", "T3"), top.map { it.title })
+        assertTrue(top.all { it.group == CarGroups.TOP_TRACKS && it.isPlayable })
+    }
+
+    @Test
+    fun `a friend off air has no Listen Along row`() = runTest {
+        val rows = browse().children(CarIds.friend("ann"))
+        assertTrue(rows.none { CarIds.listenAlongFriendIdOrNull(it.id) != null })
+        assertEquals(CarIds.friendRecent("ann"), rows[0].id)
+    }
+
+    @Test
+    fun `a top track tap plays their top tracks from it`() = runTest {
+        val b = browse()
+        val id = b.children(CarIds.friend("ann")).first { it.title == "T2" }.id
+        val req = assertNotNull(b.playRequest(id))
+        assertEquals(listOf("T1", "T2", "T3"), req.tracks.map { it.title })
+        assertEquals(1, req.startIndex)
+        assertEquals("friend", req.context?.type)
+        assertEquals("Ann", req.context?.name)
+        assertEquals("ann", CarIds.parseFriendTrack(id)?.first)
+    }
+
+    @Test
+    fun `Play recent listens plays the recent tracks from the first`() = runTest {
+        val req = assertNotNull(browse().playRequest(CarIds.friendRecent("ann")))
+        assertEquals(listOf("R1", "R2"), req.tracks.map { it.title })
+        assertEquals(0, req.startIndex)
+        assertEquals("Ann", req.context?.name)
+    }
+
+    @Test
+    fun `a failing or slow friend source still gives Listen Along`() = runTest {
+        val b = browse(recent = { error("down") }, top = { kotlinx.coroutines.delay(CAR_FRIEND_TRACKS_WAIT_MS * 2); listOf(song("T")) })
+        val rows = b.children(CarIds.friend("kutx"))
+        assertEquals(listOf(CarIds.listenAlong("kutx")), rows.map { it.id })
+        assertNull(b.playRequest(CarIds.friendRecent("kutx")))
+        assertNull(browse(recent = { emptyList() }).playRequest(CarIds.friendRecent("kutx")))
+    }
+
+    @Test
+    fun `friend ids are browse tree ids and the friend item resolves`() = runTest {
+        val b = browse()
+        assertTrue(b.isBrowseTreeId(CarIds.friend("ann")))
+        assertTrue(b.isBrowseTreeId(CarIds.friendRecent("ann")))
+        assertEquals("Ann", b.item(CarIds.friend("ann"))?.title)
+        val t = CarIds.friendTrack("a:b", "x|y")
+        assertEquals("a:b" to "x|y", CarIds.parseFriendTrack(t))
+    }
+}

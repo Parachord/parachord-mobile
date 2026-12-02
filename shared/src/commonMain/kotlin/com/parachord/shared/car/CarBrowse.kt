@@ -10,6 +10,7 @@ import com.parachord.shared.home.HomeCopy
 import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.playback.PlaybackContext
 import com.parachord.shared.recommendations.RecommendationItem
+import com.parachord.shared.resolver.normalizeStr
 import com.parachord.shared.recommendations.RecommendationRow
 import com.parachord.shared.repository.RecommendationPageState
 import com.parachord.shared.recommendations.RecommendationType
@@ -81,7 +82,11 @@ object CarGroups {
     const val ON_AIR = "On air now"
     const val ARTISTS = "Artists"
     const val IN_YOUR_LIBRARY = "In your library"
+    const val TOP_TRACKS = "Top tracks"
 }
+
+/** How long a friend's page waits for their recent or top tracks before it shows what it has. */
+const val CAR_FRIEND_TRACKS_WAIT_MS = 4_000L
 
 /**
  * Ids of the car browse tree. Shared by the AAOS Media Center, Android Auto and
@@ -110,6 +115,9 @@ object CarIds {
     private const val MIX_PREFIX = "mix:"
     private const val HOME_ALBUM_PREFIX = "home-album:"
     private const val LISTEN_ALONG_PREFIX = "listen-along:"
+    private const val FRIEND_PREFIX = "friend:"
+    private const val FRIEND_RECENT_PREFIX = "friend-recent:"
+    private const val FRIEND_TRACK_PREFIX = "friend-track:"
     const val HOME_LOVES = "home:recent-loves"
     private const val ALBUM_PREFIX = "album:"
     private const val ALBUM_SHUFFLE_PREFIX = "album-shuffle:"
@@ -164,6 +172,26 @@ object CarIds {
     fun listenAlong(friendId: String) = "$LISTEN_ALONG_PREFIX$friendId"
     fun listenAlongFriendIdOrNull(id: String) =
         id.takeIf { it.startsWith(LISTEN_ALONG_PREFIX) }?.removePrefix(LISTEN_ALONG_PREFIX)?.takeIf { it.isNotEmpty() }
+
+    /** A saved friend's page in Collection › Friends. */
+    fun friend(id: String) = "$FRIEND_PREFIX$id"
+    fun friendIdOrNull(id: String) =
+        id.takeIf { it.startsWith(FRIEND_PREFIX) }?.removePrefix(FRIEND_PREFIX)?.takeIf { it.isNotEmpty() }
+
+    /** The friend page's Play recent listens row. */
+    fun friendRecent(id: String) = "$FRIEND_RECENT_PREFIX$id"
+    internal fun friendRecentIdOrNull(id: String) =
+        id.takeIf { it.startsWith(FRIEND_RECENT_PREFIX) }?.removePrefix(FRIEND_RECENT_PREFIX)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * A top track on a friend's page: the friend's id then [trackKey]
+     * (`normalizeStr(artist)|normalizeStr(title)`), escaped like [albumTrack].
+     */
+    fun friendTrack(friendId: String, trackKey: String) =
+        "$FRIEND_TRACK_PREFIX${escapeIdPart(friendId)}:${escapeIdPart(trackKey)}"
+
+    /** (friend id, track key) from [friendTrack], or null for any other id. */
+    fun parseFriendTrack(id: String): Pair<String, String>? = parseScopedTrack(id, FRIEND_TRACK_PREFIX)
 
     /** A history mix in Made from your listening, keyed by the mix's id. */
     fun mix(mixId: String) = "$MIX_PREFIX$mixId"
@@ -604,6 +632,10 @@ class CarBrowse(
     private val artistAlbums: (suspend (String) -> List<com.parachord.shared.metadata.AlbumSearchResult>)? = null,
     /** The saved friends (their cached now-playing): For You's "On air now" row. */
     private val friends: (suspend () -> List<com.parachord.shared.model.Friend>)? = null,
+    /** A friend's recent listens as tracks (the phone's friend page, Recent tab); the page waits at most [CAR_FRIEND_TRACKS_WAIT_MS]. */
+    private val friendRecentTracks: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = null,
+    /** A friend's top tracks (the Listeners row's, `FriendsRepository.listenerTopTracks`). */
+    private val friendTopTracks: (suspend (com.parachord.shared.model.Friend) -> List<Track>)? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) {
 
@@ -612,6 +644,7 @@ class CarBrowse(
         CarIds.albumKeyOrNull(parentId)?.let { return albumChildren(it) }
         CarIds.artistKeyOrNull(parentId)?.let { return artistChildren(it) }
         CarIds.artistNamedOrNull(parentId)?.let { return artistChildren(CollectionLibrary.nameOf(it), it) }
+        CarIds.friendIdOrNull(parentId)?.let { return friendChildren(it) }
         return when (parentId) {
             CarIds.ROOT -> listOfNotNull(
                 homeFolder(),
@@ -629,7 +662,7 @@ class CarBrowse(
                 else listOf(shuffleRow(CarIds.TRACKS_SHUFFLE, countOf(songs.size, "track"))) +
                     songs.map { songItem(it, CarIds.track(it.id)) }
             }
-            CarIds.FRIENDS -> emptyList() // Task 3 fills the friends
+            CarIds.FRIENDS -> friendItems()
             CarIds.ALBUMS -> albumGroups().take(CAR_ALBUMS_CAP).map { albumItem(it) }
             CarIds.ARTISTS -> withArtistPhotos(artistGroups().take(CAR_ARTISTS_CAP).map { artistItem(it) })
             CarIds.PLAYLISTS -> buildList {
@@ -658,6 +691,7 @@ class CarBrowse(
             CarIds.FRIENDS -> return friendsFolder()
             CarIds.COLLECTION_RADIO -> return collectionRadio()
         }
+        CarIds.friendIdOrNull(id)?.let { friendId -> return savedFriends().firstOrNull { it.id == friendId }?.let { friendItem(it) } }
         CarIds.forYouItemKeyOrNull(id)?.let {
             return forYouEntry(id)?.let { entry -> forYouTile(entry, id) }
         }
@@ -692,6 +726,8 @@ class CarBrowse(
             )
         }
         if (id == CarIds.TRACKS_SHUFFLE) return tracksRequest(null, true)
+        CarIds.friendRecentIdOrNull(id)?.let { return friendRecentRequest(it) }
+        CarIds.parseFriendTrack(id)?.let { (friendId, key) -> return friendTopRequest(friendId, key) }
         CarIds.trackIdOrNull(id)?.let { return tracksRequest(it, null) }
         CarIds.forYouItemKeyOrNull(id)?.let { return forYouRequest(id) }
         if (id == CarIds.HOME_LOVES) return home?.let { homeRequest { it.playLoves() } }
@@ -743,6 +779,9 @@ class CarBrowse(
             CarIds.mixIdOrNull(id) != null ||
             CarIds.parseHomeAlbum(id) != null ||
             CarIds.listenAlongFriendIdOrNull(id) != null ||
+            CarIds.friendIdOrNull(id) != null ||
+            CarIds.friendRecentIdOrNull(id) != null ||
+            CarIds.parseFriendTrack(id) != null ||
             CarIds.albumKeyOrNull(id) != null ||
             CarIds.albumShuffleKeyOrNull(id) != null ||
             CarIds.albumPlayKeyOrNull(id) != null ||
@@ -897,13 +936,82 @@ class CarBrowse(
             id = CarIds.listenAlong(f.id),
             title = f.displayName,
             // A car's grid tile draws two lines: their name, then the track and its artist.
-            subtitle = listOfNotNull(f.cachedTrackName, f.cachedTrackArtist)
-                .filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null },
+            subtitle = carFriendSubtitle(f),
             // Their avatar, else the avatar placeholder (carPlaceholderArt): the tile is the person.
             artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
             album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
             group = CarGroups.ON_AIR,
         )
+    }
+
+    private suspend fun savedFriends(): List<com.parachord.shared.model.Friend> {
+        val read = friends ?: return emptyList()
+        return try {
+            read()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Collection › Friends: every saved friend A-Z; an on-air one says what they're playing. */
+    private suspend fun friendItems(): List<CarItem> =
+        savedFriends().sortedBy { it.displayName.lowercase() }.map { friendItem(it) }
+
+    private fun friendItem(f: com.parachord.shared.model.Friend) = CarItem(
+        id = CarIds.friend(f.id), title = f.displayName,
+        subtitle = if (carIsOnAir(f)) carFriendSubtitle(f) else null,
+        artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
+        album = null, isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
+    )
+
+    /** A friend's tracks from [lookup], or none when there's no source, it fails or is slow. */
+    private suspend fun friendTracks(
+        f: com.parachord.shared.model.Friend,
+        lookup: (suspend (com.parachord.shared.model.Friend) -> List<Track>)?,
+    ): List<Track> {
+        lookup ?: return emptyList()
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(CAR_FRIEND_TRACKS_WAIT_MS) { lookup(f) }.orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun friendTrackKey(t: Track) = "${normalizeStr(t.artist)}|${normalizeStr(t.title)}"
+
+    private suspend fun friendChildren(friendId: String): List<CarItem> {
+        val f = savedFriends().firstOrNull { it.id == friendId } ?: return emptyList()
+        val (recent, top) = kotlinx.coroutines.coroutineScope {
+            val r = async { friendTracks(f, friendRecentTracks) }
+            val t = async { friendTracks(f, friendTopTracks) }
+            r.await() to t.await()
+        }
+        return buildList {
+            if (carIsOnAir(f)) add(playRow(CarIds.listenAlong(f.id), "Listen Along", carFriendSubtitle(f) ?: f.displayName))
+            if (recent.isNotEmpty()) add(playRow(CarIds.friendRecent(f.id), "Play recent listens", countOf(recent.size, "track")))
+            top.distinctBy { friendTrackKey(it) }.forEach { t ->
+                add(songItem(t, CarIds.friendTrack(f.id, friendTrackKey(t))).copy(group = CarGroups.TOP_TRACKS))
+            }
+        }
+    }
+
+    private fun friendContext(f: com.parachord.shared.model.Friend) =
+        PlaybackContext(type = "friend", name = f.displayName, id = "${f.service}:${f.username}")
+
+    private suspend fun friendRecentRequest(friendId: String): CarPlayRequest? {
+        val f = savedFriends().firstOrNull { it.id == friendId } ?: return null
+        return groupRequest(friendTracks(f, friendRecentTracks), null, 0, friendContext(f))
+    }
+
+    private suspend fun friendTopRequest(friendId: String, key: String): CarPlayRequest? {
+        val f = savedFriends().firstOrNull { it.id == friendId } ?: return null
+        val top = friendTracks(f, friendTopTracks).distinctBy { friendTrackKey(it) }
+        val start = top.indexOfFirst { friendTrackKey(it) == key }.takeIf { it >= 0 } ?: return null
+        return groupRequest(top, null, start, friendContext(f))
     }
 
     /**
@@ -1397,7 +1505,7 @@ enum class CarArt { MUSIC, ARTIST, PLAYLIST, PLAY, SHUFFLE, RADIO, LOVED }
  * action plays, a person (an artist, an on-air friend) is the avatar. Null for a folder.
  */
 fun carPlaceholderArt(item: CarItem): CarArt? = if (item.id == CarIds.LOVED) CarArt.LOVED
-else if (CarIds.listenAlongFriendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
+else if (CarIds.listenAlongFriendIdOrNull(item.id) != null || CarIds.friendIdOrNull(item.id) != null) CarArt.ARTIST else when (item.kind) {
     CarItemKind.FOLDER -> null
     CarItemKind.ACTION ->
         when {
@@ -1522,6 +1630,14 @@ internal fun carArtistPageAlbums(
     ).map { it.second }.take(CAR_ARTIST_ALBUMS_CAP)
 }
 
+/** Whether [f] counts as on air in the car: playing now, not hiding it, with a track to show. */
+fun carIsOnAir(f: com.parachord.shared.model.Friend): Boolean =
+    f.isOnAir && !f.hidesListening && !f.cachedTrackName.isNullOrBlank()
+
+/** "track · artist" for a friend's cached now-playing, or null with none. */
+fun carFriendSubtitle(f: com.parachord.shared.model.Friend): String? =
+    listOfNotNull(f.cachedTrackName, f.cachedTrackArtist).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null }
+
 /** Most on-air friends For You lists. */
 const val CAR_ON_AIR_CAP = 10
 
@@ -1530,7 +1646,7 @@ const val CAR_ON_AIR_CAP = 10
  * not hiding their listening, with a track to show; most recent first.
  */
 fun carOnAirFriends(friends: List<com.parachord.shared.model.Friend>): List<com.parachord.shared.model.Friend> =
-    friends.filter { it.isOnAir && !it.hidesListening && !it.cachedTrackName.isNullOrBlank() }
+    friends.filter { carIsOnAir(it) }
         .sortedByDescending { it.cachedTrackTimestamp }
         .take(CAR_ON_AIR_CAP)
 

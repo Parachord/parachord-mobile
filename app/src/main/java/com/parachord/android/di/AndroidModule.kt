@@ -1090,6 +1090,11 @@ val androidModule = module {
             artistAlbums = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistAlbums(name) },
             // For You's On air now: the saved friends' cached now-playing.
             friends = { get<com.parachord.shared.db.dao.FriendDao>().getAllFriendsSync() },
+            // A friend's page: their recent listens and top tracks (the phone's friend page sources).
+            friendRecentTracks = { f ->
+                com.parachord.shared.repository.firstRecentTracks(get<com.parachord.shared.repository.FriendsRepository>(), f)
+            },
+            friendTopTracks = { f -> get<com.parachord.shared.repository.FriendsRepository>().listenerTopTracks(f.service, f.username) },
             // Home's Jump back in and Made from your listening, at the top of For You.
             home = run {
                 val trackDao: com.parachord.shared.db.dao.TrackDao = get()

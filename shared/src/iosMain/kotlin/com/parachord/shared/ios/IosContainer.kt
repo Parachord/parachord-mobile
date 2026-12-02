@@ -2080,6 +2080,9 @@ class IosContainer private constructor() {
             artistAlbums = { name -> metadataService.getArtistAlbums(name) },
             // For You's On air now: the saved friends' cached now-playing.
             friends = { friendDao.getAllFriendsSync() },
+            // A friend's page: their recent listens and top tracks (the phone's friend page sources).
+            friendRecentTracks = { f -> com.parachord.shared.repository.firstRecentTracks(friendsRepository, f) },
+            friendTopTracks = { f -> friendsRepository.listenerTopTracks(f.service, f.username) },
             // Home's Jump back in and Made from your listening, at the top of For You.
             home = com.parachord.shared.car.RepositoryCarHome(
                 playlists = { playlistDao.getAllSync() },

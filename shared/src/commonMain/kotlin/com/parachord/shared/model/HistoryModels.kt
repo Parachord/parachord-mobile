@@ -39,4 +39,10 @@ data class RecentTrack(
     val timestamp: Long = 0,
     val source: String = "",
     val nowPlaying: Boolean = false,
-)
+) {
+    /** A metadata-only track (it resolves when it plays), as the friend page plays a recent listen. */
+    fun toTrack() = Track(
+        id = "friend-recent-${title.hashCode()}-${artist.hashCode()}",
+        title = title, artist = artist, album = album, artworkUrl = artworkUrl,
+    )
+}
