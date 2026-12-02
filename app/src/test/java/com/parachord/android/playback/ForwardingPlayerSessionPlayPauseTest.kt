@@ -149,7 +149,7 @@ class ForwardingPlayerSessionPlayPauseTest {
         assertNull(sessionPlayPauseAction(play = false, isPlaying = false, isPlayStarting = false))
     }
 
-    private fun voiceMissWrapper(own: Boolean, now: Long = 100L): Pair<PlaybackService.ExternalPlaybackForwardingPlayer, androidx.media3.exoplayer.ExoPlayer> {
+    private fun voiceMissWrapper(external: Boolean, now: Long = 100L): Pair<PlaybackService.ExternalPlaybackForwardingPlayer, androidx.media3.exoplayer.ExoPlayer> {
         val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
         every { delegate.playbackState } returns Player.STATE_READY
         every { delegate.isCommandAvailable(any()) } returns true
@@ -160,35 +160,35 @@ class ForwardingPlayerSessionPlayPauseTest {
         every { controller.isExternalPlaybackActive } returns false
         val w = PlaybackService.ExternalPlaybackForwardingPlayer(
             delegate, controller, PlaybackStateHolder(),
-            callerIsOwnController = { own }, nowMs = { now },
+            callerIsExternalController = { external }, nowMs = { now },
         )
         w.swallowPlayUntilMs = 1_000L
         return w to delegate
     }
 
     @Test fun `after a voice miss the car's play within the window is swallowed once`() {
-        val (w, delegate) = voiceMissWrapper(own = false)
+        val (w, delegate) = voiceMissWrapper(external = true)
         w.play()
         verify(exactly = 0) { delegate.play() }
         w.play()
         verify(exactly = 1) { delegate.play() }
     }
 
-    @Test fun `after a voice miss Parachord's own play is not swallowed`() {
-        val (w, delegate) = voiceMissWrapper(own = true)
+    @Test fun `after a voice miss a play from an own or unidentified caller is not swallowed`() {
+        val (w, delegate) = voiceMissWrapper(external = false)
         w.play()
         verify(exactly = 1) { delegate.play() }
     }
 
     @Test fun `after a voice miss a seek ends the window`() {
-        val (w, delegate) = voiceMissWrapper(own = false)
+        val (w, delegate) = voiceMissWrapper(external = true)
         w.seekTo(5_000L)
         w.play()
         verify(exactly = 1) { delegate.play() }
     }
 
     @Test fun `a play after the window is not swallowed`() {
-        val (w, delegate) = voiceMissWrapper(own = false, now = 2_000L)
+        val (w, delegate) = voiceMissWrapper(external = true, now = 2_000L)
         w.play()
         verify(exactly = 1) { delegate.play() }
     }

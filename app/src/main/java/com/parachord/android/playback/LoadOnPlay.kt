@@ -111,8 +111,21 @@ internal fun failedPlayAwaitsLoadAfterCarStop(
 
 /**
  * Whether a play() is Media3's echo after a voice miss and should start nothing:
- * inside the window, and from an external controller (the car or assistant). Parachord's
- * own MediaController (a local track advancing, an engine hand-off) is never swallowed.
+ * inside the window, and from a known external controller (the car or assistant).
+ * Parachord's own MediaController (a local track advancing, an engine hand-off) and
+ * a caller nobody can identify are never swallowed.
  */
-internal fun voiceMissSwallowsPlay(nowMs: Long, untilMs: Long, fromOwnController: Boolean): Boolean =
-    !fromOwnController && nowMs < untilMs
+internal fun voiceMissSwallowsPlay(nowMs: Long, untilMs: Long, fromExternalController: Boolean): Boolean =
+    fromExternalController && nowMs < untilMs
+
+/** A controller is external only when the session names it and it isn't this app's own. */
+internal fun callerIsExternal(controllerPackage: String?, ownPackage: String): Boolean =
+    controllerPackage != null && controllerPackage != ownPackage
+
+/**
+ * Arm the swallow only where Media3 follows the answer with a play: the
+ * play-from-search path (onSetMediaItems). onAddMediaItems is answered with an add
+ * only, so a Play after it is the person's.
+ */
+internal fun voiceMissArmsSwallow(missOrNotReady: Boolean, mediaFollowsWithPlay: Boolean): Boolean =
+    missOrNotReady && mediaFollowsWithPlay

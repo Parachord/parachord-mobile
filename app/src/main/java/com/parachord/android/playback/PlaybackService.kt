@@ -427,7 +427,7 @@ class PlaybackService : MediaLibraryService() {
             playbackController = playbackController,
             stateHolder = stateHolder,
             artworkUriMapper = { url -> MediaArtworkProvider.uriFor(packageName, url) },
-            callerIsOwnController = { mediaSession?.controllerForCurrentRequest?.packageName == packageName },
+            callerIsExternalController = { callerIsExternal(mediaSession?.controllerForCurrentRequest?.packageName, packageName) },
         )
         forwardingPlayer = wrapper
 
@@ -835,6 +835,8 @@ class PlaybackService : MediaLibraryService() {
         complete: (List<MediaItem>) -> Unit,
         cancel: () -> Unit,
         placeholder: () -> MediaItem,
+        /** Media3 sends a play after this answer (play-from-search's set path), not after an add. */
+        mediaFollowsWithPlay: Boolean,
     ) {
         serviceScope.launch {
             var done = false
@@ -842,7 +844,7 @@ class PlaybackService : MediaLibraryService() {
                 when (val outcome = voiceOutcome(first.requestMetadata.searchQuery, first.requestMetadata.extras)) {
                     VoiceOutcome.Resume -> Unit
                     VoiceOutcome.NotFound, VoiceOutcome.NotReady -> {
-                        armPlaySwallow()
+                        if (voiceMissArmsSwallow(true, mediaFollowsWithPlay)) armPlaySwallow()
                         announceVoiceFailure(outcome)
                     }
                     is VoiceOutcome.Play -> {
@@ -1001,6 +1003,7 @@ class PlaybackService : MediaLibraryService() {
                     complete = { future.set(it) },
                     cancel = { future.cancel(false) },
                     placeholder = { silencePlaceholderFor(first) },
+                    mediaFollowsWithPlay = false,
                 )
                 return future
             }
@@ -1073,6 +1076,7 @@ class PlaybackService : MediaLibraryService() {
                     },
                     cancel = { future.cancel(false) },
                     placeholder = { silencePlaceholderFor(first) },
+                    mediaFollowsWithPlay = true,
                 )
                 return future
             }
@@ -2093,8 +2097,8 @@ class PlaybackService : MediaLibraryService() {
         private val playbackController: PlaybackController,
         private val stateHolder: PlaybackStateHolder,
         private val artworkUriMapper: (String) -> Uri? = { Uri.parse(it) },
-        /** Whether the command being handled came from Parachord's own MediaController (never a car or assistant). */
-        private val callerIsOwnController: () -> Boolean = { false },
+        /** Whether the command being handled came from a known external controller (the car or an assistant); false for our own or an unidentified one. */
+        private val callerIsExternalController: () -> Boolean = { false },
         private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     ) : ForwardingPlayer(delegate) {
 
@@ -2398,7 +2402,7 @@ class PlaybackService : MediaLibraryService() {
             val swallowUntil = swallowPlayUntilMs
             if (swallowUntil != 0L) {
                 swallowPlayUntilMs = 0L // one-shot
-                if (voiceMissSwallowsPlay(nowMs(), swallowUntil, callerIsOwnController())) {
+                if (voiceMissSwallowsPlay(nowMs(), swallowUntil, callerIsExternalController())) {
                     Log.d(TAG, "Voice: swallowing the play that follows a miss")
                     return
                 }

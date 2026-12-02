@@ -82,4 +82,22 @@ class LoadOnPlayTest {
         // Everything else is the shared rule.
         assertTrue(failedPlayAwaitsLoadAfterCarStop(PlayFailure.NO_SOURCE, advancing = false, spinoffMode = false, stoppedByCar = false))
     }
+
+    @Test fun `only a known external controller's play inside the window is swallowed`() {
+        assertEquals(true, voiceMissSwallowsPlay(nowMs = 100, untilMs = 200, fromExternalController = true))
+        assertEquals(false, voiceMissSwallowsPlay(nowMs = 100, untilMs = 200, fromExternalController = false))
+        assertEquals(false, voiceMissSwallowsPlay(nowMs = 300, untilMs = 200, fromExternalController = true))
+    }
+
+    @Test fun `no controller for the request is not an external one`() {
+        assertEquals(false, callerIsExternal(controllerPackage = null, ownPackage = "p"))
+        assertEquals(false, callerIsExternal(controllerPackage = "p", ownPackage = "p"))
+        assertEquals(true, callerIsExternal(controllerPackage = "com.google.android.projection.gearhead", ownPackage = "p"))
+    }
+
+    @Test fun `only the play-from-search path arms the swallow`() {
+        assertEquals(true, voiceMissArmsSwallow(missOrNotReady = true, mediaFollowsWithPlay = true))
+        assertEquals(false, voiceMissArmsSwallow(missOrNotReady = true, mediaFollowsWithPlay = false))
+        assertEquals(false, voiceMissArmsSwallow(missOrNotReady = false, mediaFollowsWithPlay = true))
+    }
 }
