@@ -100,7 +100,8 @@ class PlaybackService : MediaLibraryService() {
     private val queueManager: QueueManager by inject()
     private val carBrowse: CarBrowse by inject()
     private val carVoice: com.parachord.shared.car.CarVoice by inject()
-    private val VOICE_SEARCH_TIMEOUT_MS = 8_000L
+    private val SWALLOW_PLAY_WINDOW_MS = 1_500L
+    private val pluginManager: com.parachord.shared.plugin.PluginManager by inject()
     private val libraryRepository: com.parachord.shared.repository.LibraryRepository by inject()
     private val metadataService: com.parachord.shared.metadata.MetadataService by inject()
     private val trackResolverCache: com.parachord.android.resolver.TrackResolverCache by inject()
@@ -735,10 +736,10 @@ class PlaybackService : MediaLibraryService() {
         data object Resume : VoiceOutcome
         data class Play(val request: com.parachord.shared.car.CarPlayRequest) : VoiceOutcome
         data object NotFound : VoiceOutcome
+        data object NotReady : VoiceOutcome
     }
 
     private suspend fun voiceOutcome(query: String?, extras: android.os.Bundle?): VoiceOutcome {
-        playbackController.awaitConnected()
         val request = com.parachord.shared.car.carVoiceRequest(
             query = query,
             focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS),
@@ -746,34 +747,54 @@ class PlaybackService : MediaLibraryService() {
             album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
             title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
         )
-        val plan = com.parachord.shared.car.carVoicePlan(request, stateHolder.state.value.currentTrack != null)
+        // Start-up (the controller, the plug-in host) has its own cap, outside the
+        // search's clock: a cold car is "not ready", never "not found".
+        val plan = kotlinx.coroutines.withTimeoutOrNull(com.parachord.shared.car.CAR_VOICE_START_WAIT_MS) {
+            playbackController.awaitConnected()
+            com.parachord.shared.car.carVoicePlan(request, stateHolder.state.value.currentTrack != null).also {
+                if (it == com.parachord.shared.car.CarVoicePlan.SEARCH) pluginManager.ensureInitialized()
+            }
+        } ?: run {
+            Log.w(TAG, "Voice: app not ready for $request")
+            return VoiceOutcome.NotReady
+        }
         return try {
-            val play = when (plan) {
-                com.parachord.shared.car.CarVoicePlan.RESUME_CURRENT -> return VoiceOutcome.Resume
+            when (plan) {
+                com.parachord.shared.car.CarVoicePlan.RESUME_CURRENT -> VoiceOutcome.Resume
                 com.parachord.shared.car.CarVoicePlan.COLLECTION_RADIO ->
                     carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO)
-                com.parachord.shared.car.CarVoicePlan.SEARCH ->
-                    kotlinx.coroutines.withTimeoutOrNull(VOICE_SEARCH_TIMEOUT_MS) { carVoice.play(request) }
-            }
-            if (play == null) {
-                Log.w(TAG, "Voice: nothing found for $request")
-                VoiceOutcome.NotFound
-            } else {
-                Log.d(TAG, "Voice: $request (${play.tracks.size} tracks)")
-                VoiceOutcome.Play(play)
-            }
+                        ?.let { VoiceOutcome.Play(it) } ?: VoiceOutcome.NotFound
+                com.parachord.shared.car.CarVoicePlan.SEARCH -> when (val answer = carVoice.answer(request)) {
+                    is com.parachord.shared.car.CarVoiceAnswer.Play -> VoiceOutcome.Play(answer.request)
+                    com.parachord.shared.car.CarVoiceAnswer.NotFound -> VoiceOutcome.NotFound
+                    com.parachord.shared.car.CarVoiceAnswer.NotReady -> VoiceOutcome.NotReady
+                }
+            }.also { Log.d(TAG, "Voice: $request -> $it") }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "Voice: lookup failed for $request", e)
-            VoiceOutcome.NotFound
+            VoiceOutcome.NotReady
         }
     }
 
-    /** A miss changes nothing that plays; it only tells the car. */
-    private fun announceVoiceNotFound() {
-        stateHolder.update {
-            copy(playbackError = com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE)
+    /** A miss or a not-ready changes nothing that plays; it only tells the car. */
+    private fun announceVoiceFailure(outcome: VoiceOutcome) {
+        val message = if (outcome == VoiceOutcome.NotReady) {
+            com.parachord.shared.car.CarMessages.VOICE_NOT_READY
+        } else {
+            com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE
         }
+        stateHolder.update { copy(playbackError = message) }
+    }
+
+    /**
+     * Media3 plays after answering a play-from-search (MediaSessionLegacyStub:
+     * after the set-items future succeeds it calls prepare / seek / play), even
+     * when we answered with nothing new. After a miss the next play within this
+     * window is that echo: swallowed, so nothing starts and the error stays.
+     */
+    private fun armPlaySwallow() {
+        forwardingPlayer?.swallowPlayUntilMs = android.os.SystemClock.elapsedRealtime() + SWALLOW_PLAY_WINDOW_MS
     }
 
     /** The assistant intent path (no media session callback to answer): carry the outcome out. */
@@ -782,7 +803,7 @@ class PlaybackService : MediaLibraryService() {
             when (val outcome = voiceOutcome(query, extras)) {
                 VoiceOutcome.Resume ->
                     if (!stateHolder.state.value.isPlaying) playbackController.togglePlayPause()
-                VoiceOutcome.NotFound -> announceVoiceNotFound()
+                VoiceOutcome.NotFound, VoiceOutcome.NotReady -> announceVoiceFailure(outcome)
                 is VoiceOutcome.Play -> {
                     playbackController.notePlayRequested()
                     playCarRequest(outcome.request)
@@ -812,7 +833,10 @@ class PlaybackService : MediaLibraryService() {
             try {
                 when (val outcome = voiceOutcome(first.requestMetadata.searchQuery, first.requestMetadata.extras)) {
                     VoiceOutcome.Resume -> Unit
-                    VoiceOutcome.NotFound -> announceVoiceNotFound()
+                    VoiceOutcome.NotFound, VoiceOutcome.NotReady -> {
+                        armPlaySwallow()
+                        announceVoiceFailure(outcome)
+                    }
                     is VoiceOutcome.Play -> {
                         // Once per real play, before Media3's own play() follows.
                         playbackController.notePlayRequested()
@@ -2066,6 +2090,9 @@ class PlaybackService : MediaLibraryService() {
         /** When true, next/prev commands are available and routed to PlaybackController. */
         var externalMode = false
 
+        /** Until this elapsed-realtime, the next play() is Media3's echo after a voice miss (see armPlaySwallow). */
+        @Volatile var swallowPlayUntilMs = 0L
+
         /**
          * The session's play or pause goes to the controller's
          * togglePlayPause only while both this player and the controller
@@ -2353,6 +2380,15 @@ class PlaybackService : MediaLibraryService() {
             // goes to ExoPlayer: a backstop only, the routing below never
             // sends the controller's own play back to it.
             if (inControllerPlayPause) { super.play(); return }
+            // The play Media3 sends after a voice miss: nothing starts.
+            if (swallowPlayUntilMs != 0L) {
+                val swallow = android.os.SystemClock.elapsedRealtime() < swallowPlayUntilMs
+                swallowPlayUntilMs = 0L
+                if (swallow) {
+                    Log.d(TAG, "Voice: swallowing the play that follows a miss")
+                    return
+                }
+            }
             val external = playPauseGoesToController()
             if (external && playbackController.wasRecentlyUserPaused()) {
                 Log.w(TAG, "Suppressing wrapper.play() — recent user pause (sincePauseMs=${playbackController.msSinceLastUserPause()})")
@@ -2388,6 +2424,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun pause() {
+            swallowPlayUntilMs = 0L // any other command ends the voice-miss window
             // External-mode togglePlayPause is SYMMETRIC: pause-when-playing,
             // resume-when-paused. So a wrapper.pause() that arrives while
             // we're already paused (e.g. spurious MediaSession command during

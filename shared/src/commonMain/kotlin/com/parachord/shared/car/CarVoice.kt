@@ -5,6 +5,8 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.resolver.normalizeStr
 import com.parachord.shared.resolver.selectBestMatch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * "Hey Google, play X on Parachord" (Android) and Siri's play intent (iOS):
@@ -64,6 +66,26 @@ fun carVoiceRequest(
     return CarVoiceRequest.Words(q)
 }
 
+/**
+ * How long a voice request waits for the app to start (the playback controller
+ * and the plug-in host): once, before the search clock begins.
+ */
+const val CAR_VOICE_START_WAIT_MS = 20_000L
+
+/** How long the search itself may take; no answer is "not ready", not "not found". */
+const val CAR_VOICE_SEARCH_WAIT_MS = 8_000L
+
+/** What a voice request came to, for the car to act on or say. */
+sealed interface CarVoiceAnswer {
+    data class Play(val request: CarPlayRequest) : CarVoiceAnswer
+
+    /** The search answered and the music isn't there: [CarMessages.NOTHING_FOUND_FOR_VOICE]. */
+    data object NotFound : CarVoiceAnswer
+
+    /** The app couldn't answer yet (starting, offline, slow): [CarMessages.VOICE_NOT_READY]. */
+    data object NotReady : CarVoiceAnswer
+}
+
 /** What a service does with a voice request, decided before anything is handed to the media session. */
 enum class CarVoicePlan {
     /** "Play Parachord" with something queued: Play carries on, the session's own play does it. */
@@ -99,7 +121,30 @@ class CarVoice(
     private val artistTopSongs: suspend (String) -> CatalogQueue?,
     private val album: suspend (String, String) -> CatalogQueue?,
     private val songs: suspend () -> List<Track>,
+    private val searchWaitMs: Long = CAR_VOICE_SEARCH_WAIT_MS,
+    private val topSongsWaitMs: Long = CAR_TOP_TRACKS_WAIT_MS,
 ) {
+    private class NotReadyException : Exception()
+
+    /** The search, bounded: no answer in time, or a failed one, is [CarVoiceAnswer.NotReady]. */
+    private suspend fun searchBounded(query: String, limit: Int): List<TrackSearchResult> {
+        val found = try {
+            withTimeoutOrNull(searchWaitMs) { search(query, limit) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        return found ?: throw NotReadyException()
+    }
+
+    /** A hit, a miss, or not ready. */
+    suspend fun answer(request: CarVoiceRequest): CarVoiceAnswer = try {
+        play(request)?.let { CarVoiceAnswer.Play(it) } ?: CarVoiceAnswer.NotFound
+    } catch (e: NotReadyException) {
+        CarVoiceAnswer.NotReady
+    }
+
     /** What to play, or null for [CarVoiceRequest.Resume] and when nothing was found. */
     suspend fun play(request: CarVoiceRequest): CarPlayRequest? = when (request) {
         CarVoiceRequest.Resume -> null
@@ -113,21 +158,21 @@ class CarVoice(
         q?.takeIf { it.tracks.isNotEmpty() }?.let { CarPlayRequest(it.tracks, 0, null, it.context) }
 
     private suspend fun artist(name: String): CarPlayRequest? {
-        queueOf(artistTopSongs(name))?.let { return it }
+        queueOf(withTimeoutOrNull(topSongsWaitMs) { artistTopSongs(name) })?.let { return it }
         val key = normalizeStr(name)
         val own = songs().filter { normalizeStr(it.artist) == key }
         return own.takeIf { it.isNotEmpty() }?.let { CarPlayRequest(it, 0, null) }
     }
 
     private suspend fun albumPlay(title: String, artist: String?): CarPlayRequest? {
-        val owner = artist ?: search(title, SEARCH_LIMIT)
+        val owner = artist ?: searchBounded(title, SEARCH_LIMIT)
             .firstOrNull { it.album != null && normalizeStr(it.album) == normalizeStr(title) }?.artist
             ?: return null
-        return queueOf(album(title, owner))
+        return queueOf(withTimeoutOrNull(topSongsWaitMs) { album(title, owner) })
     }
 
     private suspend fun track(title: String, artist: String?, query: String?): CarPlayRequest? {
-        val results = search(listOfNotNull(artist, title).joinToString(" "), SEARCH_LIMIT)
+        val results = searchBounded(listOfNotNull(artist, title).joinToString(" "), SEARCH_LIMIT)
         val best = selectBestMatch(results, title, artist.orEmpty(), titleOf = { it.title }, artistOf = { it.artist })
             // Never the first result (#520). A guessed "X by Y" ("Stand by Me") is
             // searched as the words said.
@@ -136,7 +181,7 @@ class CarVoice(
     }
 
     private suspend fun words(query: String): CarPlayRequest? {
-        val results = search(query, SEARCH_LIMIT)
+        val results = searchBounded(query, SEARCH_LIMIT)
         if (results.isEmpty()) return null
         val key = normalizeStr(query)
         if (key.isNotEmpty()) {
@@ -144,7 +189,7 @@ class CarVoice(
                 artist(hit.artist)?.let { return it }
             }
             results.firstOrNull { it.album != null && normalizeStr(it.album) == key }?.let { hit ->
-                queueOf(album(hit.album!!, hit.artist))?.let { return it }
+                queueOf(withTimeoutOrNull(topSongsWaitMs) { album(hit.album!!, hit.artist) })?.let { return it }
             }
         }
         return CarPlayRequest(listOf(carVoiceTrack(results.first())), 0, null)

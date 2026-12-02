@@ -4,6 +4,7 @@ import com.parachord.shared.metadata.TrackSearchResult
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.playback.PlaybackContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -130,5 +131,57 @@ class CarVoiceTest {
         assertEquals(CarVoicePlan.COLLECTION_RADIO, carVoicePlan(CarVoiceRequest.Resume, hasCurrentTrack = false))
         assertEquals(CarVoicePlan.SEARCH, carVoicePlan(CarVoiceRequest.Words("x"), hasCurrentTrack = true))
         assertEquals(CarVoicePlan.SEARCH, carVoicePlan(CarVoiceRequest.Artist("x"), hasCurrentTrack = false))
+    }
+
+    @Test
+    fun `a search that does not answer in time is not ready and not a miss`() = runTest {
+        val slow = CarVoice(
+            search = { _, _ -> delay(CAR_VOICE_SEARCH_WAIT_MS * 10); emptyList() },
+            artistTopSongs = { null },
+            album = { _, _ -> null },
+            songs = { emptyList() },
+        )
+        assertEquals(CarVoiceAnswer.NotReady, slow.answer(CarVoiceRequest.Words("radiohead")))
+    }
+
+    @Test
+    fun `a search that finds nothing is a miss`() = runTest {
+        assertEquals(CarVoiceAnswer.NotFound, voice().answer(CarVoiceRequest.Words("zzz")))
+    }
+
+    @Test
+    fun `a search that throws is not ready`() = runTest {
+        val broken = CarVoice(
+            search = { _, _ -> error("offline") },
+            artistTopSongs = { null },
+            album = { _, _ -> null },
+            songs = { emptyList() },
+        )
+        assertEquals(CarVoiceAnswer.NotReady, broken.answer(CarVoiceRequest.Words("x")))
+    }
+
+    @Test
+    fun `slow top songs fall back to the library tracks`() = runTest {
+        val songs = listOf(track("Mine", "Radiohead"))
+        val slowTop = CarVoice(
+            search = { _, _ -> emptyList() },
+            artistTopSongs = { delay(CAR_TOP_TRACKS_WAIT_MS * 10); queue("Late") },
+            album = { _, _ -> null },
+            songs = { songs },
+        )
+        val play = slowTop.play(CarVoiceRequest.Artist("Radiohead"))
+        assertEquals(listOf("Mine"), play?.tracks?.map { it.title })
+    }
+
+    @Test
+    fun `a hit answers with the play`() = runTest {
+        val answer = voice(top = queue("One")).answer(CarVoiceRequest.Artist("A"))
+        assertEquals(listOf("One"), (answer as CarVoiceAnswer.Play).request.tracks.map { it.title })
+    }
+
+    @Test
+    fun `the waits are bounded`() {
+        assertEquals(8_000L, CAR_VOICE_SEARCH_WAIT_MS)
+        assertEquals(20_000L, CAR_VOICE_START_WAIT_MS)
     }
 }
