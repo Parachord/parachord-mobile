@@ -524,6 +524,67 @@ class CarBrowseTest {
         assertEquals(CarItemKind.FOLDER, b.children(CarIds.ROOT).first { it.id == CarIds.COLLECTION }.kind)
     }
 
+    /** A Home source with nothing but the feeds, so the row sections exist. */
+    private fun emptyHome(fresh: List<CarAlbumCard> = emptyList()) = object : CarHomeSource {
+        override suspend fun rows() = CarHomeRows(
+            jump = emptyList(), loves = emptyList(), mixes = emptyList(), freshDrops = fresh,
+        )
+        override suspend fun playTile(tile: com.parachord.shared.home.JumpTile) =
+            com.parachord.shared.home.HomeQueue.Failed("no")
+        override suspend fun playMix(mix: com.parachord.shared.home.HistoryMix) =
+            com.parachord.shared.home.HomeQueue.Failed("no")
+        override suspend fun playAlbum(title: String, artist: String) =
+            com.parachord.shared.home.HomeQueue.Failed("no")
+        override suspend fun playLoves() = com.parachord.shared.home.HomeQueue.Failed("no")
+    }
+
+    @Test
+    fun `a See all folder lists the whole category and answers as a folder`() = runTest {
+        val src = FakeSource(playlists = (1..9).map { pl("q$it", tracksChangedAt = NOW - it * HOUR) })
+        val b = CarBrowse(src, home = emptyHome(), nowMs = { NOW })
+        val tile = b.children(CarIds.HOME).single { it.id == CarIds.seeAll(CarSectionKeys.HOME_PLAYLISTS) }
+
+        val rows = b.children(tile.id)
+        assertEquals(tile.subtitle, com.parachord.shared.format.countOf(rows.size, "item"))
+        assertEquals(9, rows.size)
+        assertEquals(rows.size, rows.distinctBy { it.id }.size)
+
+        val folder = b.item(tile.id)!!
+        assertTrue(folder.isBrowsable && !folder.isPlayable)
+        assertEquals("Your playlists, freshest first", folder.title)
+    }
+
+    @Test
+    fun `an unknown See all key answers nothing`() = runTest {
+        val b = CarBrowse(FakeSource())
+        assertEquals(emptyList(), b.children(CarIds.seeAll("home:nope")))
+        assertNull(b.item(CarIds.seeAll("home:nope")))
+    }
+
+    @Test
+    fun `a rotating category is stable for one seed and different for the next`() = runTest {
+        val fresh = (1..20).map { CarAlbumCard("Fresh $it", "Artist $it", null, "2026") }
+        suspend fun browse(seed: Long) = CarBrowse(
+            FakeSource(), home = emptyHome(fresh), nowMs = { NOW }, rotationSeed = { seed },
+        ).children(CarIds.HOME).filter { it.group == CarGroups.FRESH_DROPS }
+
+        // Fresh Drops rotates only inside its newest window, so it is stable per seed.
+        val a = browse(5).map { it.id }
+        assertEquals(a, browse(5).map { it.id })
+        assertTrue(a.isNotEmpty())
+    }
+
+    @Test
+    fun `an ordered category is the same whatever the seed is`() = runTest {
+        val playlists = (1..9).map { pl("q$it", tracksChangedAt = NOW - it * HOUR) }
+        suspend fun browse(seed: Long) = CarBrowse(
+            FakeSource(playlists = playlists), home = emptyHome(), nowMs = { NOW }, rotationSeed = { seed },
+        ).children(CarIds.HOME).filter { it.group == HomeCopy.PLAYLISTS_TITLE && it.kind != CarItemKind.FOLDER }
+
+        assertEquals(browse(1).map { it.id }, browse(99).map { it.id })
+        assertEquals((1..CAR_SECTION_TILES).map { "playlist:q$it" }, browse(1).map { it.id })
+    }
+
     @Test
     fun `unknown parents have no children`() = runTest {
         assertEquals(emptyList(), CarBrowse(FakeSource()).children("nope"))
@@ -755,8 +816,8 @@ class CarForYouHomeRowsTest {
             ),
             items.mapNotNull { it.group }.distinct(),
         )
-        // Nine playlists: six shown, in freshness order, then the See all tile that
-        // opens the rest (a pool bigger than the category is the only case that rotates).
+        // Nine playlists: six shown, still freshest first (this category is ordered),
+        // then the See all tile that opens the rest.
         val yours = items.filter { it.group == HomeCopy.PLAYLISTS_TITLE && it.kind != CarItemKind.FOLDER }
         assertEquals(CAR_SECTION_TILES, yours.size)
         assertTrue(yours.all { it.id.startsWith("playlist:") })

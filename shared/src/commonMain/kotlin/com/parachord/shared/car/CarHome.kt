@@ -1,7 +1,6 @@
 package com.parachord.shared.car
 
 import com.parachord.shared.home.HOME_RECENT_LOVES
-import com.parachord.shared.home.HOME_ROW_CARDS
 import com.parachord.shared.home.HistoryMix
 import com.parachord.shared.home.HomeQueue
 import com.parachord.shared.home.HomeQueues
@@ -22,7 +21,8 @@ import kotlinx.coroutines.launch
  * Home's top rows as the car's For You shows them: Jump back in (Home's own
  * [jumpBackInTiles]: a playlist, Recent Loves, the album behind the latest love,
  * a mix, never the one already playing) and Made from your listening (Recent
- * Loves, then the history mixes, up to [HOME_ROW_CARDS]).
+ * Loves, then the history mixes). The pools are whole: the car's categories
+ * sample what they show and their See all tile lists the rest ([CarSection]).
  */
 data class CarHomeRows(
     val jump: List<JumpTile>,

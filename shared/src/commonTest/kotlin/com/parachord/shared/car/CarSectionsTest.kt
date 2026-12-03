@@ -130,6 +130,67 @@ class CarSectionsTest {
     }
 
     @Test
+    fun `an ordered category keeps its order and still offers the rest behind See all`() {
+        val pool = (0 until 20).map { tile("p$it") }
+        val section = CarSection("home:playlists", "Your playlists", pool, rotation = CarRotation.NONE)
+        val shown = carSectionItems(section, seed = 9, used = HashSet())
+
+        assertEquals(pool.take(CAR_SECTION_TILES).map { it.id }, shown.dropLast(1).map { it.id })
+        assertEquals("20 items", shown.last().subtitle)
+    }
+
+    @Test
+    fun `a head-rotated category only ever shows items from the newest window`() {
+        val pool = (0 until 40).map { tile("f$it") }
+        val section = CarSection(
+            "home:fresh-drops", "Fresh Drops", pool,
+            rotation = CarRotation.HEAD, headWindow = CAR_SECTION_TILES * 3,
+        )
+        val newest = pool.take(CAR_SECTION_TILES * 3).map { it.id }.toSet()
+        // Stable across several seeds, and never past the window the category promises.
+        for (seed in 1L..12L) {
+            val shown = carSectionItems(section, seed = seed, used = HashSet())
+            assertTrue(shown.dropLast(1).all { it.id in newest }, "seed $seed escaped the window")
+        }
+    }
+
+    @Test
+    fun `a See all tile carries the layout of the category it expands`() {
+        val pool = (0 until 10).map { tile("a$it") }
+        val artists = CarSection("rec:artist", "Artists", pool, layout = CarItemLayout.ICON_GRID)
+        val albums = CarSection("rec:album", "Albums", pool, layout = CarItemLayout.GRID)
+
+        assertEquals(CarItemLayout.ICON_GRID, carSectionItems(artists, 1, HashSet()).last().layout)
+        assertEquals(CarItemLayout.GRID, carSectionItems(albums, 1, HashSet()).last().layout)
+    }
+
+    @Test
+    fun `the count on the tile is the number of rows the folder lists`() {
+        val pool = (0 until 30).map { tile("a$it") }
+        val section = CarSection("home:critical-darlings", "Critical Darlings", pool)
+        val shown = carSectionItems(section, seed = 4, used = HashSet())
+        assertEquals("${pool.size} items", shown.last().subtitle)
+        // The folder's rows are exactly the pool, so the tile can't promise 30 and list 20.
+        assertEquals(pool.map { it.id }, seeAllPool(section).map { it.id })
+    }
+
+    @Test
+    fun `a pool of exactly the category size gets no See all but one more does`() {
+        val exact = CarSection("home:a", "A", (0 until CAR_SECTION_TILES).map { tile("e$it") })
+        assertEquals(CAR_SECTION_TILES, carSectionItems(exact, 1, HashSet()).size)
+        val oneMore = CarSection("home:b", "B", (0 until CAR_SECTION_TILES + 1).map { tile("x$it") })
+        val shown = carSectionItems(oneMore, 1, HashSet())
+        assertEquals(CAR_SECTION_TILES + 1, shown.size)
+        assertTrue(shown.last().isBrowsable)
+    }
+
+    @Test
+    fun `the expanded pool is capped`() {
+        val many = CarSection("home:c", "C", (0 until CAR_SEE_ALL_CAP + 50).map { tile("z$it") })
+        assertEquals(CAR_SEE_ALL_CAP, seeAllPool(many).size)
+    }
+
+    @Test
     fun `a See all id round-trips and only See all folders parse`() {
         assertEquals("home:fresh-drops", CarIds.seeAllKeyOrNull(CarIds.seeAll("home:fresh-drops")))
         assertEquals("rec:album", CarIds.seeAllKeyOrNull(CarIds.seeAll("rec:album")))

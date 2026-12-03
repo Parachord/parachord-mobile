@@ -10,13 +10,13 @@ import kotlinx.datetime.toLocalDateTime
  * opens a folder listing the rest (Media Center draws no horizontal rows, so a
  * browsable tile is the only "expand" the browse protocol has).
  */
-const val CAR_SECTION_TILES = 6
+internal const val CAR_SECTION_TILES = 6
 
 /** The most a See all folder lists. */
-const val CAR_SEE_ALL_CAP = 200
+internal const val CAR_SEE_ALL_CAP = 200
 
 /** Hours per rotation step. */
-const val CAR_ROTATION_HOURS = 3
+internal const val CAR_ROTATION_HOURS = 3
 
 /**
  * The seed a category's sample is drawn with: the **local day of month** and the
@@ -27,7 +27,7 @@ const val CAR_ROTATION_HOURS = 3
  * there is no stored cursor, so nothing to migrate, sync or back up, and every
  * car host reading the tree inside the same window sees the same order.
  */
-fun carRotationSeed(
+internal fun carRotationSeed(
     now: Instant = Clock.System.now(),
     zone: TimeZone = TimeZone.currentSystemDefault(),
 ): Long {
@@ -78,8 +78,25 @@ internal fun <T> carRotate(
     .take(count)
     .toList()
 
+/**
+ * How much freedom a category's sample has. An ordered feed keeps its own order:
+ * playlists are freshest-first and Fresh Drops is newest-first, so shuffling them
+ * would hide what the category promises. [HEAD] rotates within the first
+ * [headWindow] items only — variety, without letting an old release outrank a new one.
+ */
+internal enum class CarRotation {
+    /** Keep the pool's order; show its first `count`. */
+    NONE,
+
+    /** Rotate the whole pool. */
+    FULL,
+
+    /** Rotate within the pool's first [headWindow] items (the newest/best ranked). */
+    HEAD,
+}
+
 /** Stable keys for the categories that can expand, used in a See all folder's id. */
-object CarSectionKeys {
+internal object CarSectionKeys {
     const val HOME_JUMP = "home:jump"
     const val HOME_MIXES = "home:mixes"
     const val HOME_PLAYLISTS = "home:playlists"
@@ -106,6 +123,10 @@ internal data class CarSection(
     val group: String? = null,
     /** How the expanded list is drawn: the same shape the category had. */
     val layout: CarItemLayout = CarItemLayout.GRID,
+    /** Default [CarRotation.FULL]: most categories are editorial and unordered. */
+    val rotation: CarRotation = CarRotation.FULL,
+    /** For [CarRotation.HEAD]: how many of the pool's first items the sample may come from. */
+    val headWindow: Int = 3 * CAR_SECTION_TILES,
 )
 
 /**
@@ -125,18 +146,33 @@ internal fun carSectionItems(
     val group = section.group
     val pinned = if (group == null) section.pinned else section.pinned.map { it.copy(group = group) }
     used += pinned.map { it.id }
-    val pool = section.items.distinctBy { it.id }.filterNot { it.id in used }
-    val shown = if (pool.size <= count) pool else carRotate(pool, seed, count, id = { it.id })
+    // What the category *holds* — the same list its See all folder lists and the
+    // number its tile shows, so the two can never disagree.
+    val pool = seeAllPool(section)
+    // Only the sample avoids what an earlier category already showed.
+    val available = pool.filterNot { it.id in used }
+    val shown = when {
+        available.size <= count -> available
+        section.rotation == CarRotation.NONE -> available.take(count)
+        else -> {
+            val from = if (section.rotation == CarRotation.HEAD) available.take(section.headWindow) else available
+            carRotate(from, seed, count, id = { it.id })
+        }
+    }
     used += shown.map { it.id }
     val titled = if (group == null) shown else shown.map { it.copy(group = group) }
-    if (pool.size <= count) return pinned + titled
+    if (available.size <= count) return pinned + titled
     return pinned + titled + seeAllItem(section, pool.size)
 }
+
+/** Everything a category holds, in pool order, distinct and capped by [CAR_SEE_ALL_CAP]. */
+internal fun seeAllPool(section: CarSection): List<CarItem> =
+    section.items.distinctBy { it.id }.take(CAR_SEE_ALL_CAP)
 
 /** The tile that opens a category's full list. */
 internal fun seeAllItem(section: CarSection, total: Int): CarItem = CarItem(
     id = CarIds.seeAll(section.key),
-    title = "See all",
+    title = com.parachord.shared.car.CarMessages.SEE_ALL,
     subtitle = com.parachord.shared.format.countOf(total, "item"),
     artworkUrl = null,
     album = null,
