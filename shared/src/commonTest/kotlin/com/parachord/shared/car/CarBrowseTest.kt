@@ -755,9 +755,15 @@ class CarForYouHomeRowsTest {
             ),
             items.mapNotNull { it.group }.distinct(),
         )
-        val yours = items.filter { it.group == HomeCopy.PLAYLISTS_TITLE }
-        assertEquals(6, yours.size)
-        assertEquals((1..6).map { "playlist:q$it" }, yours.map { it.id })
+        // Nine playlists: six shown, in freshness order, then the See all tile that
+        // opens the rest (a pool bigger than the category is the only case that rotates).
+        val yours = items.filter { it.group == HomeCopy.PLAYLISTS_TITLE && it.kind != CarItemKind.FOLDER }
+        assertEquals(CAR_SECTION_TILES, yours.size)
+        assertTrue(yours.all { it.id.startsWith("playlist:") })
+        val seeAll = items.single { it.group == HomeCopy.PLAYLISTS_TITLE && it.kind == CarItemKind.FOLDER }
+        assertEquals(CarIds.seeAll(CarSectionKeys.HOME_PLAYLISTS), seeAll.id)
+        assertEquals("See all", seeAll.title)
+        assertEquals("9 items", seeAll.subtitle)
     }
 
     @Test

@@ -162,6 +162,7 @@ object CarIds {
     const val COLLECTION_RADIO = "action:collection-radio"
 
     private const val FOR_YOU_ITEM_PREFIX = "for-you:"
+    private const val SEE_ALL_PREFIX = "see-all:"
     private const val JUMP_PREFIX = "jump:"
     private const val MIX_PREFIX = "mix:"
     private const val HOME_ALBUM_PREFIX = "home-album:"
@@ -199,6 +200,15 @@ object CarIds {
      * album that was now first.
      */
     fun forYouItem(type: String, itemId: String) = "$FOR_YOU_ITEM_PREFIX$type:$itemId"
+
+    /**
+     * A category's full list: `see-all:<CarSectionKeys>`. Browsable, so opening it
+     * is the car's "expand" — Media Center has no horizontal rows, but a folder
+     * child is a folder child.
+     */
+    fun seeAll(sectionKey: String) = "$SEE_ALL_PREFIX$sectionKey"
+    internal fun seeAllKeyOrNull(id: String) =
+        id.takeIf { it.startsWith(SEE_ALL_PREFIX) }?.removePrefix(SEE_ALL_PREFIX)?.takeIf { it.isNotEmpty() }
 
     /** A Jump back in tile, keyed by Home's own [com.parachord.shared.home.jumpTileKey]. */
     fun jump(key: String) = "$JUMP_PREFIX$key"
@@ -737,6 +747,7 @@ class CarBrowse(
 ) {
 
     suspend fun children(parentId: String): List<CarItem> {
+        CarIds.seeAllKeyOrNull(parentId)?.let { return seeAllChildren(it) }
         CarIds.playlistIdOrNull(parentId)?.let { return playlistChildren(it) }
         CarIds.albumKeyOrNull(parentId)?.let { return albumChildren(it) }
         CarIds.artistKeyOrNull(parentId)?.let { return artistChildren(it) }
@@ -774,6 +785,7 @@ class CarBrowse(
     }
 
     suspend fun item(id: String): CarItem? {
+        CarIds.seeAllKeyOrNull(id)?.let { return seeAllFolder(it) }
         when (id) {
             CarIds.ROOT -> return CarItem(CarIds.ROOT, "Parachord", null, null, null, true, false, CarItemKind.FOLDER)
             CarIds.HOME -> return homeFolder()
@@ -949,36 +961,145 @@ class CarBrowse(
      * Fresh Drops, Critical Darlings, On air now.
      */
     private suspend fun homeChildren(): List<CarItem> {
-        val rows = homeRows()
+        val sections = homeSections()
+        val seed = carRotationSeedFor()
+        val used = HashSet<String>()
         return buildList {
-            // In the Jump back in row, so it doesn't sit alone on a row of its own.
-            add(
-                // Always the purple radio tile, so it reads as the button it is.
-                collectionRadio().copy(
-                    title = HomeCopy.COLLECTION_RADIO,
-                    group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
-                ),
-            )
-            if (rows != null) addAll(homeItems(rows))
-            if (rows != null) {
-                com.parachord.shared.home.freshestPlaylists(source.playlists()).forEach {
-                    add(playlistItem(it).copy(group = HomeCopy.PLAYLISTS_TITLE))
-                }
-                addAll(homeAlbumItems(rows.freshDrops, CarGroups.FRESH_DROPS))
-                addAll(homeAlbumItems(rows.criticalDarlings, CarGroups.CRITICAL_DARLINGS))
-            }
-            addAll(onAirFriendItems())
-        }.distinctBy { it.id } // a car keeps one tile per id: an album in two rows stays in the first
+            sections.forEach { addAll(carSectionItems(it, seed, used)) }
+        }.distinctBy { it.id }
     }
 
-    /** The recommendation tiles only: albums, artists, playlists, in the budgeted order. */
+    /**
+     * Home's categories, each with everything it could show — the tab samples six
+     * of them, a See all folder lists the pool. One builder for both, so the
+     * expansion can't drift from what the row showed.
+     */
+    private suspend fun homeSections(): List<CarSection> {
+        val rows = homeRows()
+        // Collection Radio always: it is in the Jump back in row so it doesn't sit
+        // alone on one of its own, and a car with no Home source still plays it.
+        val radio = CarSection(
+            key = CarSectionKeys.HOME_JUMP,
+            title = HomeCopy.JUMP_BACK_IN,
+            items = rows?.let { homeItems(it) }.orEmpty(),
+            pinned = listOf(collectionRadio().copy(title = HomeCopy.COLLECTION_RADIO)),
+            group = HomeCopy.JUMP_BACK_IN,
+        )
+        return buildList {
+            add(radio)
+            if (rows != null) {
+                add(
+                    CarSection(
+                        key = CarSectionKeys.HOME_MIXES,
+                        title = HomeCopy.MIXES_TITLE,
+                        items = carMixItems(rows),
+                        pinned = recentLovesItems(rows),
+                        group = HomeCopy.MIXES_TITLE,
+                    ),
+                )
+                add(
+                    CarSection(
+                        key = CarSectionKeys.HOME_PLAYLISTS,
+                        title = HomeCopy.PLAYLISTS_TITLE,
+                        items = com.parachord.shared.home.freshestPlaylists(
+                            source.playlists(), limit = CAR_SEE_ALL_CAP,
+                        ).map { playlistItem(it) },
+                        group = HomeCopy.PLAYLISTS_TITLE,
+                    ),
+                )
+                add(
+                    CarSection(
+                        key = CarSectionKeys.HOME_FRESH_DROPS,
+                        title = CarGroups.FRESH_DROPS,
+                        items = homeAlbumItems(rows.freshDrops),
+                        group = CarGroups.FRESH_DROPS,
+                    ),
+                )
+                add(
+                    CarSection(
+                        key = CarSectionKeys.HOME_CRITICAL_DARLINGS,
+                        title = CarGroups.CRITICAL_DARLINGS,
+                        items = homeAlbumItems(rows.criticalDarlings),
+                        group = CarGroups.CRITICAL_DARLINGS,
+                    ),
+                )
+            }
+            val onAir = CarSection(
+                key = CarSectionKeys.HOME_ON_AIR,
+                title = CarGroups.ON_AIR,
+                layout = CarItemLayout.ICON_GRID,
+                items = onAirFriendItems(limit = CAR_SEE_ALL_CAP),
+                group = CarGroups.ON_AIR,
+            )
+            if (onAir.items.isNotEmpty()) add(onAir)
+        }
+    }
+
+    /**
+     * A category's full list, in the pool's own order (never rotated — the point of
+     * See all is that you can find something you half-remembered).
+     */
+    private suspend fun seeAllChildren(key: String): List<CarItem> {
+        val sections = when {
+            key.startsWith("home:") -> homeSections()
+            key.startsWith("rec:") -> recommendationSections()
+            else -> emptyList()
+        }
+        val section = sections.firstOrNull { it.key == key } ?: return emptyList()
+        return (section.pinned + section.items)
+            .distinctBy { it.id }
+            .take(CAR_SEE_ALL_CAP)
+            .map { item -> section.group?.let { item.copy(group = it) } ?: item }
+    }
+
+    /** The See all folder itself: titled with the category, which is the page header a car draws. */
+    private suspend fun seeAllFolder(key: String): CarItem? {
+        val sections = when {
+            key.startsWith("home:") -> homeSections()
+            key.startsWith("rec:") -> recommendationSections()
+            else -> emptyList()
+        }
+        val section = sections.firstOrNull { it.key == key } ?: return null
+        val total = (section.pinned + section.items).distinctBy { it.id }.size
+        return CarItem(
+            id = CarIds.seeAll(key),
+            title = section.title,
+            subtitle = com.parachord.shared.format.countOf(total, "item"),
+            artworkUrl = null, album = null,
+            isBrowsable = true, isPlayable = false, kind = CarItemKind.FOLDER,
+            layout = section.layout,
+        )
+    }
+
+    /** The rotation seed for this read, from the car's own clock. */
+    private fun carRotationSeedFor(): Long =
+        try {
+            carRotationSeed(kotlinx.datetime.Instant.fromEpochMilliseconds(nowMs()))
+        } catch (_: Exception) {
+            0L
+        }
+
+    /** The recommendation tiles only, sampled per type, each type a category. */
     private suspend fun recommendationChildren(): List<CarItem> {
-        val page = recommendations?.page()
-        val tiles = carForYouTiles(page)
-        // A tile's cover comes from the repository's lookup map (which the page's
-        // own items are never rewritten with), and each tile asks for its missing
-        // one as it is shown — the phone page's rule.
-        val arts = tiles.map { entry ->
+        val sections = recommendationSections()
+        val seed = carRotationSeedFor()
+        val used = HashSet<String>()
+        return buildList {
+            sections.forEach { addAll(carSectionItems(it, seed, used, count = CAR_SECTION_TILES)) }
+        }.distinctBy { it.id }
+    }
+
+    /**
+     * The page's items per type, each carrying its section title. Covers come from
+     * the repository's lookup map (the page's own items are never rewritten with
+     * found art) and each shown tile asks for its missing one — the phone page's
+     * rule; a tile that already has art sorts first inside its type.
+     */
+    private suspend fun recommendationSections(): List<CarSection> {
+        val page = recommendations?.page() ?: return emptyList()
+        val entries = carForYouTiles(page, cap = CAR_SEE_ALL_CAP)
+        if (entries.isEmpty()) return emptyList()
+        val arts = entries.map { entry ->
             val found = try {
                 recommendations?.imageFor(entry.item)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -988,27 +1109,34 @@ class CarBrowse(
             }
             found?.takeIf(String::isNotBlank) ?: entry.item.imageUrl?.takeIf(String::isNotBlank)
         }
-        // Keep the type order, but put tiles that actually have a cover first inside
-        // their type: a grid of blank squares is what a coverless page would give.
-        val rank = listOf(
+        return listOf(
             RecommendationType.ALBUM, RecommendationType.ARTIST,
             RecommendationType.PLAYLIST, RecommendationType.SONG,
-        ).withIndex().associate { (index, type) -> type to index }
-        val order = tiles.indices.sortedWith(
-            compareBy({ rank[tiles[it].item.type] ?: rank.size }, { arts[it] == null }),
-        )
-        return buildList {
-            order.forEach { index ->
-                recommendations?.cardShown(tiles[index].item)
-                add(
+        ).mapNotNull { type ->
+            val indices = entries.indices
+                .filter { entries[it].item.type == type }
+                .sortedBy { arts[it] == null } // covers first, page order kept (stable sort)
+            if (indices.isEmpty()) return@mapNotNull null
+            indices.forEach { recommendations?.cardShown(entries[it].item) }
+            CarSection(
+                key = when (type) {
+                    RecommendationType.ALBUM -> CarSectionKeys.REC_ALBUM
+                    RecommendationType.ARTIST -> CarSectionKeys.REC_ARTIST
+                    RecommendationType.PLAYLIST -> CarSectionKeys.REC_PLAYLIST
+                    RecommendationType.SONG -> CarSectionKeys.REC_SONG
+                },
+                title = carForYouGroup(type),
+                items = indices.map { index ->
                     forYouTile(
-                        tiles[index],
-                        CarIds.forYouItem(tiles[index].item.type.name, tiles[index].item.id),
+                        entries[index],
+                        CarIds.forYouItem(type.name, entries[index].item.id),
                         arts[index],
-                    ).copy(group = carForYouGroup(tiles[index].item.type)),
-                )
-            }
-        }.distinctBy { it.id }
+                    )
+                },
+                group = carForYouGroup(type),
+                layout = if (type == RecommendationType.ARTIST) CarItemLayout.ICON_GRID else CarItemLayout.GRID,
+            )
+        }
     }
 
     private suspend fun homeRows(): CarHomeRows? {
@@ -1023,46 +1151,45 @@ class CarBrowse(
     }
 
     /** Jump back in, then Made from your listening (Recent Loves, then the mixes). */
-    private fun homeItems(rows: CarHomeRows): List<CarItem> = buildList {
-        rows.jump.forEach { tile ->
+    /** Home's Jump back in tiles (the section's pinned radio tile is added by [homeSections]). */
+    private fun homeItems(rows: CarHomeRows): List<CarItem> =
+        rows.jump.map { tile ->
             val art = com.parachord.shared.home.jumpTileArt(tile, rows.loves)
-            add(
-                CarItem(
-                    id = CarIds.jump(com.parachord.shared.home.jumpTileKey(tile)),
-                    title = com.parachord.shared.home.jumpTileTitle(tile),
-                    subtitle = tile.subtitle,
-                    artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
-                    album = (tile as? com.parachord.shared.home.JumpTile.Album)?.album?.album,
-                    isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
-                    group = com.parachord.shared.home.HomeCopy.JUMP_BACK_IN,
-                ),
+            CarItem(
+                id = CarIds.jump(com.parachord.shared.home.jumpTileKey(tile)),
+                title = com.parachord.shared.home.jumpTileTitle(tile),
+                subtitle = tile.subtitle,
+                artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
+                album = (tile as? com.parachord.shared.home.JumpTile.Album)?.album?.album,
+                isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
             )
         }
-        if (rows.loves.isNotEmpty()) {
-            val art = com.parachord.shared.home.jumpTileArt(com.parachord.shared.home.JumpTile.Loves(rows.loves), rows.loves)
-            add(
-                CarItem(
-                    id = CarIds.HOME_LOVES,
-                    title = com.parachord.shared.home.HomeCopy.RECENT_LOVES,
-                    subtitle = com.parachord.shared.home.HomeCopy.lovesSubtitle(rows.loves.size),
-                    artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
-                    album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
-                    group = com.parachord.shared.home.HomeCopy.MIXES_TITLE,
-                ),
+
+    /** Made from your listening: every mix, in Home's own order. */
+    private fun carMixItems(rows: CarHomeRows): List<CarItem> =
+        rows.mixes.map { mix ->
+            CarItem(
+                id = CarIds.mix(mix.id),
+                title = mix.title,
+                subtitle = mix.resolverName,
+                artworkUrl = mix.imageUrl ?: mix.mosaic.firstOrNull(),
+                album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
             )
         }
-        carMixCards(rows).forEach { mix ->
-            add(
-                CarItem(
-                    id = CarIds.mix(mix.id),
-                    title = mix.title,
-                    subtitle = mix.resolverName,
-                    artworkUrl = mix.imageUrl ?: mix.mosaic.firstOrNull(),
-                    album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
-                    group = com.parachord.shared.home.HomeCopy.MIXES_TITLE,
-                ),
-            )
-        }
+
+    /** The Recent Loves tile, pinned ahead of the mixes (never rotated). */
+    private fun recentLovesItems(rows: CarHomeRows): List<CarItem> {
+        if (rows.loves.isEmpty()) return emptyList()
+        val art = com.parachord.shared.home.jumpTileArt(com.parachord.shared.home.JumpTile.Loves(rows.loves), rows.loves)
+        return listOf(
+            CarItem(
+                id = CarIds.HOME_LOVES,
+                title = com.parachord.shared.home.HomeCopy.RECENT_LOVES,
+                subtitle = com.parachord.shared.home.HomeCopy.lovesSubtitle(rows.loves.size),
+                artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
+                album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
+            ),
+        )
     }
 
     private suspend fun onAirFriends(): List<com.parachord.shared.model.Friend> {
@@ -1077,7 +1204,7 @@ class CarBrowse(
     }
 
     /** On air now: each friend with what they're playing; a tap listens along. */
-    private suspend fun onAirFriendItems(): List<CarItem> = onAirFriends().map { f ->
+    private suspend fun onAirFriendItems(limit: Int = CAR_ON_AIR_CAP): List<CarItem> = onAirFriends().take(limit).map { f ->
         CarItem(
             id = CarIds.listenAlong(f.id),
             title = f.displayName,
@@ -1086,7 +1213,6 @@ class CarBrowse(
             // Their avatar, else the avatar placeholder (carPlaceholderArt): the tile is the person.
             artworkUrl = f.avatarUrl?.takeIf { it.isNotBlank() },
             album = null, isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
-            group = CarGroups.ON_AIR,
         )
     }
 
@@ -1382,11 +1508,11 @@ class CarBrowse(
         }
     }
 
-    private fun homeAlbumItems(cards: List<CarAlbumCard>, group: String): List<CarItem> = cards.map { card ->
+    private fun homeAlbumItems(cards: List<CarAlbumCard>): List<CarItem> = cards.map { card ->
         CarItem(
             id = CarIds.homeAlbum(card.title, card.artist), title = card.title, subtitle = card.subtitle,
             artworkUrl = card.artworkUrl, album = card.title,
-            isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION, group = group,
+            isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
         )
     }
 

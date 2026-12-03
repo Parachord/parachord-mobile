@@ -122,10 +122,12 @@ class RepositoryCarHome(
         val jump = jumpBackInTiles(playlists(), loves, mixes.flat, ActiveContexts(playing = playing()), nowMs())
         return CarHomeRows(
             jump, loves, mixes.flat,
-            freshDrops = fresh.items.take(HOME_ROW_CARDS).map {
+            // The whole feed: the car's category samples CAR_SECTION_TILES of it and
+            // its See all tile lists the rest. Truncating here left nothing to expand.
+            freshDrops = fresh.items.map {
                 CarAlbumCard(it.title, it.artist, it.albumArt, it.artist)
             },
-            criticalDarlings = critical.items.take(HOME_ROW_CARDS).map {
+            criticalDarlings = critical.items.map {
                 CarAlbumCard(it.title, it.artist, it.albumArt, it.artist)
             },
         )
@@ -136,7 +138,3 @@ class RepositoryCarHome(
     override suspend fun playLoves() = queues.loves()
     override suspend fun playAlbum(title: String, artist: String) = queues.album(title, artist)
 }
-
-/** How many mix cards Made from your listening shows beside Recent Loves. */
-internal fun carMixCards(rows: CarHomeRows): List<HistoryMix> =
-    rows.mixes.take(HOME_ROW_CARDS - (if (rows.loves.isNotEmpty()) 1 else 0))
