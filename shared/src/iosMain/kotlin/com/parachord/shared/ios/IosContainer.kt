@@ -2179,30 +2179,13 @@ class IosContainer private constructor() {
         carBrowse.playRequest(id)
 
     /**
-     * What tapping [id] does, flattened for Swift: `play` with a queue, or `say` with
-     * the reason there is nothing to play. Null when the id isn't a play id at all.
-     * The car UI presents [message], so a tap never goes unanswered.
+     * Why tapping [id] has nothing to play, or null when it plays or the id isn't a
+     * play id (shared `CarBrowse.tap` → `CarTap.Say`). CarPlay presents it, so a tap
+     * the car can't satisfy says why instead of going unanswered (#937).
      */
     @Throws(Throwable::class)
-    suspend fun carTap(id: String): IosCarTap? = when (val tap = carBrowse.tap(id)) {
-        is com.parachord.shared.car.CarTap.Play -> IosCarTap(
-            kind = IosCarTap.PLAY,
-            tracks = tap.request.tracks,
-            startIndex = tap.request.startIndex,
-            shuffle = tap.request.shuffle,
-            context = tap.request.context,
-            message = null,
-        )
-        is com.parachord.shared.car.CarTap.Say -> IosCarTap(
-            kind = IosCarTap.SAY,
-            tracks = emptyList(),
-            startIndex = 0,
-            shuffle = null,
-            context = null,
-            message = tap.text,
-        )
-        null -> null
-    }
+    suspend fun carPlayMessage(id: String): String? =
+        (carBrowse.tap(id) as? com.parachord.shared.car.CarTap.Say)?.text
 
     /**
      * The queue context for a play started from the car list [parentId] titled
@@ -6376,22 +6359,3 @@ data class IosScrobblerStatus(
     val lastFmOffersSignIn: Boolean,
     val listenBrainzLine: String?,
 )
-
-/**
- * A car browse tap, flattened for Swift (`IosContainer.carTap`): `kind` is [PLAY]
- * with a queue, or [SAY] with [message] — the reason there is nothing to play, which
- * CarPlay presents so a tap never goes unanswered.
- */
-data class IosCarTap(
-    val kind: String,
-    val tracks: List<Track>,
-    val startIndex: Int,
-    val shuffle: Boolean?,
-    val context: com.parachord.shared.playback.PlaybackContext?,
-    val message: String?,
-) {
-    companion object {
-        const val PLAY = "play"
-        const val SAY = "say"
-    }
-}
