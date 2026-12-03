@@ -60,12 +60,14 @@ class CarSectionsTest {
     }
 
     @Test
-    fun `a rotation can exclude ids an earlier category already showed`() {
-        val pool = (0 until 20).map { tile("t$it") }
-        val exclude = pool.take(10).map { it.id }.toSet()
-        val picked = carRotate(pool, seed = 3, count = 6, id = { it.id }, exclude = exclude)
-        assertEquals(6, picked.size)
-        assertTrue(picked.none { it.id in exclude })
+    fun `a head rotation still fills the category when the window is smaller`() {
+        val pool = (0 until 20).map { tile("h$it") }
+        val section = CarSection(
+            "home:fresh-drops", "Fresh Drops", pool,
+            rotation = CarRotation.HEAD, headWindow = 2, // smaller than the category
+        )
+        val shown = carSectionItems(section, seed = 3, used = HashSet())
+        assertEquals(CAR_SECTION_TILES + 1, shown.size) // six + See all, never a short row
     }
 
     @Test
@@ -165,13 +167,16 @@ class CarSectionsTest {
     }
 
     @Test
-    fun `the count on the tile is the number of rows the folder lists`() {
+    fun `the count on the tile is the number of rows the folder lists — pinned included`() {
         val pool = (0 until 30).map { tile("a$it") }
-        val section = CarSection("home:critical-darlings", "Critical Darlings", pool)
+        val pinned = listOf(tile("action:collection-radio"))
+        val section = CarSection("home:jump", "Jump back in", pool, pinned = pinned)
         val shown = carSectionItems(section, seed = 4, used = HashSet())
-        assertEquals("${pool.size} items", shown.last().subtitle)
-        // The folder's rows are exactly the pool, so the tile can't promise 30 and list 20.
-        assertEquals(pool.map { it.id }, seeAllPool(section).map { it.id })
+
+        // Counted from the same list the folder returns, pinned rows and all.
+        assertEquals("${seeAllRows(section).size} items", shown.last().subtitle)
+        assertEquals(31, seeAllRows(section).size)
+        assertEquals(listOf("action:collection-radio") + pool.map { it.id }, seeAllRows(section).map { it.id })
     }
 
     @Test

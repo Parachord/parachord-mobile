@@ -58,8 +58,9 @@ internal fun fnv1a(text: String): Long {
 }
 
 /**
- * [items] in this rotation's order: those whose id is not in [exclude], ordered by
- * `fnv1a("<id>#<seed>")`, at most [count].
+ * [items] in this rotation's order: ordered by `fnv1a("<id>#<seed>")`, at most
+ * [count]. What an earlier category already showed is filtered out before this
+ * ([carSectionItems]), so the order itself has nothing to exclude.
  *
  * Deterministic for a seed and *stable* (equal hashes keep the pool's order), so a
  * screen never reshuffles between two reads inside one window, and the next window
@@ -71,9 +72,7 @@ internal fun <T> carRotate(
     seed: Long,
     count: Int,
     id: (T) -> String,
-    exclude: Set<String> = emptySet(),
 ): List<T> = items.asSequence()
-    .filterNot { id(it) in exclude }
     .sortedBy { fnv1a("${id(it)}#$seed") }
     .take(count)
     .toList()
@@ -155,19 +154,29 @@ internal fun carSectionItems(
         available.size <= count -> available
         section.rotation == CarRotation.NONE -> available.take(count)
         else -> {
-            val from = if (section.rotation == CarRotation.HEAD) available.take(section.headWindow) else available
+            val from =
+                if (section.rotation == CarRotation.HEAD) available.take(section.headWindow.coerceAtLeast(count))
+                else available
             carRotate(from, seed, count, id = { it.id })
         }
     }
     used += shown.map { it.id }
     val titled = if (group == null) shown else shown.map { it.copy(group = group) }
     if (available.size <= count) return pinned + titled
-    return pinned + titled + seeAllItem(section, pool.size)
+    return pinned + titled + seeAllItem(section, seeAllRows(section).size)
 }
 
 /** Everything a category holds, in pool order, distinct and capped by [CAR_SEE_ALL_CAP]. */
 internal fun seeAllPool(section: CarSection): List<CarItem> =
     section.items.distinctBy { it.id }.take(CAR_SEE_ALL_CAP)
+
+/**
+ * Exactly what a See all folder lists: the pinned tiles then the pool, one row per
+ * id. The tile's count comes from this too, so "See all · N items" and the folder
+ * cannot promise different numbers.
+ */
+internal fun seeAllRows(section: CarSection): List<CarItem> =
+    (section.pinned + seeAllPool(section)).distinctBy { it.id }.take(CAR_SEE_ALL_CAP)
 
 /** The tile that opens a category's full list. */
 internal fun seeAllItem(section: CarSection, total: Int): CarItem = CarItem(

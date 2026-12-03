@@ -562,16 +562,25 @@ class CarBrowseTest {
     }
 
     @Test
-    fun `a rotating category is stable for one seed and different for the next`() = runTest {
-        val fresh = (1..20).map { CarAlbumCard("Fresh $it", "Artist $it", null, "2026") }
+    fun `a rotating category is stable for one seed and moves for another`() = runTest {
+        // Critical Darlings rotates over its whole pool, so a seed change must be able
+        // to reorder it (a single pair can coincide, so compare a few).
+        val darlings = (1..20).map { CarAlbumCard("Darling $it", "Artist $it", null, "2026") }
+        val home = object : CarHomeSource by emptyHome() {
+            override suspend fun rows() = CarHomeRows(
+                jump = emptyList(), loves = emptyList(), mixes = emptyList(), criticalDarlings = darlings,
+            )
+        }
         suspend fun browse(seed: Long) = CarBrowse(
-            FakeSource(), home = emptyHome(fresh), nowMs = { NOW }, rotationSeed = { seed },
-        ).children(CarIds.HOME).filter { it.group == CarGroups.FRESH_DROPS }
+            FakeSource(), home = home, nowMs = { NOW }, rotationSeed = { seed },
+        ).children(CarIds.HOME).filter { it.group == CarGroups.CRITICAL_DARLINGS }.map { it.id }
 
-        // Fresh Drops rotates only inside its newest window, so it is stable per seed.
-        val a = browse(5).map { it.id }
-        assertEquals(a, browse(5).map { it.id })
-        assertTrue(a.isNotEmpty())
+        val first = browse(5)
+        assertEquals(first, browse(5))
+        val others = (6L..12L).map { browse(it) }
+        assertTrue(others.any { it != first }, "rotation never moved across seven seeds")
+        // Within the pool, never inventing or losing a tile.
+        assertEquals(first.size, first.distinct().size)
     }
 
     @Test

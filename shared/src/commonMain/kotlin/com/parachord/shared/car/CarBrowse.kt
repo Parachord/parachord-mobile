@@ -322,6 +322,7 @@ object CarIds {
      */
     fun isPaged(id: String): Boolean =
         id == TRACKS ||
+            seeAllKeyOrNull(id) != null ||
             albumKeyOrNull(id) != null ||
             artistKeyOrNull(id) != null ||
             playlistIdOrNull(id) != null
@@ -696,7 +697,10 @@ fun carForYouTiles(
         val wanted = if (budgeted) budget[type] ?: 0 else cap
         val taken = byType[type].orEmpty().take(wanted)
         for (entry in taken) {
-            if (entries.size >= cap) return entries
+            // Budgeted: the whole list is one page, so the cap is global. Unbudgeted:
+            // each type is its own pool (the car's categories), capped per type — a page
+            // with 200 albums must not leave Artists and Playlists with nothing.
+            if (budgeted && entries.size >= cap) return entries
             entries += entry
         }
     }
@@ -993,6 +997,8 @@ class CarBrowse(
             items = rows?.let { homeItems(it) }.orEmpty(),
             pinned = listOf(collectionRadio().copy(title = HomeCopy.COLLECTION_RADIO)),
             group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
+            // Home's own order: the playlist, the loves, an album, a mix.
+            rotation = CarRotation.NONE,
         )
         return buildList {
             add(radio)
@@ -1043,7 +1049,7 @@ class CarBrowse(
                 key = CarSectionKeys.HOME_ON_AIR,
                 title = CarGroups.ON_AIR,
                 layout = CarItemLayout.ICON_GRID,
-                items = onAirFriendItems(limit = CAR_SEE_ALL_CAP, pool = CAR_SEE_ALL_CAP),
+                items = onAirFriendItems(cap = CAR_SEE_ALL_CAP),
                 group = CarGroups.ON_AIR,
             )
             if (onAir.items.isNotEmpty()) add(onAir)
@@ -1063,7 +1069,7 @@ class CarBrowse(
         val section = sections.firstOrNull { it.key == key } ?: return emptyList()
         // The folder is one category, headed by its own name: no group of the same
         // text inside it, and exactly the pool its tile counted.
-        return (section.pinned + seeAllPool(section)).distinctBy { it.id }
+        return seeAllRows(section)
     }
 
     /** The See all folder itself: titled with the category, which is the page header a car draws. */
@@ -1074,7 +1080,7 @@ class CarBrowse(
             else -> emptyList()
         }
         val section = sections.firstOrNull { it.key == key } ?: return null
-        val total = seeAllPool(section).size
+        val total = seeAllRows(section).size
         return CarItem(
             id = CarIds.seeAll(key),
             title = section.title,
@@ -1126,9 +1132,11 @@ class CarBrowse(
             }
             found?.takeIf(String::isNotBlank) ?: entry.item.imageUrl?.takeIf(String::isNotBlank)
         }
+        // No SONG section: a wall of single-track tiles is what the per-type budget
+        // existed to prevent (CAR_FOR_YOU_SONG_TILES = 0), and each type is its own
+        // category here anyway.
         return listOf(
-            RecommendationType.ALBUM, RecommendationType.ARTIST,
-            RecommendationType.PLAYLIST, RecommendationType.SONG,
+            RecommendationType.ALBUM, RecommendationType.ARTIST, RecommendationType.PLAYLIST,
         ).mapNotNull { type ->
             val indices = entries.indices
                 .filter { entries[it].item.type == type }
@@ -1209,10 +1217,10 @@ class CarBrowse(
         )
     }
 
-    private suspend fun onAirFriends(pool: Int = CAR_ON_AIR_CAP): List<com.parachord.shared.model.Friend> {
+    private suspend fun onAirFriends(cap: Int = CAR_ON_AIR_CAP): List<com.parachord.shared.model.Friend> {
         val read = friends ?: return emptyList()
         return try {
-            carOnAirFriends(read(), cap = pool)
+            carOnAirFriends(read(), cap = cap)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -1221,8 +1229,8 @@ class CarBrowse(
     }
 
     /** On air now: each friend with what they're playing; a tap listens along. */
-    private suspend fun onAirFriendItems(limit: Int = CAR_ON_AIR_CAP, pool: Int = CAR_ON_AIR_CAP): List<CarItem> =
-        onAirFriends(pool = pool).take(limit).map { f ->
+    private suspend fun onAirFriendItems(cap: Int = CAR_ON_AIR_CAP): List<CarItem> =
+        onAirFriends(cap = cap).map { f ->
         CarItem(
             id = CarIds.listenAlong(f.id),
             title = f.displayName,
