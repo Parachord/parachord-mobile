@@ -262,10 +262,95 @@ class SettingsViewModel constructor(
         }
     }
 
+    /**
+     * A plug-in's `dynamic-select` choices (#398): what its `listModels(config)`
+     * answered, and whether a read is running. An answer that listed nothing
+     * leaves its manifest's `fallbackOptions` in place, with Refresh models.
+     */
+    data class PluginModels(
+        val loading: Boolean = false,
+        val options: List<com.parachord.shared.plugin.PluginManager.PluginConfigOption> = emptyList(),
+    )
+
+    private val _pluginModels = MutableStateFlow<Map<String, PluginModels>>(emptyMap())
+    val pluginModels: StateFlow<Map<String, PluginModels>> = _pluginModels.asStateFlow()
+
+    /**
+     * Ask the plug-in for its model list with the config it has now (desktop's
+     * `fetchDynamicModels`): the sheet's first open, and after a change to the
+     * endpoint or the dialect, which decide what its server serves.
+     */
+    fun loadPluginModels(pluginId: String, values: Map<String, String>? = null) {
+        if (pluginManager.plugins.value.firstOrNull { it.id == pluginId }?.let {
+                com.parachord.shared.plugin.PluginFields.modelField(it.configFields)
+            } == null
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            _pluginModels.value = _pluginModels.value + (pluginId to PluginModels(loading = true))
+            val options = try {
+                // The sheet's own values when it has them (a base URL typed but
+                // not yet saved), else the stored ones — then its live list, else
+                // its manifest's own choices (shared precedence).
+                pluginManager.modelChoices(
+                    pluginId,
+                    values?.let { com.parachord.shared.plugin.PluginFields.configJsonOf(it) }
+                        ?: pluginUserConfig.configJson(pluginId),
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("SettingsVM", "Failed to load models for $pluginId: ${e.message}")
+                emptyList()
+            }
+            _pluginModels.value = _pluginModels.value + (pluginId to PluginModels(loading = false, options = options))
+        }
+    }
+
+    /**
+     * A chat/generate meta-service's on switch: desktop's `config.enabled`
+     * (#398). Null until the plug-in has one (never switched).
+     */
+    private val _pluginAiEnabled = MutableStateFlow<Map<String, Boolean?>>(emptyMap())
+    val pluginAiEnabled: StateFlow<Map<String, Boolean?>> = _pluginAiEnabled.asStateFlow()
+
+    fun loadPluginAiEnabled(pluginId: String) {
+        viewModelScope.launch {
+            _pluginAiEnabled.value = _pluginAiEnabled.value + (pluginId to pluginUserConfig.enabledFlag(pluginId))
+        }
+    }
+
+    /** Switch an AI plug-in on or off (its `config.enabled`); a chat offers it from then on. */
+    fun setPluginAiEnabled(pluginId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            // The switch shows what the store holds: a write that fails (a
+            // locked keystore) leaves it reading as it was.
+            val stored = try {
+                pluginUserConfig.setEnabled(pluginId, enabled)
+                enabled
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("SettingsVM", "Couldn't switch $pluginId: ${e.message}")
+                pluginUserConfig.enabledFlag(pluginId) ?: false
+            }
+            _pluginAiEnabled.value = _pluginAiEnabled.value + (pluginId to stored)
+        }
+    }
+
     /** Save the plugin's fields (passwords to the secure store) and re-test its readiness. */
     fun savePluginConfig(pluginId: String, values: Map<String, String>) {
         viewModelScope.launch {
+            val fields = pluginUserConfig.fields(pluginId)
+            // What was saved before this edit, to tell a change from a re-save.
+            val before = fields.associate { it.key to pluginUserConfig.value(pluginId, it) }
             pluginUserConfig.save(pluginId, values)
+            // A changed endpoint, dialect or key changes what the server can
+            // serve, so its model list is read again (desktop's refetchModels, #398).
+            if (com.parachord.shared.plugin.PluginFields.saveRefetchesModelList(fields, before, values)) {
+                loadPluginModels(pluginId)
+            }
             loadPluginConfig(pluginId)
             // Another server (#872): its library is read again in full.
             pluginLibraries.configChanged(pluginId)

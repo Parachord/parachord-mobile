@@ -299,7 +299,35 @@ data class IosFairPlayOpen(
 data class IosFairPlayLicense(val ckcB64: String?, val kind: String?, val message: String?)
 
 /** One field of a plug-in's field editor ([IosContainer.pluginConfigFields]). */
-data class IosPluginField(val key: String, val secret: Boolean, val label: String, val hint: String, val placeholder: String)
+/**
+ * One `settings.configurable` field of a plug-in's sheet (#398): its control
+ * (`type`), its manifest choices (`options`, a `dynamic-select`'s
+ * `fallbackOptions`) and whether a model id may be typed freely (`allowCustom`).
+ */
+data class IosPluginField(
+    val key: String,
+    val secret: Boolean,
+    val label: String,
+    val hint: String,
+    val placeholder: String,
+    /** `text`, `password`, `select`, `dynamic-select` or `number` (shared `PluginFields`). */
+    val type: String = "text",
+    /** A `select`'s choices, in manifest order. */
+    val options: List<IosPluginOption> = emptyList(),
+    /** A `dynamic-select`'s own choices, shown when the live list answers nothing. */
+    val fallbackOptions: List<IosPluginOption> = emptyList(),
+    /** A `dynamic-select` whose value may be typed: its models are suggestions, not a closed list. */
+    val allowCustom: Boolean = false,
+    /** A closed list — the value is one of [options] / [fallbackOptions] (shared `PluginFields.Control.CHOICE`). */
+    val choice: Boolean = false,
+    /** A number keyboard (shared `Control.NUMBER`). */
+    val number: Boolean = false,
+    /** This is the plug-in's `model` field (shared `PluginFields.modelField`): the one a list belongs to. */
+    val model: Boolean = false,
+)
+
+/** One choice of a `select` / `dynamic-select` field. */
+data class IosPluginOption(val value: String, val label: String)
 
 /** A Test connection result: [ok] and the line to show. */
 data class IosConnectionTest(val ok: Boolean, val message: String)
@@ -2751,6 +2779,7 @@ class IosContainer private constructor() {
             library = libraryRepository,
             settings = settingsStore,
             pluginManager = pluginManager,
+            pluginUserConfig = pluginUserConfig,
             announcementsRepository = announcementsRepository,
             historyMixesRepository = historyMixesRepository,
             recommendationsRepository = recommendationsRepository,
@@ -4121,20 +4150,94 @@ class IosContainer private constructor() {
     fun pluginUsesFieldEditor(id: String): Boolean =
         pluginUserConfig.fields(id).isNotEmpty()
 
+    /**
+     * Whether the plug-in's sheet shows its own on switch (#398, shared
+     * `PluginFields.usesAiSwitch`): a chat/generate meta-service that edits its
+     * fields in the sheet.
+     */
+    fun pluginUsesAiSwitch(id: String): Boolean =
+        pluginManager.plugins.value.firstOrNull { it.id == id }
+            ?.let { com.parachord.shared.plugin.PluginFields.usesAiSwitch(it) } == true
+
     /** Whether the plug-in needs its fields set before it can answer (`settings.requiresAuth`). */
     fun pluginRequiresSetup(id: String): Boolean =
         pluginUsesFieldEditor(id) && pluginManager.plugins.value.firstOrNull { it.id == id }?.requiresAuth == true
 
-    /** The field editor's fields, in manifest order. */
-    fun pluginConfigFields(id: String): List<IosPluginField> =
-        pluginUserConfig.fields(id).map {
-            IosPluginField(it.key, it.type == "password", it.label, it.description ?: "", it.placeholder ?: "")
+    /** The field editor's fields, in manifest order, with the control each gets (#398). */
+    fun pluginConfigFields(id: String): List<IosPluginField> {
+        val fields = pluginUserConfig.fields(id)
+        val modelKey = com.parachord.shared.plugin.PluginFields.modelField(fields)?.key
+        return fields.map {
+            IosPluginField(
+                key = it.key,
+                secret = it.type == "password",
+                label = it.label,
+                hint = it.description ?: "",
+                placeholder = it.placeholder ?: "",
+                type = it.type,
+                options = it.options.map { o -> IosPluginOption(o.value, o.label) },
+                fallbackOptions = it.fallbackOptions.map { o -> IosPluginOption(o.value, o.label) },
+                allowCustom = it.allowCustom,
+                choice = com.parachord.shared.plugin.PluginFields.control(it) ==
+                    com.parachord.shared.plugin.PluginFields.Control.CHOICE,
+                number = com.parachord.shared.plugin.PluginFields.control(it) ==
+                    com.parachord.shared.plugin.PluginFields.Control.NUMBER,
+                model = it.key == modelKey,
+            )
         }
+    }
 
-    /** The saved values (passwords from the Keychain), keyed by field. */
+    /**
+     * The values the editor shows (passwords from the Keychain), keyed by
+     * field: a saved value, else the manifest's `default`, else a `select`'s
+     * first choice (shared `PluginFields.effectiveValue`).
+     */
     @Throws(Throwable::class)
     suspend fun pluginConfigValues(id: String): Map<String, String> =
-        pluginUserConfig.fields(id).associate { it.key to pluginUserConfig.value(id, it) }
+        pluginUserConfig.fields(id).associate { it.key to pluginUserConfig.editorValue(id, it) }
+
+    /**
+     * A plug-in's model choices (#398, shared `modelChoices`): a `dynamic-select`
+     * asks its `listModels` with [values] — the sheet's own, so a base URL typed
+     * but not saved still finds the list — else the stored config; a static
+     * `select` shows its manifest options. A read that fails leaves the manifest
+     * choices in place.
+     */
+    @Throws(Throwable::class)
+    suspend fun pluginModelOptions(id: String, values: Map<String, String>): List<IosPluginOption> {
+        val config = if (values.isEmpty()) {
+            pluginUserConfig.configJson(id)
+        } else {
+            com.parachord.shared.plugin.PluginFields.configJsonOf(values)
+        }
+        return pluginManager.modelChoices(id, config).map { IosPluginOption(it.value, it.label) }
+    }
+
+    /**
+     * Whether saving these field values should refetch the model list (shared
+     * `PluginFields.saveRefetchesModelList`, #398): a changed endpoint, dialect
+     * or key, and only for a plug-in that has a model field.
+     */
+    fun pluginSavesRefetchModels(id: String, before: Map<String, String>, saved: Map<String, String>): Boolean =
+        com.parachord.shared.plugin.PluginFields.saveRefetchesModelList(pluginUserConfig.fields(id), before, saved)
+
+    /**
+     * A chat/generate meta-service's own on switch (#398): desktop's
+     * `config.enabled`, so a saved base URL or key doesn't offer the service to
+     * the DJ chat on its own.
+     */
+    @Throws(Throwable::class)
+    suspend fun pluginAiSwitch(id: String): com.parachord.shared.plugin.PluginSwitchState {
+        val info = pluginManager.plugins.value.firstOrNull { it.id == id }
+            ?: return com.parachord.shared.plugin.PluginSwitchState(shown = false, checked = false, disabled = true, hint = "")
+        return com.parachord.shared.plugin.PluginFields.aiServiceSwitchState(info, pluginUserConfig.configJson(id))
+    }
+
+    /** Switches a chat/generate meta-service on or off (its `config.enabled`). */
+    @Throws(Throwable::class)
+    suspend fun setPluginAiEnabled(id: String, enabled: Boolean) {
+        pluginUserConfig.setEnabled(id, enabled)
+    }
 
     /**
      * The plug-in's own `isConfigured` answer: true / false, or null when it
@@ -5506,6 +5609,26 @@ class IosContainer private constructor() {
     private val claudeProvider: ClaudeProvider by lazy { ClaudeProvider(httpClient, chatJson) }
     private val geminiProvider: GeminiProvider by lazy { GeminiProvider(httpClient, chatJson) }
     private val chatProviders: List<AiChatProvider> by lazy { listOf(chatGptProvider, claudeProvider, geminiProvider) }
+
+    /**
+     * The provider a chat sends through: one of the native three, or any `.axe`
+     * AI plug-in (shared [com.parachord.shared.ai.AiPluginProviders]) — customllm,
+     * ollama — called through the plug-in host with the plug-in's own settings
+     * (#398).
+     */
+    private suspend fun chatProviderFor(providerId: String): AiChatProvider? {
+        chatProviders.firstOrNull { it.id == providerId }?.let { return it }
+        val plugin = com.parachord.shared.ai.AiPluginProviders
+            .candidates(pluginManager.plugins.value)
+            .firstOrNull { it.id == providerId }
+            ?: return null
+        return com.parachord.shared.ai.providers.AxeAiProvider(
+            id = plugin.id,
+            name = plugin.name,
+            pluginManager = pluginManager,
+            configJson = { cfg -> pluginUserConfig.aiConfig(plugin.id, cfg.apiKey, cfg.model, cfg.endpoint) },
+        )
+    }
     private val djToolExecutor: IosDjToolExecutor by lazy { IosDjToolExecutor(resolverSearch::search, settingsStore, chatPlaybackBridge, localFiles = { trackDao.getLocalFiles() }) }
     private val chatContextProvider: ChatContextProvider by lazy {
         ChatContextProvider(
@@ -5523,11 +5646,11 @@ class IosContainer private constructor() {
     // Flat Swift-facing API (mirrors Android's ChatViewModel calls).
     @Throws(Throwable::class)
     suspend fun chatSend(providerId: String, userMessage: String, onProgress: (String) -> Unit): String {
-        val provider = chatProviders.firstOrNull { it.id == providerId } ?: return "That AI provider isn't available."
+        val provider = chatProviderFor(providerId) ?: return com.parachord.shared.ai.AiProviderErrors.UNAVAILABLE
         // No explicit model picked → use the plugin's `default` (marketplace-driven),
         // not the provider's hardcoded fallback (desktop parity).
         val model = settingsStore.getAiProviderModel(providerId)
-            .ifBlank { runCatching { resolverRuntime.aiModelDefault(providerId) }.getOrDefault("") }
+            .ifBlank { pluginManager.modelDefault(providerId) }
         val config = AiProviderConfig(
             apiKey = settingsStore.getAiProviderApiKey(providerId) ?: "",
             model = model,
@@ -5536,8 +5659,7 @@ class IosContainer private constructor() {
     }
     /** The plugin's default model id — the Settings picker seeds its selection with this. */
     @Throws(Throwable::class)
-    suspend fun chatModelDefault(providerId: String): String =
-        try { resolverRuntime.aiModelDefault(providerId) } catch (e: Exception) { "" }
+    suspend fun chatModelDefault(providerId: String): String = pluginManager.modelDefault(providerId)
     @Throws(Throwable::class)
     suspend fun chatMessages(providerId: String): List<IosChatMessage> =
         aiChatService.getDisplayMessages(providerId).map { IosChatMessage(it.role.name.lowercase(), it.content) }
@@ -5626,15 +5748,35 @@ class IosContainer private constructor() {
     suspend fun chatSelectedProvider(): String? = settingsStore.getSelectedChatProvider()
     @Throws(Throwable::class)
     suspend fun chatSetSelectedProvider(id: String) = settingsStore.setSelectedChatProvider(id)
+    /**
+     * Every AI provider the chat offers: the native three, then each `.axe` AI
+     * plug-in (shared `AiPluginProviders.candidates`), each with whether it can
+     * answer — a plug-in that edits its own settings follows its sheet's
+     * "Enable X" switch, so filling in an endpoint doesn't offer it by itself
+     * (#398).
+     */
+    @Throws(Throwable::class)
+    suspend fun aiChatProviders(): List<com.parachord.shared.ai.AiProviderInfo> =
+        com.parachord.shared.ai.AiPluginProviders.providers(pluginManager, pluginUserConfig) {
+            settingsStore.getAiProviderApiKey(it)
+        }
+
     @Throws(Throwable::class)
     suspend fun chatProviderConfigured(providerId: String): Boolean =
-        !settingsStore.getAiProviderApiKey(providerId).isNullOrBlank()
+        aiChatProviders().firstOrNull { it.id == providerId }?.isConfigured
+            ?: !settingsStore.getAiProviderApiKey(providerId).isNullOrBlank()
     /** Model list for the provider, from the marketplace `.axe` plugin's model
      *  setting (curated `options` for static `select`, live `listModels` for
      *  `dynamic-select`) — desktop parity, nothing reimplemented natively. */
     @Throws(Throwable::class)
     suspend fun chatListModels(providerId: String, apiKey: String): List<String> =
-        try { resolverRuntime.aiModels(providerId, apiKey) } catch (e: Exception) { emptyList() }
+        try {
+            // The plug-in's own settings where it has any (a base URL, a dialect),
+            // else the key the app holds for it — one path for every AI plug-in.
+            pluginManager.modelChoices(providerId, pluginUserConfig.aiConfig(providerId, apiKey)).map { it.value }
+        } catch (e: Exception) {
+            emptyList()
+        }
     @Throws(Throwable::class)
     suspend fun chatTrackArtwork(title: String, artist: String, album: String): String? =
         chatCardEnricher.getTrackArtwork(title, artist, album)

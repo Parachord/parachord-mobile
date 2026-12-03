@@ -21,7 +21,6 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -60,11 +59,8 @@ class ChatGptProvider(
 
         val body = buildJsonObject {
             put("model", model)
-            put("messages", buildJsonArray {
-                for (msg in messages) {
-                    add(messageToJson(msg))
-                }
-            })
+            // One shared mapping: an .axe AI plug-in forwards exactly this shape.
+            put("messages", openAiMessages(messages, json))
             if (tools.isNotEmpty()) {
                 put("tools", buildJsonArray {
                     for (tool in tools) {
@@ -127,48 +123,6 @@ class ChatGptProvider(
             content = content,
             toolCalls = toolCalls?.takeIf { it.isNotEmpty() },
         )
-    }
-
-    private fun messageToJson(msg: ChatMessage): JsonObject = buildJsonObject {
-        when (msg.role) {
-            ChatRole.USER -> {
-                put("role", "user")
-                put("content", msg.content)
-            }
-            ChatRole.SYSTEM -> {
-                put("role", "system")
-                put("content", msg.content)
-            }
-            ChatRole.ASSISTANT -> {
-                put("role", "assistant")
-                val calls = msg.toolCalls
-                if (calls != null && calls.isNotEmpty()) {
-                    put("content", JsonNull)
-                    put("tool_calls", buildJsonArray {
-                        for (tc in calls) {
-                            add(buildJsonObject {
-                                put("id", tc.id)
-                                put("type", "function")
-                                put("function", buildJsonObject {
-                                    put("name", tc.name)
-                                    put("arguments", json.encodeToString(
-                                        JsonElement.serializer(),
-                                        mapToJsonElement(tc.arguments),
-                                    ))
-                                })
-                            })
-                        }
-                    })
-                } else {
-                    put("content", msg.content)
-                }
-            }
-            ChatRole.TOOL -> {
-                put("role", "tool")
-                put("tool_call_id", msg.toolCallId ?: "")
-                put("content", msg.content)
-            }
-        }
     }
 
     private fun toolToJson(tool: DjToolDefinition): JsonObject = buildJsonObject {

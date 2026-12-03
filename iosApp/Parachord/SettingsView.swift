@@ -165,6 +165,8 @@ final class SettingsViewModel {
     var connectionTesting: Set<String> = []
     /// The plug-in's sheet is the generic field editor (shared `PluginUserConfig`).
     func usesFieldEditor(_ id: String) -> Bool { container.pluginUsesFieldEditor(id: id) }
+    /// Its sheet's own on switch (#398, a chat/generate plug-in with fields).
+    func usesAiSwitch(_ id: String) -> Bool { container.pluginUsesAiSwitch(id: id) }
     /// It needs its fields before it can resolve or play (`requiresAuth`).
     func needsSetup(_ id: String) -> Bool { container.pluginRequiresSetup(id: id) }
     func fields(_ id: String) -> [IosPluginField] { container.pluginConfigFields(id: id) }
@@ -180,16 +182,41 @@ final class SettingsViewModel {
     /// Saves the fields; the container puts the plug-in in or out of
     /// `active_resolvers` by its configured answer, and the list follows.
     func savePluginFields(_ id: String, _ values: [String: String]) {
-        Task { @MainActor in
-            let configured = try? await container.savePluginConfig(id: id, values: values)
-            pluginFieldValues[id] = (try? await container.pluginConfigValues(id: id)) ?? values
-            connectionTests[id] = nil
-            if let configured {
-                pluginConfigured[id] = configured.boolValue
-                if configured.boolValue { activeResolvers.insert(id) } else { activeResolvers.remove(id) }
-            }
-            recomputeResolvers()
+        Task { @MainActor in await savePluginFieldsAwait(id, values) }
+    }
+    /// The same, awaited: a caller that must act on the saved state (a model
+    /// list read with the new endpoint) waits for it instead of racing it.
+    func savePluginFieldsAwait(_ id: String, _ values: [String: String]) async {
+        let configured = try? await container.savePluginConfig(id: id, values: values)
+        pluginFieldValues[id] = (try? await container.pluginConfigValues(id: id)) ?? values
+        connectionTests[id] = nil
+        if let configured {
+            pluginConfigured[id] = configured.boolValue
+            if configured.boolValue { activeResolvers.insert(id) } else { activeResolvers.remove(id) }
         }
+        recomputeResolvers()
+    }
+    /// A `dynamic-select` model list, read from the plug-in (#398); its own
+    /// `fallbackOptions` stand in when the plug-in answers nothing.
+    func pluginModelOptions(_ id: String, values: [String: String]) async -> [IosPluginOption] {
+        (try? await container.pluginModelOptions(id: id, values: values)) ?? []
+    }
+    /// The saved field values as one stable string, for a view that must re-read
+    /// after a save (`AiServiceSwitchRow`).
+    func pluginFieldFingerprint(_ id: String) -> String {
+        (pluginFieldValues[id] ?? [:]).sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }.joined(separator: "|")
+    }
+    /// Whether saving these values should refetch the model list (shared rule, #398).
+    func pluginSavesRefetchModels(_ id: String, before: [String: String], saved: [String: String]) -> Bool {
+        container.pluginSavesRefetchModels(id: id, before: before, saved: saved)
+    }
+    /// A chat/generate meta-service's own on switch (its `config.enabled`, #398).
+    func loadPluginAiSwitch(_ id: String) async -> PluginSwitchState? {
+        try? await container.pluginAiSwitch(id: id)
+    }
+    func setPluginAiEnabled(_ id: String, _ on: Bool) async {
+        try? await container.setPluginAiEnabled(id: id, enabled: on)
     }
     func testConnection(_ id: String) {
         guard !connectionTesting.contains(id) else { return }
@@ -1161,9 +1188,17 @@ private struct PluginConfigSheet: View {
         }
         if service.kind != .resolver {
             Section {
-                switchRow(sheet.enableLabel,
-                          sheet.enableHint.isEmpty ? "Turn off to stop using this plugin." : sheet.enableHint,
-                          on: active) { model.setPluginEnabled(service.id, $0) }
+                // A chat/generate meta-service with fields of its own (#398):
+                // desktop turns it on only by its config's `enabled`, so a saved
+                // base URL or key doesn't offer it to the DJ chat by itself.
+                if model.usesAiSwitch(service.id) {
+                    AiServiceSwitchRow(service: service, model: model,
+                                       label: sheet.enableLabel, hint: sheet.enableHint)
+                } else {
+                    switchRow(sheet.enableLabel,
+                              sheet.enableHint.isEmpty ? "Turn off to stop using this plugin." : sheet.enableHint,
+                              on: active) { model.setPluginEnabled(service.id, $0) }
+                }
                 if sheet.recommendations.shown {
                     switchRow(sheet.recommendationsLabel, sheet.recommendations.hint, on: sheet.recommendations.checked, nested: true,
                               locked: sheet.recommendations.disabled) {
@@ -2003,31 +2038,142 @@ private struct AboutTab: View {
 /// `settings.configurable` entry, Save, and Test connection. Passwords go to
 /// the Keychain (shared `PluginUserConfig`); the plug-in's own `isConfigured`
 /// decides whether it's set up.
+/// A chat/generate meta-service's own on switch (#398, desktop's `config.enabled`):
+/// the shared `PluginFields.aiServiceSwitchState`, read when the row appears.
+/// Off while it says a key is missing, so the row explains what to do first.
+private struct AiServiceSwitchRow: View {
+    let service: PCService
+    @Bindable var model: SettingsViewModel
+    /// "Enable X" and what it brings (the sheet's shared `enableSwitchLabel` / `enableSwitchHint`).
+    let label: String
+    let hint: String
+    @State private var state: PluginSwitchState?
+    /// Bumped per read: an older read that settles late must not overwrite a newer one.
+    @State private var read = 0
+
+    var body: some View {
+        // The row waits for its read (never a false "off"), and the read runs
+        // whenever the saved fields change: `.task(id:)` fires on appear too.
+        Group {
+            if let shown = state {
+                Toggle(isOn: Binding(
+                    get: { shown.checked },
+                    set: { on in
+                        // The row shows what the config holds once the write lands,
+                        // read again here: a refused write must not leave it on.
+                        Task { @MainActor in
+                            await model.setPluginAiEnabled(service.id, on)
+                            await reload()
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label).font(.system(size: 16))
+                        Text(shown.hint.isEmpty ? hint : shown.hint)
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+                .tint(PC.accent)
+                .disabled(shown.disabled)
+            }
+        }
+        .task(id: model.pluginFieldFingerprint(service.id)) { await reload() }
+    }
+
+    /// One read, dropped if a newer one started (cancelling this Task doesn't
+    /// cancel the Kotlin suspend behind it).
+    private func reload() async {
+        read += 1
+        let mine = read
+        let answer = await model.loadPluginAiSwitch(service.id)
+        if mine == read { state = answer }
+    }
+}
+
 private struct PluginFieldsSection: View {
     let service: PCService
     @Bindable var model: SettingsViewModel
     @State private var drafts: [String: String] = [:]
     @State private var shown: Set<String> = []
+    /// A `dynamic-select` model list read from the plug-in (#398).
+    @State private var fetchedModels: [IosPluginOption] = []
+    @State private var loadingModels = false
+
+    /// The field a `dynamic-select` model list belongs to (customllm's model),
+    /// decided by the manifest (shared `PluginFields.modelField`).
+    private var modelField: IosPluginField? {
+        model.fields(service.id).first { $0.model }
+    }
+
+    /// A field's choices: the plug-in's live model list, else its own
+    /// `fallbackOptions`, else a `select`'s options (shared precedence).
+    private func options(_ field: IosPluginField) -> [IosPluginOption] {
+        guard field.key == modelField?.key else { return field.options }
+        return fetchedModels.isEmpty ? field.fallbackOptions : fetchedModels
+    }
+
 
     var body: some View {
         let fields = model.fields(service.id)
         let configured = model.pluginConfigured[service.id] == true
         Section {
             ForEach(fields, id: \.key) { field in
+                let choices = options(field)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(field.label).font(.system(size: 13)).foregroundStyle(PC.fg2)
-                    HStack {
-                        if field.secret && !shown.contains(field.key) {
-                            SecureField(field.placeholder, text: binding(field.key))
-                        } else {
-                            TextField(field.placeholder, text: binding(field.key))
-                                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        }
-                        if field.secret {
-                            Button(shown.contains(field.key) ? "Hide" : "Show") {
-                                if shown.contains(field.key) { shown.remove(field.key) } else { shown.insert(field.key) }
+                    if field.choice {
+                        // The value has to be one the plug-in offers: a picker
+                        // (desktop's Select). A saved id the list no longer
+                        // carries stays selectable, so nothing silently changes.
+                        Picker(field.label, selection: binding(field.key)) {
+                            if !choices.contains(where: { $0.value == (drafts[field.key] ?? "") }) {
+                                Text(drafts[field.key] ?? "").tag(drafts[field.key] ?? "")
                             }
-                            .font(.system(size: 13)).buttonStyle(.plain).foregroundStyle(PC.accent)
+                            ForEach(choices, id: \.value) { option in
+                                Text(option.label).tag(option.value)
+                            }
+                        }
+                        .labelsHidden()
+                        .disabled(loadingModels || choices.isEmpty)
+                    } else {
+                        HStack {
+                            if field.secret && !shown.contains(field.key) {
+                                SecureField(field.placeholder, text: binding(field.key))
+                            } else {
+                                TextField(field.placeholder, text: binding(field.key))
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                    .keyboardType(field.number ? .numberPad : .default)
+                            }
+                            if field.secret {
+                                Button(shown.contains(field.key) ? "Hide" : "Show") {
+                                    if shown.contains(field.key) { shown.remove(field.key) } else { shown.insert(field.key) }
+                                }
+                                .font(.system(size: 13)).buttonStyle(.plain).foregroundStyle(PC.accent)
+                            }
+                            // A free-text model id whose endpoint lists models: the
+                            // list as suggestions, an id it doesn't list still saves.
+                            if field.key == modelField?.key && !choices.isEmpty {
+                                Menu {
+                                    ForEach(choices, id: \.value) { option in
+                                        Button(option.label) { drafts[field.key] = option.value }
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 12)).foregroundStyle(PC.accent)
+                                }
+                            }
+                        }
+                    }
+                    // Its list is the plug-in's to give: ask again (desktop's Refresh models).
+                    if field.key == modelField?.key {
+                        HStack {
+                            Text(loadingModels ? "Reading the model list…"
+                                 : (choices.isEmpty ? "No model list from the plugin" : "Models from the plugin"))
+                                .font(.system(size: 12)).foregroundStyle(PC.fg3)
+                            Spacer()
+                            Button("Refresh models") { loadModels() }
+                                .font(.system(size: 13)).buttonStyle(.plain)
+                                .foregroundStyle(PC.accent).disabled(loadingModels)
                         }
                     }
                     if !field.hint.isEmpty {
@@ -2044,7 +2190,18 @@ private struct PluginFieldsSection: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            Button("Save") { model.savePluginFields(service.id, drafts) }
+            Button("Save") {
+                // A changed endpoint, dialect or key changes what the server can
+                // serve, so its models are read again — AFTER the save lands, or
+                // the list would come from the old address (desktop's refetch, #398).
+                let values = drafts
+                let before = model.pluginFieldValues[service.id] ?? [:]
+                let refetch = model.pluginSavesRefetchModels(service.id, before: before, saved: values)
+                Task { @MainActor in
+                    await model.savePluginFieldsAwait(service.id, values)
+                    if refetch { loadModels() }
+                }
+            }
                 .foregroundStyle(PC.accent)
             Button {
                 model.testConnection(service.id)
@@ -2070,8 +2227,18 @@ private struct PluginFieldsSection: View {
         .onAppear {
             model.loadPluginFields(service.id)
             drafts = model.pluginFieldValues[service.id] ?? [:]
+            if modelField != nil { loadModels() }
         }
         .onChange(of: model.pluginFieldValues[service.id] ?? [:]) { _, saved in drafts = saved }
+    }
+
+    private func loadModels() {
+        guard modelField != nil else { return }
+        loadingModels = true
+        Task { @MainActor in
+            fetchedModels = await model.pluginModelOptions(service.id, values: drafts)
+            loadingModels = false
+        }
     }
 
     private func binding(_ key: String) -> Binding<String> {

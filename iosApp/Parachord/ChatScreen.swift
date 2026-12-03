@@ -50,15 +50,14 @@ final class ChatViewModel {
     var noProviderConfigured: Bool { providersLoaded && !providers.contains { $0.configured } }
     private var providersLoaded = false
 
-    private static let known: [(String, String)] = [("chatgpt", "ChatGPT"), ("claude", "Claude"), ("gemini", "Gemini")]
-
     func start() async {
-        // Re-read while none is configured, so a key added in Settings shows up.
-        if providers.contains(where: { $0.configured }) { return }
-        var list: [Provider] = []
-        for (id, name) in Self.known {
-            let configured = (try? await container.chatProviderConfigured(providerId: id))?.boolValue ?? false
-            list.append(Provider(id: id, name: name, configured: configured))
+        // Read every time the screen opens: a key added in Settings, or a plug-in
+        // switched on there, must show up (customllm's Enable switch, #398).
+        // The native three, then every `.axe` AI plug-in beside them (customllm,
+        // ollama): one shared list, and one shared rule for whether each can
+        // answer (a plug-in follows its sheet's "Enable X" switch, #398).
+        let list = ((try? await container.aiChatProviders()) ?? []).map {
+            Provider(id: $0.id, name: $0.name, configured: $0.isConfigured)
         }
         providers = list
         providersLoaded = true

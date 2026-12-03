@@ -27,6 +27,35 @@ object AiProviderErrors {
     const val MODEL_NOT_FOUND = "AI model not found. Check your settings or try a different model."
     const val CONTENT_POLICY = "Request was blocked by content policy. Try rephrasing."
 
+    /** The chosen provider isn't one this app can send through (a plug-in that was turned off or never loaded). */
+    const val UNAVAILABLE = "That AI provider isn't available."
+
+    /** How much of a plug-in's own failure text the chat shows. */
+    private const val MAX_PLUGIN_ERROR_CHARS = 300
+
+    /**
+     * A dead network, for any provider: the one branch a plug-in's own words
+     * don't describe better than ours (a local server that isn't running and a
+     * cloud API that can't be reached read the same). Kept apart so
+     * [describePluginFailure] can use it.
+     */
+    fun isConnectionFailure(message: String?): Boolean =
+        CONNECTION_MARKERS.any { it in redactSecrets(message ?: "").lowercase() }
+
+    /**
+     * A plug-in's own failure, shown as it said it: an `.axe` AI plug-in knows
+     * its endpoint ("Set a Base URL first", "HTTP 404 — include the /v1 path")
+     * where the keyword table would answer "AI model not found". A connection
+     * failure still reads as [CONNECTION] (desktop's `describeProviderError`
+     * with a plug-in's `describeError`).
+     */
+    fun describePluginFailure(message: String?): String {
+        val text = redactSecrets(message ?: "")
+        if (isConnectionFailure(text)) return CONNECTION
+        val short = if (text.length > MAX_PLUGIN_ERROR_CHARS) text.take(MAX_PLUGIN_ERROR_CHARS) + "…" else text
+        return short.ifBlank { "Unknown error" }
+    }
+
     /**
      * Desktop matches the browser's "Failed to fetch"; on the phones a
      * connection failure is a JVM or Darwin exception with its own words, so

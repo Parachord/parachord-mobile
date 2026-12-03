@@ -1301,6 +1301,7 @@ val androidModule = module {
             library = get(),
             settings = settings,
             pluginManager = get(),
+            pluginUserConfig = get(),
             announcementsRepository = get(),
             historyMixesRepository = get(),
             recommendationsRepository = get(),

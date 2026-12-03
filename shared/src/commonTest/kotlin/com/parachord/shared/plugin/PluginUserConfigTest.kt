@@ -119,6 +119,74 @@ class PluginUserConfigTest {
         assertEquals(setOf("subsonic"), userConfig.pluginConfigs().keys)
     }
 
+    // ── The generic editor's values, the AI switch and the AI call (#398) ──
+
+    private val dialectField = PluginManager.PluginConfigField(
+        "api", "select", "API", defaultValue = "openai", hasDefault = true,
+        options = listOf(
+            PluginManager.PluginConfigOption("openai", "OpenAI-compatible"),
+            PluginManager.PluginConfigOption("anthropic", "Anthropic"),
+        ),
+    )
+    private val aiKeyField = PluginManager.PluginConfigField("apiKey", "password", "API key")
+
+    private fun customLlm() = PluginManager.PluginInfo(
+        id = "customllm", name = "Custom LLM", version = "1.1.6", type = "meta-service",
+        capabilities = mapOf("chat" to true, "generate" to true),
+        configFields = listOf(aiKeyField, dialectField),
+    )
+
+    @Test
+    fun `the editor shows the manifest's default until something is saved`() = runTest {
+        val (userConfig, _, _) = config { listOf(customLlm()) }
+        assertEquals("openai", userConfig.editorValue("customllm", dialectField))
+        assertEquals("", userConfig.editorValue("customllm", aiKeyField))
+        userConfig.save("customllm", mapOf("api" to "anthropic"))
+        assertEquals("anthropic", userConfig.editorValue("customllm", dialectField))
+        // The config still carries only what was saved: the plugin's own
+        // fallback for a key it never got is unchanged behaviour.
+        assertEquals("""{"api":"anthropic"}""", userConfig.configJson("customllm"))
+    }
+
+    @Test
+    fun `the AI switch is stored as the plugin config's enabled — and is part of that config`() = runTest {
+        val (userConfig, backing, secure) = config { listOf(customLlm()) }
+        assertEquals(null, userConfig.enabledFlag("customllm"))
+        userConfig.setEnabled("customllm", true)
+        assertEquals(true, userConfig.enabledFlag("customllm"))
+        // Not a field of its own: it never lands in the plain text store.
+        assertEquals(null, backing.getStringOrNull("plugin_config_customllm"))
+        assertTrue(secure.m[PluginUserConfig.savedKey("customllm")]!!.contains("\"enabled\":true"))
+        // Part of the config the plugin is called with, as desktop's is.
+        assertEquals("""{"enabled":true}""", userConfig.configJson("customllm"))
+        userConfig.save("customllm", mapOf("api" to "anthropic"))
+        assertEquals(true, userConfig.configJson("customllm").contains("\"enabled\":true"))
+        assertEquals(true, userConfig.configJson("customllm").contains("\"api\":\"anthropic\""))
+        userConfig.setEnabled("customllm", false)
+        assertEquals(false, userConfig.enabledFlag("customllm"))
+        assertEquals(true, userConfig.configJson("customllm").contains("\"enabled\":false"))
+    }
+
+    @Test
+    fun `an AI call carries the plugin's own settings`() = runTest {
+        val (userConfig, _, _) = config { listOf(customLlm()) }
+        userConfig.save("customllm", mapOf("api" to "anthropic", "apiKey" to "sk-own"))
+        // Its own settings, never the app's: the app has no key for it. (Key
+        // order is the store's, so compare the objects.)
+        assertEquals(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"api":"anthropic","apiKey":"sk-own"}"""),
+            kotlinx.serialization.json.Json.parseToJsonElement(
+                userConfig.aiConfig("customllm", apiKey = "sk-app", model = "gpt-4o-mini"),
+            ),
+        )
+        // A plugin the app sets up itself has no fields: the app's values are the config.
+        val (hostConfig, _, _) = config { listOf(hostPlugin("ollama")) }
+        assertEquals(
+            """{"apiKey":"sk-app","model":"llama3.1"}""",
+            hostConfig.aiConfig("ollama", apiKey = "sk-app", model = "llama3.1"),
+        )
+    }
+
     @Test
     fun `the generic editor is only for plugins without their own settings`() {
         assertTrue(PluginUserConfig.usesGenericSettings("subsonic"))

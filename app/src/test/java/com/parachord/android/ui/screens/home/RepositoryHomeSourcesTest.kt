@@ -46,7 +46,14 @@ class RepositoryHomeSourcesTest {
         configured: Boolean,
         ai: AiRecommendationService = mockk(relaxed = true),
         tracks: kotlinx.coroutines.flow.Flow<List<com.parachord.shared.model.Track>> = flowOf(emptyList()),
+        /** The loaded plug-ins, when a test needs one of its own. */
+        pluginList: List<PluginInfo> = bundled,
+        /** That plug-in's own settings (an `.axe` AI plug-in's config, #398). */
+        userConfig: com.parachord.shared.plugin.PluginUserConfig = mockk(relaxed = true),
     ): RepositoryHomeSources {
+        // Home's AI check follows the plug-ins and their settings, so both flows
+        // must emit: a relaxed mock's never would (nothing to combine).
+        every { userConfig.revision } returns MutableStateFlow(0L)
         val settings = mockk<SettingsStore>(relaxed = true)
         every { settings.getSpotifyAccessTokenFlow() } returns flowOf(null)
         every { settings.getSoundCloudTokenFlow() } returns flowOf(null)
@@ -55,7 +62,7 @@ class RepositoryHomeSourcesTest {
         every { settings.getDisabledMetaProvidersFlow() } returns flowOf(emptySet())
         every { settings.getActiveResolversFlow() } returns flowOf(emptyList())
         val plugins = mockk<PluginManager>(relaxed = true)
-        every { plugins.plugins } returns MutableStateFlow(bundled)
+        every { plugins.plugins } returns MutableStateFlow(pluginList)
         coEvery { plugins.isPluginConfiguredOrNull(any()) } returns true
         coEvery { plugins.isPluginConfiguredOrNull("subsonic") } returns configured
         val holder = mockk<PlaybackStateHolder>(relaxed = true)
@@ -69,6 +76,7 @@ class RepositoryHomeSourcesTest {
             library = library,
             settings = settings,
             pluginManager = plugins,
+            pluginUserConfig = userConfig,
             announcementsRepository = mockk(relaxed = true),
             historyMixesRepository = mockk(relaxed = true),
             recommendationsRepository = mockk(relaxed = true),
@@ -111,12 +119,37 @@ class RepositoryHomeSourcesTest {
     }
 
     @Test
-    fun `chatAvailable is null until known`() = runTest {
-        val ai = mockk<AiRecommendationService>()
-        coEvery { ai.hasEnabledProvider() } returns true
-        val values = sources(configured = false, ai = ai).chatAvailable.take(2).toList()
+    fun `chatAvailable is null until known, and false with no AI provider`() = runTest {
+        val values = sources(configured = false).chatAvailable.take(2).toList()
+        assertNull(values[0])
+        assertEquals(false, values[1])
+    }
+
+    @Test
+    fun `chatAvailable counts an axe AI plug-in switched on in its sheet`() = runTest {
+        // Desktop's checkAiPlugins, the chat's own rule (#398): a plug-in whose
+        // sheet switched it on can answer, so Home offers the Ask field instead
+        // of "Set up Shuffleupagus".
+        val customLlm = PluginInfo(
+            "customllm", "Custom LLM", "1.1.6", type = "meta-service",
+            capabilities = mapOf("chat" to true, "generate" to true),
+            configFields = listOf(PluginManager.PluginConfigField("baseUrl", "text", "Base URL")),
+        )
+        val config = mockk<com.parachord.shared.plugin.PluginUserConfig>(relaxed = true)
+        coEvery { config.configJson("customllm") } returns
+            """{"enabled":true,"baseUrl":"http://localhost:1234/v1"}"""
+        val values = sources(configured = false, pluginList = listOf(customLlm), userConfig = config)
+            .chatAvailable.take(2).toList()
         assertNull(values[0])
         assertEquals(true, values[1])
+
+        // Set up but never switched on: still no provider (a base URL is not consent).
+        coEvery { config.configJson("customllm") } returns """{"baseUrl":"http://localhost:1234/v1"}"""
+        assertEquals(
+            false,
+            sources(configured = false, pluginList = listOf(customLlm), userConfig = config)
+                .chatAvailable.take(2).toList()[1],
+        )
     }
 
     @Test

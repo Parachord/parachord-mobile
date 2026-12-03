@@ -8,11 +8,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import com.parachord.shared.ui.ServiceColors
 import kotlin.io.encoding.Base64
@@ -44,6 +54,12 @@ const val DRM_ACCEPT_FAIRPLAY = "hls-fairplay"
 /** Album search/lookup polls a little past the catalog loader's 8s step cap, so
  *  the loader's timeout (not the poll) decides when a slow catalog gives up. */
 private const val ALBUM_POLL_ATTEMPTS = 85
+
+/** How long an AI plug-in's chat/generate call may take (a whole LLM answer; the providers' HTTP client allows 60 s). */
+private const val AI_CALL_TIMEOUT_MS = 120_000L
+
+/** How long a plug-in's `listModels` may take before its manifest choices stand in. */
+private const val AI_MODELS_TIMEOUT_MS = 20_000L
 /** A recommendation provider gets 20 s, desktop's `CACHE_TTL.recommendationProvider`:
  *  nobody waits on it, and ListenBrainz's own retries can take several seconds. */
 private const val RECOMMENDATION_POLL_ATTEMPTS = 200
@@ -134,7 +150,10 @@ class PluginManager constructor(
     @Serializable
     data class PluginConfigField(
         val key: String,
-        /** `text` or `password`. Passwords go to the secure store, never prefs. */
+        /**
+         * The manifest's `type`: `text`, `password`, `select`, `dynamic-select`
+         * or `number`. Passwords go to the secure store, never prefs.
+         */
         val type: String,
         val label: String,
         val description: String? = null,
@@ -145,7 +164,23 @@ class PluginManager constructor(
         val advanced: Boolean = false,
         /** The manifest gives the field a default (the key is present, even as `''`). */
         val hasDefault: Boolean = false,
+        /** That default as text ("openai", "auto"); "" when none or not a string. */
+        val defaultValue: String = "",
+        /** A `select`'s choices, in manifest order (empty for every other type). */
+        val options: List<PluginConfigOption> = emptyList(),
+        /**
+         * A `dynamic-select` whose value may be typed freely (`allowCustom`, the
+         * customllm model field): its fetched models are suggestions, not a
+         * closed list, so an id the endpoint doesn't list still saves.
+         */
+        val allowCustom: Boolean = false,
+        /** A `dynamic-select`'s own choices, shown when a live fetch answers nothing. */
+        val fallbackOptions: List<PluginConfigOption> = emptyList(),
     )
+
+    /** One choice of a `select` / `dynamic-select` field (the manifest's `{ value, label }`). */
+    @Serializable
+    data class PluginConfigOption(val value: String, val label: String)
 
     private val _plugins = MutableStateFlow<List<PluginInfo>>(emptyList())
     /** Plugins loaded and active on this platform — filtered by capabilities.mobile. */
@@ -996,6 +1031,8 @@ class PluginManager constructor(
                 return raw
             }
         }
+        // Nothing is coming: drop the slot, so a timed-out call leaves nothing behind.
+        jsRuntime.evaluate("delete window.__resolveResults['$key']; null")
         if (throwOnFailure) throw IllegalStateException("Plugin call didn't answer in time")
         return null
     }
@@ -1260,48 +1297,111 @@ class PluginManager constructor(
 
     // ── AI Provider Calls ────────────────────────────────────────────
 
+    /**
+     * A chat / generate / `listModels` call on an AI plug-in, through the
+     * unique-key poll like every other plug-in call: a bare `(async () => …)()`
+     * answers the unresolved Promise (`{}` on Android's WebView,
+     * `[object Promise]` on JSC) once the plug-in awaits a request, so the host
+     * reads the result from `window.__resolveResults` instead. [argsJson] is the
+     * call's argument list as one JSON array, Base64-encoded, so no message, key
+     * or endpoint can break out of the script. A plug-in's own error comes back
+     * as the poll's error — the chat shows the plug-in's words.
+     *
+     * `apply` keeps `this` the resolver object, as `r.chat(…)` would: a plug-in
+     * reaching `this.lib` still finds it.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun aiPluginCall(pluginId: String, method: String, argsJson: String): String {
+        // atob answers a byte-per-char string, so it is decoded as UTF-8 before
+        // JSON.parse: a Cyrillic prompt or an accented title must survive intact.
+        val b64 = Base64.encode(argsJson.encodeToByteArray())
+        val decoded = "JSON.parse(decodeURIComponent(atob('$b64').split('').map(" +
+            "function(c){return '%'+('0'+c.charCodeAt(0).toString(16)).slice(-2)}).join('')))"
+        return "await (async()=>{try{" +
+            "var r=window.__resolverLoader.getResolver('${escapeForJs(pluginId)}');" +
+            "if(!r||typeof r.$method!=='function')throw new Error('$method not available');" +
+            "var a=$decoded;" +
+            "return r.$method.apply(r,a);" +
+            "}catch(e){throw new Error((e&&e.notReady?'notReady:':'')+(e&&e.message||e))}})()"
+    }
+
+    /** A JSON document for [aiPluginCall]'s argument list; anything unreadable is an empty object. */
+    private fun jsonArg(raw: String): JsonElement =
+        try { json.parseToJsonElement(raw) } catch (_: Exception) { JsonObject(emptyMap()) }
+
+    /** A generate call (AI playlists): the plug-in's reply JSON. */
     suspend fun aiGenerate(pluginId: String, prompt: String, configJson: String, contextJson: String?): String? {
         ensureInitialized()
-        val promptEsc = escapeForJs(prompt)
-        val ctxArg = if (contextJson != null) "JSON.parse(`${escapeForJs(contextJson)}`)" else "null"
-        return jsRuntime.evaluate("""
-            (async () => {
-                const r = window.__resolverLoader.getResolver('$pluginId');
-                if (!r || !r.generate) return null;
-                const config = JSON.parse(`${escapeForJs(configJson)}`);
-                const result = await r.generate('$promptEsc', config, $ctxArg);
-                return JSON.stringify(result);
-            })()
-        """.trimIndent())?.unquote()
+        val args = buildJsonArray {
+            add(JsonPrimitive(prompt))
+            add(jsonArg(configJson))
+            add(contextJson?.let { jsonArg(it) } ?: JsonNull)
+        }.toString()
+        return pollAsync(
+            "aigen",
+            aiPluginCall(pluginId, "generate", args),
+            attempts = (AI_CALL_TIMEOUT_MS / LOOKUP_POLL_INTERVAL_MS).toInt(),
+            throwOnFailure = true,
+        )
     }
 
+    /** A chat call: the plug-in's reply JSON (`{ content, toolCalls }`), or a throw with its own words. */
     suspend fun aiChat(pluginId: String, messagesJson: String, toolsJson: String, configJson: String): String? {
         ensureInitialized()
-        return jsRuntime.evaluate("""
-            (async () => {
-                const r = window.__resolverLoader.getResolver('$pluginId');
-                if (!r || !r.chat) return null;
-                const messages = JSON.parse(`${escapeForJs(messagesJson)}`);
-                const tools = JSON.parse(`${escapeForJs(toolsJson)}`);
-                const config = JSON.parse(`${escapeForJs(configJson)}`);
-                const result = await r.chat(messages, tools, config);
-                return JSON.stringify(result);
-            })()
-        """.trimIndent())?.unquote()
+        val args = buildJsonArray {
+            add(jsonArg(messagesJson))
+            add(jsonArg(toolsJson))
+            add(jsonArg(configJson))
+        }.toString()
+        return pollAsync(
+            "aichat",
+            aiPluginCall(pluginId, "chat", args),
+            // An LLM answer takes as long as it takes: the providers' own HTTP
+            // client allows 60 s, and a local model can be slower.
+            attempts = (AI_CALL_TIMEOUT_MS / LOOKUP_POLL_INTERVAL_MS).toInt(),
+            throwOnFailure = true,
+        )
     }
 
+    /** A plug-in's model list (`[{value,label}]` or `["id"]`), or null when it couldn't answer. */
     suspend fun listModels(pluginId: String, configJson: String): String? {
         ensureInitialized()
-        return jsRuntime.evaluate("""
-            (async () => {
-                const r = window.__resolverLoader.getResolver('$pluginId');
-                if (!r || !r.listModels) return null;
-                const config = JSON.parse(`${escapeForJs(configJson)}`);
-                const result = await r.listModels(config);
-                return JSON.stringify(result);
-            })()
-        """.trimIndent())?.unquote()
+        val args = buildJsonArray { add(jsonArg(configJson)) }.toString()
+        return pollAsync(
+            "aimodels",
+            aiPluginCall(pluginId, "listModels", args),
+            attempts = (AI_MODELS_TIMEOUT_MS / LOOKUP_POLL_INTERVAL_MS).toInt(),
+        )
     }
+
+    /**
+     * The models a plug-in's `model` field offers (#398): a `dynamic-select`
+     * asks its `listModels(config)` and falls back to the manifest's own
+     * choices; a static `select` (Claude's) shows those choices as they are.
+     * Empty for a plug-in with no model field.
+     */
+    suspend fun modelChoices(pluginId: String, configJson: String): List<PluginConfigOption> {
+        val field = plugins.value.firstOrNull { it.id == pluginId }
+            ?.configFields?.firstOrNull { it.key == "model" }
+            ?: return emptyList()
+        val fetched = if (PluginFields.isDynamicSelect(field)) {
+            PluginFields.parseModelOptions(listModels(pluginId, configJson))
+        } else {
+            emptyList()
+        }
+        return PluginFields.options(field, fetched)
+    }
+
+    /**
+     * The model id a plug-in's manifest seeds its picker with (desktop:
+     * `config.model || setting.default`), whether its `model` field is a static
+     * `select` (Claude's) or a `dynamic-select`.
+     */
+    fun modelDefault(pluginId: String): String =
+        plugins.value.firstOrNull { it.id == pluginId }
+            ?.configFields?.firstOrNull { it.key == "model" }
+            ?.defaultValue
+            .orEmpty()
 
     // ── Helpers ───────────────────────────────────────────────────────
 
@@ -1346,6 +1446,10 @@ class PluginManager constructor(
                         required = field.required,
                         advanced = field.advanced,
                         hasDefault = field.default != null,
+                        defaultValue = (field.default as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "",
+                        options = field.options.map { it.toPublic() }.filter { it.value.isNotBlank() },
+                        allowCustom = field.allowCustom,
+                        fallbackOptions = field.fallbackOptions.map { it.toPublic() }.filter { it.value.isNotBlank() },
                     )
                 } ?: emptyList(),
                 requiresAuth = axe.settings?.requiresAuth ?: false,
@@ -1453,5 +1557,41 @@ class PluginManager constructor(
         val required: Boolean = false,
         val advanced: Boolean = false,
         val default: JsonElement? = null,
+        val options: List<AxeConfigOption> = emptyList(),
+        val allowCustom: Boolean = false,
+        val fallbackOptions: List<AxeConfigOption> = emptyList(),
     )
+
+}
+
+/** A `select` / `dynamic-select` choice of a manifest. An `.axe` may write a bare string. */
+@Serializable(with = AxeConfigOptionSerializer::class)
+private data class AxeConfigOption(val value: String, val label: String) {
+    fun toPublic(): PluginManager.PluginConfigOption = PluginManager.PluginConfigOption(value, label)
+}
+
+/**
+ * A manifest's `options` / `fallbackOptions` entry. Every bundled `.axe` writes
+ * `{ value, label }`; a bare string is accepted as both (desktop's Select reads
+ * either).
+ */
+private object AxeConfigOptionSerializer : KSerializer<AxeConfigOption> {
+    override val descriptor: SerialDescriptor = buildClassSerialDescriptor("AxeConfigOption")
+
+    override fun deserialize(decoder: Decoder): AxeConfigOption {
+        val input = decoder as? JsonDecoder ?: throw IllegalArgumentException("A manifest field expects a JSON value")
+        val element = input.decodeJsonElement()
+        // A bare string is its own value and label; a number or a boolean isn't a choice.
+        (element as? JsonPrimitive)?.takeIf { it.isString }?.let {
+            return AxeConfigOption(it.content, it.content)
+        }
+        val obj = element as? JsonObject ?: return AxeConfigOption("", "")
+        fun text(key: String) = (obj[key] as? JsonPrimitive)?.content
+        val value = text("value") ?: text("id") ?: ""
+        return AxeConfigOption(value, text("label") ?: text("name") ?: value)
+    }
+
+    override fun serialize(encoder: Encoder, value: AxeConfigOption) {
+        throw UnsupportedOperationException("A manifest is only read")
+    }
 }

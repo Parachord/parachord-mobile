@@ -1,6 +1,7 @@
 package com.parachord.shared.home
 
 import com.parachord.shared.ai.AiAlbumSuggestion
+import com.parachord.shared.ai.AiPluginProviders
 import com.parachord.shared.ai.AiRecommendationService
 import com.parachord.shared.api.Announcement
 import com.parachord.shared.model.ChartAlbum
@@ -67,6 +68,8 @@ class RepositoryHomeSources(
     private val library: LibraryRepository,
     private val settings: SettingsStore,
     private val pluginManager: PluginManager,
+    /** The plug-ins' own settings: an AI plug-in counts once its sheet switched it on (#398). */
+    private val pluginUserConfig: com.parachord.shared.plugin.PluginUserConfig,
     private val announcementsRepository: AnnouncementsRepository,
     private val historyMixesRepository: HistoryMixesRepository,
     recommendationsRepository: RecommendationsRepository,
@@ -181,9 +184,24 @@ class RepositoryHomeSources(
 
     // ── Shuffleupagus ────────────────────────────────────────────────
 
-    /** The check the old Home made (`checkAiPlugins`): an AI provider with a key. Null until known; asked again each visit. */
-    override val chatAvailable: Flow<Boolean?> = refreshTick
-        .map<Int, Boolean?> { aiRecommendationService.hasEnabledProvider() }
+    /**
+     * Desktop's `checkAiPlugins`, the chat's own rule (#398): whether any AI
+     * provider can answer — a native one with the app's key, or an `.axe` AI
+     * plug-in whose sheet has it switched on. Null until known; asked again each
+     * visit, so enabling a plug-in stops Home offering "Set up Shuffleupagus".
+     */
+    override val chatAvailable: Flow<Boolean?> = combine(
+        refreshTick,
+        // The plug-ins load after Home's first read, and a sheet's switch can
+        // flip at any time: both re-ask the same question.
+        pluginManager.plugins,
+        pluginUserConfig.revision,
+    ) { _, _, _ -> Unit }
+        .map<Unit, Boolean?> {
+            AiPluginProviders.providers(pluginManager, pluginUserConfig) {
+                settings.getAiProviderApiKey(it)
+            }.any { it.isConfigured }
+        }
         .onStart { emit(null) }
         .distinctUntilChanged()
 

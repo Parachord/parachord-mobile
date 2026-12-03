@@ -231,6 +231,32 @@ class AiChatServiceHistoryTest {
     }
 
     @Test
+    fun `an axe plug-in's own failure words are shown — not mapped by the keyword table`() = runTest {
+        // A plug-in without its base URL says so; the table would call a 404
+        // "AI model not found" (#398).
+        val plugIn = object : AiChatProvider {
+            override val id = "customllm"
+            override val name = "Custom LLM"
+            override val describesOwnErrors = true
+            override suspend fun chat(messages: List<ChatMessage>, tools: List<DjToolDefinition>, config: AiProviderConfig): AiChatResponse =
+                throw IllegalStateException("Set a Base URL first")
+        }
+        assertEquals("Set a Base URL first", service(MemoryStore()).sendMessage(plugIn, AiProviderConfig(), "hi"))
+
+        // A native provider keeps the table's wording (a 404 is a missing model).
+        val native = object : AiChatProvider {
+            override val id = "chatgpt"
+            override val name = "ChatGPT"
+            override suspend fun chat(messages: List<ChatMessage>, tools: List<DjToolDefinition>, config: AiProviderConfig): AiChatResponse =
+                throw IllegalStateException("OpenAI API error (404): model not found")
+        }
+        assertEquals(
+            AiProviderErrors.MODEL_NOT_FOUND,
+            service(MemoryStore()).sendMessage(native, AiProviderConfig(), "hi"),
+        )
+    }
+
+    @Test
     fun `a blank reply with no tools shows the short fallback`() = runTest {
         val blank = object : AiChatProvider {
             override val id = "fake"

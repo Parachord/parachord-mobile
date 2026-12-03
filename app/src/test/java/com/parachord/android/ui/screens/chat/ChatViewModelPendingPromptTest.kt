@@ -82,7 +82,12 @@ class ChatViewModelPendingPromptTest {
         if (keyLookupThrows) {
             coEvery { settings.getAiProviderApiKey(any()) } throws IllegalStateException("keystore locked")
         } else {
+            // One store behind both reads: a key the flow doesn't show isn't
+            // there for the chat's provider list either (#398 reads it directly).
             coEvery { settings.getAiProviderApiKey(any()) } returns "key"
+            coEvery { settings.getAiProviderApiKey("chatgpt") } returns if (chatGptConfigured) "key" else null
+            coEvery { settings.getAiProviderApiKey("claude") } returns if (claudeConfigured) "key" else null
+            coEvery { settings.getAiProviderApiKey("gemini") } returns null
         }
         coEvery { settings.getAiProviderModel(any()) } returns ""
 
@@ -98,8 +103,15 @@ class ChatViewModelPendingPromptTest {
         val gemini = mockk<GeminiProvider>(relaxed = true).also { every { it.id } returns "gemini" }
         val plugins = mockk<com.parachord.android.plugin.PluginManager>(relaxed = true)
         every { plugins.plugins } returns MutableStateFlow(emptyList())
+        // The chat recomputes its providers when a plug-in's settings change
+        // (#398): the flow has to be a real one, or the combine never emits.
+        val userConfig = mockk<com.parachord.shared.plugin.PluginUserConfig>(relaxed = true)
+        every { userConfig.revision } returns MutableStateFlow(0L)
 
-        return ChatViewModel(chatService, settings, chatGpt, claude, gemini, mockk(relaxed = true), plugins, mockk(relaxed = true))
+        return ChatViewModel(
+            chatService, settings, chatGpt, claude, gemini, mockk(relaxed = true), plugins, mockk(relaxed = true),
+            userConfig,
+        )
     }
 
     @Test

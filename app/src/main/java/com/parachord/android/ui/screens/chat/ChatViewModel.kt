@@ -33,18 +33,28 @@ class ChatViewModel constructor(
     val cardEnricher: ChatCardEnricher,
     private val pluginManager: com.parachord.android.plugin.PluginManager,
     private val libraryRepository: com.parachord.shared.repository.LibraryRepository,
+    private val pluginUserConfig: com.parachord.shared.plugin.PluginUserConfig,
 ) : ViewModel() {
 
-    // Native providers + .axe-only AI providers (e.g., Ollama)
-    private val providers: List<AiChatProvider> by lazy {
-        val native = listOf(chatGptProvider, claudeProvider, geminiProvider)
-        val nativeIds = native.map { it.id }.toSet()
-        // Add AxeAiProvider wrappers for .axe AI plugins not already covered natively
-        val axeProviders = pluginManager.plugins.value
-            .filter { it.capabilities["chat"] == true || it.capabilities["generate"] == true }
-            .filter { it.id !in nativeIds }
-            .map { com.parachord.android.ai.providers.AxeAiProvider(it.id, it.name, pluginManager) }
-        native + axeProviders
+    private val nativeProviders: List<AiChatProvider> = listOf(chatGptProvider, claudeProvider, geminiProvider)
+
+    /**
+     * The provider a message is sent through: one of the native three, or any
+     * `.axe` AI provider beside them (customllm, ollama) — resolved per send, so
+     * a plug-in that finishes loading after this screen opened is still found
+     * (shared `AiPluginProviders`), and given the plug-in's own settings when its
+     * sheet edits them (base URL, dialect, model), else the app's key and model.
+     */
+    private fun providerFor(providerId: String): AiChatProvider? {
+        nativeProviders.firstOrNull { it.id == providerId }?.let { return it }
+        val plugin = com.parachord.shared.ai.AiPluginProviders.candidates(pluginManager.plugins.value)
+            .firstOrNull { it.id == providerId } ?: return null
+        return com.parachord.shared.ai.providers.AxeAiProvider(
+            id = plugin.id,
+            name = plugin.name,
+            pluginManager = pluginManager,
+            configJson = { cfg -> pluginUserConfig.aiConfig(plugin.id, cfg.apiKey, cfg.model, cfg.endpoint) },
+        )
     }
 
     private val _selectedProviderId = MutableStateFlow<String?>(null)
@@ -63,22 +73,16 @@ class ChatViewModel constructor(
         settingsStore.getAiProviderApiKeyFlow("chatgpt"),
         settingsStore.getAiProviderApiKeyFlow("claude"),
         settingsStore.getAiProviderApiKeyFlow("gemini"),
-    ) { chatGptKey, claudeKey, geminiKey ->
-        val native = listOf(
-            AiProviderInfo("chatgpt", "ChatGPT", chatGptKey != null, ""),
-            AiProviderInfo("claude", "Claude", claudeKey != null, ""),
-            AiProviderInfo("gemini", "Google Gemini", geminiKey != null, ""),
-        )
-        // Add .axe-only AI providers (Ollama, etc.) — they don't require API keys
-        // (configured = true when no auth required, or when key is stored)
-        val nativeIds = native.map { it.id }.toSet()
-        val axeProviders = pluginManager.plugins.value
-            .filter { (it.capabilities["chat"] == true || it.capabilities["generate"] == true) && it.id !in nativeIds }
-            .map { plugin ->
-                val requiresAuth = plugin.capabilities["requiresAuth"] == true
-                AiProviderInfo(plugin.id, plugin.name, isConfigured = !requiresAuth, currentModel = "")
-            }
-        native + axeProviders
+        pluginManager.plugins,
+        // A plug-in's settings changed (its sheet's Enable switch, a base URL).
+        pluginUserConfig.revision,
+    ) { _, _, _, plugins, _ ->
+        // The three key flows only trigger a recompute: the list reads the keys
+        // itself. The native three, then each `.axe` AI provider beside them,
+        // with the shared rule for whether each can answer (`AiPluginProviders`).
+        com.parachord.shared.ai.AiPluginProviders.providers(pluginManager, pluginUserConfig) {
+            settingsStore.getAiProviderApiKey(it)
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
@@ -127,7 +131,7 @@ class ChatViewModel constructor(
                 // Only a provider that can send takes the prompt; otherwise it
                 // stays queued rather than being consumed and lost.
                 val sendable = providerId?.takeIf { id ->
-                    providers.any { it.id == id } && infos.any { it.id == id && it.isConfigured }
+                    infos.any { it.id == id && it.isConfigured }
                 }
                 PromptCheck(pending, open, sendable, loading)
             }.collect { check ->
@@ -162,7 +166,12 @@ class ChatViewModel constructor(
 
     fun sendMessage(text: String) {
         val providerId = _selectedProviderId.value ?: return
-        val provider = providers.find { it.id == providerId } ?: return
+        val provider = providerFor(providerId) ?: run {
+            // Not a word of it should vanish silently: say the provider is gone
+            // (its plug-in was switched off or never loaded).
+            _notice.tryEmit(com.parachord.shared.ai.AiProviderErrors.UNAVAILABLE)
+            return
+        }
 
         // Set before the coroutine starts, so the pending-prompt check can't
         // send a second prompt in between.
