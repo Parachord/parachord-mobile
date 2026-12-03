@@ -32,7 +32,6 @@ class PopOfTheTopsViewModel constructor(
     private val playbackController: PlaybackController,
     private val trackResolverCache: TrackResolverCache,
     private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
-    private val metadataService: MetadataService,
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
 

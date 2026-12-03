@@ -279,7 +279,7 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             },
         ])
         if ic.presentedTemplate is CPAlertTemplate {
-            ic.dismissTemplate(animated: false) { [weak ic] _ in
+            ic.dismissTemplate(animated: false) { [weak ic] _, _ in
                 MainActor.assumeIsolated { ic?.presentTemplate(alert, animated: true, completion: nil) }
             }
         } else {

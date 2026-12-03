@@ -54,7 +54,6 @@ class LibraryViewModel constructor(
     private val playbackController: PlaybackController,
     private val imageEnrichmentService: ImageEnrichmentService,
     private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
-    private val metadataService: MetadataService,
     private val resolverManager: ResolverManager,
     private val resolverScoring: ResolverScoring,
     private val settingsStore: SettingsStore,

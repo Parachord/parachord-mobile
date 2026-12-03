@@ -61,7 +61,6 @@ class RecommendationsViewModel(
     private val repository: RecommendationsRepository,
     private val playbackController: PlaybackController,
     private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
-    private val metadataService: MetadataService,
     private val libraryRepository: LibraryRepository,
     private val trackResolverCache: TrackResolverCache,
     private val weeklyPlaylistsRepository: WeeklyPlaylistsRepository,

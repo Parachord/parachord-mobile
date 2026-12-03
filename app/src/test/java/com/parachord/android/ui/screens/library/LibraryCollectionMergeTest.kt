@@ -72,7 +72,6 @@ class LibraryCollectionMergeTest {
             playbackController = playback,
             imageEnrichmentService = mockk<ImageEnrichmentService>(relaxed = true),
             catalogQueues = CatalogQueues(mockk<MetadataService>(relaxed = true), collectionSongs = { emptyList() }),
-            metadataService = mockk<MetadataService>(relaxed = true),
             resolverManager = mockk<ResolverManager>(relaxed = true),
             resolverScoring = mockk<ResolverScoring>(relaxed = true),
             settingsStore = settings,

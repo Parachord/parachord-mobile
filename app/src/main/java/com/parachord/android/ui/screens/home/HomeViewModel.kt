@@ -65,7 +65,6 @@ class HomeViewModel(
     private val repository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
-    metadataService: MetadataService,
     private val carBrowse: CarBrowse,
     private val providerPlaylistResolver: ProviderPlaylistResolver,
     private val announcementsRepository: AnnouncementsRepository,
@@ -192,7 +191,12 @@ class HomeViewModel(
         collectionRadio = { carBrowse.playRequest(CarIds.COLLECTION_RADIO) },
     )
 
-    private fun play(what: String, queue: suspend () -> HomeQueue) {
+    /**
+     * [emptyMessage] is for a tap that asked for a *named* catalogue item and found no
+     * tracks (an album nobody lists): a tile or playlist that is simply empty stays
+     * quiet, since the list itself is the answer.
+     */
+    private fun play(what: String, emptyMessage: String? = null, queue: suspend () -> HomeQueue) {
         viewModelScope.launch {
             guard(what) {
                 when (val q = queue()) {
@@ -202,12 +206,7 @@ class HomeViewModel(
                         else playbackController.playQueue(q.tracks, 0, q.context, shuffle)
                     }
                     is HomeQueue.Failed -> _toastEvents.trySend(q.message)
-                    // An album tile whose track list nobody could supply: say so, as
-                    // every album menu now does. A playlist/loves tile that is simply
-                    // empty stays quiet (the list itself is the answer).
-                    HomeQueue.Empty -> _toastEvents.trySend(
-                        com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(what.removePrefix("album '").removeSuffix("'")),
-                    )
+                    HomeQueue.Empty -> emptyMessage?.let { _toastEvents.trySend(it) }
                 }
             }
         }
@@ -217,7 +216,14 @@ class HomeViewModel(
     fun playCollectionRadio() = play(HomeCopy.COLLECTION_RADIO) { queues.collectionRadio() }
 
     /** A Jump back in tile, under its shared context ([jumpTileContext]), so its active check sees it. */
-    fun playTile(tile: JumpTile) = play("tile") { queues.tile(tile) }
+    fun playTile(tile: JumpTile) = play(
+        "tile",
+        // An album tile whose track list nobody could supply says which album, as the
+        // album menus do; any other empty tile stays quiet.
+        emptyMessage = (tile as? JumpTile.Album)?.let {
+            com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(it.album.album)
+        },
+    ) { queues.tile(tile) }
 
     /** A history mix, as a `mix` queue under its link; a failed lookup says so (desktop's toast). */
     fun playMix(mix: HistoryMix) = play("mix '${mix.title}'") { queues.mix(mix) }
@@ -235,8 +241,10 @@ class HomeViewModel(
     fun playAlbum(item: RecommendationItem) = playAlbumByName(item.name, item.artist.orEmpty())
 
     /** An album that isn't in the library (#588): its tracks from the catalog, as an `album` queue. */
-    fun playAlbumByName(albumTitle: String, artistName: String) =
-        play("album '$albumTitle'") { queues.album(albumTitle, artistName) }
+    fun playAlbumByName(albumTitle: String, artistName: String) = play(
+        "album '$albumTitle'",
+        emptyMessage = com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(albumTitle),
+    ) { queues.album(albumTitle, artistName) }
 
     fun queueAlbumByName(albumTitle: String, artistName: String) {
         viewModelScope.launch {

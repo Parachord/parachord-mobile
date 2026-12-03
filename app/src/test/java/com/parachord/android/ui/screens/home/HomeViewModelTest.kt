@@ -108,7 +108,6 @@ class HomeViewModelTest {
             repository = library,
             playbackController = controller,
             catalogQueues = CatalogQueues(mockk<MetadataService>(relaxed = true), collectionSongs = { emptyList() }),
-            metadataService = mockk<MetadataService>(relaxed = true),
             carBrowse = carBrowse,
             providerPlaylistResolver = mockk<ProviderPlaylistResolver>(relaxed = true),
             announcementsRepository = mockk<AnnouncementsRepository>(relaxed = true),

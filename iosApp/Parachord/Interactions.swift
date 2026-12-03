@@ -309,7 +309,10 @@ private struct PCAlbumMenuItems: View {
         Task {
             // Shared with Android (#588): metadata-only tracks that resolve
             // when they play, and the album page's context.
-            guard let q = try? await container.albumQueue(title: title, artist: artist) else { return }
+            guard let q = try? await container.albumQueue(title: title, artist: artist) else {
+                container.postNotice(message: RecommendationCopy.shared.couldntLoad(name: title))
+                return
+            }
             if queue {
                 q.tracks.forEach { coordinator.addToQueue($0) }
             } else {

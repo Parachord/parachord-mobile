@@ -1606,7 +1606,12 @@ class CarBrowse(
 
     /** The top 10 from [index] (0 for Play top 10 tracks), named as the phone's artist menu names it. */
     private suspend fun artistTopRequest(key: String, index: Int): CarPlayRequest? {
-        val name = artistGroups().firstOrNull { it.key == key }?.name ?: key
+        // A page opened by *name* (`artist-named:`, Now Playing's link, search) is keyed
+        // as written, while `artistGroups` is keyed by the collection's fold: look the
+        // group up by the folded key, or its library songs would be missed.
+        val folded = CollectionLibrary.nameOf(key)
+        val group = artistGroups().firstOrNull { it.key == key || it.key == folded }
+        val name = group?.name ?: key
         val queue = try {
             artistTopSongs?.invoke(name)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1617,8 +1622,11 @@ class CarBrowse(
         // The row only appears when the page's own look answered, but this is a second
         // look: a cooldown (Last.fm's gate) can refuse it, and saying "Nothing to play"
         // would be false for an artist whose songs are right there in the library.
+        // A row that says "Play top 10 tracks" plays the top songs, or at most ten of
+        // theirs from the library — never the whole collection, which is what the
+        // uncapped fallback used to hand a 25-track artist.
         return groupRequest(
-            queue?.tracks ?: artistTracks(key),
+            (queue?.tracks ?: (group?.tracks.orEmpty())).take(com.parachord.shared.playback.CatalogQueues.TOP_SONGS),
             false,
             index,
             queue?.context ?: com.parachord.shared.playback.CatalogQueues.artistContext(name),

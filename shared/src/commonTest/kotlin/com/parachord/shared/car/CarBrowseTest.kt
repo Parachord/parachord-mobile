@@ -353,6 +353,25 @@ class CarBrowseTest {
     }
 
     @Test
+    fun `a second ask for the same row is answered from the tap that just ran`() = runTest {
+        // CarPlay asks twice — playRequest, then why — and the second ask must not
+        // resolve the whole rule again (catalog lookups, MusicBrainz).
+        var now = 1_000L
+        val b = CarBrowse(FakeSource(library = emptyList()), nowMs = { now })
+        val id = CarIds.albumPlay("portishead:dummy")
+
+        assertNull(b.recentlySaid(id), "nothing has been said yet")
+        assertEquals(CarTap.Say(CarMessages.NOTHING_TO_PLAY), b.tap(id))
+        assertEquals(CarMessages.NOTHING_TO_PLAY, b.recentlySaid(id))
+
+        // Another row is not described by that answer.
+        assertNull(b.recentlySaid(CarIds.albumPlay("other:album")))
+        // …and the answer expires, so a later tap of the same row looks again.
+        now += 6_000
+        assertNull(b.recentlySaid(id))
+    }
+
+    @Test
     fun `a recommendation tap passes the service's own reason on`() = runTest {
         val page = RecommendationPageState(
             sections = listOf(
