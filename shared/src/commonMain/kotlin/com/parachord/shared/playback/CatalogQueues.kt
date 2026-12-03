@@ -59,9 +59,12 @@ class CatalogQueues(
      * without either the car's tile and the phone's "Play top songs" were silent.
      */
     suspend fun artistPlay(name: String): CatalogQueue? =
-        withTimeoutOrNull(ARTIST_PLAY_BUDGET_MS) {
-            topSongs(name) ?: collectionQueue(name) ?: discographyQueue(name)
-        }
+        // Each network step has its own slice, so a slow or queued catalog lookup
+        // can't spend the whole budget and starve the collection answer, which costs
+        // nothing and is the one most likely to exist.
+        withTimeoutOrNull(CATALOG_STEP_BUDGET_MS) { topSongs(name) }
+            ?: collectionQueue(name)
+            ?: withTimeoutOrNull(CATALOG_STEP_BUDGET_MS) { discographyQueue(name) }
 
     /** The artist's top [TOP_SONGS] tracks, or null when no service has them. */
     private suspend fun topSongs(name: String): CatalogQueue? = guarded {
@@ -108,8 +111,8 @@ class CatalogQueues(
         /** How many top songs "Play top songs" plays. */
         const val TOP_SONGS = 10
 
-        /** How long "play this artist" may take before it answers what it has. */
-        const val ARTIST_PLAY_BUDGET_MS = 8_000L
+        /** How long one catalog step may take before the next answer is tried. */
+        const val CATALOG_STEP_BUDGET_MS = 4_000L
 
         /** Albums of theirs to ask MusicBrainz for before giving up. */
         const val DISCOGRAPHY_ALBUM_PROBES = 3

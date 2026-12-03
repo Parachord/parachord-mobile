@@ -153,6 +153,27 @@ class CatalogQueuesArtistPlayTest {
     }
 
     @Test
+    fun `a slow catalog cannot starve the collection answer`() = runTest {
+        // The top-songs step never answers in its slice (a rate-limit queue, a dead
+        // network): the collection answer must still play, and the tap must not hang.
+        val slow = object : MetadataProvider {
+            override val name = "slow"
+            override val priority = 0
+            override suspend fun isAvailable() = true
+            override suspend fun searchTracks(query: String, limit: Int) = emptyList<TrackSearchResult>()
+            override suspend fun searchAlbums(query: String, limit: Int) = emptyList<AlbumSearchResult>()
+            override suspend fun searchArtists(query: String, limit: Int) = emptyList<com.parachord.shared.metadata.ArtistInfo>()
+            override suspend fun getArtistInfo(artistName: String) = null
+            override suspend fun getArtistTopTracks(artistName: String, limit: Int): List<TrackSearchResult> {
+                kotlinx.coroutines.delay(60_000)
+                return emptyList()
+            }
+        }
+        val q = queues(slow, collection = listOf(collectionTrack("Creep", "Radiohead"))).artistPlay("Radiohead")
+        assertEquals(listOf("Creep"), q?.tracks?.map { it.title })
+    }
+
+    @Test
     fun `a blank artist name is not matched against the collection`() = runTest {
         val q = queues(FakeProvider(), collection = listOf(collectionTrack("Creep", "")))
         assertNull(q.artistPlay("   "))
