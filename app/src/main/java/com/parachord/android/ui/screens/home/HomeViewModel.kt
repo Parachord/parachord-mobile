@@ -63,6 +63,7 @@ class HomeViewModel(
     settingsStore: SettingsStore,
     private val repository: LibraryRepository,
     private val playbackController: PlaybackController,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     metadataService: MetadataService,
     private val carBrowse: CarBrowse,
     private val providerPlaylistResolver: ProviderPlaylistResolver,
@@ -133,7 +134,6 @@ class HomeViewModel(
         repository.isAlbumInCollection(title, artist)
 
     /** Album and top-songs queues, shared with iOS (#588). */
-    private val catalogQueues = CatalogQueues(metadataService)
 
     // ── Session actions ──────────────────────────────────────────────
 

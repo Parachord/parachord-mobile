@@ -59,6 +59,7 @@ import java.util.UUID
 class RecommendationsViewModel(
     private val repository: RecommendationsRepository,
     private val playbackController: PlaybackController,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     private val metadataService: MetadataService,
     private val libraryRepository: LibraryRepository,
     private val trackResolverCache: TrackResolverCache,
@@ -98,7 +99,6 @@ class RecommendationsViewModel(
     /** Covers from each song's resolved sources, keyed by title|artist (the plugins send none). */
     val trackArtwork: StateFlow<Map<String, String>> = trackResolverCache.trackArtwork
 
-    private val catalogQueues = CatalogQueues(metadataService)
 
     /** What's playing, for the song rows' now-playing highlight. */
     val playbackState: StateFlow<PlaybackState> = playbackStateHolder.state
@@ -217,7 +217,7 @@ class RecommendationsViewModel(
                     item = item,
                     rowItems = emptyList(),
                     albumQueue = { title, artist -> catalogQueues.album(title, artist) },
-                    artistTopSongs = { artist -> catalogQueues.artistTopSongs(artist) },
+                    artistTopSongs = { artist -> catalogQueues.artistPlay(artist) },
                     weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
                     servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
                 )
@@ -310,7 +310,15 @@ class RecommendationsViewModel(
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run {
+                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
+                        ),
+                    )
+                    return@launch
+                }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -322,7 +330,15 @@ class RecommendationsViewModel(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run {
+                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
+                        ),
+                    )
+                    return@launch
+                }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

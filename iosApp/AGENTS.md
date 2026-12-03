@@ -1565,7 +1565,12 @@ it.
   `carPlaybackContext` (the playlist, "Loved Songs" or "Collection Radio", so
   the phone's Now Playing names it and a Listen Along sees the takeover), and
   pushes `CPNowPlayingTemplate.shared` unless it's already on top. A null
-  request (a stale id) plays and pushes nothing. Only the latest tap plays: a
+  request (a stale id, or nothing to play) plays nothing and pushes nothing,
+  but no longer goes unremarked: the row asks `IosContainer.carTap` for the
+  shared `CarBrowse.tap` answer and presents the message it gives (`CarTap.Say`
+  — "Nothing by X to play" from the artist rule, `CarMessages.NOTHING_TO_PLAY`
+  otherwise) as a `CPAlertTemplate`, so a tap the car can't satisfy says why
+  (#937; Android shows the same text as a `Toast`). Only the latest tap plays: a
   new tap or a disconnect cancels one still waiting (a cold launch waits for
   the bootstrap), and the play is dropped if the car is gone by then. Rows
   beyond `CPListTemplate.maximumItemCount` are dropped; an empty list shows a

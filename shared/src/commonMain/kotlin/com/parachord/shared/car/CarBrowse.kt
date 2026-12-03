@@ -595,6 +595,15 @@ internal fun carArtistGroups(songs: List<Track>): List<CarArtistGroup> {
     }.sortedBy { it.name.lowercase() }
 }
 
+/**
+ * What a tap on a browse row does. `Say` is the reason there is nothing to play,
+ * so the car UI can say it instead of leaving the tap unanswered.
+ */
+sealed class CarTap {
+    data class Play(val request: CarPlayRequest) : CarTap()
+    data class Say(val text: String) : CarTap()
+}
+
 /** One tile of the car's For You tab: an item and the row it came from. */
 data class CarForYouEntry(val row: RecommendationRow, val item: RecommendationItem)
 
@@ -607,8 +616,16 @@ interface CarRecommendationSource {
     /** The page as it stands now — a cached snapshot, never a network wait. */
     suspend fun page(): RecommendationPageState?
 
-    /** Plays [item] of [row] (whose items are [rowItems]); null when it can't. */
-    suspend fun playItem(row: RecommendationRow, item: RecommendationItem, rowItems: List<RecommendationItem>): CatalogQueue?
+    /**
+     * Plays [item] of [row] (whose items are [rowItems]). The answer keeps the
+     * service's own words when it can't: dropping them is what made a failed tap
+     * silent on the car.
+     */
+    suspend fun playItem(
+        row: RecommendationRow,
+        item: RecommendationItem,
+        rowItems: List<RecommendationItem>,
+    ): com.parachord.shared.recommendations.RecommendationPlay
 
     /**
      * A tile's cover: the item's own image, else one already looked up for it.
@@ -794,7 +811,26 @@ class CarBrowse(
         return null
     }
 
-    suspend fun playRequest(id: String): CarPlayRequest? {
+    /**
+     * What a tap on [id] does: play something, or say why there is nothing to play.
+     * Both car UIs call this, so a tap can never come to nothing in silence;
+     * [playRequest] is the play-only form for callers that want a queue or nothing
+     * (Home's Collection Radio tile).
+     *
+     * Null means "not a play id at all" — the car has nothing to do with it.
+     */
+    suspend fun tap(id: String): CarTap? {
+        // A recommendation knows why it has nothing, in its service's own words.
+        if (CarIds.forYouItemKeyOrNull(id) != null) return forYouTap(id)
+        val request = playRequestOrNull(id)
+        if (request != null) return CarTap.Play(request)
+        return if (isBrowseTreeId(id)) CarTap.Say(CarMessages.NOTHING_TO_PLAY) else null
+    }
+
+    /** The playable form of [tap], for a caller that only wants a queue. */
+    suspend fun playRequest(id: String): CarPlayRequest? = (tap(id) as? CarTap.Play)?.request
+
+    private suspend fun playRequestOrNull(id: String): CarPlayRequest? {
         if (id == CarIds.COLLECTION_RADIO) {
             val all = source.collectionRadioTracks()
             return if (all.isEmpty()) null else CarPlayRequest(
@@ -806,7 +842,6 @@ class CarBrowse(
         CarIds.friendRecentIdOrNull(id)?.let { return friendRecentRequest(it) }
         CarIds.parseFriendTrack(id)?.let { (friendId, key) -> return friendTopRequest(friendId, key) }
         CarIds.trackIdOrNull(id)?.let { return tracksRequest(it, null) }
-        CarIds.forYouItemKeyOrNull(id)?.let { return forYouRequest(id) }
         if (id == CarIds.HOME_LOVES) return home?.let { homeRequest { it.playLoves() } }
         CarIds.jumpKeyOrNull(id)?.let { key ->
             val source = home ?: return null
@@ -1336,17 +1371,23 @@ class CarBrowse(
             .firstOrNull { it.item.type.name == type && it.item.id == itemId }
     }
 
-    private suspend fun forYouRequest(id: String): CarPlayRequest? {
-        val entry = forYouEntry(id) ?: return null
-        val source = recommendations ?: return null
-        val queue = try {
+    /** A For You tile: its queue, or the service's reason there is none. */
+    private suspend fun forYouTap(id: String): CarTap {
+        val entry = forYouEntry(id) ?: return CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+        val source = recommendations ?: return CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+        val answer = try {
             source.playItem(entry.row, entry.item, entry.row.items)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            null
-        } ?: return null
-        return if (queue.tracks.isEmpty()) null else CarPlayRequest(queue.tracks, 0, null, queue.context)
+            return CarTap.Say(com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(entry.item.name))
+        }
+        return when (answer) {
+            is com.parachord.shared.recommendations.RecommendationPlay.Play ->
+                if (answer.queue.tracks.isEmpty()) CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+                else CarTap.Play(CarPlayRequest(answer.queue.tracks, 0, null, answer.queue.context))
+            is com.parachord.shared.recommendations.RecommendationPlay.Message -> CarTap.Say(answer.text)
+        }
     }
 
     private suspend fun songs(): List<Track> = source.songs()

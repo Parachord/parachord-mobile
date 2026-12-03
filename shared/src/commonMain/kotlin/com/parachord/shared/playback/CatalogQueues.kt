@@ -1,10 +1,14 @@
 package com.parachord.shared.playback
 
+import com.parachord.shared.library.CollectionLibrary
 import com.parachord.shared.metadata.AlbumDetail
 import com.parachord.shared.metadata.MetadataService
 import com.parachord.shared.metadata.TrackSearchResult
 import com.parachord.shared.metadata.trackAlbumArtist
 import com.parachord.shared.model.Track
+import com.parachord.shared.resolver.normalizeStr
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Tracks to play or queue, and where they came from. */
 data class CatalogQueue(val tracks: List<Track>, val context: PlaybackContext)
@@ -24,19 +28,91 @@ data class CatalogQueue(val tracks: List<Track>, val context: PlaybackContext)
  *   its id the artist (the album page's own form); an artist's name and id are
  *   the artist.
  */
-class CatalogQueues(private val metadataService: MetadataService) {
+class CatalogQueues(
+    private val metadataService: MetadataService,
+    /**
+     * The person's own collection (the merged library, `CollectionRepository.songs`):
+     * the second answer to "play this artist", and the fastest, since it costs no
+     * request. Empty by default, so a caller that has no library still works.
+     */
+    private val collectionSongs: suspend () -> List<Track> = { emptyList() },
+) {
 
     /** The album's tracks, or null when no provider has a track list. */
     suspend fun album(title: String, artist: String): CatalogQueue? =
         metadataService.loadAlbumTrackList(title, artist)?.let { albumQueue(it, title, artist) }
 
-    /** The artist's top [TOP_SONGS] tracks, or null when there are none. */
-    suspend fun artistTopSongs(name: String): CatalogQueue? =
+    /**
+     * Something by [name] to play, in the order that costs least and can't be
+     * refused for want of a sign-in:
+     *
+     * 1. their **top songs**, from the services that have them — Last.fm (which
+     *    needs a working API key, and drops out entirely while its key is refused)
+     *    and Spotify (which needs a connected account);
+     * 2. their tracks **already in the collection** — instant, no request;
+     * 3. **an album of theirs** from their discography (MusicBrainz, which needs no
+     *    key): its track list, in album order.
+     *
+     * With none of the three there is nothing to play, and the caller says so. A
+     * tap that did nothing and said nothing is what this order exists to prevent:
+     * a recommended artist used to play only if Last.fm or Spotify answered, so
+     * without either the car's tile and the phone's "Play top songs" were silent.
+     */
+    suspend fun artistPlay(name: String): CatalogQueue? =
+        withTimeoutOrNull(ARTIST_PLAY_BUDGET_MS) {
+            topSongs(name) ?: collectionQueue(name) ?: discographyQueue(name)
+        }
+
+    /** The artist's top [TOP_SONGS] tracks, or null when no service has them. */
+    private suspend fun topSongs(name: String): CatalogQueue? = guarded {
         artistQueue(name, metadataService.getArtistTopTracks(name, TOP_SONGS))
+    }
+
+    /** Their tracks in the collection, in album order. */
+    private suspend fun collectionQueue(name: String): CatalogQueue? = guarded {
+        val key = normalizeStr(name)
+        if (key.isEmpty()) return@guarded null
+        val mine = collectionSongs().filter {
+            normalizeStr(it.artist) == key ||
+                it.albumArtist?.takeIf(String::isNotBlank)?.let { a -> normalizeStr(a) == key } == true
+        }
+        mine.takeIf { it.isNotEmpty() }
+            ?.let { CatalogQueue(it.sortedWith(CollectionLibrary.byDiscAndTrack), artistContext(name)) }
+    }
+
+    /**
+     * The first album of theirs that has a track list, as an artist queue. The
+     * discography is newest first, so it's their latest release; [DISCOGRAPHY_ALBUM_PROBES]
+     * albums are tried before giving up, since MusicBrainz is one request a second.
+     */
+    private suspend fun discographyQueue(name: String): CatalogQueue? = guarded {
+        val albums = metadataService.getArtistAlbums(name, limit = DISCOGRAPHY_ALBUM_PROBES)
+        for (album in albums.take(DISCOGRAPHY_ALBUM_PROBES)) {
+            val detail = metadataService.loadAlbumTrackList(album.title, album.artist) ?: continue
+            val queue = albumQueue(detail, album.title, album.artist) ?: continue
+            return@guarded CatalogQueue(queue.tracks, artistContext(name))
+        }
+        null
+    }
+
+    /** A step that throws (offline, a refused key, MusicBrainz rate-limited) is a step with no answer. */
+    private suspend fun <T> guarded(step: suspend () -> T?): T? = try {
+        step()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
 
     companion object {
         /** How many top songs "Play top songs" plays. */
         const val TOP_SONGS = 10
+
+        /** How long "play this artist" may take before it answers what it has. */
+        const val ARTIST_PLAY_BUDGET_MS = 8_000L
+
+        /** Albums of theirs to ask MusicBrainz for before giving up. */
+        const val DISCOGRAPHY_ALBUM_PROBES = 3
 
         fun albumContext(title: String, artist: String) = PlaybackContext(type = "album", name = title, id = artist)
 

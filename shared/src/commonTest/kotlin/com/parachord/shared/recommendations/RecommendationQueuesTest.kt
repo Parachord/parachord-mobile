@@ -272,6 +272,18 @@ class RecommendationQueuesTest {
             servicePlaylistResolver = { error("boom") },
         )
 
+        // A failure says the lookup failed; only an answer with nothing says the artist has nothing.
+        val emptyArtist = recommendationItemPlay(
+            row = row,
+            item = RecommendationItem(id = "r", type = RecommendationType.ARTIST, name = "R"),
+            rowItems = emptyList(),
+            albumQueue = { _, _ -> null },
+            artistTopSongs = { null },
+            weeklyTracksLoader = { emptyList() },
+            servicePlaylistResolver = { null },
+        )
+        assertEquals(RecommendationPlay.Message(RecommendationCopy.artistNoTracks("R")), emptyArtist)
+
         val albumMsg = runFailing(RecommendationItem(id = "a", type = RecommendationType.ALBUM, name = "A", artist = "B"))
         assertEquals(RecommendationPlay.Message(RecommendationCopy.couldntLoad("A")), albumMsg)
         val artistMsg = runFailing(RecommendationItem(id = "r", type = RecommendationType.ARTIST, name = "R"))

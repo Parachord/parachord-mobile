@@ -30,6 +30,7 @@ class PopOfTheTopsViewModel constructor(
     private val resolverScoring: ResolverScoring,
     private val playbackController: PlaybackController,
     private val trackResolverCache: TrackResolverCache,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     private val metadataService: MetadataService,
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
@@ -201,7 +202,6 @@ class PopOfTheTopsViewModel constructor(
     }
 
     /** Album and top-songs queues, shared with iOS (#588). */
-    private val catalogQueues = com.parachord.shared.playback.CatalogQueues(metadataService)
 
     /** Play an album that isn't in the library (#588 follow-up): its tracks from the catalog, as a new queue. */
     fun playAlbumByName(albumTitle: String, albumArtist: String) {

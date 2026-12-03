@@ -30,7 +30,7 @@ class CarRecommendationsTest {
     ) = RepositoryCarRecommendations(
         pageSnapshot = page,
         load = { loads += now() },
-        playQueue = { _, _, _ -> null },
+        playQueue = { _, _, _ -> com.parachord.shared.recommendations.RecommendationPlay.Message("nothing") },
         scope = scope,
         nowMs = now,
     )

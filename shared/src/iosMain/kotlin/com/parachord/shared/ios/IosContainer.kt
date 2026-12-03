@@ -2148,20 +2148,15 @@ class IosContainer private constructor() {
                 weeklyCovers = weeklyCoverLoader,
                 load = { recommendationsRepository.load(force = false) },
                 playQueue = { row, item, rowItems ->
-                    when (
-                        val result = com.parachord.shared.recommendations.recommendationItemPlay(
-                            row = row,
-                            item = item,
-                            rowItems = rowItems,
-                            albumQueue = { title, artist -> albumQueue(title, artist) },
-                            artistTopSongs = { artist -> artistTopSongsQueue(artist) },
-                            weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
-                            servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
-                        )
-                    ) {
-                        is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
-                        is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
-                    }
+                    com.parachord.shared.recommendations.recommendationItemPlay(
+                        row = row,
+                        item = item,
+                        rowItems = rowItems,
+                        albumQueue = { title, artist -> albumQueue(title, artist) },
+                        artistTopSongs = { artist -> artistTopSongsQueue(artist) },
+                        weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
+                        servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
+                    )
                 },
             ),
         )
@@ -2182,6 +2177,32 @@ class IosContainer private constructor() {
     @Throws(Throwable::class)
     suspend fun carPlayRequest(id: String): com.parachord.shared.car.CarPlayRequest? =
         carBrowse.playRequest(id)
+
+    /**
+     * What tapping [id] does, flattened for Swift: `play` with a queue, or `say` with
+     * the reason there is nothing to play. Null when the id isn't a play id at all.
+     * The car UI presents [message], so a tap never goes unanswered.
+     */
+    @Throws(Throwable::class)
+    suspend fun carTap(id: String): IosCarTap? = when (val tap = carBrowse.tap(id)) {
+        is com.parachord.shared.car.CarTap.Play -> IosCarTap(
+            kind = IosCarTap.PLAY,
+            tracks = tap.request.tracks,
+            startIndex = tap.request.startIndex,
+            shuffle = tap.request.shuffle,
+            context = tap.request.context,
+            message = null,
+        )
+        is com.parachord.shared.car.CarTap.Say -> IosCarTap(
+            kind = IosCarTap.SAY,
+            tracks = emptyList(),
+            startIndex = 0,
+            shuffle = null,
+            context = null,
+            message = tap.text,
+        )
+        null -> null
+    }
 
     /**
      * The queue context for a play started from the car list [parentId] titled
@@ -2574,17 +2595,26 @@ class IosContainer private constructor() {
     suspend fun albumTrackList(albumTitle: String, artistName: String): AlbumDetail? =
         metadataService.loadAlbumTrackList(albumTitle, artistName)
 
-    private val catalogQueues by lazy { com.parachord.shared.playback.CatalogQueues(metadataService) }
+    private val catalogQueues by lazy {
+        com.parachord.shared.playback.CatalogQueues(
+            metadataService,
+            collectionSongs = { collectionRepository.awaitSongs() },
+        )
+    }
 
     /** "Play / Queue album" from a menu (shared `CatalogQueues`, #588); null when there's no track list. */
     @Throws(Throwable::class)
     suspend fun albumQueue(title: String, artist: String): com.parachord.shared.playback.CatalogQueue? =
         catalogQueues.album(title, artist)
 
-    /** "Play / Queue top songs" from a menu (shared `CatalogQueues`, #588); null when there are none. */
+    /**
+     * "Play / Queue this artist" from a menu (shared `CatalogQueues`, #588): their top
+     * songs, else their tracks in the collection, else an album of theirs; null when
+     * none of the three answers.
+     */
     @Throws(Throwable::class)
     suspend fun artistTopSongsQueue(name: String): com.parachord.shared.playback.CatalogQueue? =
-        catalogQueues.artistTopSongs(name)
+        catalogQueues.artistPlay(name)
 
     /** The album page's track list as it loads: each provider's answer, and a
      *  plugin catalog's list when the providers can't supply one (#424). */
@@ -5804,7 +5834,7 @@ class IosContainer private constructor() {
     }
     @Throws(Throwable::class)
     suspend fun chatPlayArtist(name: String) {
-        val tops = catalogQueues.artistTopSongs(name)?.tracks ?: return
+        val tops = catalogQueues.artistPlay(name)?.tracks ?: return
         chatPlaybackBridge.onClearQueue()
         chatPlaybackBridge.onPlayTrack(tops.first())
         tops.drop(1).forEach { chatPlaybackBridge.onAddToQueue(it) }
@@ -6346,3 +6376,22 @@ data class IosScrobblerStatus(
     val lastFmOffersSignIn: Boolean,
     val listenBrainzLine: String?,
 )
+
+/**
+ * A car browse tap, flattened for Swift (`IosContainer.carTap`): `kind` is [PLAY]
+ * with a queue, or [SAY] with [message] — the reason there is nothing to play, which
+ * CarPlay presents so a tap never goes unanswered.
+ */
+data class IosCarTap(
+    val kind: String,
+    val tracks: List<Track>,
+    val startIndex: Int,
+    val shuffle: Boolean?,
+    val context: com.parachord.shared.playback.PlaybackContext?,
+    val message: String?,
+) {
+    companion object {
+        const val PLAY = "play"
+        const val SAY = "say"
+    }
+}

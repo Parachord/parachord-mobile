@@ -52,6 +52,7 @@ class LibraryViewModel constructor(
     private val repository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val imageEnrichmentService: ImageEnrichmentService,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     private val metadataService: MetadataService,
     private val resolverManager: ResolverManager,
     private val resolverScoring: ResolverScoring,
@@ -314,12 +315,19 @@ class LibraryViewModel constructor(
 
     /** Fetch an artist's top tracks from metadata providers, resolve, and play. */
     /** Album and top-songs queues, shared with iOS (#588). */
-    private val catalogQueues = com.parachord.shared.playback.CatalogQueues(metadataService)
 
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run {
+                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
+                        ),
+                    )
+                    return@launch
+                }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -332,7 +340,15 @@ class LibraryViewModel constructor(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run {
+                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
+                        ),
+                    )
+                    return@launch
+                }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

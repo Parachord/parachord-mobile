@@ -1,6 +1,5 @@
 package com.parachord.shared.car
 
-import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.recommendations.RecommendationItem
 import com.parachord.shared.recommendations.RecommendationRow
 import com.parachord.shared.repository.RecommendationPageState
@@ -30,7 +29,8 @@ import kotlinx.coroutines.launch
 class RepositoryCarRecommendations(
     private val pageSnapshot: () -> RecommendationPageState,
     private val load: suspend () -> Unit,
-    private val playQueue: suspend (RecommendationRow, RecommendationItem, List<RecommendationItem>) -> CatalogQueue?,
+    private val playQueue: suspend (RecommendationRow, RecommendationItem, List<RecommendationItem>) ->
+        com.parachord.shared.recommendations.RecommendationPlay,
     private val onCardShown: suspend (RecommendationItem) -> Unit = {},
     private val onImageFor: suspend (RecommendationItem) -> String? = { it.imageUrl },
     /**
@@ -69,7 +69,7 @@ class RepositoryCarRecommendations(
         row: RecommendationRow,
         item: RecommendationItem,
         rowItems: List<RecommendationItem>,
-    ): CatalogQueue? = playQueue(row, item, rowItems)
+    ): com.parachord.shared.recommendations.RecommendationPlay = playQueue(row, item, rowItems)
 
     override suspend fun imageFor(item: RecommendationItem): String? =
         onImageFor(item)?.takeIf { it.isNotBlank() }

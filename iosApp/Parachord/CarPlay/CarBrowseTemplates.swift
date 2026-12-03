@@ -239,7 +239,13 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             request = nil
         }
         guard let request else {
+            // Nothing to play: say why, in the shared rule's own words, instead of
+            // leaving the tap unanswered.
             NSLog("CARPLAY nothing to play for \(item.id)")
+            if let tap = try? await container.carTap(id: item.id),
+               tap.kind == IosCarTap.companion.SAY {
+                say(tap.message)
+            }
             return
         }
         // A newer tap or a disconnect while this waited (the bootstrap, the
@@ -258,6 +264,17 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             shuffle: request.shuffle?.boolValue
         )
         showNowPlaying()
+    }
+
+    /// A tap with nothing to play says why, as the phone's own notice does.
+    private func say(_ message: String?) {
+        guard let message, !message.isEmpty, let ic = interfaceController else { return }
+        let alert = CPAlertTemplate(titleVariants: [message], actions: [
+            CPAlertAction(title: "OK", style: .default) { _ in
+                MainActor.assumeIsolated { ic.dismissTemplate(animated: true, completion: nil) }
+            },
+        ])
+        ic.presentTemplate(alert, animated: true, completion: nil)
     }
 
     private func showNowPlaying() {

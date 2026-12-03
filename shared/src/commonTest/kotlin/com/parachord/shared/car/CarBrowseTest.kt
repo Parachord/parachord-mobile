@@ -1,6 +1,14 @@
 package com.parachord.shared.car
 
 import com.parachord.shared.home.HomeCopy
+import com.parachord.shared.playback.CatalogQueue
+import com.parachord.shared.playback.PlaybackContext
+import com.parachord.shared.recommendations.RecommendationCopy
+import com.parachord.shared.recommendations.RecommendationItem
+import com.parachord.shared.recommendations.RecommendationRow
+import com.parachord.shared.recommendations.RecommendationType
+import com.parachord.shared.recommendations.RecommendationPageSection
+import com.parachord.shared.repository.RecommendationPageState
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
@@ -322,6 +330,86 @@ class CarBrowseTest {
         assertEquals(listOf("1", "2"), whole.tracks.map { it.id })
         assertNull(whole.shuffle)
         assertEquals(true, b.playRequest(CarIds.artistShuffle(key))!!.shuffle)
+    }
+
+    @Test
+    fun `a tap with nothing to play says so instead of going unanswered`() = runTest {
+        // A playlist that emptied under a rendered screen: its row is still there.
+        val src = FakeSource(
+            library = listOf(Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy")),
+            playlists = listOf(Playlist(id = "p1", name = "Empty", createdAt = 0, updatedAt = 0)),
+        )
+        val b = CarBrowse(src)
+        val key = CarIds.albumKeyOrNull(b.children(CarIds.ALBUMS).first().id)!!
+        // The album's songs are gone, so its Play row has nothing — and says so.
+        val gone = CarBrowse(FakeSource(library = emptyList()))
+        assertEquals(
+            CarTap.Say(CarMessages.NOTHING_TO_PLAY),
+            gone.tap(CarIds.albumPlay(key)),
+        )
+        // An id the car doesn't play at all (a folder) stays unanswered.
+        assertNull(b.tap(CarIds.ALBUMS))
+        assertNull(b.tap("not-a-parachord-id"))
+    }
+
+    @Test
+    fun `a recommendation tap passes the service's own reason on`() = runTest {
+        val page = RecommendationPageState(
+            sections = listOf(
+                RecommendationPageSection(
+                    type = RecommendationType.ARTIST,
+                    title = "Artists you might love",
+                    rows = listOf(
+                        RecommendationRow(
+                            key = "type:artist",
+                            type = RecommendationType.ARTIST,
+                            items = listOf(
+                                RecommendationItem(type = RecommendationType.ARTIST, id = "a1", name = "Nobody"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        fun source(answer: com.parachord.shared.recommendations.RecommendationPlay) =
+            object : CarRecommendationSource {
+                override suspend fun page() = page
+                override suspend fun playItem(
+                    row: RecommendationRow,
+                    item: RecommendationItem,
+                    rowItems: List<RecommendationItem>,
+                ) = answer
+            }
+        val id = CarIds.forYouItem(RecommendationType.ARTIST.name, "a1")
+
+        // The artist rule's own words ("Nothing by X to play"), not a silent null.
+        assertEquals(
+            CarTap.Say(RecommendationCopy.artistNoTracks("Nobody")),
+            CarBrowse(FakeSourceForYou(), source(
+                com.parachord.shared.recommendations.RecommendationPlay.Message(
+                    RecommendationCopy.artistNoTracks("Nobody"),
+                ),
+            )).tap(id),
+        )
+        // A queue plays, even when the row it came from is gone from the page.
+        val play = CarBrowse(FakeSourceForYou(), source(
+            com.parachord.shared.recommendations.RecommendationPlay.Play(
+                CatalogQueue(listOf(Track(id = "t", title = "T", artist = "Nobody")), PlaybackContext("artist", "Nobody")),
+            ),
+        )).tap(id)
+        assertTrue(play is CarTap.Play)
+        // A lookup that threw names the item rather than vanishing.
+        assertEquals(
+            CarTap.Say(RecommendationCopy.couldntLoad("Nobody")),
+            CarBrowse(FakeSourceForYou(), object : CarRecommendationSource {
+                override suspend fun page() = page
+                override suspend fun playItem(
+                    row: RecommendationRow,
+                    item: RecommendationItem,
+                    rowItems: List<RecommendationItem>,
+                ): com.parachord.shared.recommendations.RecommendationPlay = error("offline")
+            }).tap(id),
+        )
     }
 
     @Test

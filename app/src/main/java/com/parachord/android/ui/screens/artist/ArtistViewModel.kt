@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 class ArtistViewModel constructor(
     savedStateHandle: SavedStateHandle,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     private val metadataService: MetadataService,
     private val resolverManager: ResolverManager,
     private val resolverScoring: ResolverScoring,
@@ -413,7 +414,6 @@ class ArtistViewModel constructor(
 
     /** Fetch album tracklist, resolve each track, and add to playback queue. */
     /** Album and top-songs queues, shared with iOS (#588). */
-    private val catalogQueues = com.parachord.shared.playback.CatalogQueues(metadataService)
 
     /** Play an album that isn't in the library (#588 follow-up): its tracks from the catalog, as a new queue. */
     fun playAlbumByName(albumTitle: String, albumArtist: String) {
@@ -469,7 +469,15 @@ class ArtistViewModel constructor(
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run {
+                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
+                        ),
+                    )
+                    return@launch
+                }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -481,7 +489,15 @@ class ArtistViewModel constructor(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run {
+                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
+                    playbackController.showNotice(
+                        com.parachord.android.playback.PlaybackNotice(
+                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
+                        ),
+                    )
+                    return@launch
+                }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

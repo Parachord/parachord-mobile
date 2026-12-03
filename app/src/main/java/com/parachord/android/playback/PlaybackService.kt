@@ -16,6 +16,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import com.parachord.shared.platform.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -1250,12 +1251,20 @@ class PlaybackService : MediaLibraryService() {
                         listenAlongManager.start(friend)
                     }
                     else -> {
-                        val request = carBrowse.playRequest(mediaId)
-                        if (request == null) {
-                            Log.w(TAG, "dispatchBrowseTreeAction: nothing to play for mediaId=$mediaId")
-                        } else {
-                            Log.d(TAG, "Browse: $mediaId (${request.tracks.size} tracks) from index ${request.startIndex}, shuffle=${request.shuffle}")
-                            playCarRequest(request)
+                        // A tap answers with a queue or with the reason there is none:
+                        // answering "nothing" by saying nothing is what made a
+                        // recommended artist's tile die in silence.
+                        when (val tap = carBrowse.tap(mediaId)) {
+                            is com.parachord.shared.car.CarTap.Play -> {
+                                val request = tap.request
+                                Log.d(TAG, "Browse: $mediaId (${request.tracks.size} tracks) from index ${request.startIndex}, shuffle=${request.shuffle}")
+                                playCarRequest(request)
+                            }
+                            is com.parachord.shared.car.CarTap.Say -> {
+                                Log.d(TAG, "Browse: $mediaId has nothing to play (${tap.text})")
+                                Toast.makeText(applicationContext, tap.text, Toast.LENGTH_LONG).show()
+                            }
+                            null -> Log.w(TAG, "dispatchBrowseTreeAction: $mediaId is not a play id")
                         }
                     }
                 }

@@ -27,6 +27,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import com.parachord.shared.playback.CatalogQueues
 
 /** A Collection link's songs sort (Home's Recent Loves) applies once per back-stack entry. */
 class LibraryLinkSortTest {
@@ -61,6 +62,7 @@ class LibraryLinkSortTest {
             repository = library,
             playbackController = mockk<PlaybackController>(relaxed = true),
             imageEnrichmentService = mockk<ImageEnrichmentService>(relaxed = true),
+            catalogQueues = CatalogQueues(mockk<MetadataService>(relaxed = true), collectionSongs = { emptyList() }),
             metadataService = mockk<MetadataService>(relaxed = true),
             resolverManager = mockk<ResolverManager>(relaxed = true),
             resolverScoring = mockk<ResolverScoring>(relaxed = true),
