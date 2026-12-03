@@ -34,7 +34,8 @@ data class CarHostInfo(
             "com.android.car.templates.host",
         )
 
-        private const val MEDIA_CENTER_PACKAGE = "com.android.car.media"
+        /** Media Center, the car's own media UI. Also the trampoline's launch target. */
+        internal const val MEDIA_CENTER_PACKAGE = "com.android.car.media"
 
         fun of(context: Context): CarHostInfo {
             val pm = context.packageManager

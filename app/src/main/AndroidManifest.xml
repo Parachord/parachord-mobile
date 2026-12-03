@@ -34,8 +34,10 @@
     -->
     <queries>
         <package android:name="com.spotify.music" />
-        <!-- What Settings > About reports about the car (CarHostInfo): the media
-             UI that draws Parachord's browse tree, and a templates host. -->
+        <!-- What Settings > About reports about the car (CarHostInfo) and where the
+             launcher trampoline sends a driver (CarLaunchActivity): the media UI that
+             draws Parachord's browse tree, and a templates host. Removing the
+             com.android.car.media entry turns the car's icon into the app fallback. -->
         <package android:name="com.android.car.media" />
         <package android:name="com.google.android.apps.automotive.templates.host" />
         <package android:name="com.android.car.templates.host" />
@@ -289,8 +291,10 @@
         <activity
             android:name=".car.CarLaunchActivity"
             android:exported="false"
+            android:launchMode="singleTask"
             android:noHistory="true"
             android:excludeFromRecents="true"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
         <service
