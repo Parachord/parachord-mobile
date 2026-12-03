@@ -1084,8 +1084,9 @@ val androidModule = module {
             // A friend's list that landed after their page was built: the car reads the page again.
             onChildrenChanged = get<com.parachord.shared.car.CarChildrenChanges>()::notify,
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
-            // The artist page's Top 10: the phone's artist menu's own list.
-            artistTopSongs = { name -> get<com.parachord.shared.playback.CatalogQueues>().artistPlay(name) },
+            // The artist page's Top 10 decides whether it can offer that row, so it
+            // asks for real top songs (the label says so); a *tap* falls back further.
+            artistTopSongs = { name -> get<com.parachord.shared.playback.CatalogQueues>().artistTopSongs(name) },
             // Artist rows show the artist's photo, as the phone's artist cards do.
             artistImage = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistImage(name) },
             artistAlbums = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistAlbums(name) },

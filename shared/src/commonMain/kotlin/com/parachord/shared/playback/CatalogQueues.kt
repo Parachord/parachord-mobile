@@ -58,29 +58,60 @@ class CatalogQueues(
      * a recommended artist used to play only if Last.fm or Spotify answered, so
      * without either the car's tile and the phone's "Play top songs" were silent.
      */
+    /**
+     * The artist's top [TOP_SONGS] tracks, and nothing else: what a row labelled
+     * "Play top 10 tracks" or "Play top songs" promises, and what the car's artist
+     * page asks to decide whether it can offer that row at all. Answers null when no
+     * service has them — callers that must play *something* use [artistPlay].
+     */
+    suspend fun artistTopSongs(name: String): CatalogQueue? =
+        withTimeoutOrNull(CATALOG_STEP_BUDGET_MS) { topSongs(name) }
+
     suspend fun artistPlay(name: String): CatalogQueue? =
         // Each network step has its own slice, so a slow or queued catalog lookup
         // can't spend the whole budget and starve the collection answer, which costs
         // nothing and is the one most likely to exist.
-        withTimeoutOrNull(CATALOG_STEP_BUDGET_MS) { topSongs(name) }
-            ?: collectionQueue(name)
-            ?: withTimeoutOrNull(CATALOG_STEP_BUDGET_MS) { discographyQueue(name) }
+        artistTopSongs(name)
+            ?: withTimeoutOrNull(COLLECTION_WAIT_MS) { collectionQueue(name) }
+            ?: withTimeoutOrNull(DISCOGRAPHY_BUDGET_MS) { discographyQueue(name) }
 
     /** The artist's top [TOP_SONGS] tracks, or null when no service has them. */
     private suspend fun topSongs(name: String): CatalogQueue? = guarded {
         artistQueue(name, metadataService.getArtistTopTracks(name, TOP_SONGS))
     }
 
-    /** Their tracks in the collection, in album order. */
+    /**
+     * Their tracks in the collection, in album order.
+     *
+     * The collection is every song the person has (tens of thousands), so a plain
+     * case-insensitive substring pass runs first and only its candidates get the
+     * full `normalizeStr` comparison. That keeps this on the caller's thread: no
+     * dispatcher hop, and nothing like the whole collection normalised on the
+     * thread drawing a car's browse tree.
+     */
     private suspend fun collectionQueue(name: String): CatalogQueue? = guarded {
         val key = normalizeStr(name)
         if (key.isEmpty()) return@guarded null
-        val mine = collectionSongs().filter {
-            normalizeStr(it.artist) == key ||
-                it.albumArtist?.takeIf(String::isNotBlank)?.let { a -> normalizeStr(a) == key } == true
+        val loose = name.trim().lowercase()
+        val mine = collectionSongs().filter { track ->
+            val artist = track.artist
+            val albumArtist = track.albumArtist
+            val candidate = artist.lowercase().contains(loose) ||
+                albumArtist?.lowercase()?.contains(loose) == true
+            candidate &&
+                (normalizeStr(artist) == key ||
+                    (albumArtist?.takeIf(String::isNotBlank)?.let { normalizeStr(it) == key } == true))
         }
-        mine.takeIf { it.isNotEmpty() }
-            ?.let { CatalogQueue(it.sortedWith(CollectionLibrary.byDiscAndTrack), artistContext(name)) }
+            // Album, then disc and track: by track number alone two albums of one
+            // artist interleave (A1, B1, A2, …).
+            .sortedWith(
+                compareBy(
+                    { it.album.orEmpty().lowercase() },
+                    { it.discNumber?.takeIf { d -> d > 0 } ?: 1 },
+                    { it.trackNumber ?: 0 },
+                ),
+            )
+        mine.takeIf { it.isNotEmpty() }?.let { CatalogQueue(it, artistContext(name)) }
     }
 
     /**
@@ -115,7 +146,21 @@ class CatalogQueues(
         const val CATALOG_STEP_BUDGET_MS = 4_000L
 
         /** Albums of theirs to ask MusicBrainz for before giving up. */
-        const val DISCOGRAPHY_ALBUM_PROBES = 3
+        const val DISCOGRAPHY_ALBUM_PROBES = 2
+
+        /**
+         * The discography step's own slice: three MusicBrainz requests behind a
+         * 1 req/s gate (artist search, release-group browse, the album's releases)
+         * plus cover enrichment take about 4.3 s, so a 4 s slice could never answer.
+         */
+        const val DISCOGRAPHY_BUDGET_MS = 7_000L
+
+        /**
+         * How long the collection step waits for its snapshot. Both apps already
+         * have it in hand; this only stops a rebuild that never lands from leaving a
+         * tap suspended with no answer at all.
+         */
+        const val COLLECTION_WAIT_MS = 1_500L
 
         fun albumContext(title: String, artist: String) = PlaybackContext(type = "album", name = title, id = artist)
 

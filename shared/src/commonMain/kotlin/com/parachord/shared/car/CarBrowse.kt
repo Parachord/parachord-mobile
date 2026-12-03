@@ -604,6 +604,12 @@ sealed class CarTap {
     data class Say(val text: String) : CarTap()
 }
 
+/** How long a "nothing to play" answer stands for a second ask for the same row. */
+private const val SAY_REUSE_MS = 5_000L
+
+/** How many answers are kept for that second ask. */
+private const val SAYS_REMEMBERED = 16
+
 /** One tile of the car's For You tab: an item and the row it came from. */
 data class CarForYouEntry(val row: RecommendationRow, val item: RecommendationItem)
 
@@ -688,8 +694,10 @@ class CarBrowse(
     private val source: CarLibrarySource,
     private val recommendations: CarRecommendationSource? = null,
     /**
-     * An artist's top tracks from the catalog (shared `CatalogQueues.artistTopSongs`,
-     * the phone's artist menu): the artist page's Play top 10 and Top 10 list.
+     * An artist's **top songs** (shared `CatalogQueues.artistTopSongs`, the phone's
+     * artist menu): the artist page offers "Play top 10 tracks" only when this answers,
+     * so the row can't promise top songs and play their whole collection. A *tap* on
+     * an artist tile uses the longer `CatalogQueues.artistPlay` instead.
      * Null, or no answer in [CAR_TOP_TRACKS_WAIT_MS], shows the library's tracks.
      */
     private val artistTopSongs: (suspend (String) -> CatalogQueue?)? = null,
@@ -821,14 +829,48 @@ class CarBrowse(
      */
     suspend fun tap(id: String): CarTap? {
         // A recommendation knows why it has nothing, in its service's own words.
-        if (CarIds.forYouItemKeyOrNull(id) != null) return forYouTap(id)
-        val request = playRequestOrNull(id)
-        if (request != null) return CarTap.Play(request)
-        return if (isBrowseTreeId(id)) CarTap.Say(CarMessages.NOTHING_TO_PLAY) else null
+        val answer = if (CarIds.forYouItemKeyOrNull(id) != null) {
+            forYouTap(id)
+        } else {
+            val request = playRequestOrNull(id)
+            when {
+                request != null -> CarTap.Play(request)
+                isBrowseTreeId(id) -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+                else -> null
+            }
+        }
+        when (answer) {
+            is CarTap.Say -> rememberSay(id, answer.text)
+            is CarTap.Play -> recentSays.remove(id)
+            null -> Unit
+        }
+        return answer
     }
 
     /** The playable form of [tap], for a caller that only wants a queue. */
     suspend fun playRequest(id: String): CarPlayRequest? = (tap(id) as? CarTap.Play)?.request
+
+    /**
+     * The most recent "nothing to play" answers, so a second ask for one id is free.
+     * Touched only from a tap, which each platform runs on its own main thread.
+     */
+    private val recentSays = mutableMapOf<String, Pair<String, Long>>()
+
+    private fun rememberSay(id: String, text: String) {
+        if (recentSays.size >= SAYS_REMEMBERED && id !in recentSays) {
+            recentSays.remove(recentSays.keys.first())
+        }
+        recentSays[id] = text to nowMs()
+    }
+
+    /**
+     * Why [id] had nothing to play, when [tap] just said so, or null. iOS asks twice
+     * — `carPlayRequest`, then this — and this answers from the tap that already ran
+     * ([SAY_REUSE_MS]) instead of resolving the whole rule (a catalog lookup, the
+     * collection, MusicBrainz) a second time.
+     */
+    fun recentlySaid(id: String): String? =
+        recentSays[id]?.takeIf { (_, at) -> nowMs() - at <= SAY_REUSE_MS }?.first
 
     private suspend fun playRequestOrNull(id: String): CarPlayRequest? {
         if (id == CarIds.COLLECTION_RADIO) {

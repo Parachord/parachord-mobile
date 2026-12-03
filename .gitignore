@@ -47,3 +47,6 @@ iosApp/Parachord/Secrets.xcconfig
 /.serena/
 /package.json
 /package-lock.json
+
+# Kotlin compiler daemon logs
+.kotlin/

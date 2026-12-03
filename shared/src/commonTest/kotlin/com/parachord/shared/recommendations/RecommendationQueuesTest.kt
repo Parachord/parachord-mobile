@@ -272,7 +272,8 @@ class RecommendationQueuesTest {
             servicePlaylistResolver = { error("boom") },
         )
 
-        // A failure says the lookup failed; only an answer with nothing says the artist has nothing.
+        // "Play this artist" answers with its own words whether it found nothing or
+        // couldn't look: the artist rule covers both (its steps fall through).
         val emptyArtist = recommendationItemPlay(
             row = row,
             item = RecommendationItem(id = "r", type = RecommendationType.ARTIST, name = "R"),
@@ -287,7 +288,7 @@ class RecommendationQueuesTest {
         val albumMsg = runFailing(RecommendationItem(id = "a", type = RecommendationType.ALBUM, name = "A", artist = "B"))
         assertEquals(RecommendationPlay.Message(RecommendationCopy.couldntLoad("A")), albumMsg)
         val artistMsg = runFailing(RecommendationItem(id = "r", type = RecommendationType.ARTIST, name = "R"))
-        assertEquals(RecommendationPlay.Message(RecommendationCopy.couldntLoad("R")), artistMsg)
+        assertEquals(RecommendationPlay.Message(RecommendationCopy.artistNoTracks("R")), artistMsg)
         val weeklyMsg = runFailing(
             RecommendationItem(
                 id = "w",

@@ -24,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import com.parachord.android.playback.showAlbumNotLoadable
 class PopOfTheTopsViewModel constructor(
     private val chartsRepository: ChartsRepository,
     private val resolverManager: ResolverManager,
@@ -207,7 +208,7 @@ class PopOfTheTopsViewModel constructor(
     fun playAlbumByName(albumTitle: String, albumArtist: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.album(albumTitle, albumArtist) ?: return@launch
+                val queue = catalogQueues.album(albumTitle, albumArtist) ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -219,7 +220,7 @@ class PopOfTheTopsViewModel constructor(
     fun queueAlbumByName(albumTitle: String, albumArtist: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.album(albumTitle, albumArtist) ?: return@launch
+                val queue = catalogQueues.album(albumTitle, albumArtist) ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

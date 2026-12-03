@@ -242,7 +242,7 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             // Nothing to play: say why, in the shared rule's own words, instead of
             // leaving the tap unanswered.
             NSLog("CARPLAY nothing to play for \(item.id)")
-            if let message = try? await container.carPlayMessage(id: item.id), let message {
+            if let message = try? await container.carPlayMessage(id: item.id) {
                 say(message)
             }
             return

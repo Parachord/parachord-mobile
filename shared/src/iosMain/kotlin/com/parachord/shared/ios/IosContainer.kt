@@ -1466,6 +1466,15 @@ class IosContainer private constructor() {
     /** The oldest message waiting to be shown, removed; null when none. */
     fun takePendingNotice(): String? = pendingNotices.take()
 
+    /**
+     * A one-off message for the phone's notice bar, from anywhere (an artist with
+     * nothing to play, the same words Android shows). It waits in [pendingNotices]
+     * if no screen is in front, so it is never lost.
+     */
+    fun postNotice(message: String) {
+        pendingNotices.post(message)
+    }
+
     /** Add/follow a friend by username or "service:username" / profile URL (#198,
      *  FAB "Add Friend"). Returns null on success, else a user-facing error. */
     @Throws(Throwable::class)
@@ -2115,7 +2124,7 @@ class IosContainer private constructor() {
             onChildrenChanged = carChildrenChanges::notify,
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
-            artistTopSongs = { name -> artistTopSongsQueue(name) },
+            artistTopSongs = { name -> catalogQueues.artistTopSongs(name) },
             // Artist rows show the artist's photo, as the phone's artist cards do.
             artistImage = { name -> metadataService.getArtistImage(name) },
             artistAlbums = { name -> metadataService.getArtistAlbums(name) },
@@ -2185,7 +2194,7 @@ class IosContainer private constructor() {
      */
     @Throws(Throwable::class)
     suspend fun carPlayMessage(id: String): String? =
-        (carBrowse.tap(id) as? com.parachord.shared.car.CarTap.Say)?.text
+        carBrowse.recentlySaid(id) ?: (carBrowse.tap(id) as? com.parachord.shared.car.CarTap.Say)?.text
 
     /**
      * The queue context for a play started from the car list [parentId] titled

@@ -201,22 +201,19 @@ suspend fun recommendationItemPlay(
             ?: RecommendationPlay.Message(RecommendationCopy.couldntLoad(item.name))
     }
     RecommendationType.ARTIST -> {
-        var failed = false
+        // "Play this artist" is the shared `CatalogQueues.artistPlay`: top songs, then
+        // their collection tracks, then an album of theirs. Every step answers or
+        // yields, so a failure is the same answer as an empty one — and the words say
+        // what the person can act on (nothing to play), not which step failed.
         val queue = try {
             artistTopSongs(item.name)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Offline isn't "there's nothing": say the lookup failed, not that the
-            // artist has nothing (they may have plenty in the collection).
-            failed = true
             null
         }
         queue?.let { RecommendationPlay.Play(it) }
-            ?: RecommendationPlay.Message(
-                if (failed) RecommendationCopy.couldntLoad(item.name)
-                else RecommendationCopy.artistNoTracks(item.name),
-            )
+            ?: RecommendationPlay.Message(RecommendationCopy.artistNoTracks(item.name))
     }
     RecommendationType.PLAYLIST -> {
         val weekly = item.weekly

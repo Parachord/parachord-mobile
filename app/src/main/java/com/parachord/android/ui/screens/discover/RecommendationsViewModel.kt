@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import java.util.UUID
+import com.parachord.android.playback.showNoArtistTracks
 
 /**
  * ViewModel for the Recommendations page. The page itself (rows, source pills,
@@ -310,15 +311,7 @@ class RecommendationsViewModel(
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistPlay(artistName) ?: run {
-                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
-                        ),
-                    )
-                    return@launch
-                }
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -330,15 +323,7 @@ class RecommendationsViewModel(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistPlay(artistName) ?: run {
-                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
-                        ),
-                    )
-                    return@launch
-                }
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

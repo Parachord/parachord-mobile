@@ -29,6 +29,7 @@ import com.parachord.shared.library.CollectionArtist
 import com.parachord.shared.library.CollectionRepository
 import com.parachord.shared.platform.randomUUID
 import kotlinx.coroutines.launch
+import com.parachord.android.playback.showNoArtistTracks
 /**
  * The songs' sort a Collection link asks for (its `sort` argument, a
  * `TrackSort` name: Home's Recent Loves asks for RECENT), applied once per
@@ -319,15 +320,7 @@ class LibraryViewModel constructor(
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistPlay(artistName) ?: run {
-                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
-                        ),
-                    )
-                    return@launch
-                }
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -340,15 +333,7 @@ class LibraryViewModel constructor(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistPlay(artistName) ?: run {
-                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
-                        ),
-                    )
-                    return@launch
-                }
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

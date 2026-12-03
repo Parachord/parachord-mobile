@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.parachord.android.playback.showNoArtistTracks
+import com.parachord.android.playback.showAlbumNotLoadable
 /**
  * ViewModel for the History screen.
  * Manages top tracks, albums, artists, and recent listening history.
@@ -323,15 +325,7 @@ class HistoryViewModel constructor(
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistPlay(artistName) ?: run {
-                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
-                        ),
-                    )
-                    return@launch
-                }
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -343,15 +337,7 @@ class HistoryViewModel constructor(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistPlay(artistName) ?: run {
-                    // Nothing by them anywhere: say so, instead of a tap that does nothing.
-                    playbackController.showNotice(
-                        com.parachord.android.playback.PlaybackNotice(
-                            com.parachord.shared.recommendations.RecommendationCopy.artistNoTracks(artistName),
-                        ),
-                    )
-                    return@launch
-                }
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -393,7 +379,7 @@ class HistoryViewModel constructor(
     fun playAlbumByName(albumTitle: String, albumArtist: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.album(albumTitle, albumArtist) ?: return@launch
+                val queue = catalogQueues.album(albumTitle, albumArtist) ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -405,7 +391,7 @@ class HistoryViewModel constructor(
     fun queueAlbumByName(albumTitle: String, albumArtist: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.album(albumTitle, albumArtist) ?: return@launch
+                val queue = catalogQueues.album(albumTitle, albumArtist) ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
