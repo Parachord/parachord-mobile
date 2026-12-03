@@ -274,16 +274,20 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
         guard let message, !message.isEmpty, let ic = interfaceController else { return }
         guard !Task.isCancelled, CarPlaySession.shared.isConnected else { return }
         let alert = CPAlertTemplate(titleVariants: [message], actions: [
-            CPAlertAction(title: "OK", style: .default) { _ in
-                MainActor.assumeIsolated { ic.dismissTemplate(animated: true, completion: nil) }
+            // Weak, or the controller → alert → action → controller cycle outlives the car.
+            CPAlertAction(title: "OK", style: .default) { [weak ic] _ in
+                MainActor.assumeIsolated { ic?.dismissTemplate(animated: true) { _, _ in } }
             },
         ])
+        // A completion is always given: CarPlay raises an exception when a presentation
+        // fails and no completion was passed.
         if ic.presentedTemplate is CPAlertTemplate {
-            ic.dismissTemplate(animated: false) { [weak ic] _, _ in
-                MainActor.assumeIsolated { ic?.presentTemplate(alert, animated: true, completion: nil) }
+            ic.dismissTemplate(animated: false) { [weak ic] dismissed, _ in
+                guard dismissed else { return }
+                MainActor.assumeIsolated { ic?.presentTemplate(alert, animated: true) { _, _ in } }
             }
         } else {
-            ic.presentTemplate(alert, animated: true, completion: nil)
+            ic.presentTemplate(alert, animated: true) { _, _ in }
         }
     }
 
