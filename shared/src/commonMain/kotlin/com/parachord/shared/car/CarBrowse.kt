@@ -25,6 +25,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
@@ -607,9 +608,6 @@ sealed class CarTap {
 /** How long a "nothing to play" answer stands for a second ask for the same row. */
 private const val SAY_REUSE_MS = 5_000L
 
-/** How many answers are kept for that second ask. */
-private const val SAYS_REMEMBERED = 16
-
 /** One tile of the car's For You tab: an item and the row it came from. */
 data class CarForYouEntry(val row: RecommendationRow, val item: RecommendationItem)
 
@@ -829,7 +827,10 @@ class CarBrowse(
      */
     suspend fun tap(id: String): CarTap? {
         // A recommendation knows why it has nothing, in its service's own words.
-        val answer = if (CarIds.forYouItemKeyOrNull(id) != null) {
+        val home = homeTapFor(id)
+        val answer = if (home != null) {
+            home
+        } else if (CarIds.forYouItemKeyOrNull(id) != null) {
             forYouTap(id)
         } else {
             val request = playRequestOrNull(id)
@@ -841,7 +842,7 @@ class CarBrowse(
         }
         when (answer) {
             is CarTap.Say -> rememberSay(id, answer.text)
-            is CarTap.Play -> recentSays.remove(id)
+            is CarTap.Play -> forgetSay(id)
             null -> Unit
         }
         return answer
@@ -851,16 +852,20 @@ class CarBrowse(
     suspend fun playRequest(id: String): CarPlayRequest? = (tap(id) as? CarTap.Play)?.request
 
     /**
-     * The most recent "nothing to play" answers, so a second ask for one id is free.
-     * Touched only from a tap, which each platform runs on its own main thread.
+     * The last "nothing to play" answer (id, text, when), so the second half of one
+     * tap is free: CarPlay asks `playRequest` and then why. One slot, not a map — only
+     * the tap that just ran can be described — and guarded, since an ObjC-exported
+     * suspend call resumes on whatever thread finished it.
      */
-    private val recentSays = mutableMapOf<String, Pair<String, Long>>()
+    private var lastSay: Triple<String, String, Long>? = null
+    private val sayLock = Mutex()
 
-    private fun rememberSay(id: String, text: String) {
-        if (recentSays.size >= SAYS_REMEMBERED && id !in recentSays) {
-            recentSays.remove(recentSays.keys.first())
-        }
-        recentSays[id] = text to nowMs()
+    private suspend fun rememberSay(id: String, text: String) = sayLock.withLock {
+        lastSay = Triple(id, text, nowMs())
+    }
+
+    private suspend fun forgetSay(id: String) = sayLock.withLock {
+        if (lastSay?.first == id) lastSay = null
     }
 
     /**
@@ -869,8 +874,9 @@ class CarBrowse(
      * ([SAY_REUSE_MS]) instead of resolving the whole rule (a catalog lookup, the
      * collection, MusicBrainz) a second time.
      */
-    fun recentlySaid(id: String): String? =
-        recentSays[id]?.takeIf { (_, at) -> nowMs() - at <= SAY_REUSE_MS }?.first
+    suspend fun recentlySaid(id: String): String? = sayLock.withLock {
+        lastSay?.takeIf { (said, _, at) -> said == id && nowMs() - at <= SAY_REUSE_MS }?.second
+    }
 
     private suspend fun playRequestOrNull(id: String): CarPlayRequest? {
         if (id == CarIds.COLLECTION_RADIO) {
@@ -884,21 +890,7 @@ class CarBrowse(
         CarIds.friendRecentIdOrNull(id)?.let { return friendRecentRequest(it) }
         CarIds.parseFriendTrack(id)?.let { (friendId, key) -> return friendTopRequest(friendId, key) }
         CarIds.trackIdOrNull(id)?.let { return tracksRequest(it, null) }
-        if (id == CarIds.HOME_LOVES) return home?.let { homeRequest { it.playLoves() } }
-        CarIds.jumpKeyOrNull(id)?.let { key ->
-            val source = home ?: return null
-            val tile = homeRows()?.jump?.firstOrNull { com.parachord.shared.home.jumpTileKey(it) == key } ?: return null
-            return homeRequest { source.playTile(tile) }
-        }
-        CarIds.parseHomeAlbum(id)?.let { (title, artist) ->
-            val source = home ?: return null
-            return homeRequest { source.playAlbum(title, artist) }
-        }
-        CarIds.mixIdOrNull(id)?.let { mixId ->
-            val source = home ?: return null
-            val mix = homeRows()?.mixes?.firstOrNull { it.id == mixId } ?: return null
-            return homeRequest { source.playMix(mix) }
-        }
+
         CarIds.albumKeyOrNull(id)?.let { key -> return albumRequest(key, null) }
         CarIds.albumShuffleKeyOrNull(id)?.let { key -> return albumRequest(key, true) }
         CarIds.albumPlayKeyOrNull(id)?.let { key -> return albumRequest(key, false) }
@@ -1398,12 +1390,48 @@ class CarBrowse(
         )
     }
 
-    /** A Home tap's queue as a car play; a queue that failed or is empty plays nothing. */
-    private suspend fun homeRequest(queue: suspend () -> com.parachord.shared.home.HomeQueue): CarPlayRequest? =
+    /**
+     * Home's tiles: the loves, a Jump back in tile, a feed album, a mix. Null when [id]
+     * isn't one of them; otherwise a play or the reason there is none.
+     */
+    private suspend fun homeTapFor(id: String): CarTap? {
+        val source = home
+        if (id == CarIds.HOME_LOVES) return source?.let { homeTap { it.playLoves() } }
+        CarIds.jumpKeyOrNull(id)?.let { key ->
+            val tile = homeRows()?.jump?.firstOrNull { com.parachord.shared.home.jumpTileKey(it) == key }
+            return when {
+                source == null -> null
+                tile == null -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+                else -> homeTap { source.playTile(tile) }
+            }
+        }
+        CarIds.parseHomeAlbum(id)?.let { (title, artist) ->
+            return source?.let { homeTap { it.playAlbum(title, artist) } }
+                ?: CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+        }
+        CarIds.mixIdOrNull(id)?.let { mixId ->
+            val mix = homeRows()?.mixes?.firstOrNull { it.id == mixId }
+            return when {
+                source == null -> null
+                mix == null -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+                else -> homeTap { source.playMix(mix) }
+            }
+        }
+        return null
+    }
+
+    /**
+     * A Home tap's queue as a car play. A failure keeps its own words ("Could not load
+     * Daily Jams", the phone's Home notice), an empty one is "nothing to play" — a
+     * lookup that failed must not be reported as a row with no music.
+     */
+    private suspend fun homeTap(queue: suspend () -> com.parachord.shared.home.HomeQueue): CarTap =
         when (val q = try { queue() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }) {
             is com.parachord.shared.home.HomeQueue.Play ->
-                if (q.tracks.isEmpty()) null else CarPlayRequest(q.tracks, 0, q.shuffle, q.context)
-            else -> null
+                if (q.tracks.isEmpty()) CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+                else CarTap.Play(CarPlayRequest(q.tracks, 0, q.shuffle, q.context))
+            is com.parachord.shared.home.HomeQueue.Failed -> CarTap.Say(q.message)
+            else -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
         }
 
     /** The tile with this id, found in the page as it stands now. */
@@ -1579,15 +1607,22 @@ class CarBrowse(
     /** The top 10 from [index] (0 for Play top 10 tracks), named as the phone's artist menu names it. */
     private suspend fun artistTopRequest(key: String, index: Int): CarPlayRequest? {
         val name = artistGroups().firstOrNull { it.key == key }?.name ?: key
-        val lookup = artistTopSongs ?: return null
         val queue = try {
-            lookup(name)
+            artistTopSongs?.invoke(name)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
             null
-        } ?: return null
-        return groupRequest(queue.tracks, false, index, queue.context)
+        }
+        // The row only appears when the page's own look answered, but this is a second
+        // look: a cooldown (Last.fm's gate) can refuse it, and saying "Nothing to play"
+        // would be false for an artist whose songs are right there in the library.
+        return groupRequest(
+            queue?.tracks ?: artistTracks(key),
+            false,
+            index,
+            queue?.context ?: com.parachord.shared.playback.CatalogQueues.artistContext(name),
+        )
     }
 
     /**

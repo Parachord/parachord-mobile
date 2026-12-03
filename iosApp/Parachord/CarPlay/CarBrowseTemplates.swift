@@ -242,6 +242,9 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             // Nothing to play: say why, in the shared rule's own words, instead of
             // leaving the tap unanswered.
             NSLog("CARPLAY nothing to play for \(item.id)")
+            // Cancelling the Swift task doesn't cancel the Kotlin call behind it, so
+            // an abandoned tap can still come back: never present its modal.
+            guard !Task.isCancelled, CarPlaySession.shared.isConnected else { return }
             if let message = try? await container.carPlayMessage(id: item.id) {
                 say(message)
             }
@@ -265,15 +268,23 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
         showNowPlaying()
     }
 
-    /// A tap with nothing to play says why, as the phone's own notice does.
+    /// A tap with nothing to play says why, as the phone's own notice does. CarPlay
+    /// allows one modal at a time: ours replaces any alert already up.
     private func say(_ message: String?) {
         guard let message, !message.isEmpty, let ic = interfaceController else { return }
+        guard !Task.isCancelled, CarPlaySession.shared.isConnected else { return }
         let alert = CPAlertTemplate(titleVariants: [message], actions: [
             CPAlertAction(title: "OK", style: .default) { _ in
                 MainActor.assumeIsolated { ic.dismissTemplate(animated: true, completion: nil) }
             },
         ])
-        ic.presentTemplate(alert, animated: true, completion: nil)
+        if ic.presentedTemplate is CPAlertTemplate {
+            ic.dismissTemplate(animated: false) { [weak ic] _ in
+                MainActor.assumeIsolated { ic?.presentTemplate(alert, animated: true, completion: nil) }
+            }
+        } else {
+            ic.presentTemplate(alert, animated: true, completion: nil)
+        }
     }
 
     private func showNowPlaying() {

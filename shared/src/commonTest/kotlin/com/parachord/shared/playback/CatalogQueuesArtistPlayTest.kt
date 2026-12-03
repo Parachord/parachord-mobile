@@ -174,6 +174,41 @@ class CatalogQueuesArtistPlayTest {
     }
 
     @Test
+    fun `their tracks in the collection are folded like the collection folds names`() = runTest {
+        // A service spells it one way, the tag another: commas and accents.
+        val q = queues(
+            FakeProvider(),
+            collection = listOf(
+                collectionTrack("See You Again", "Tyler The Creator"),
+                collectionTrack("Halo", "Beyoncé"),
+            ),
+        )
+        assertEquals(listOf("See You Again"), q.artistPlay("Tyler, The Creator")?.tracks?.map { it.title })
+        assertEquals(listOf("Halo"), q.artistPlay("Beyonce")?.tracks?.map { it.title })
+    }
+
+    @Test
+    fun `a fallback never hands back more than the top songs a row promises`() = runTest {
+        val many = (1..40).map { collectionTrack("Song $it", "Radiohead", album = "Album ${it % 3}") }
+        val q = queues(FakeProvider(), collection = many).artistPlay("Radiohead")
+        assertEquals(CatalogQueues.TOP_SONGS, q?.tracks?.size)
+        // Album order even when two albums of theirs are in the collection: by track
+        // number alone they interleave.
+        val albums = q?.tracks?.map { it.album }?.distinct() ?: emptyList()
+        assertEquals(albums.size, q?.tracks?.map { it.album }?.zipWithNext()?.count { (a, b) -> a != b }?.plus(1))
+    }
+
+    @Test
+    fun `a collection read that never answers still resolves within its slice`() = runTest {
+        val q = CatalogQueues(
+            metadataService = MetadataService(listOf(FakeProvider()), { emptySet() }),
+            collectionSongs = { kotlinx.coroutines.awaitCancellation() },
+        ).artistPlay("Radiohead")
+        // The collection step's own budget answers (nothing found), never a hang.
+        assertNull(q)
+    }
+
+    @Test
     fun `a blank artist name is not matched against the collection`() = runTest {
         val q = queues(FakeProvider(), collection = listOf(collectionTrack("Creep", "")))
         assertNull(q.artistPlay("   "))

@@ -1273,6 +1273,10 @@ class PlaybackController constructor(
             clearUserPauseMark()
             return
         }
+        // A play/pause is the user answering whatever the car last said ("nothing to
+        // play here"): left up, the session reports IDLE with an error over a track
+        // that is playing again (#848's shape).
+        if (stateHolder.state.value.playbackError != null) stateHolder.update { copy(playbackError = null) }
         // Held for the listener: nothing to resume, and the track isn't
         // replayed or reloaded (also while the hold's own stop runs, when a
         // play counts as starting and the listener isn't asked).

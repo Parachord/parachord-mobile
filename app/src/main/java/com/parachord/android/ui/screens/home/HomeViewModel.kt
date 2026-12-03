@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.parachord.android.playback.showAlbumNotLoadable
 
 /**
  * Home: the shared [HomeSession] ([state]) plus what Home's taps play. Every
@@ -201,7 +202,12 @@ class HomeViewModel(
                         else playbackController.playQueue(q.tracks, 0, q.context, shuffle)
                     }
                     is HomeQueue.Failed -> _toastEvents.trySend(q.message)
-                    HomeQueue.Empty -> Unit
+                    // An album tile whose track list nobody could supply: say so, as
+                    // every album menu now does. A playlist/loves tile that is simply
+                    // empty stays quiet (the list itself is the answer).
+                    HomeQueue.Empty -> _toastEvents.trySend(
+                        com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(what.removePrefix("album '").removeSuffix("'")),
+                    )
                 }
             }
         }
@@ -235,7 +241,8 @@ class HomeViewModel(
     fun queueAlbumByName(albumTitle: String, artistName: String) {
         viewModelScope.launch {
             guard("album '$albumTitle'") {
-                val queue = catalogQueues.album(albumTitle, artistName) ?: return@guard
+                val queue = catalogQueues.album(albumTitle, artistName)
+                    ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@guard }
                 playbackController.addToQueue(queue.tracks)
             }
         }

@@ -36,6 +36,28 @@ class CarArtistPageTopSongsTest {
     }
 
     @Test
+    fun `the Play top 10 row plays their library songs if the second look fails`() = runTest {
+        // The row appeared because a look answered, but a cooldown can refuse the next
+        // one: "Nothing to play" would be false for an artist whose songs are listed
+        // right above it.
+        var calls = 0
+        val source = LibrarySource(tracks)
+        val b = CarBrowse(
+            source,
+            artistTopSongs = { name ->
+                calls += 1
+                if (calls == 1) CatalogQueue(tracks, PlaybackContext("artist", name)) else null
+            },
+        )
+        val key = CarIds.artistKeyOrNull(b.children(CarIds.ARTISTS).single().id)!!
+        assertEquals("Play top 10 tracks", b.children(CarIds.artist(key)).first().title)
+
+        val tap = b.tap(CarIds.artistTop(key))
+        assertTrue(tap is CarTap.Play, "played, not a message: $tap")
+        assertEquals(listOf("1", "2"), (tap as CarTap.Play).request.tracks.map { it.id })
+    }
+
+    @Test
     fun `top songs in the catalog offer the Play top 10 row and it plays them`() = runTest {
         val source = LibrarySource(tracks)
         val top = listOf(Track(id = "t", title = "Glory Box", artist = "Portishead"))

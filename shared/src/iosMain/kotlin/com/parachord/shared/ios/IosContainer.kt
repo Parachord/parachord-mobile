@@ -1454,25 +1454,41 @@ class IosContainer private constructor() {
     /** Messages raised while nothing may be on screen (#872, shared `PendingNotices`). */
     private val pendingNotices by lazy { com.parachord.shared.ui.PendingNotices(kvStore) }
 
+    /** Notices for a screen that is up (no KvStore: nothing survives the process). */
+    private val liveNotices by lazy { com.parachord.shared.ui.PendingNotices() }
+
     /**
      * Calls [onChange] on the main thread whenever messages are waiting, so
      * `RootView` can show them while the app is in front ([takePendingNotice]).
      */
-    fun watchPendingNotices(onChange: (Boolean) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(pendingNotices.pending) { list ->
-            onChange((list as? List<*>)?.isNotEmpty() == true)
+    fun watchPendingNotices(onChange: (Boolean) -> Unit): Cancellable {
+        // Both queues: the persisted one (work that outlived its screen, #872) and the
+        // live one a context menu posts to.
+        val watcher = FlowWatcher(appScope)
+        val a = watcher.watch(pendingNotices.pending) { list ->
+            onChange((list as? List<*>)?.isNotEmpty() == true || liveNotices.peek() != null)
         }
+        val b = watcher.watch(liveNotices.pending) { list ->
+            onChange((list as? List<*>)?.isNotEmpty() == true || pendingNotices.peek() != null)
+        }
+        return Cancellable {
+            a.cancel()
+            b.cancel()
+        }
+    }
 
     /** The oldest message waiting to be shown, removed; null when none. */
-    fun takePendingNotice(): String? = pendingNotices.take()
+    fun takePendingNotice(): String? = pendingNotices.take() ?: liveNotices.take()
 
     /**
-     * A one-off message for the phone's notice bar, from anywhere (an artist with
-     * nothing to play, the same words Android shows). It waits in [pendingNotices]
-     * if no screen is in front, so it is never lost.
+     * A one-off message for the phone's notice bar, from anywhere the UI can't reach
+     * the coordinator (an artist or album with nothing to play, the same words Android
+     * shows). Ephemeral, like Android's `showNotice`: it is not persisted, so a
+     * backgrounded app doesn't show a stale "Nothing by X to play" at the next launch
+     * — work that outlives the screen uses [pendingNotices] instead (#872).
      */
     fun postNotice(message: String) {
-        pendingNotices.post(message)
+        liveNotices.post(message)
     }
 
     /** Add/follow a friend by username or "service:username" / profile URL (#198,

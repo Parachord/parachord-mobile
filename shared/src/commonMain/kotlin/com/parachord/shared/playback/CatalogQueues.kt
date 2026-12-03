@@ -43,37 +43,39 @@ class CatalogQueues(
         metadataService.loadAlbumTrackList(title, artist)?.let { albumQueue(it, title, artist) }
 
     /**
-     * Something by [name] to play, in the order that costs least and can't be
-     * refused for want of a sign-in:
-     *
-     * 1. their **top songs**, from the services that have them — Last.fm (which
-     *    needs a working API key, and drops out entirely while its key is refused)
-     *    and Spotify (which needs a connected account);
-     * 2. their tracks **already in the collection** — instant, no request;
-     * 3. **an album of theirs** from their discography (MusicBrainz, which needs no
-     *    key): its track list, in album order.
-     *
-     * With none of the three there is nothing to play, and the caller says so. A
-     * tap that did nothing and said nothing is what this order exists to prevent:
-     * a recommended artist used to play only if Last.fm or Spotify answered, so
-     * without either the car's tile and the phone's "Play top songs" were silent.
-     */
-    /**
-     * The artist's top [TOP_SONGS] tracks, and nothing else: what a row labelled
-     * "Play top 10 tracks" or "Play top songs" promises, and what the car's artist
-     * page asks to decide whether it can offer that row at all. Answers null when no
-     * service has them — callers that must play *something* use [artistPlay].
+     * The artist's top [TOP_SONGS] tracks, and nothing else: what a row that *says*
+     * "Play top 10 tracks" promises, and what the car's artist page asks to decide
+     * whether it can offer that row at all. Null when no service has them — callers
+     * that must play *something* use [artistPlay].
      */
     suspend fun artistTopSongs(name: String): CatalogQueue? =
         withTimeoutOrNull(CATALOG_STEP_BUDGET_MS) { topSongs(name) }
 
+    /**
+     * Something by [name] to play, in the order that costs least and can't be refused
+     * for want of a sign-in: their **top songs** (Last.fm, which drops out entirely
+     * while its key is refused, and Spotify, which needs a connected account); else
+     * their tracks already in the **collection** (no request at all); else an album of
+     * theirs from their **discography** (MusicBrainz, which needs no key). Only then
+     * nothing, and the caller says so — a tap that did nothing and said nothing is
+     * what this order exists to prevent.
+     *
+     * Both fallbacks are cut to [TOP_SONGS], so a menu that says "Play Top Songs" (or
+     * "Queue") never plays or queues an artist's whole library.
+     */
     suspend fun artistPlay(name: String): CatalogQueue? =
-        // Each network step has its own slice, so a slow or queued catalog lookup
-        // can't spend the whole budget and starve the collection answer, which costs
-        // nothing and is the one most likely to exist.
-        artistTopSongs(name)
-            ?: withTimeoutOrNull(COLLECTION_WAIT_MS) { collectionQueue(name) }
-            ?: withTimeoutOrNull(DISCOGRAPHY_BUDGET_MS) { discographyQueue(name) }
+        // Each step has its own slice, so a slow or queued catalog lookup can't spend
+        // the whole budget and starve the collection answer, which costs nothing and is
+        // the one most likely to exist.
+        artistTopSongs(name) ?: collectionOrAlbum(name)
+
+    /** The two fallbacks, each cut to [TOP_SONGS] so a menu can't queue a discography. */
+    private suspend fun collectionOrAlbum(name: String): CatalogQueue? =
+        withTimeoutOrNull(COLLECTION_WAIT_MS) { collectionQueue(name) }?.limited()
+            ?: withTimeoutOrNull(DISCOGRAPHY_BUDGET_MS) { discographyQueue(name) }?.limited()
+
+    private fun CatalogQueue.limited(): CatalogQueue =
+        if (tracks.size <= TOP_SONGS) this else copy(tracks = tracks.take(TOP_SONGS))
 
     /** The artist's top [TOP_SONGS] tracks, or null when no service has them. */
     private suspend fun topSongs(name: String): CatalogQueue? = guarded {
@@ -83,24 +85,19 @@ class CatalogQueues(
     /**
      * Their tracks in the collection, in album order.
      *
-     * The collection is every song the person has (tens of thousands), so a plain
-     * case-insensitive substring pass runs first and only its candidates get the
-     * full `normalizeStr` comparison. That keeps this on the caller's thread: no
-     * dispatcher hop, and nothing like the whole collection normalised on the
-     * thread drawing a car's browse tree.
+     * Matching is `CollectionLibrary.nameOf`, the Collection's own identity rule
+     * (a plain-ASCII fast path, `normalizeStr` only when a name isn't ASCII), on
+     * both sides — so "Tyler, The Creator" finds a row tagged "Tyler The Creator",
+     * and "Beyoncé" finds "Beyonce". A cheaper pre-filter must not be put in front
+     * of it: a raw substring test is *stricter* than the fold, and it silently
+     * dropped exactly those rows.
      */
     private suspend fun collectionQueue(name: String): CatalogQueue? = guarded {
-        val key = normalizeStr(name)
+        val key = CollectionLibrary.nameOf(name)
         if (key.isEmpty()) return@guarded null
-        val loose = name.trim().lowercase()
         val mine = collectionSongs().filter { track ->
-            val artist = track.artist
-            val albumArtist = track.albumArtist
-            val candidate = artist.lowercase().contains(loose) ||
-                albumArtist?.lowercase()?.contains(loose) == true
-            candidate &&
-                (normalizeStr(artist) == key ||
-                    (albumArtist?.takeIf(String::isNotBlank)?.let { normalizeStr(it) == key } == true))
+            CollectionLibrary.nameOf(track.artist) == key ||
+                CollectionLibrary.nameOf(track.albumArtist) == key
         }
             // Album, then disc and track: by track number alone two albums of one
             // artist interleave (A1, B1, A2, …).

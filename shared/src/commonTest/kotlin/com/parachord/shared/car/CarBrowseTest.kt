@@ -647,7 +647,14 @@ class CarArtistPageTest {
                 rows.filter { it.group == CarGroups.IN_YOUR_LIBRARY }.map { it.title },
             )
             assertEquals(3, rows.count { it.group == CarGroups.ALBUMS })
-            assertNull(b.playRequest(CarIds.artistTop("pinegrove")))
+            // No "Play top 10 tracks" row, but its id can still be tapped (a stale
+            // tree): it plays their library songs rather than claiming nothing plays
+            // (#937 review: the second look can be refused by a cooldown).
+            val fallback = b.playRequest(CarIds.artistTop("pinegrove"))!!
+            assertEquals(
+                listOf("Old Friends", "Need 2", "Intrepid"),
+                fallback.tracks.map { it.title },
+            )
         }
     }
 

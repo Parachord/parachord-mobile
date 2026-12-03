@@ -348,9 +348,7 @@ private struct PCArtistMenuItems: View {
             // their library tracks, then an album of theirs) and the words for an
             // artist with nothing to play — Android shows the same notice.
             guard let q = try? await container.artistTopSongsQueue(name: name) else {
-                container.postNotice(
-                    message: com.parachord.shared.recommendations.RecommendationCopy.shared.artistNoTracks(name)
-                )
+                container.postNotice(message: RecommendationCopy.shared.artistNoTracks(name: name))
                 return
             }
             if queue {
