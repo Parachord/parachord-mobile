@@ -1069,7 +1069,10 @@ class CarBrowse(
         val section = sections.firstOrNull { it.key == key } ?: return emptyList()
         // The folder is one category, headed by its own name: no group of the same
         // text inside it, and exactly the pool its tile counted.
-        return seeAllRows(section)
+        val rows = seeAllRows(section)
+        // Its rows are on screen now, so they are what may ask for their covers.
+        askShownArt(rows)
+        return rows
     }
 
     /** The See all folder itself: titled with the category, which is the page header a car draws. */
@@ -1105,16 +1108,23 @@ class CarBrowse(
         val sections = recommendationSections()
         val seed = carRotationSeedFor()
         val used = HashSet<String>()
-        return buildList {
+        val shown = buildList {
             sections.forEach { addAll(carSectionItems(it, seed, used, count = CAR_SECTION_TILES)) }
         }.distinctBy { it.id }
+        askShownArt(shown)
+        return shown
     }
 
     /**
      * The page's items per type, each carrying its section title. Covers come from
      * the repository's lookup map (the page's own items are never rewritten with
-     * found art) and each shown tile asks for its missing one — the phone page's
-     * rule; a tile that already has art sorts first inside its type.
+     * found art), a tile that already has art sorts first inside its type, and
+     * rotation only picks among the covered ones, so a sample never shows a blank
+     * square while covered tiles are waiting.
+     *
+     * The pool here is everything the page holds (See all lists it), so nobody asks
+     * for art yet: [askShownArt] does, for the tiles a screen is actually given — a
+     * cover lookup costs a MusicBrainz request, gated at 1 req/s.
      */
     private suspend fun recommendationSections(): List<CarSection> {
         val page = recommendations?.page() ?: return emptyList()
@@ -1142,7 +1152,6 @@ class CarBrowse(
                 .filter { entries[it].item.type == type }
                 .sortedBy { arts[it] == null } // covers first, page order kept (stable sort)
             if (indices.isEmpty()) return@mapNotNull null
-            indices.forEach { recommendations?.cardShown(entries[it].item) }
             CarSection(
                 key = when (type) {
                     RecommendationType.ALBUM -> CarSectionKeys.REC_ALBUM
@@ -1160,7 +1169,43 @@ class CarBrowse(
                 },
                 group = carForYouGroup(type),
                 layout = if (type == RecommendationType.ARTIST) CarItemLayout.ICON_GRID else CarItemLayout.GRID,
+                // Head-window = the tiles that already have art: rotation stays inside
+                // them, and only a category with fewer than a full sample of covers
+                // reaches into the rest.
+                rotation = CarRotation.HEAD,
+                headWindow = indices.count { arts[it] != null },
             )
+        }
+    }
+
+    /**
+     * The repository's art lookups, for the tiles a screen is given: the tab's
+     * sample, or a See all folder's rows. Never for a whole pool — the phone page
+     * asks only for what it draws (CLAUDE.md, Recommendations → covers and photos).
+     */
+    private suspend fun askShownArt(shown: List<CarItem>) {
+        val source = recommendations ?: return
+        val ids = shown.mapNotNull { CarIds.forYouItemKeyOrNull(it.id) }.toSet()
+        if (ids.isEmpty()) return
+        val entries = carForYouTiles(
+            page = try {
+                source.page()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            },
+            cap = CAR_SEE_ALL_CAP,
+            budgeted = false,
+        )
+        entries.filter { (it.item.type.name to it.item.id) in ids }.forEach { entry ->
+            try {
+                source.cardShown(entry.item)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A cover that can't be asked for leaves the tile as it is.
+            }
         }
     }
 
