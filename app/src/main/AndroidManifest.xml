@@ -34,8 +34,10 @@
     -->
     <queries>
         <package android:name="com.spotify.music" />
-        <!-- What Settings > About reports about the car (CarHostInfo): the media
-             UI that draws Parachord's browse tree, and a templates host. -->
+        <!-- What Settings > About reports about the car (CarHostInfo) and where the
+             launcher trampoline sends a driver (CarLaunchActivity): the media UI that
+             draws Parachord's browse tree, and a templates host. Removing the
+             com.android.car.media entry turns the car's icon into the app fallback. -->
         <package android:name="com.android.car.media" />
         <package android:name="com.google.android.apps.automotive.templates.host" />
         <package android:name="com.android.car.templates.host" />
@@ -261,20 +263,39 @@
             The launcher entry: kept under the original `.ui.MainActivity`
             component name as an alias targeting `.ui.ParachordActivity` (declared
             above per Android's activity-alias contract) so existing phone
-            home-screen shortcuts survive updates. On a car this is also the app's
-            icon — ParachordActivity is where setup, settings and sign-in live,
-            which is the only thing a driving-time media app may do with its own
-            activities, and only while parked (PE-1; no distractionOptimized).
+            home-screen shortcuts survive updates. It targets the trampoline
+            (CarLaunchActivity): a phone lands on ParachordActivity as before, a
+            car lands on its own Media Center, where the car UI lives. Parachord's
+            setup/settings/sign-in stay reachable from Media Center's gear
+            (ACTION_APPLICATION_PREFERENCES on ParachordActivity), which is the one
+            thing a driving-time media app may do with its own activities, and only
+            while parked (PE-1; no distractionOptimized).
         -->
         <activity-alias
             android:name=".ui.MainActivity"
-            android:targetActivity=".ui.ParachordActivity"
+            android:targetActivity=".car.CarLaunchActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <!--
+            The launcher entry's trampoline: on a car it hands the driver to the
+            car's Media Center (which draws this app's browse tree) and finishes,
+            so Parachord's own screens are reached only from Media Center's gear
+            (ACTION_APPLICATION_PREFERENCES), never from the app grid. A phone
+            forwards to ParachordActivity, which is what the alias pointed at before.
+        -->
+        <activity
+            android:name=".car.CarLaunchActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <service
             android:name=".playback.PlaybackService"

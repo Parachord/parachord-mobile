@@ -18,11 +18,12 @@ import android.content.pm.PackageManager
  * still in the disabled state the old code left it in. A fresh install never
  * matches, and no component state is written twice.
  *
- * The car's entry is now the app's setup/settings/sign-in surface (PE-1: a
- * driving-time media app's own activities may only do that, and only while
- * parked — `ParachordActivity` declares no `distractionOptimized`, so AAOS
- * refuses to start it while driving). Browsing and playback live in the car's
- * own Media Center, which draws the shared `CarBrowse` tree.
+ * The car's entry is now the trampoline into the car's own Media Center
+ * ([CarLaunchActivity]); Parachord's own setup/settings/sign-in surface is reached
+ * from Media Center's gear (PE-1: a driving-time media app's own activities may
+ * only do that, and only while parked — `ParachordActivity` declares no
+ * `distractionOptimized`, so AAOS refuses to start it while driving). Browsing and
+ * playback live in Media Center, which draws the shared `CarBrowse` tree.
  */
 object CarLauncherRestore {
 

@@ -18,10 +18,10 @@ object AppRestart {
     /** @return false when the launch intent is missing, so the caller can say what to do instead. */
     fun restart(context: Context): Boolean {
         val app = context.applicationContext
-        val intent = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: run {
-            Log.e(TAG, "no launch intent; can't restart after a restore")
-            return false
-        }
+        // Explicitly the app, never the launcher entry: on a car that entry is a
+        // trampoline into Media Center (CarLaunchActivity), and a restore has to
+        // reopen Parachord itself.
+        val intent = Intent(app, com.parachord.android.ui.ParachordActivity::class.java)
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         app.startActivity(intent)
         Runtime.getRuntime().exit(0)

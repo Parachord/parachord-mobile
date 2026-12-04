@@ -92,11 +92,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Concrete main Activity for the full Parachord UI. The manifest keeps the
- * launcher `<activity-alias>` named `.ui.MainActivity` pointing here so existing
- * home-screen shortcuts survive updates. On a car this is the app's icon, and
- * the only thing it may be used for there is setup, settings and sign-in while
- * parked (no `distractionOptimized`, so AAOS blocks starting it while driving).
+ * Concrete main Activity for the full Parachord UI.
+ *
+ * On a phone the launcher `<activity-alias>` `.ui.MainActivity` ends up here (via
+ * [com.parachord.android.car.CarLaunchActivity]), so existing home-screen
+ * shortcuts keep working. On a car that alias opens the car's Media Center instead,
+ * and this activity is reached from Media Center's gear
+ * (`ACTION_APPLICATION_PREFERENCES`) — the only use a driving-time media app may
+ * make of its own activities, and only while parked (no `distractionOptimized`,
+ * so AAOS blocks starting it while driving).
  */
 class ParachordActivity : ComponentActivity() {
 
