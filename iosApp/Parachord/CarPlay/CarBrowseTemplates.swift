@@ -275,7 +275,7 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
         guard !Task.isCancelled, CarPlaySession.shared.isConnected else { return }
         let alert = CPAlertTemplate(titleVariants: [message], actions: [
             // Weak, or the controller → alert → action → controller cycle outlives the car.
-            CPAlertAction(title: "OK", style: .default) { [weak ic] _ in
+            CPAlertAction(title: CarMessages.shared.DISMISS, style: .default) { [weak ic] _ in
                 MainActor.assumeIsolated { ic?.dismissTemplate(animated: true) { _, _ in } }
             },
         ])

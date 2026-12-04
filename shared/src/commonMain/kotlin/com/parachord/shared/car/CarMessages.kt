@@ -19,6 +19,9 @@ object CarMessages {
      */
     const val NOTHING_TO_PLAY = "Nothing to play here"
 
+    /** The one button on a car message that needs dismissing (CarPlay's alert). */
+    const val DISMISS = "OK"
+
     /** A voice request ("play X on Parachord") whose music couldn't be found. */
     const val NOTHING_FOUND_FOR_VOICE = "Couldn’t find that in your music services."
 

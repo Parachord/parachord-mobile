@@ -1262,12 +1262,17 @@ class PlaybackService : MediaLibraryService() {
                             }
                             is com.parachord.shared.car.CarTap.Say -> {
                                 Log.d(TAG, "Browse: $mediaId has nothing to play (${tap.text})")
-                                // The car's screen is drawn by the car (Media Center, a
-                                // head unit), so the message goes where every other car
-                                // message goes: the session's error, which Android Auto
-                                // shows on its own screen. The toast is for a phone that
-                                // has no car UI in front (the same text, as elsewhere).
-                                stateHolder.update { copy(playbackError = tap.text) }
+                                // The car draws the message from the session's error, as it
+                                // does every other car message — but only while nothing is
+                                // playing. Media3 reports a player error as an error *state*,
+                                // and a recommended-artist tile is often tapped over a song
+                                // that is playing fine: the car would show an error over it
+                                // until the next press or track. Stopped, the error state is
+                                // the truth and it says what to do.
+                                val now = stateHolder.state.value
+                                if (now.currentTrack == null || !now.isPlaying) {
+                                    stateHolder.update { copy(playbackError = tap.text) }
+                                }
                                 Toast.makeText(applicationContext, tap.text, Toast.LENGTH_LONG).show()
                             }
                             null -> Log.w(TAG, "dispatchBrowseTreeAction: $mediaId is not a play id")
