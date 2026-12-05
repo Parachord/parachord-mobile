@@ -447,7 +447,7 @@ fun SettingsScreen(
                     playbackSpatial = playbackSpatial,
                     onPlaybackSpatialChanged = { viewModel.setPlaybackSpatial(it) },
                     playbackQualityCopy = playbackQualityCopy,
-                    canPlayAtmos = viewModel.audioCapabilities.canPlayAtmos,
+                    audioCapabilities = viewModel.audioCapabilities,
                     volumeRows = volumeRows,
                     resolverVolumeOffsets = resolverVolumeOffsets,
                     onResolverVolumeOffsetChanged = viewModel::setResolverVolumeOffset,
@@ -3886,7 +3886,7 @@ private fun GeneralTab(
     playbackSpatial: Boolean,
     onPlaybackSpatialChanged: (Boolean) -> Unit,
     playbackQualityCopy: com.parachord.shared.playback.drm.PlaybackQualityCopy,
-    canPlayAtmos: Boolean,
+    audioCapabilities: com.parachord.shared.playback.drm.DeviceAudioCapabilities,
     volumeRows: List<VolumeRow>,
     resolverVolumeOffsets: Map<String, Int>,
     onResolverVolumeOffsetChanged: (String, Int) -> Unit,
@@ -3959,20 +3959,21 @@ private fun GeneralTab(
             )
         }
         item {
-            if (canPlayAtmos) {
-                ListItem(
-                    headlineContent = { Text("Prefer Dolby Atmos mixes") },
-                    supportingContent = { Text(playbackQualityCopy.atmosHint) },
-                    trailingContent = { Switch(checked = playbackSpatial, onCheckedChange = onPlaybackSpatialChanged) },
-                )
-            } else {
-                // No E-AC-3 decoder here and no output taking it undecoded:
-                // the preference would do nothing.
-                ListItem(
-                    headlineContent = { Text(com.parachord.shared.playback.drm.PlaybackQualityCopy.NO_ATMOS_DECODER) },
-                    supportingContent = { Text(com.parachord.shared.playback.drm.PlaybackQualityCopy.NO_ATMOS_DETAIL) },
-                )
-            }
+            // Shown on every phone, so it can be turned on before connecting to a car
+            // or speaker that plays Atmos; each play asks for Atmos only when something
+            // can play it then (forDevice), and the hint says so when nothing can now.
+            ListItem(
+                headlineContent = { Text("Prefer Dolby Atmos mixes") },
+                supportingContent = {
+                    Text(
+                        com.parachord.shared.playback.drm.PlaybackQualityCopy.atmosHintFor(
+                            playbackQualityCopy.atmosHint,
+                            audioCapabilities,
+                        ),
+                    )
+                },
+                trailingContent = { Switch(checked = playbackSpatial, onCheckedChange = onPlaybackSpatialChanged) },
+            )
         }
         // Volume Normalization (desktop's General tab, after Playback Quality):
         // per-plug-in loudness trim.

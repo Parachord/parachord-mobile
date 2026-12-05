@@ -165,6 +165,17 @@ class PlaybackQualityLineTest {
     }
 
     @Test
+    fun `the Atmos hint says when nothing here plays it now`() {
+        val hint = "Amazon Music only. ${PlaybackQualityCopy.ATMOS_BODY}"
+        assertEquals(hint, PlaybackQualityCopy.atmosHintFor(hint, DeviceAudioCapabilities(eac3 = true)))
+        assertEquals(hint, PlaybackQualityCopy.atmosHintFor(hint, DeviceAudioCapabilities(eac3JocPassthrough = true)))
+        assertEquals(
+            "$hint This phone can’t play Dolby Atmos by itself. It plays when connected to a car or speaker that does.",
+            PlaybackQualityCopy.atmosHintFor(hint, DeviceAudioCapabilities()),
+        )
+    }
+
+    @Test
     fun `only a Dolby Atmos label is immersive`() {
         assertTrue(isImmersiveQuality(qualityLabel(CodecFamilies.EC3, isSpatial = false)))
         assertEquals(
