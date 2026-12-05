@@ -97,7 +97,13 @@ class PlaybackQualityLineTest {
         val copy = PlaybackQualityCopy.build(listOf(spotify, apple, amazon, local), PlaybackPlatform.ANDROID)
         assertEquals("Amazon Music and Apple Music use these settings. Other services choose their own quality.", copy.description)
         assertTrue(copy.adjustHint.startsWith("Amazon Music only. Lowers quality"))
-        assertTrue(copy.atmosHint.startsWith("Amazon Music only. Plays the 5.1 core"))
+        assertEquals(
+            "Amazon Music only. ${PlaybackQualityCopy.ATMOS_BODY}",
+            copy.atmosHint,
+        )
+        assertTrue(copy.atmosHint.contains("only if your system supports it"))
+        assertTrue(!copy.atmosHint.contains("mixed down", ignoreCase = true))
+        assertTrue(!copy.atmosHint.contains("5.1 core", ignoreCase = true))
     }
 
     @Test
