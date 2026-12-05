@@ -55,6 +55,87 @@ class MediaItemMappingTest {
         assertEquals(expected, item.mediaMetadata.artworkUri)
         assertEquals("content", item.mediaMetadata.artworkUri?.scheme)
     }
+
+    @Test fun `toAutoMediaItem sets immersive flag and Spatial Audio icon URIs for Dolby Atmos`() {
+        val pkg = "com.parachord.android.debug"
+        val track = Track(id = "t", title = "T", artist = "A", album = "B")
+        val item = track.toAutoMediaItem(
+            audioFormat = com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+            packageName = pkg,
+        )
+        val extras = item.mediaMetadata.extras!!
+        assertEquals(1L, extras.getLong(KEY_IMMERSIVE_AUDIO))
+        assertEquals(
+            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}",
+            extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_small}",
+            extras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
+    }
+
+    @Test fun `toAutoMediaItem sets no format extras for non-spatial Dolby Audio`() {
+        val pkg = "com.parachord.android.debug"
+        val track = Track(id = "t", title = "T", artist = "A", album = "B")
+        val item = track.toAutoMediaItem(
+            audioFormat = com.parachord.shared.car.CarAudioFormat.DOLBY_AUDIO,
+            packageName = pkg,
+        )
+        assertNull(item.mediaMetadata.extras)
+    }
+
+    @Test fun `toAutoMediaItem sets immersive flag and Spatial Audio icons for non-Dolby immersive`() {
+        val pkg = "com.parachord.android.debug"
+        val track = Track(id = "t", title = "T", artist = "A", album = "B")
+        val item = track.toAutoMediaItem(
+            audioFormat = com.parachord.shared.car.CarAudioFormat.IMMERSIVE_OTHER,
+            packageName = pkg,
+        )
+        val extras = item.mediaMetadata.extras!!
+        assertEquals(1L, extras.getLong(KEY_IMMERSIVE_AUDIO))
+        assertEquals(
+            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}",
+            extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_small}",
+            extras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
+    }
+
+    @Test fun `toAutoMediaItem sets no format extras for NONE`() {
+        val track = Track(id = "t", title = "T", artist = "A", album = "B")
+        val item = track.toAutoMediaItem(audioFormat = com.parachord.shared.car.CarAudioFormat.NONE)
+        assertNull(item.mediaMetadata.extras)
+    }
+
+    @Test fun `Spatial Audio format vector drawables inflate cleanly`() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        org.junit.Assert.assertNotNull(ctx.getDrawable(com.parachord.android.R.drawable.ic_car_spatial_audio_large))
+        org.junit.Assert.assertNotNull(ctx.getDrawable(com.parachord.android.R.drawable.ic_car_spatial_audio_small))
+    }
+
+    @Test fun `browse rows carry no format attribution extras`() {
+        val row = com.parachord.shared.car.CarItem(
+            id = "track:1",
+            title = "Song",
+            subtitle = "Artist",
+            artworkUrl = null,
+            album = "Album",
+            isBrowsable = false,
+            isPlayable = true,
+            kind = com.parachord.shared.car.CarItemKind.TRACK,
+        )
+        val extras = carItemMediaItem(row, "com.parachord.android.debug") { null }.mediaMetadata.extras
+        assertEquals(false, extras?.containsKey(KEY_IMMERSIVE_AUDIO) ?: false)
+        assertEquals(false, extras?.containsKey(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI) ?: false)
+        assertEquals(false, extras?.containsKey(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI) ?: false)
+        assertEquals(
+            false,
+            extras?.containsKey("androidx.car.app.mediaextensions.KEY_TINTABLE_INDICATOR_ICON_URI_LIST") ?: false,
+        )
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

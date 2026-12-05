@@ -1,20 +1,38 @@
 package com.parachord.android.playback
 
 import android.net.Uri
+import androidx.annotation.DrawableRes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import com.parachord.android.R
 import com.parachord.android.data.db.entity.TrackEntity
+import com.parachord.shared.car.CarAudioFormat
 
 /**
  * The Car App Library's immersive-audio extra (`androidx.car.app.mediaextensions.
  * MetadataExtras.KEY_IMMERSIVE_AUDIO`, a long set to
  * `METADATA_VALUE_ATTRIBUTE_PRESENT`, 1). We don't ship that library, so the
- * key is spelled here. It tells the car this track is immersive audio, so it
- * should leave out sound effects that would interfere ("Indicate audio format",
- * Android for Cars).
+ * key is spelled here. Set for Dolby Atmos (and other immersive audio) — never
+ * for non-immersive Dolby Audio — so the car leaves out sound effects that
+ * would interfere ("Indicate audio format", Android for Cars).
  */
 const val KEY_IMMERSIVE_AUDIO = "androidx.car.app.mediaextensions.KEY_IMMERSIVE_AUDIO"
-private const val METADATA_VALUE_ATTRIBUTE_PRESENT = 1L
+internal const val METADATA_VALUE_ATTRIBUTE_PRESENT = 1L
+
+/**
+ * The Car App Library's content-format attribution extras
+ * (`androidx.car.app.mediaextensions.MetadataExtras`): local URI strings
+ * pointing to tintable vector drawables rendered on AAOS / Android Auto Now
+ * Playing views (`ContentFormatView`). Stored as [String] (not [Uri]) so
+ * Media3's `LegacyConversions.convertToMediaMetadataCompat` forwards them to
+ * legacy car controllers.
+ */
+const val KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI =
+    "androidx.car.app.mediaextensions.KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI"
+const val KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI =
+    "androidx.car.app.mediaextensions.KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI"
+
+internal const val DEFAULT_CAR_PACKAGE_NAME = "com.parachord.android"
 
 /**
  * The Car App Library's linked-media extra (`MetadataExtras.KEY_SUBTITLE_LINK_MEDIA_ID`):
@@ -24,8 +42,52 @@ private const val METADATA_VALUE_ATTRIBUTE_PRESENT = 1L
  */
 const val KEY_SUBTITLE_LINK_MEDIA_ID = "androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID"
 
-internal fun immersiveAudioExtras(): android.os.Bundle =
-    android.os.Bundle().apply { putLong(KEY_IMMERSIVE_AUDIO, METADATA_VALUE_ATTRIBUTE_PRESENT) }
+/**
+ * Map a shared [CarAudioFormat] icon name to its compiled Android vector drawable id.
+ * Referencing `R.drawable.*` directly keeps the Spatial Audio drawables reachable under
+ * `isShrinkResources = true` in release and `automotiveRelease` builds.
+ */
+@DrawableRes
+internal fun carAudioFormatDrawableRes(iconName: String): Int? = when (iconName) {
+    CarAudioFormat.ICON_SPATIAL_AUDIO_LARGE -> R.drawable.ic_car_spatial_audio_large
+    CarAudioFormat.ICON_SPATIAL_AUDIO_SMALL -> R.drawable.ic_car_spatial_audio_small
+    else -> null
+}
+
+/**
+ * Local `android.resource://` URI string for a [CarAudioFormat] vector drawable
+ * (`android.resource://<packageName>/<resId>`, matching AOSP `car-apps-common`
+ * `UriUtils.getAndroidResourceUri`).
+ */
+internal fun carAudioFormatIconUri(packageName: String, iconName: String): String? {
+    val resId = carAudioFormatDrawableRes(iconName) ?: return null
+    return "android.resource://$packageName/$resId"
+}
+
+/**
+ * Build the car Now Playing format-attribution extras for [format]:
+ * - [KEY_IMMERSIVE_AUDIO] = `1L` only when [CarAudioFormat.isImmersive] is true
+ *   (Dolby Atmos E-AC-3 JOC / AC-4 and MPEG-H; omitted for Dolby Audio and stereo);
+ * - [KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI] as a `String` URI when present
+ *   (`ic_car_spatial_audio_large` for immersive/spatial formats);
+ * - [KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI] as a `String` URI when present
+ *   (`ic_car_spatial_audio_small` for immersive/spatial formats).
+ */
+internal fun audioFormatExtras(
+    format: CarAudioFormat,
+    packageName: String = DEFAULT_CAR_PACKAGE_NAME,
+): android.os.Bundle =
+    android.os.Bundle().apply {
+        if (format.isImmersive) {
+            putLong(KEY_IMMERSIVE_AUDIO, METADATA_VALUE_ATTRIBUTE_PRESENT)
+        }
+        format.largeIconName?.let { carAudioFormatIconUri(packageName, it) }?.let {
+            putString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI, it)
+        }
+        format.smallIconName?.let { carAudioFormatIconUri(packageName, it) }?.let {
+            putString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI, it)
+        }
+    }
 
 /**
  * The standard media-browse content-style hints (`MediaDescriptionCompat`'s
@@ -102,8 +164,12 @@ internal fun carLayoutExtras(
     }
 
 /**
- * Build a `MediaItem` from a [TrackEntity]. [immersive] marks the playing
- * track as immersive audio for the car (a Dolby Atmos mix, [KEY_IMMERSIVE_AUDIO]).
+ * Build a `MediaItem` from a [TrackEntity]. [audioFormat] attaches Now Playing
+ * format attribution extras for the car ([KEY_IMMERSIVE_AUDIO],
+ * [KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI], and
+ * [KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI] for spatial/immersive formats
+ * such as [CarAudioFormat.DOLBY_ATMOS] and [CarAudioFormat.IMMERSIVE_OTHER]),
+ * on the currently playing item only.
  *
  * Includes Android Auto browse-tree flags
  * (`MediaMetadata.MEDIA_TYPE_MUSIC` + `isPlayable=true` + `isBrowsable=false`)
@@ -118,7 +184,8 @@ internal fun carLayoutExtras(
  *   produces a local `content://` URI for AAOS / Android Auto renderers).
  */
 fun TrackEntity.toAutoMediaItem(
-    immersive: Boolean = false,
+    audioFormat: CarAudioFormat = CarAudioFormat.NONE,
+    packageName: String = DEFAULT_CAR_PACKAGE_NAME,
     /** The browse id the artist line opens ([com.parachord.shared.car.carArtistLink]); the playing item only. */
     artistLink: String? = null,
     /**
@@ -144,9 +211,9 @@ fun TrackEntity.toAutoMediaItem(
     // AAOS's car-media-common (Templates Host + CarLauncher) reads the local
     // content:// artworkUri supplied by MediaArtworkProvider instead.
     artworkData?.let { builder.setArtworkData(it) }
-    if (immersive || artistLink != null) {
+    if (audioFormat.hasAttribution || artistLink != null) {
         builder.setExtras(
-            (if (immersive) immersiveAudioExtras() else android.os.Bundle()).apply {
+            (if (audioFormat.hasAttribution) audioFormatExtras(audioFormat, packageName) else android.os.Bundle()).apply {
                 artistLink?.let { putString(KEY_SUBTITLE_LINK_MEDIA_ID, it) }
             },
         )

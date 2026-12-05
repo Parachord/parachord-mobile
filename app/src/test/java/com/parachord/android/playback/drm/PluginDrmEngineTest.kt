@@ -422,6 +422,138 @@ class PluginDrmEngineTest {
         assertTrue(js.events.isEmpty())
     }
 
+    @Test
+    fun `telemetry publishes CarAudioFormat for DRM and non-DRM ExoPlayer items and clears on silence or idle`() {
+        val js = FakeJs()
+        val s = sessions(js)
+        s.register(session("drm_1_a"))
+        val drmItem = MediaItem.fromUri(PluginDrmUris.uriFor("drm_1_a"))
+        val localItem = MediaItem.fromUri("content://media/external/audio/media/42")
+        val silenceItem = MediaItem.fromUri("android.resource://com.parachord.android/raw/silence")
+
+        val player = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        val events = mockk<androidx.media3.common.Player.Events>(relaxed = true)
+        val seen = mutableListOf<com.parachord.shared.car.CarAudioFormat>()
+        val telemetry = PluginDrmTelemetry(
+            player = player,
+            sessions = s,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            onAudioFormat = { seen.add(it) },
+        )
+
+        // DRM E-AC-3 JOC → DOLBY_ATMOS
+        io.mockk.every { player.currentMediaItem } returns drmItem
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ec-3")
+            .setSampleMimeType("audio/eac3-joc")
+            .build()
+        telemetry.onEvents(player, events)
+
+        // DRM plain ec-3 (5.1 without JOC) → DOLBY_AUDIO (never immersive)
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ec-3")
+            .setSampleMimeType("audio/eac3")
+            .build()
+        telemetry.onEvents(player, events)
+
+        // Local E-AC-3 JOC → DOLBY_ATMOS
+        io.mockk.every { player.currentMediaItem } returns localItem
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ec+3")
+            .setSampleMimeType("audio/eac3-joc")
+            .build()
+        telemetry.onEvents(player, events)
+
+        // Silence keep-alive loop (external playback) → NONE
+        io.mockk.every { player.currentMediaItem } returns silenceItem
+        telemetry.onEvents(player, events)
+
+        // Local AC-4 → DOLBY_ATMOS, then STATE_IDLE → NONE
+        io.mockk.every { player.currentMediaItem } returns localItem
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ac-4")
+            .setSampleMimeType("audio/ac4")
+            .build()
+        telemetry.onEvents(player, events)
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_IDLE
+        telemetry.onEvents(player, events)
+
+        assertEquals(
+            listOf(
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+                com.parachord.shared.car.CarAudioFormat.DOLBY_AUDIO,
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+                com.parachord.shared.car.CarAudioFormat.NONE,
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+                com.parachord.shared.car.CarAudioFormat.NONE,
+            ),
+            seen,
+        )
+    }
+
+    @Test
+    fun `telemetry suppresses stale audioFormat across item transitions until READY and clears on ENDED`() {
+        val js = FakeJs()
+        val s = sessions(js)
+        s.register(session("drm_1_a"))
+        val drmItem = MediaItem.fromUri(PluginDrmUris.uriFor("drm_1_a"))
+        val localItem = MediaItem.fromUri("content://media/external/audio/media/99")
+
+        val player = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        val events = mockk<androidx.media3.common.Player.Events>(relaxed = true)
+        val seen = mutableListOf<com.parachord.shared.car.CarAudioFormat>()
+        val telemetry = PluginDrmTelemetry(
+            player = player,
+            sessions = s,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            onAudioFormat = { seen.add(it) },
+        )
+
+        // Playing DRM Atmos (audio/eac3-joc) at STATE_READY.
+        val jocFormat = androidx.media3.common.Format.Builder()
+            .setCodecs("ec-3")
+            .setSampleMimeType("audio/eac3-joc")
+            .build()
+        io.mockk.every { player.currentMediaItem } returns drmItem
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
+        io.mockk.every { player.audioFormat } returns jocFormat
+        telemetry.onEvents(player, events)
+
+        // Transition to local stereo track: ExoPlayer synchronously switches currentMediaItem
+        // and enters STATE_BUFFERING while previous audio/eac3-joc audioFormat is still cached.
+        io.mockk.every { player.currentMediaItem } returns localItem
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_BUFFERING
+        telemetry.onMediaItemTransition(localItem, androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        telemetry.onEvents(player, events)
+
+        // New item becomes READY with MP3 audioFormat → stays NONE (never falsely emits DOLBY_ATMOS).
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setSampleMimeType("audio/mpeg")
+            .build()
+        telemetry.onEvents(player, events)
+
+        // Now play a local AC-4 track, then reach STATE_ENDED → clears back to NONE.
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ac-4")
+            .setSampleMimeType("audio/ac4")
+            .build()
+        telemetry.onEvents(player, events)
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_ENDED
+        telemetry.onEvents(player, events)
+
+        assertEquals(
+            listOf(
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+                com.parachord.shared.car.CarAudioFormat.NONE,
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+                com.parachord.shared.car.CarAudioFormat.NONE,
+            ),
+            seen,
+        )
+    }
+
     companion object {
         private val MPD = """
             <?xml version="1.0" encoding="UTF-8"?>

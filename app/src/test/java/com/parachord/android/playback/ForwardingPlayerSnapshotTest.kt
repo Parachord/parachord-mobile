@@ -232,31 +232,85 @@ class ForwardingPlayerSnapshotTest {
     }
 
     /**
-     * A Dolby Atmos mix carries the car's immersive-audio extra on the playing
-     * item only, and its arrival on the same track still tells the session:
-     * Media3's MediaMetadata.equals leaves extras out.
+     * Spatial Audio formats (Dolby Atmos, MPEG-H) carry Now Playing format
+     * attribution extras on the playing item only (never queued items), while
+     * non-spatial Dolby Audio and stereo omit them; attribution transitions on
+     * the same track still tell the session: Media3's MediaMetadata.equals
+     * leaves extras out.
      */
-    @Test fun `an Atmos mix labels the playing item immersive for the car`() {
+    @Test fun `Spatial Audio labels the playing item for the car and clears for non-spatial formats`() {
+        val pkg = "com.parachord.android.debug"
         val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
         every { delegate.currentTimeline } returns Timeline.EMPTY
         val controller = mockk<PlaybackController>(relaxed = true)
-        val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(delegate, controller, PlaybackStateHolder())
+        val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(
+            delegate,
+            controller,
+            PlaybackStateHolder(),
+            packageName = pkg,
+        )
         val listener = mockk<Player.Listener>(relaxed = true)
         wrapper.addListener(listener)
 
         wrapper.updateQueueSnapshot(track("c"), listOf(track("u1")))
         assertEquals(0L, wrapper.mediaMetadata.extras?.getLong(KEY_IMMERSIVE_AUDIO) ?: 0L)
+        assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
+        assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
 
-        wrapper.updateQueueSnapshot(track("c"), listOf(track("u1")), currentImmersive = true)
+        // Dolby Atmos: KEY_IMMERSIVE_AUDIO + Spatial Audio large & small icons.
+        wrapper.updateQueueSnapshot(
+            track("c"),
+            listOf(track("u1")),
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+        )
         assertEquals(1L, wrapper.mediaMetadata.extras?.getLong(KEY_IMMERSIVE_AUDIO))
+        assertEquals(
+            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_small}",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
         assertNull("only the playing item is labelled", wrapper.getMediaItemAt(1).mediaMetadata.extras)
-        verify { listener.onMediaMetadataChanged(match { it.extras?.getLong(KEY_IMMERSIVE_AUDIO) == 1L }) }
+        verify {
+            listener.onMediaMetadataChanged(
+                match {
+                    it.extras?.getLong(KEY_IMMERSIVE_AUDIO) == 1L &&
+                        it.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI) ==
+                        "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}"
+                },
+            )
+        }
 
-        wrapper.updateQueueSnapshot(track("c"), listOf(track("u1")), currentImmersive = false)
-        // The playing item keeps its other extras (the artist link); only the label goes.
-        assertEquals("the label goes when the mix does", false,
-            wrapper.mediaMetadata.extras?.containsKey(KEY_IMMERSIVE_AUDIO) ?: false)
-        // The first track, the label arriving, the label going.
+        // Dolby Audio (AC-3 / non-JOC E-AC-3): non-spatial, so clears KEY_IMMERSIVE_AUDIO and icons.
+        wrapper.updateQueueSnapshot(
+            track("c"),
+            listOf(track("u1")),
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.DOLBY_AUDIO,
+        )
+        assertEquals(
+            "Dolby Audio must not set KEY_IMMERSIVE_AUDIO",
+            false,
+            wrapper.mediaMetadata.extras?.containsKey(KEY_IMMERSIVE_AUDIO) ?: false,
+        )
+        assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
+        assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
+
+        // Transitioning from DOLBY_AUDIO to NONE keeps identical (absent) attribution — no redundant callback.
+        wrapper.updateQueueSnapshot(
+            track("c"),
+            listOf(track("u1")),
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.NONE,
+        )
+        assertEquals(
+            "the label stays absent",
+            false,
+            wrapper.mediaMetadata.extras?.containsKey(KEY_IMMERSIVE_AUDIO) ?: false,
+        )
+        assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
+        assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
+        // The first track, Atmos arriving, clearing on Dolby Audio (NONE after DOLBY_AUDIO is a no-op).
         verify(exactly = 3) { listener.onMediaMetadataChanged(any()) }
     }
 
