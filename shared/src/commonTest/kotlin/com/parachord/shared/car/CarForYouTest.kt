@@ -36,10 +36,11 @@ private fun section(type: RecommendationType?, title: String, vararg rows: Recom
 /** Answers with [state] and plays whatever [queue] says; records what it was asked. */
 private class FakeRecommendations(
     var state: RecommendationPageState?,
-    var queue: CatalogQueue? = CatalogQueue(
-        tracks = listOf(Track(id = "t1", title = "One", artist = "A")),
-        context = PlaybackContext(type = "album", name = "Album 1"),
-    ),
+    var answer: com.parachord.shared.recommendations.RecommendationPlay =
+        com.parachord.shared.recommendations.RecommendationPlay.Play(CatalogQueue(
+            tracks = listOf(Track(id = "t1", title = "One", artist = "A")),
+            context = PlaybackContext(type = "album", name = "Album 1"),
+        )),
 ) : CarRecommendationSource {
     var asked: Pair<String, String>? = null
 
@@ -49,9 +50,9 @@ private class FakeRecommendations(
         row: RecommendationRow,
         item: RecommendationItem,
         rowItems: List<RecommendationItem>,
-    ): CatalogQueue? {
+    ): com.parachord.shared.recommendations.RecommendationPlay {
         asked = row.key to item.id
-        return queue
+        return answer
     }
 }
 
@@ -220,7 +221,13 @@ class CarForYouTest {
         // No children() call first: the id arrives on its own, as Media Center does.
         assertEquals("Album a", cold.item(CarIds.forYouItem("ALBUM", "a"))!!.title)
 
-        val empty = CarBrowse(FakeSourceForYou(), FakeRecommendations(null, queue = null))
+        val empty = CarBrowse(
+            FakeSourceForYou(),
+            FakeRecommendations(
+                null,
+                answer = com.parachord.shared.recommendations.RecommendationPlay.Message("nothing"),
+            ),
+        )
         assertNull(empty.playRequest(CarIds.forYouItem("ALBUM", "a")))
         assertNull(empty.item(CarIds.forYouItem("ALBUM", "gone")))
     }
@@ -271,7 +278,7 @@ class CarForYouTest {
                 row: RecommendationRow,
                 item: RecommendationItem,
                 rowItems: List<RecommendationItem>,
-            ): CatalogQueue? = throw IllegalStateException("offline")
+            ): com.parachord.shared.recommendations.RecommendationPlay = throw IllegalStateException("offline")
         }
         val browse = CarBrowse(FakeSourceForYou(), throwing)
         browse.children(CarIds.RECOMMENDATIONS)

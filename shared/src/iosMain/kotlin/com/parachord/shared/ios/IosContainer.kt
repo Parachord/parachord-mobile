@@ -1454,17 +1454,42 @@ class IosContainer private constructor() {
     /** Messages raised while nothing may be on screen (#872, shared `PendingNotices`). */
     private val pendingNotices by lazy { com.parachord.shared.ui.PendingNotices(kvStore) }
 
+    /** Notices for a screen that is up (no KvStore: nothing survives the process). */
+    private val liveNotices by lazy { com.parachord.shared.ui.PendingNotices() }
+
     /**
      * Calls [onChange] on the main thread whenever messages are waiting, so
      * `RootView` can show them while the app is in front ([takePendingNotice]).
      */
-    fun watchPendingNotices(onChange: (Boolean) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(pendingNotices.pending) { list ->
-            onChange((list as? List<*>)?.isNotEmpty() == true)
+    fun watchPendingNotices(onChange: (Boolean) -> Unit): Cancellable {
+        // Both queues: the persisted one (work that outlived its screen, #872) and the
+        // live one a context menu posts to.
+        val watcher = FlowWatcher(appScope)
+        val a = watcher.watch(pendingNotices.pending) { list ->
+            onChange((list as? List<*>)?.isNotEmpty() == true || liveNotices.peek() != null)
         }
+        val b = watcher.watch(liveNotices.pending) { list ->
+            onChange((list as? List<*>)?.isNotEmpty() == true || pendingNotices.peek() != null)
+        }
+        return Cancellable {
+            a.cancel()
+            b.cancel()
+        }
+    }
 
     /** The oldest message waiting to be shown, removed; null when none. */
-    fun takePendingNotice(): String? = pendingNotices.take()
+    fun takePendingNotice(): String? = pendingNotices.take() ?: liveNotices.take()
+
+    /**
+     * A one-off message for the phone's notice bar, from anywhere the UI can't reach
+     * the coordinator (an artist or album with nothing to play, the same words Android
+     * shows). Ephemeral, like Android's `showNotice`: it is not persisted, so a
+     * backgrounded app doesn't show a stale "Nothing by X to play" at the next launch
+     * — work that outlives the screen uses [pendingNotices] instead (#872).
+     */
+    fun postNotice(message: String) {
+        liveNotices.post(message)
+    }
 
     /** Add/follow a friend by username or "service:username" / profile URL (#198,
      *  FAB "Add Friend"). Returns null on success, else a user-facing error. */
@@ -2115,7 +2140,7 @@ class IosContainer private constructor() {
             onChildrenChanged = carChildrenChanges::notify,
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
-            artistTopSongs = { name -> artistTopSongsQueue(name) },
+            artistTopSongs = { name -> catalogQueues.artistTopSongs(name) },
             // Artist rows show the artist's photo, as the phone's artist cards do.
             artistImage = { name -> metadataService.getArtistImage(name) },
             artistAlbums = { name -> metadataService.getArtistAlbums(name) },
@@ -2148,20 +2173,15 @@ class IosContainer private constructor() {
                 weeklyCovers = weeklyCoverLoader,
                 load = { recommendationsRepository.load(force = false) },
                 playQueue = { row, item, rowItems ->
-                    when (
-                        val result = com.parachord.shared.recommendations.recommendationItemPlay(
-                            row = row,
-                            item = item,
-                            rowItems = rowItems,
-                            albumQueue = { title, artist -> albumQueue(title, artist) },
-                            artistTopSongs = { artist -> artistTopSongsQueue(artist) },
-                            weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
-                            servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
-                        )
-                    ) {
-                        is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
-                        is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
-                    }
+                    com.parachord.shared.recommendations.recommendationItemPlay(
+                        row = row,
+                        item = item,
+                        rowItems = rowItems,
+                        albumQueue = { title, artist -> albumQueue(title, artist) },
+                        artistTopSongs = { artist -> artistTopSongsQueue(artist) },
+                        weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
+                        servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
+                    )
                 },
             ),
         )
@@ -2182,6 +2202,15 @@ class IosContainer private constructor() {
     @Throws(Throwable::class)
     suspend fun carPlayRequest(id: String): com.parachord.shared.car.CarPlayRequest? =
         carBrowse.playRequest(id)
+
+    /**
+     * Why tapping [id] has nothing to play, or null when it plays or the id isn't a
+     * play id (shared `CarBrowse.tap` → `CarTap.Say`). CarPlay presents it, so a tap
+     * the car can't satisfy says why instead of going unanswered (#937).
+     */
+    @Throws(Throwable::class)
+    suspend fun carPlayMessage(id: String): String? =
+        carBrowse.recentlySaid(id) ?: (carBrowse.tap(id) as? com.parachord.shared.car.CarTap.Say)?.text
 
     /**
      * The queue context for a play started from the car list [parentId] titled
@@ -2574,17 +2603,26 @@ class IosContainer private constructor() {
     suspend fun albumTrackList(albumTitle: String, artistName: String): AlbumDetail? =
         metadataService.loadAlbumTrackList(albumTitle, artistName)
 
-    private val catalogQueues by lazy { com.parachord.shared.playback.CatalogQueues(metadataService) }
+    private val catalogQueues by lazy {
+        com.parachord.shared.playback.CatalogQueues(
+            metadataService,
+            collectionSongs = { collectionRepository.awaitSongs() },
+        )
+    }
 
     /** "Play / Queue album" from a menu (shared `CatalogQueues`, #588); null when there's no track list. */
     @Throws(Throwable::class)
     suspend fun albumQueue(title: String, artist: String): com.parachord.shared.playback.CatalogQueue? =
         catalogQueues.album(title, artist)
 
-    /** "Play / Queue top songs" from a menu (shared `CatalogQueues`, #588); null when there are none. */
+    /**
+     * "Play / Queue this artist" from a menu (shared `CatalogQueues`, #588): their top
+     * songs, else their tracks in the collection, else an album of theirs; null when
+     * none of the three answers.
+     */
     @Throws(Throwable::class)
     suspend fun artistTopSongsQueue(name: String): com.parachord.shared.playback.CatalogQueue? =
-        catalogQueues.artistTopSongs(name)
+        catalogQueues.artistPlay(name)
 
     /** The album page's track list as it loads: each provider's answer, and a
      *  plugin catalog's list when the providers can't supply one (#424). */
@@ -5804,7 +5842,7 @@ class IosContainer private constructor() {
     }
     @Throws(Throwable::class)
     suspend fun chatPlayArtist(name: String) {
-        val tops = catalogQueues.artistTopSongs(name)?.tracks ?: return
+        val tops = catalogQueues.artistPlay(name)?.tracks ?: return
         chatPlaybackBridge.onClearQueue()
         chatPlaybackBridge.onPlayTrack(tops.first())
         tops.drop(1).forEach { chatPlaybackBridge.onAddToQueue(it) }

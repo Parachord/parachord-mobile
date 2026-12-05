@@ -29,6 +29,7 @@ import com.parachord.shared.library.CollectionArtist
 import com.parachord.shared.library.CollectionRepository
 import com.parachord.shared.platform.randomUUID
 import kotlinx.coroutines.launch
+import com.parachord.android.playback.showNoArtistTracks
 /**
  * The songs' sort a Collection link asks for (its `sort` argument, a
  * `TrackSort` name: Home's Recent Loves asks for RECENT), applied once per
@@ -52,7 +53,7 @@ class LibraryViewModel constructor(
     private val repository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val imageEnrichmentService: ImageEnrichmentService,
-    private val metadataService: MetadataService,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     private val resolverManager: ResolverManager,
     private val resolverScoring: ResolverScoring,
     private val settingsStore: SettingsStore,
@@ -314,12 +315,11 @@ class LibraryViewModel constructor(
 
     /** Fetch an artist's top tracks from metadata providers, resolve, and play. */
     /** Album and top-songs queues, shared with iOS (#588). */
-    private val catalogQueues = com.parachord.shared.playback.CatalogQueues(metadataService)
 
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -332,7 +332,7 @@ class LibraryViewModel constructor(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

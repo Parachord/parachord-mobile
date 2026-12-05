@@ -239,7 +239,15 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             request = nil
         }
         guard let request else {
+            // Nothing to play: say why, in the shared rule's own words, instead of
+            // leaving the tap unanswered.
             NSLog("CARPLAY nothing to play for \(item.id)")
+            // Cancelling the Swift task doesn't cancel the Kotlin call behind it, so
+            // an abandoned tap can still come back: never present its modal.
+            guard !Task.isCancelled, CarPlaySession.shared.isConnected else { return }
+            if let message = try? await container.carPlayMessage(id: item.id) {
+                say(message)
+            }
             return
         }
         // A newer tap or a disconnect while this waited (the bootstrap, the
@@ -258,6 +266,29 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
             shuffle: request.shuffle?.boolValue
         )
         showNowPlaying()
+    }
+
+    /// A tap with nothing to play says why, as the phone's own notice does. CarPlay
+    /// allows one modal at a time: ours replaces any alert already up.
+    private func say(_ message: String?) {
+        guard let message, !message.isEmpty, let ic = interfaceController else { return }
+        guard !Task.isCancelled, CarPlaySession.shared.isConnected else { return }
+        let alert = CPAlertTemplate(titleVariants: [message], actions: [
+            // Weak, or the controller → alert → action → controller cycle outlives the car.
+            CPAlertAction(title: CarMessages.shared.DISMISS, style: .default) { [weak ic] _ in
+                MainActor.assumeIsolated { ic?.dismissTemplate(animated: true) { _, _ in } }
+            },
+        ])
+        // A completion is always given: CarPlay raises an exception when a presentation
+        // fails and no completion was passed.
+        if ic.presentedTemplate is CPAlertTemplate {
+            ic.dismissTemplate(animated: false) { [weak ic] dismissed, _ in
+                guard dismissed else { return }
+                MainActor.assumeIsolated { ic?.presentTemplate(alert, animated: true) { _, _ in } }
+            }
+        } else {
+            ic.presentTemplate(alert, animated: true) { _, _ in }
+        }
     }
 
     private func showNowPlaying() {

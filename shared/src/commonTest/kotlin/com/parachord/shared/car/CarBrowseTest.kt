@@ -1,6 +1,14 @@
 package com.parachord.shared.car
 
 import com.parachord.shared.home.HomeCopy
+import com.parachord.shared.playback.CatalogQueue
+import com.parachord.shared.playback.PlaybackContext
+import com.parachord.shared.recommendations.RecommendationCopy
+import com.parachord.shared.recommendations.RecommendationItem
+import com.parachord.shared.recommendations.RecommendationRow
+import com.parachord.shared.recommendations.RecommendationType
+import com.parachord.shared.recommendations.RecommendationPageSection
+import com.parachord.shared.repository.RecommendationPageState
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
@@ -325,6 +333,105 @@ class CarBrowseTest {
     }
 
     @Test
+    fun `a tap with nothing to play says so instead of going unanswered`() = runTest {
+        // A playlist that emptied under a rendered screen: its row is still there.
+        val src = FakeSource(
+            library = listOf(Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy")),
+            playlists = listOf(Playlist(id = "p1", name = "Empty", createdAt = 0, updatedAt = 0)),
+        )
+        val b = CarBrowse(src)
+        val key = CarIds.albumKeyOrNull(b.children(CarIds.ALBUMS).first().id)!!
+        // The album's songs are gone, so its Play row has nothing — and says so.
+        val gone = CarBrowse(FakeSource(library = emptyList()))
+        assertEquals(
+            CarTap.Say(CarMessages.NOTHING_TO_PLAY),
+            gone.tap(CarIds.albumPlay(key)),
+        )
+        // An id the car doesn't play at all (a folder) stays unanswered.
+        assertNull(b.tap(CarIds.ALBUMS))
+        assertNull(b.tap("not-a-parachord-id"))
+    }
+
+    @Test
+    fun `a second ask for the same row is answered from the tap that just ran`() = runTest {
+        // CarPlay asks twice — playRequest, then why — and the second ask must not
+        // resolve the whole rule again (catalog lookups, MusicBrainz).
+        var now = 1_000L
+        val b = CarBrowse(FakeSource(library = emptyList()), nowMs = { now })
+        val id = CarIds.albumPlay("portishead:dummy")
+
+        assertNull(b.recentlySaid(id), "nothing has been said yet")
+        assertEquals(CarTap.Say(CarMessages.NOTHING_TO_PLAY), b.tap(id))
+        assertEquals(CarMessages.NOTHING_TO_PLAY, b.recentlySaid(id))
+
+        // Another row is not described by that answer.
+        assertNull(b.recentlySaid(CarIds.albumPlay("other:album")))
+        // …and the answer expires, so a later tap of the same row looks again.
+        now += 6_000
+        assertNull(b.recentlySaid(id))
+    }
+
+    @Test
+    fun `a recommendation tap passes the service's own reason on`() = runTest {
+        val page = RecommendationPageState(
+            sections = listOf(
+                RecommendationPageSection(
+                    type = RecommendationType.ARTIST,
+                    title = "Artists you might love",
+                    rows = listOf(
+                        RecommendationRow(
+                            key = "type:artist",
+                            type = RecommendationType.ARTIST,
+                            items = listOf(
+                                RecommendationItem(type = RecommendationType.ARTIST, id = "a1", name = "Nobody"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        fun source(answer: com.parachord.shared.recommendations.RecommendationPlay) =
+            object : CarRecommendationSource {
+                override suspend fun page() = page
+                override suspend fun playItem(
+                    row: RecommendationRow,
+                    item: RecommendationItem,
+                    rowItems: List<RecommendationItem>,
+                ) = answer
+            }
+        val id = CarIds.forYouItem(RecommendationType.ARTIST.name, "a1")
+
+        // The artist rule's own words ("Nothing by X to play"), not a silent null.
+        assertEquals(
+            CarTap.Say(RecommendationCopy.artistNoTracks("Nobody")),
+            CarBrowse(FakeSourceForYou(), source(
+                com.parachord.shared.recommendations.RecommendationPlay.Message(
+                    RecommendationCopy.artistNoTracks("Nobody"),
+                ),
+            )).tap(id),
+        )
+        // A queue plays, even when the row it came from is gone from the page.
+        val play = CarBrowse(FakeSourceForYou(), source(
+            com.parachord.shared.recommendations.RecommendationPlay.Play(
+                CatalogQueue(listOf(Track(id = "t", title = "T", artist = "Nobody")), PlaybackContext("artist", "Nobody")),
+            ),
+        )).tap(id)
+        assertTrue(play is CarTap.Play)
+        // A lookup that threw names the item rather than vanishing.
+        assertEquals(
+            CarTap.Say(RecommendationCopy.couldntLoad("Nobody")),
+            CarBrowse(FakeSourceForYou(), object : CarRecommendationSource {
+                override suspend fun page() = page
+                override suspend fun playItem(
+                    row: RecommendationRow,
+                    item: RecommendationItem,
+                    rowItems: List<RecommendationItem>,
+                ): com.parachord.shared.recommendations.RecommendationPlay = error("offline")
+            }).tap(id),
+        )
+    }
+
+    @Test
     fun `the folders and library items answer as items — and unknown keys do not`() = runTest {
         val src = FakeSource(
             library = listOf(Track(id = "1", title = "Roads", artist = "Portishead", album = "Dummy")),
@@ -559,7 +666,14 @@ class CarArtistPageTest {
                 rows.filter { it.group == CarGroups.IN_YOUR_LIBRARY }.map { it.title },
             )
             assertEquals(3, rows.count { it.group == CarGroups.ALBUMS })
-            assertNull(b.playRequest(CarIds.artistTop("pinegrove")))
+            // No "Play top 10 tracks" row, but its id can still be tapped (a stale
+            // tree): it plays their library songs rather than claiming nothing plays
+            // (#937 review: the second look can be refused by a cooldown).
+            val fallback = b.playRequest(CarIds.artistTop("pinegrove"))!!
+            assertEquals(
+                listOf("Old Friends", "Need 2", "Intrepid"),
+                fallback.tracks.map { it.title },
+            )
         }
     }
 

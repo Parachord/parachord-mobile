@@ -309,7 +309,10 @@ private struct PCAlbumMenuItems: View {
         Task {
             // Shared with Android (#588): metadata-only tracks that resolve
             // when they play, and the album page's context.
-            guard let q = try? await container.albumQueue(title: title, artist: artist) else { return }
+            guard let q = try? await container.albumQueue(title: title, artist: artist) else {
+                container.postNotice(message: RecommendationCopy.shared.couldntLoad(name: title))
+                return
+            }
             if queue {
                 q.tracks.forEach { coordinator.addToQueue($0) }
             } else {
@@ -344,8 +347,13 @@ private struct PCArtistMenuItems: View {
 
     private func play(queue: Bool) {
         Task {
-            // Shared with Android (#588).
-            guard let q = try? await container.artistTopSongsQueue(name: name) else { return }
+            // Shared with Android (#588), including the fallbacks (top songs, then
+            // their library tracks, then an album of theirs) and the words for an
+            // artist with nothing to play — Android shows the same notice.
+            guard let q = try? await container.artistTopSongsQueue(name: name) else {
+                container.postNotice(message: RecommendationCopy.shared.artistNoTracks(name: name))
+                return
+            }
             if queue {
                 q.tracks.forEach { coordinator.addToQueue($0) }
             } else {

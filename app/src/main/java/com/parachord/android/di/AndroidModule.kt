@@ -1084,11 +1084,9 @@ val androidModule = module {
             // A friend's list that landed after their page was built: the car reads the page again.
             onChildrenChanged = get<com.parachord.shared.car.CarChildrenChanges>()::notify,
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
-            // The artist page's Top 10: the phone's artist menu's own list.
-            artistTopSongs = { name ->
-                com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
-                    .artistTopSongs(name)
-            },
+            // The artist page's Top 10 decides whether it can offer that row, so it
+            // asks for real top songs (the label says so); a *tap* falls back further.
+            artistTopSongs = { name -> get<com.parachord.shared.playback.CatalogQueues>().artistTopSongs(name) },
             // Artist rows show the artist's photo, as the phone's artist cards do.
             artistImage = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistImage(name) },
             artistAlbums = { name -> get<com.parachord.shared.metadata.MetadataService>().getArtistAlbums(name) },
@@ -1131,7 +1129,7 @@ val androidModule = module {
                                 ?.let { com.parachord.shared.recommendations.servicePlaylistTracks(it) }
                                 .orEmpty()
                         },
-                        catalogQueues = com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>()),
+                        catalogQueues = get<com.parachord.shared.playback.CatalogQueues>(),
                         // Collection Radio is the car tree's own tile; this queue never asks for it.
                         collectionRadio = { null },
                     ),
@@ -1141,8 +1139,7 @@ val androidModule = module {
             // snapshot, played through the same shared `recommendationItemPlay`.
             recommendations = run {
                 val recommendationsRepository: com.parachord.shared.repository.RecommendationsRepository = get()
-                val catalogQueues =
-                    com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
+                val catalogQueues = get<com.parachord.shared.playback.CatalogQueues>()
                 com.parachord.shared.car.RepositoryCarRecommendations(
                     pageSnapshot = { recommendationsRepository.page.value },
                     onCardShown = { item -> recommendationsRepository.cardShown(item) },
@@ -1155,24 +1152,19 @@ val androidModule = module {
                     },
                     load = { recommendationsRepository.load(force = false) },
                     playQueue = { row, item, rowItems ->
-                        when (
-                            val result = com.parachord.shared.recommendations.recommendationItemPlay(
+                        com.parachord.shared.recommendations.recommendationItemPlay(
                                 row = row,
                                 item = item,
                                 rowItems = rowItems,
                                 albumQueue = { title, artist -> catalogQueues.album(title, artist) },
-                                artistTopSongs = { artist -> catalogQueues.artistTopSongs(artist) },
+                                artistTopSongs = { artist -> catalogQueues.artistPlay(artist) },
                                 weeklyTracksLoader = { id ->
                                     get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(id)
                                 },
                                 servicePlaylistResolver = { url ->
                                     get<com.parachord.shared.deeplink.ProviderPlaylistResolver>().resolve(url)
                                 },
-                            )
-                        ) {
-                            is com.parachord.shared.recommendations.RecommendationPlay.Play -> result.queue
-                            is com.parachord.shared.recommendations.RecommendationPlay.Message -> null
-                        }
+                        )
                     },
                 )
             },
@@ -1544,14 +1536,24 @@ val androidModule = module {
         )
     }
     singleOf(::DjToolExecutor)
+    // "Play this artist" / "Play album" from every menu, the car's tiles and the DJ
+    // chat: one instance, so each surface falls back the same way (top songs, your
+    // library, their discography).
+    single {
+        com.parachord.shared.playback.CatalogQueues(
+            get<com.parachord.shared.metadata.MetadataService>(),
+            collectionSongs = { get<com.parachord.shared.library.CollectionRepository>().awaitSongs() },
+        )
+    }
+
     // "Hey Google, play X on Parachord": the shared voice rules over the
     // streaming search, the catalog queues and the Collection's songs.
     single {
         val resolverSearch: com.parachord.shared.resolver.ResolverSearch = get()
-        val catalogQueues = com.parachord.shared.playback.CatalogQueues(get<com.parachord.shared.metadata.MetadataService>())
+        val catalogQueues = get<com.parachord.shared.playback.CatalogQueues>()
         com.parachord.shared.car.CarVoice(
             search = { query, limit -> resolverSearch.search(query, limit) },
-            artistTopSongs = { name -> catalogQueues.artistTopSongs(name) },
+            artistTopSongs = { name -> catalogQueues.artistPlay(name) },
             album = { title, artist -> catalogQueues.album(title, artist) },
             songs = { get<com.parachord.shared.library.CollectionRepository>().awaitSongs() },
         )

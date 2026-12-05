@@ -45,6 +45,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import com.parachord.shared.playback.CatalogQueues
 
 /** Home's view model: a thin wrapper on the shared HomeSession, plus what Home's taps play. */
 class HomeViewModelTest {
@@ -106,7 +107,7 @@ class HomeViewModelTest {
             settingsStore = settings,
             repository = library,
             playbackController = controller,
-            metadataService = mockk<MetadataService>(relaxed = true),
+            catalogQueues = CatalogQueues(mockk<MetadataService>(relaxed = true), collectionSongs = { emptyList() }),
             carBrowse = carBrowse,
             providerPlaylistResolver = mockk<ProviderPlaylistResolver>(relaxed = true),
             announcementsRepository = mockk<AnnouncementsRepository>(relaxed = true),

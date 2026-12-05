@@ -201,6 +201,10 @@ suspend fun recommendationItemPlay(
             ?: RecommendationPlay.Message(RecommendationCopy.couldntLoad(item.name))
     }
     RecommendationType.ARTIST -> {
+        // "Play this artist" is the shared `CatalogQueues.artistPlay`: top songs, then
+        // their collection tracks, then an album of theirs. Every step answers or
+        // yields, so a failure is the same answer as an empty one — and the words say
+        // what the person can act on (nothing to play), not which step failed.
         val queue = try {
             artistTopSongs(item.name)
         } catch (e: CancellationException) {
@@ -209,7 +213,7 @@ suspend fun recommendationItemPlay(
             null
         }
         queue?.let { RecommendationPlay.Play(it) }
-            ?: RecommendationPlay.Message(RecommendationCopy.couldntLoad(item.name))
+            ?: RecommendationPlay.Message(RecommendationCopy.artistNoTracks(item.name))
     }
     RecommendationType.PLAYLIST -> {
         val weekly = item.weekly

@@ -12,6 +12,16 @@ object CarMessages {
      */
     const val OPEN_PARACHORD_ON_PHONE = "Open Parachord on your phone to play these tracks"
 
+    /**
+     * A browse tap that has nothing to play: an album or playlist that emptied, an
+     * artist no service and no album of theirs could answer for, a row whose item
+     * is gone. Shown by the car UI, so a tap is never silent.
+     */
+    const val NOTHING_TO_PLAY = "Nothing to play here"
+
+    /** The one button on a car message that needs dismissing (CarPlay's alert). */
+    const val DISMISS = "OK"
+
     /** A voice request ("play X on Parachord") whose music couldn't be found. */
     const val NOTHING_FOUND_FOR_VOICE = "Couldn’t find that in your music services."
 

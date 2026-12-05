@@ -35,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.parachord.shared.playback.CatalogQueues
 
 /** The Collection tabs act on the records a merged row stands for (#713). */
 class LibraryCollectionMergeTest {
@@ -70,7 +71,7 @@ class LibraryCollectionMergeTest {
             repository = library,
             playbackController = playback,
             imageEnrichmentService = mockk<ImageEnrichmentService>(relaxed = true),
-            metadataService = mockk<MetadataService>(relaxed = true),
+            catalogQueues = CatalogQueues(mockk<MetadataService>(relaxed = true), collectionSongs = { emptyList() }),
             resolverManager = mockk<ResolverManager>(relaxed = true),
             resolverScoring = mockk<ResolverScoring>(relaxed = true),
             settingsStore = settings,

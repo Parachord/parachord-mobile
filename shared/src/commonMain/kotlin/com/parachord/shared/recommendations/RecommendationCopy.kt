@@ -51,6 +51,13 @@ object RecommendationCopy {
     fun recommendedBy(sourceName: String) = "Recommended by ${sourceName.trim().ifEmpty { "the service" }}"
     fun couldntLoad(name: String) = "Couldn’t load $name"
 
+    /**
+     * An artist with nothing to play: no service named their top songs, they have
+     * no tracks in the collection, and their discography gave no track list. Said
+     * instead of doing nothing at all, which is what a tap used to do.
+     */
+    fun artistNoTracks(name: String) = "Nothing by $name to play"
+
     /** A listener's similarity as a whole percent ("88%"); null when the service sent none. */
     fun similarityBadge(similarity: Double?): String? =
         similarity?.takeIf { it.isFinite() }?.let { "${(it * 100).roundToInt()}%" }

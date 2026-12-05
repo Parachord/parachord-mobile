@@ -37,8 +37,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
+import com.parachord.android.playback.showNoArtistTracks
+import com.parachord.android.playback.showAlbumNotLoadable
 class ArtistViewModel constructor(
     savedStateHandle: SavedStateHandle,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     private val metadataService: MetadataService,
     private val resolverManager: ResolverManager,
     private val resolverScoring: ResolverScoring,
@@ -413,13 +416,12 @@ class ArtistViewModel constructor(
 
     /** Fetch album tracklist, resolve each track, and add to playback queue. */
     /** Album and top-songs queues, shared with iOS (#588). */
-    private val catalogQueues = com.parachord.shared.playback.CatalogQueues(metadataService)
 
     /** Play an album that isn't in the library (#588 follow-up): its tracks from the catalog, as a new queue. */
     fun playAlbumByName(albumTitle: String, albumArtist: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.album(albumTitle, albumArtist) ?: return@launch
+                val queue = catalogQueues.album(albumTitle, albumArtist) ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -431,7 +433,7 @@ class ArtistViewModel constructor(
     fun queueAlbumByName(albumTitle: String, albumArtist: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.album(albumTitle, albumArtist) ?: return@launch
+                val queue = catalogQueues.album(albumTitle, albumArtist) ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -469,7 +471,7 @@ class ArtistViewModel constructor(
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -481,7 +483,7 @@ class ArtistViewModel constructor(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

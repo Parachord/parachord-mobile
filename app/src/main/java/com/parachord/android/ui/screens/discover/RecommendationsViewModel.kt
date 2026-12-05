@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import java.util.UUID
+import com.parachord.android.playback.showNoArtistTracks
 
 /**
  * ViewModel for the Recommendations page. The page itself (rows, source pills,
@@ -59,7 +60,7 @@ import java.util.UUID
 class RecommendationsViewModel(
     private val repository: RecommendationsRepository,
     private val playbackController: PlaybackController,
-    private val metadataService: MetadataService,
+    private val catalogQueues: com.parachord.shared.playback.CatalogQueues,
     private val libraryRepository: LibraryRepository,
     private val trackResolverCache: TrackResolverCache,
     private val weeklyPlaylistsRepository: WeeklyPlaylistsRepository,
@@ -98,7 +99,6 @@ class RecommendationsViewModel(
     /** Covers from each song's resolved sources, keyed by title|artist (the plugins send none). */
     val trackArtwork: StateFlow<Map<String, String>> = trackResolverCache.trackArtwork
 
-    private val catalogQueues = CatalogQueues(metadataService)
 
     /** What's playing, for the song rows' now-playing highlight. */
     val playbackState: StateFlow<PlaybackState> = playbackStateHolder.state
@@ -217,7 +217,7 @@ class RecommendationsViewModel(
                     item = item,
                     rowItems = emptyList(),
                     albumQueue = { title, artist -> catalogQueues.album(title, artist) },
-                    artistTopSongs = { artist -> catalogQueues.artistTopSongs(artist) },
+                    artistTopSongs = { artist -> catalogQueues.artistPlay(artist) },
                     weeklyTracksLoader = { id -> weeklyPlaylistsRepository.loadPlaylistTracks(id) },
                     servicePlaylistResolver = { url -> providerPlaylistResolver.resolve(url) },
                 )
@@ -310,7 +310,7 @@ class RecommendationsViewModel(
     fun playArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -322,7 +322,7 @@ class RecommendationsViewModel(
     fun queueArtistTopSongs(artistName: String) {
         viewModelScope.launch {
             try {
-                val queue = catalogQueues.artistTopSongs(artistName) ?: return@launch
+                val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
                 playbackController.addToQueue(queue.tracks)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
