@@ -107,7 +107,7 @@ internal fun HttpClientConfig<*>.installSharedPlugins(
         exponentialDelay(base = 2.0, baseDelayMs = 250, maxDelayMs = 2_000)
     }
     install(HttpTimeout) {
-        requestTimeoutMillis = 60_000     // AI endpoints take 30–60s (CLAUDE.md "AI generation needs long timeouts")
+        requestTimeoutMillis = 60_000     // AI endpoints take 30–60s (docs/agents/ai-and-dj-chat.md "AI generation needs long timeouts")
         connectTimeoutMillis = 15_000
         socketTimeoutMillis = 30_000
     }

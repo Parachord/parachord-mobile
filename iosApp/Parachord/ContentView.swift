@@ -18,7 +18,7 @@ import CryptoKit
 // interrupt other apps — the iOS analog of Android's `handleAudioFocus` flag.
 //
 // Ported from Android's external-playback survival (`PlaybackController` /
-// `PlaybackService`, CLAUDE.md "External Playback Background Survival"):
+// `PlaybackService`, docs/agents/playback-and-handlers.md "External Playback Background Survival"):
 //   • Local playback → `.playback`, no options: we ARE the audio, ducking
 //     others is correct.
 //   • External playback (Spotify / Apple Music) → `.playback` + `.mixWithOthers`
@@ -359,7 +359,7 @@ final class IosSpotifyConnect {
 
     /// Start Spotify Connect playback on the device Parachord is running on
     /// (this iPad/iPhone), mirroring Android's `SpotifyPlaybackHandler`
-    /// (CLAUDE.md "Spotify Connect — Device Wake & Playback"):
+    /// (docs/agents/playback-and-handlers.md "Spotify Connect — Device Wake & Playback"):
     ///
     /// 1. **Warm path** — a cached resolved local device still in the list →
     ///    `startPlayback` directly.
@@ -1146,7 +1146,7 @@ typealias Track = Shared.Track
 // `ApplicationMusicPlayer.shared`. This is dramatically simpler than
 // Android's approach (a hidden WebView hosting MusicKit JS with all
 // the WebView-lifecycle / GPU-layer / background-ANR workarounds in
-// CLAUDE.md) — on iOS, MusicKit is a first-class framework.
+// docs/agents/playback-and-handlers.md) — on iOS, MusicKit is a first-class framework.
 //
 // ## Verification status
 //

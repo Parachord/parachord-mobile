@@ -925,7 +925,7 @@ final class ArtistDetailModel {
         list.sorted { ($0.year?.intValue ?? 0) > ($1.year?.intValue ?? 0) }
     }
 
-    // Resolver pipeline (CLAUDE.md): every track list resolves per visible row.
+    // Resolver pipeline (docs/agents/resolvers-and-metadata.md): every track list resolves per visible row.
     func resolveVisible(_ t: TrackSearchResult, index: Int) {
         IosTrackResolverCache.shared.resolve(
             ResolveRequest(artist: t.artist, title: t.title, album: t.album, spotifyId: t.spotifyId), order: index)

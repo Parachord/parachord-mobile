@@ -1,7 +1,7 @@
 # iOS App — Agent Guide
 
 Gotchas and patterns for working on the SwiftUI iOS app (`iosApp/`) that
-sits on top of the KMP `shared/` module. The root `CLAUDE.md` covers
+sits on top of the KMP `shared/` module. The root `CLAUDE.md` (and its domain guides under `docs/agents/`) covers
 Android + the shared module; **this file is iOS-only**. Read it before
 touching anything under `iosApp/` or `shared/src/iosMain/`.
 
@@ -417,8 +417,8 @@ The runtime split: **Kotlin owns lifecycle, Swift owns polyfills.**
   `IosJsRuntime` builds the loader with `new ResolverLoader({ host: window.__parachordHostSupplier })`,
   and `openExternal` and `saveConfig` are Swift callables on `NativeBridge` (`JsPolyfills`).
   `saveConfig` forwards to `IosContainer.pluginSaveConfig`, the shared
-  `PluginConfigJsCalls` / `PluginConfigSaver` (#905): Plex keeps its sign-in that way. Root
-  `CLAUDE.md` → "The plug-in host contract".
+  `PluginConfigJsCalls` / `PluginConfigSaver` (#905): Plex keeps its sign-in that way. See
+  `docs/agents/plugins-axe.md` → "The plug-in host contract".
 - Storage polyfill enforces the same allowlist as Android
   (`parachord.*` / `plugin.*` key prefixes only).
 
@@ -493,17 +493,17 @@ there**, so several gaps only surface on iOS:
 
 ### Queue advance on iOS — the shared policy
 
-`QueuePlaybackCoordinator` moves the queue through one `advance(_ trigger: AdvanceTrigger)` that follows the shared `advanceAction` (root `CLAUDE.md` → "Queue advance and repeat"). `skipNext` is `advance(.nextPressed)` and a track end is `advance(.trackEnded)`; Listen Along owns an ended track first, then a spinoff pool, then the queue and repeat mode decide. The Swift `RepeatMode` enum and `originalQueue` are gone: repeat is `QueuePlaybackCoordinator.repeatMode`, of the shared `RepeatMode` type; repeat all wraps the queue through `QueueManager.wrapToStart` (so added tracks come round), and Next on the last track wraps under repeat all. Only this queue's tracks wrap: history from before a Clear queue or a new queue (`setQueue` keeps it, and puts the track it replaced on top, #605) and spinoff pool tracks stay reachable by Previous and Next but never wrap (the shared `QueueManager` keeps each track's lap flag in history, Up Next and the current track). The coordinator only reports a pool track starting (`poolTrackStarting` → shared `QueueManager.poolTrackStarted(current:)`, from `advanceSpinoff` and `beginRadio`); the shared `QueueManager` keeps the seed in the lap and the pool tracks out (root `CLAUDE.md` → "Queue advance and repeat"). Unlike Android, a radio link keeps the user's queue suspended under it, so the track that was playing is its seed and the queue resumes after the station. An unplayable last track wraps too, but only when a track has played (`.played`) since the queue was set, restored or last wrapped (`playedSinceWrap`), so a queue where nothing plays stops. At the end of the queue with repeat off the cleared track goes to history (`QueueManager.pushToHistory`), so Previous goes back to it. During Listen Along the session takes the end of its own song first (`onTrackFinished`), so repeat never replays or wraps it, and repeat can't be changed (`repeatAllowed`). Don't add a Swift-side copy of any of this.
+`QueuePlaybackCoordinator` moves the queue through one `advance(_ trigger: AdvanceTrigger)` that follows the shared `advanceAction` (`docs/agents/playback-and-handlers.md` → "Queue advance and repeat"). `skipNext` is `advance(.nextPressed)` and a track end is `advance(.trackEnded)`; Listen Along owns an ended track first, then a spinoff pool, then the queue and repeat mode decide. The Swift `RepeatMode` enum and `originalQueue` are gone: repeat is `QueuePlaybackCoordinator.repeatMode`, of the shared `RepeatMode` type; repeat all wraps the queue through `QueueManager.wrapToStart` (so added tracks come round), and Next on the last track wraps under repeat all. Only this queue's tracks wrap: history from before a Clear queue or a new queue (`setQueue` keeps it, and puts the track it replaced on top, #605) and spinoff pool tracks stay reachable by Previous and Next but never wrap (the shared `QueueManager` keeps each track's lap flag in history, Up Next and the current track). The coordinator only reports a pool track starting (`poolTrackStarting` → shared `QueueManager.poolTrackStarted(current:)`, from `advanceSpinoff` and `beginRadio`); the shared `QueueManager` keeps the seed in the lap and the pool tracks out (`docs/agents/playback-and-handlers.md` → "Queue advance and repeat"). Unlike Android, a radio link keeps the user's queue suspended under it, so the track that was playing is its seed and the queue resumes after the station. An unplayable last track wraps too, but only when a track has played (`.played`) since the queue was set, restored or last wrapped (`playedSinceWrap`), so a queue where nothing plays stops. At the end of the queue with repeat off the cleared track goes to history (`QueueManager.pushToHistory`), so Previous goes back to it. During Listen Along the session takes the end of its own song first (`onTrackFinished`), so repeat never replays or wraps it, and repeat can't be changed (`repeatAllowed`). Don't add a Swift-side copy of any of this.
 
 A track with nothing resolved yet (no cache entry, or an empty one) plays at once from the Spotify / Apple Music IDs it carries when `IosContainer.storedIdRoute` gives sources (the shared `SourceReselection` rule, as Android's cold start, #452 / #587), and `IosTrackResolverCache.resolve` fills the cache in the background; otherwise `playTrack` waits for `resolveSourcesReport` as before. The Now Playing deck (`availableResolvers`) and a forced pick use `SourceReselection.switchableSources` / `sourceForSwitch`: sources that can play, one per resolver, in the user's order. A track that started from a local file with no other source asks the resolvers once per session (`IosTrackResolverCache.fillLocalPlay`, from `playTrack`'s `.played` branch, the shared `LocalPlayFill`, #769), so the deck can offer what they find; the background sweep still skips local files.
 
-A track with no playable source follows the shared rule, as on Android (root `CLAUDE.md` → "Queue advance and repeat" → "A track with no source: one rule on both apps"): `playTrack`'s `.noPlayableSource` branch asks `noSourceFailure` (offline, or the play-time resolve couldn't answer, #566: `resolveSourcesReport`), then, after the iOS-only cases (Listen Along, Apple Music not authorized, Spotify or an embed tapped in the car), the shared `unplayableTrackOutcome`, which decides stop or skip, the message and the car's stop (`UnplayableTrackOutcome.Stop` / `.Skip`). A tapped track with no source stops for Play with `PLAY_NO_SOURCE_MESSAGE`; during an advance or a spinoff it skips through `advance(.skippedUnplayable)`. `START_FAILED` stops on the track with `PLAY_START_FAILED_MESSAGE`, advancing or not. Previous on a track no engine holds measures from its slot (`positionForPrevious`) and past 3 s restarts it without playing (`restartedFromTop`); see "Now Playing and remote commands" → "Play on a track no engine holds starts it".
+A track with no playable source follows the shared rule, as on Android (`docs/agents/playback-and-handlers.md` → "Queue advance and repeat" → "A track with no source: one rule on both apps"): `playTrack`'s `.noPlayableSource` branch asks `noSourceFailure` (offline, or the play-time resolve couldn't answer, #566: `resolveSourcesReport`), then, after the iOS-only cases (Listen Along, Apple Music not authorized, Spotify or an embed tapped in the car), the shared `unplayableTrackOutcome`, which decides stop or skip, the message and the car's stop (`UnplayableTrackOutcome.Stop` / `.Skip`). A tapped track with no source stops for Play with `PLAY_NO_SOURCE_MESSAGE`; during an advance or a spinoff it skips through `advance(.skippedUnplayable)`. `START_FAILED` stops on the track with `PLAY_START_FAILED_MESSAGE`, advancing or not. Previous on a track no engine holds measures from its slot (`positionForPrevious`) and past 3 s restarts it without playing (`restartedFromTop`); see "Now Playing and remote commands" → "Play on a track no engine holds starts it".
 
 ### Spinoff + Listen Along on iOS — coordinator-level, not a queue swap
 
-Model + cross-platform details live in root `CLAUDE.md` → "Spinoff + Listen Along". iOS specifics: the spinoff pool + `spinoffMode` + `preSpinoffContext` live on `QueuePlaybackCoordinator` (ContentView.swift) — `beginSpinoff`/`advanceSpinoff`/`exitSpinoff`; `skipNext` + `autoAdvance` check the pool BEFORE the queue. The pool and the availability check come from the shared `buildSpinoffPool` / `checkSpinoffAvailable` (#534; the similar-artists fallback is described in root `CLAUDE.md`) through `IosContainer.spinoffPool` / `spinoffAvailable`. `spinoffPool` is `@Throws` and throws `SpinoffFetchFailedException` when the similar-tracks request itself failed, so `SpinoffController` can tell `lastFetchFailed` from `lastEmptySeed`; Radio Mode B catches it too. The words are the shared `PlaybackMessages` (Android's). A radio link's pool refills from its `refill=` URL through the shared `PoolRefiller` (`IosContainer.makeSpinoffRefiller()`) when fewer than 3 tracks are left once the next one is taken (checked after `advanceSpinoff` removes it, as on Android); a refill that lands after its station ended is dropped. A radio link ends a running spinoff (`exitSpinoff`) before `beginRadio`, so the radio saves the context from before it. The refill is skipped unless `spinoffNeedsRefill`, and a late one is dropped by a generation counter (`spinoffGeneration`). The next 3 pool tracks are resolved ahead (`spinoffTracksToPreresolve`), and shuffle is refused during a spinoff or Listen Along (shared `shuffleAllowed`; `setShuffle` refuses it, a radio link acks `SHUFFLE_UNAVAILABLE`). Starting a spinoff posts the shared "Spinning off of …" notice, and `resolveRadio` starts a radio's artist seed at the first of its first 5 tracks that resolves (`firstPlayableIndex`), refusing the link with `noPlayableSimilarTracks` when none does. Listen Along keeps its OWN suspension (in the shared `ListenAlongHost`); the two never co-exist (starting Listen Along calls `exitSpinoff`; `beginSpinoff` / `beginRadio` report `.spinoffStarted` through `onUserAction`, which ends a session silently, once the pool exists, and never save a Listen Along context as `preSpinoffContext`). The chat/spinoff/listen-along screens slide in as **trailing-edge drawers** (`.transition(.move(edge: .trailing))` + a left-edge swipe-to-close zone in the RootView ZStack), NOT bottom covers — matches Android's right-slide. **The Spinoff icon is the fork** (`Assets.xcassets/SpinoffFork`, Android's `ParachordIcons.Spinoff` / `ic_auto_spinoff.xml`, desktop's icon; `SpinoffForkActive` is the fork cut out of a disc, for CarPlay). Both are template SVGs with preserved vector data, so they tint and scale (13–22 pt on the phone, CarPlay's 20 pt buttons). `sparkles` is Shuffleupagus's icon, not Spinoff's.
+Model + cross-platform details live in `docs/agents/spinoff-listen-along-scrobbling.md` → "Spinoff + Listen Along". iOS specifics: the spinoff pool + `spinoffMode` + `preSpinoffContext` live on `QueuePlaybackCoordinator` (ContentView.swift) — `beginSpinoff`/`advanceSpinoff`/`exitSpinoff`; `skipNext` + `autoAdvance` check the pool BEFORE the queue. The pool and the availability check come from the shared `buildSpinoffPool` / `checkSpinoffAvailable` (#534; the similar-artists fallback is described in `docs/agents/spinoff-listen-along-scrobbling.md`) through `IosContainer.spinoffPool` / `spinoffAvailable`. `spinoffPool` is `@Throws` and throws `SpinoffFetchFailedException` when the similar-tracks request itself failed, so `SpinoffController` can tell `lastFetchFailed` from `lastEmptySeed`; Radio Mode B catches it too. The words are the shared `PlaybackMessages` (Android's). A radio link's pool refills from its `refill=` URL through the shared `PoolRefiller` (`IosContainer.makeSpinoffRefiller()`) when fewer than 3 tracks are left once the next one is taken (checked after `advanceSpinoff` removes it, as on Android); a refill that lands after its station ended is dropped. A radio link ends a running spinoff (`exitSpinoff`) before `beginRadio`, so the radio saves the context from before it. The refill is skipped unless `spinoffNeedsRefill`, and a late one is dropped by a generation counter (`spinoffGeneration`). The next 3 pool tracks are resolved ahead (`spinoffTracksToPreresolve`), and shuffle is refused during a spinoff or Listen Along (shared `shuffleAllowed`; `setShuffle` refuses it, a radio link acks `SHUFFLE_UNAVAILABLE`). Starting a spinoff posts the shared "Spinning off of …" notice, and `resolveRadio` starts a radio's artist seed at the first of its first 5 tracks that resolves (`firstPlayableIndex`), refusing the link with `noPlayableSimilarTracks` when none does. Listen Along keeps its OWN suspension (in the shared `ListenAlongHost`); the two never co-exist (starting Listen Along calls `exitSpinoff`; `beginSpinoff` / `beginRadio` report `.spinoffStarted` through `onUserAction`, which ends a session silently, once the pool exists, and never save a Listen Along context as `preSpinoffContext`). The chat/spinoff/listen-along screens slide in as **trailing-edge drawers** (`.transition(.move(edge: .trailing))` + a left-edge swipe-to-close zone in the RootView ZStack), NOT bottom covers — matches Android's right-slide. **The Spinoff icon is the fork** (`Assets.xcassets/SpinoffFork`, Android's `ParachordIcons.Spinoff` / `ic_auto_spinoff.xml`, desktop's icon; `SpinoffForkActive` is the fork cut out of a disc, for CarPlay). Both are template SVGs with preserved vector data, so they tint and scale (13–22 pt on the phone, CarPlay's 20 pt buttons). `sparkles` is Shuffleupagus's icon, not Spinoff's.
 
-**Listen Along on iOS** (the rules and the host logic are shared: `ListenAlongSession` and `ListenAlongHost`, Android uses the same host; root `CLAUDE.md` → "Spinoff + Listen Along"). `ListenAlongController` keeps the 15 s poll loop (`IosContainer.pollListenAlong`; a thrown poll counts as `Failed`), the observable `friend` / `friendIsAhead` / `suspendedQueue`, and a small `ListenAlongPlatform` (an `NSObject`, since a Swift type conforming to a Kotlin interface needs one) over the coordinator: the session's tracks play with `setQueue([track], context: listen-along)`, its messages are the coordinator's `notice`, the queue comes back with `setQueue` or, paused, `setQueuePaused`. The coordinator reports through `onTrackFinished` (our song ended; true means don't advance), `onTrackUnplayable` (no notice, no skip), `onUserAction` (the shared `UserPlaybackAction`: `.skip` from `skipNext` / `skipPrevious`, `.playSomethingElse` from any `setQueue` with another context, `.pause` / `.resume` from `togglePlayPause` and the embed pages' remote commands, `.spinoffStarted` from `beginSpinoff` / `beginRadio`) and `onTrackStarting`; `playRequestCount` tells a hook that answered from one that started a play. When the session waits for a poll after its song ended or couldn't play, the track is held (`holdEndedTrack` / `holdForListener`): its engine is paused but the keepalive and the embeds' audio hold stay, and Play does nothing (the host answers the resume; `heldForListener` covers it too) until the friend's next track plays or the session ends (`releaseListenerHold`, after which Play loads the track again). A radio link ends a session silently; a `play` link goes through `setQueue`, so it ends it as playing something else. **Known limits:** a pause sent as a remote command (AirPods ear detection) counts as the user's pause, a pause made outside Parachord (an audio route change) doesn't, and a song held on the AVPlayer engine (a local file or direct stream) has no background keep-alive.
+**Listen Along on iOS** (the rules and the host logic are shared: `ListenAlongSession` and `ListenAlongHost`, Android uses the same host; `docs/agents/spinoff-listen-along-scrobbling.md` → "Spinoff + Listen Along"). `ListenAlongController` keeps the 15 s poll loop (`IosContainer.pollListenAlong`; a thrown poll counts as `Failed`), the observable `friend` / `friendIsAhead` / `suspendedQueue`, and a small `ListenAlongPlatform` (an `NSObject`, since a Swift type conforming to a Kotlin interface needs one) over the coordinator: the session's tracks play with `setQueue([track], context: listen-along)`, its messages are the coordinator's `notice`, the queue comes back with `setQueue` or, paused, `setQueuePaused`. The coordinator reports through `onTrackFinished` (our song ended; true means don't advance), `onTrackUnplayable` (no notice, no skip), `onUserAction` (the shared `UserPlaybackAction`: `.skip` from `skipNext` / `skipPrevious`, `.playSomethingElse` from any `setQueue` with another context, `.pause` / `.resume` from `togglePlayPause` and the embed pages' remote commands, `.spinoffStarted` from `beginSpinoff` / `beginRadio`) and `onTrackStarting`; `playRequestCount` tells a hook that answered from one that started a play. When the session waits for a poll after its song ended or couldn't play, the track is held (`holdEndedTrack` / `holdForListener`): its engine is paused but the keepalive and the embeds' audio hold stay, and Play does nothing (the host answers the resume; `heldForListener` covers it too) until the friend's next track plays or the session ends (`releaseListenerHold`, after which Play loads the track again). A radio link ends a session silently; a `play` link goes through `setQueue`, so it ends it as playing something else. **Known limits:** a pause sent as a remote command (AirPods ear detection) counts as the user's pause, a pause made outside Parachord (an audio route change) doesn't, and a song held on the AVPlayer engine (a local file or direct stream) has no background keep-alive.
 
 ### Tracklist resolution: visibility-scoped, top-down, globally bounded
 
@@ -543,7 +543,7 @@ When Library / Search / other list screens land, wire them the same way
 (`.onAppear { resolve(req, order: index) }`); don't bulk-submit and don't
 drop the index. Search does: its rules (two characters, the 300 ms debounce,
 library tracks + albums, covers for rows without one) come from the shared
-`SearchSession` (#590, see the root `CLAUDE.md`), but its rows resolve here,
+`SearchSession` (#590, see `docs/agents/resolvers-and-metadata.md`), but its rows resolve here,
 as they appear, where Android resolves the remote tracks once their search
 finishes.
 
@@ -599,7 +599,7 @@ never from a persisted blob, so this is an iOS-only discipline.
   (`regeneratePlaylistMosaics`) and after any track write
   (`PlaylistTrackDao.changes` → `watchTrackChanges`, 2 s after the last write).
   A new `v` also makes `PCImageStore` load the rewritten file. Shared with
-  Android; see root `CLAUDE.md` → "Playlist Mosaics".
+  Android; see `docs/agents/library-home-and-discover.md` → "Playlist Mosaics".
 
 ---
 
@@ -943,8 +943,8 @@ images need Apple Music connected.
 
 ## Spotify Connect playback (`IosSpotifyConnect` in `ContentView.swift`)
 
-**The canonical spec is `/CLAUDE.md` → "Spotify Connect — Device Wake &
-Playback" + Common Mistakes #19–#31. Treat it as the spec, not as
+**The canonical spec is `docs/agents/playback-and-handlers.md` → "Spotify Connect — Device Wake &
+Playback" + root `CLAUDE.md` Common Mistakes #19–#31. Treat it as the spec, not as
 background reading.** That section is hard-won from real Android incidents;
 the iOS flow MUST conform. (It didn't at first — a loose by-eye port shipped
 an 18s ungated `getDevices` poll that flooded a rate-limited account and kept
@@ -957,7 +957,7 @@ Conformance checklist (audited 2026-06-07):
   design. `play()` calls `spotifyClient.rateLimitRemainingMs()` first and bails
   when > 0; `resolveLocalDevice`'s poll loop re-checks and bails mid-wait.
   **Never poll Spotify during an abuse window** — it re-arms the cooldown and it
-  never clears (CLAUDE.md `ResolverManager.ensureTokensFresh` post-mortem).
+  never clears (`docs/agents/resolvers-and-metadata.md` → "Spotify Rate-Limit Gate").
 - **Device poll bounds:** 300ms interval, ~12s deadline (the launch-path
   value — `spotify://` is iOS's launch-intent equivalent), ~1.5s wake settle.
   Not a flat unconditional 18s.
@@ -966,13 +966,13 @@ Conformance checklist (audited 2026-06-07):
   except in the car: there it never wakes, never shows the picker and fails at
   once if the phone's device isn't listed (see "Playback in the car").
 - **The play is the track's album + an offset, never bare `uris`.** Spotify's
-  Android app plays nothing for a bare `uris` play (root `CLAUDE.md`), so
+  Android app plays nothing for a bare `uris` play (`docs/agents/playback-and-handlers.md`), so
   `startPlayback` asks `IosContainer.spotifyPlayRequest` (shared
   `SpotifyPlayRequests`) for the body, the same one Android sends. Whether
   Spotify's iOS app had the same failure wasn't checked. **Known gap:** Spotify
   plays on into the album when our track ends and Parachord can't reach the Web
   API to start the next one or pause. Android then pauses Spotify with a media
-  key (root `CLAUDE.md`, "When Parachord can't reach Spotify"); iOS has no way
+  key (`docs/agents/playback-and-handlers.md`, "When Parachord can't reach Spotify"); iOS has no way
   to send another app a key.
 - **A paused track resumed outside Parachord** (Spotify's app, another Connect
   device; #666) is noticed: after a user pause (`spotifyUserPausedAt`, set by
@@ -1008,7 +1008,7 @@ when a track already has a `spotifyId`, verify it via `getTrack` (returns the
 source + artwork) and **do NOT also fire a Spotify search** — that doubled
 Spotify volume per cached track on Android. And on a 429 during verify, **keep
 the known Spotify ID as a source** (don't drop it) so the badge doesn't vanish
-across a list. Full rule: `/CLAUDE.md` → "Spotify Rate-Limit Gate — Abuse-Ban
+across a list. Full rule: `docs/agents/resolvers-and-metadata.md` → "Spotify Rate-Limit Gate — Abuse-Ban
 Remediation".
 
 **Last.fm `guardedGet` (shared, #183).** If Last.fm artist/charts/friends come
@@ -1062,8 +1062,8 @@ trace), and (b) made iOS suspend the app ~30s after backgrounding (`INTERRUPTION
 type=began` with no `type=ended`), freezing polling/auto-advance and pausing
 `ApplicationMusicPlayer` (whose controller is our process).
 
-The fix is a **direct port of Android's external-playback survival** (root
-`CLAUDE.md` "External Playback Background Survival"; `PlaybackController` +
+The fix is a **direct port of Android's external-playback survival** (`docs/agents/playback-and-handlers.md`
+"External Playback Background Survival"; `PlaybackController` +
 `PlaybackService`):
 
 - **Per-engine session ownership** (`IosAudioSession` in `ContentView.swift`) —
@@ -1203,8 +1203,8 @@ SoundCloud plays in SoundCloud's embeddable widget inside a hidden `WKWebView`
 (`IosSoundCloudWidget`, `SoundCloudWidget.swift`), engine `.soundCloud` in
 `PlaybackRouter` / `QueuePlaybackCoordinator`. The API no longer gives full
 tracks, so this is the only way to play one. Cross-platform details (the
-shared page, desktop's module, previews counted as refused) are in the root
-`CLAUDE.md` → "SoundCloud — the Widget".
+shared page, desktop's module, previews counted as refused) are in
+`docs/agents/playback-and-handlers.md` → "SoundCloud — the Widget".
 
 - **Which upload resolves is the plugin's choice.** Both apps resolve SoundCloud
   through `soundcloud.axe`'s `resolve` (#598), which skips preview-only tracks
@@ -1264,8 +1264,8 @@ shared page, desktop's module, previews counted as refused) are in the root
 Bandcamp plays in its embedded player as the top-level page of a hidden
 `WKWebView` (`IosBandcampEmbed`, `BandcampEmbedPlayer.swift`), engine `.bandcamp`
 in `PlaybackRouter` / `QueuePlaybackCoordinator`. Cross-platform details (the
-URL and state rules, the shared tracker, why there's no bridge) are in the root
-`CLAUDE.md` → "Bandcamp — the Embed".
+URL and state rules, the shared tracker, why there's no bridge) are in
+`docs/agents/playback-and-handlers.md` → "Bandcamp — the Embed".
 
 - **No message handler on this view.** Bandcamp's scripts run at its top level.
   The poll asks `bcState()` from outside, and `Resources/bandcamp-embed-control.js`
@@ -1377,7 +1377,7 @@ reports play, pause, seek and a known duration through `onNowPlayingChanged`.
   nothing could start because nothing could reach the network, a stream
   AVPlayer couldn't start or that failed while playing). Each leaves the
   shared `LoadOnPlay` in `loadOnPlay` (`RESTORED` or `FAILED`, built with the
-  shared `failedLoad`, root `CLAUDE.md` → "Play loads a track nothing holds"),
+  shared `failedLoad`, `docs/agents/playback-and-handlers.md` → "Play loads a track nothing holds"),
   and it applies only while its track is the current one (`loadOnPlayTarget`).
   `togglePlayPause` (the phone's button, the remote play / toggle commands,
   CarPlay, the embed pages' play) then runs `playTrack(…, fromLoadOnPlay: true)`
@@ -1659,7 +1659,7 @@ it.
 
 ## Plug-in switches and the account row (#707)
 
-The Plug-ins sheet follows desktop's (root `CLAUDE.md` → "Plug-in status, the
+The Plug-ins sheet follows desktop's (`docs/agents/plugins-axe.md` → "Plug-in status, the
 account row and the plug-in switches"). A music plug-in shows **Enable X**
 (`active_resolvers`) and, while it's on, **Play from X**, **Use metadata from X**
 and **Use recommendations from X**; a meta-service's own on/off (`disabled_plugins`)
@@ -1693,7 +1693,7 @@ and a locked Play from (shared `hostCannotPlay`, `HostPlayback.IOS`). A purchase
 "Connected"; entering it drops the resolver's saved sources
 (`IosTrackResolverCache.clearResolver`, called by the shared
 `PluginStatusStore` through `IosContainer.resolverSourcesClearer`, which
-`AppBootstrap` sets; root `CLAUDE.md` → "A plan that plays only what the
+`AppBootstrap` sets; `docs/agents/plugins-axe.md` → "A plan that plays only what the
 account owns").
 
 A meta-service that edits its own settings in the sheet and answers a chat
@@ -1704,7 +1704,7 @@ whenever the saved fields change (`pluginFieldFingerprint`) — a key just enter
 unlocks it. A late read is dropped by a generation counter, since cancelling the
 row's Swift `Task` doesn't cancel the Kotlin suspend behind it.
 
-The sheet's generic field editor (root `CLAUDE.md` → "Plugin settings") draws
+The sheet's generic field editor (`docs/agents/plugins-axe.md` → "Plugin settings") draws
 each field by the shared `PluginFields.control`: a `Picker` for a closed list, a
 free-text model id with its models as a `Menu` of suggestions when the manifest
 allows custom, `.numberPad` for a number, password fields with Show/Hide. Its
@@ -1729,7 +1729,7 @@ chip's rule (`qualityLabel`) is shared for when one lands.
 
 ## Plug-ins played through getStreamUrl (Subsonic, Amazon's purchases, #670)
 
-The html5Stream engine on iOS (root `CLAUDE.md` → "Plugin settings + the
+The html5Stream engine on iOS (`docs/agents/plugins-axe.md` → "Plugin settings + the
 html5Stream engine" and "A plain stream beside the pair"). All the rules are
 shared; iOS supplies AVPlayer and the sheet.
 
@@ -1743,8 +1743,8 @@ shared; iOS supplies AVPlayer and the sheet.
   the track for Play with its message; `EmbedRefusal.startFailedMessage`), or
   `refused` (another source, else the plug-in's words; `refusedMessage`), or
   `notSignedIn`, which the router's `signInFirst(resolver, hasOther)` turns
-  into the sign-in prompt when the shared `PluginSignInPrompt` would ask (root
-  `CLAUDE.md` → "A play refused as not signed in asks to sign in"; `RootView`'s
+  into the sign-in prompt when the shared `PluginSignInPrompt` would ask
+  (`docs/agents/plugins-axe.md` → "A play refused as not signed in asks to sign in"; `RootView`'s
   alert, the coordinator's `askToSignIn`), else a refused source. With a later
   source from another plug-in (`hasOther`) nothing is asked: the plug-in leaves
   playback (`signedOutWithOtherSource`, `.moveOn`; `.retry` is its hiccup rule,
@@ -1752,7 +1752,7 @@ shared; iOS supplies AVPlayer and the sheet.
   via Y." with Sign in (`signedOutFallbackNotice`, `Notice.signInResolver`).
   A tapped track whose only source is a signed-out plug-in asks to sign in from
   the `.noPlayableSource` branch (`signedOutTrackResolver`,
-  `promptSignInForSignedOutTrack`). Root `CLAUDE.md` → "A signed-out plug-in
+  `promptSignInForSignedOutTrack`). See `docs/agents/plugins-axe.md` → "A signed-out plug-in
   leaves playback".
 - **The URL lives for one play.** It goes to `IosAVPlayer.load` and nowhere
   else: the track, the resolver cache and the saved queue carry only the
@@ -1774,7 +1774,7 @@ shared; iOS supplies AVPlayer and the sheet.
   reads "Set up" (`SettingsViewModel.needsSetup`).
   Once configured it shows "Credentials saved" under the fields
   (`CREDENTIALS_SAVED`). A plug-in with `capabilities.playlists` also gets a
-  Playlists section (`PluginPlaylistsSection`, #872; root `CLAUDE.md` → "A
+  Playlists section (`PluginPlaylistsSection`, #872; `docs/agents/plugins-axe.md` → "A
   server's playlists in its sheet"): it asks the import question itself,
   since `RootView`'s import alert can't present over Settings.
 - **`active_resolvers` must hold it.** iOS's coordinator asks only active
@@ -1801,7 +1801,7 @@ shared; iOS supplies AVPlayer and the sheet.
 
 ## A plug-in's FairPlay HLS (#794, desktop #1627)
 
-iOS plays a plug-in's DRM pair as FairPlay HLS (root `CLAUDE.md` → "On iOS the same pair plays as FairPlay HLS"). Shared: the `__pcDrm` JS (asked with `hls-fairplay`), the reply parser, the outcome rules, the manifest retry, the plain-stream fallback. iOS supplies AVFoundation:
+iOS plays a plug-in's DRM pair as FairPlay HLS (`docs/agents/plugins-axe.md` → "On iOS the same pair plays as FairPlay HLS"). Shared: the `__pcDrm` JS (asked with `hls-fairplay`), the reply parser, the outcome rules, the manifest retry, the plain-stream fallback. iOS supplies AVFoundation:
 
 - **Router:** `PlaybackRouter`'s `playsThroughFairPlay` case, ahead of the stream case. `playFairPlay` opens the session (`IosContainer.openFairPlay`), loads the HLS on `IosAVPlayer.load(fairPlayURL:cookies:keys:…)` (the playlist's cookies as `AVURLAssetHTTPCookiesKey` on its host; other headers can't be sent and are logged by name) under a tag of its own (`-1`), and waits up to 30 s (`fairPlayStartTimeoutSec`) for a licence AND the item ready. It doesn't play: the coordinator starts it during the engine handoff, so the engine before it never plays over a failing start. On success `retag` hands the item to the play. A plan or sign-in refusal is a refused source (the sign-in prompt, #775); any other failure plays the plug-in's plain stream if it has one (`playPluginStream`, the old stream case), else the next source.
 - **Keys:** `IosFairPlayKeys` (`FairPlayKeys.swift`): an `AVContentKeySession` (`.fairPlayStreaming`) that builds the SPC with the plug-in's certificate (the `skd://` id as the content identifier, protocol version 1), relays it (`IosContainer.relayFairPlayLicense`, the plug-in's `relayLicense`) and hands the CKC to AVFoundation. Its `state` (waiting, licensed, refused, failed) is what the router waits on. Never logs the SPC, the CKC, the URL or a cookie.
@@ -1811,7 +1811,7 @@ iOS plays a plug-in's DRM pair as FairPlay HLS (root `CLAUDE.md` → "On iOS the
 
 ## The webSession host bridge (#779)
 
-`amazonmusic.axe` requires `this.host.webSession` (root `CLAUDE.md` → "Web
+`amazonmusic.axe` requires `this.host.webSession` (`docs/agents/plugins-axe.md` → "Web
 sessions"). The engine is shared (`WebSessionHost`, `WebSessionBridge`); iOS
 adds only the web view:
 
@@ -1852,7 +1852,7 @@ The tab is `BackupTab` in `iosApp/Parachord/BackupSettingsView.swift`, over
 `IosContainer.backupExport` / `backupOpen` / `backupRestore` (which wrap
 `shared/iosMain/.../IosBackup.kt` over the shared `BackupService`). Everything
 that decides what a file holds, what it's called, how it's encrypted and what
-the confirmation says is shared with Android — see `AGENTS.md` in the repo root,
+the confirmation says is shared with Android — see `docs/agents/sharing-deeplinks-and-backup.md`,
 "Backup & Restore". What's Swift's here:
 
 - **The passphrase sheet** (`SecureField` twice for a backup, once to open one),
@@ -1890,7 +1890,7 @@ needs only a username. Import calls `IosContainer.importLoves`, which starts the
 run, or returns the shared question to ask first (an alert; the answer goes to
 `answerLoveImport`), or posts why it can't start. Runs live on the shared
 `LovesService` (`IosContainer.lovesService`), so closing Settings doesn't stop
-them, and their results arrive through the pending notices. Root `CLAUDE.md` →
+them, and their results arrive through the pending notices. See `docs/agents/sync-and-playlists.md` →
 "Loved tracks: push, Send and import through love providers". A plug-in's
 `needs: serviceId` looks for the track's source in the server's library
 (`librarySources`; the resolver cache lives in Swift), else the plug-in's search.
@@ -1917,7 +1917,7 @@ Collection's songs but isn't a love until the user hearts it (`tracks.inCollecti
 the column and a one-time cleanup run in `DriverFactory`'s `addColumnIfMissing`).
 Home's Recent Loves use the shared `recentLoves` (undated loves last); loves Send and Import and
 CarPlay's Loved Songs leave unloved files out. Removing a heart from a file keeps
-its row. Root `CLAUDE.md` → "Local files are the library, not loves".
+its row. See `docs/agents/library-home-and-discover.md` → "Local files are the library, not loves".
 
 The Collection tabs draw the shared merge (#713): `CollectionModel` watches
 `IosContainer.watchCollectionTracks` / `watchCollectionAlbums` /
@@ -2019,29 +2019,29 @@ lives in Swift: the screens draw what the page says.
   `WeeklyPlaylistsRepository.loadPlaylistTracks`; Save names the copy per
   week (`IosContainer.weeklySavedName`, the shared `weeklySavedName`).
 
-Root `CLAUDE.md` → "Home — the shared model, drawn on both apps".
+See `docs/agents/library-home-and-discover.md` → "Home — the shared model, drawn on both apps".
 
 ## Scrobbler status: Last.fm unavailable, signed out (#718)
 
-The rules are shared (`ScrobblerStatus`, `ScrobblerStatusNotices`, `FailedScrobbleQueue`; CLAUDE.md → "A refused Last.fm key is 'unavailable'"). iOS draws two things:
+The rules are shared (`ScrobblerStatus`, `ScrobblerStatusNotices`, `FailedScrobbleQueue`; `docs/agents/spinoff-listen-along-scrobbling.md` → "A refused Last.fm key is 'unavailable'"). iOS draws two things:
 - **Settings lines.** `SettingsModel.scrobblerStatus` (`IosScrobblerStatus`, watched through `IosContainer.watchScrobblerStatus`) holds Last.fm's line (`lastFmLine`: "Last.fm is unavailable…" for a refused key, "signed you out" for an invalid session) and ListenBrainz's ("signed you out" on a 401). Last.fm's sheet shows "Sign in again" instead of "Last.fm connected" only while `lastFmOffersSignIn` is true (session invalid, key working); a refused key shows the line alone. Signing in again calls `IosContainer.connectLastFm`, which retries the queued listens.
 - **The banner.** `RootView` shows the first pending notice from `ScrobblerStatusNoticeModel` (`watchScrobblerStatusNotices`) above the playback notice. Each notice appears once per session, stays until dismissed (`dismissScrobblerStatusNotice`) and its button ("Open Last.fm" / "Open ListenBrainz") opens that plug-in's Settings sheet through the existing open-plug-in-settings path.
 
 ## A plug-in's library in the Collection (#872)
 
-The shared `PluginLibraries` (root `CLAUDE.md` → "A music server's library is one more feed") is held by `IosContainer` (`pluginLibraries`) and started with the plug-ins; the Collection tabs read its feed through `CollectionRepository`, so `CollectionModel` needs nothing of its own. Badges and play paths add the server's sources in `IosTrackResolverCache.cached(...)`: `resolvedOnly` is the resolvers' own answer, `cached` lays the library sources over it (`container.withLibrarySources`), and the library sources are never stored in `cache`, so they aren't saved or counted as resolved. `container.watchLibrarySources` tells the cache whether any track has one (`libraryHasAny`) and bumps `libraryRevision` so a view that read `cached` redraws; with none, a row never crosses into Kotlin for the overlay. `isResolving` stays about the resolvers. A played local track fills its other sources through `fillLocalPlay`, whose input is the shared `LocalPlayFill.fillInput`. Settings → the plug-in's sheet has the **Show my library in the Collection** switch (`library_off_resolvers`) and the Playlists section (`PluginPlaylistsSection`, described with the plug-in field editor above; root `CLAUDE.md` → "A server's playlists in its sheet"). The section's state (the rows, the open import question with its link, the import in progress) is `PluginPlaylistsModel`, held by `PluginConfigSheet`, and its alerts hang off the sheet's `Form` (`PluginPlaylistsAlerts`): a `Form` tears down a section scrolled off screen, and dismissing the question handed focus back to a field at the top, so `@State` in the section lost the question's link and the first Snapshot imported nothing. Import drops the keyboard first. A library-only track's play resolves once, through `fillLocalPlay`, not also from `playTrack`.
+The shared `PluginLibraries` (`docs/agents/library-home-and-discover.md` → "A music server's library is one more feed") is held by `IosContainer` (`pluginLibraries`) and started with the plug-ins; the Collection tabs read its feed through `CollectionRepository`, so `CollectionModel` needs nothing of its own. Badges and play paths add the server's sources in `IosTrackResolverCache.cached(...)`: `resolvedOnly` is the resolvers' own answer, `cached` lays the library sources over it (`container.withLibrarySources`), and the library sources are never stored in `cache`, so they aren't saved or counted as resolved. `container.watchLibrarySources` tells the cache whether any track has one (`libraryHasAny`) and bumps `libraryRevision` so a view that read `cached` redraws; with none, a row never crosses into Kotlin for the overlay. `isResolving` stays about the resolvers. A played local track fills its other sources through `fillLocalPlay`, whose input is the shared `LocalPlayFill.fillInput`. Settings → the plug-in's sheet has the **Show my library in the Collection** switch (`library_off_resolvers`) and the Playlists section (`PluginPlaylistsSection`, described with the plug-in field editor above; `docs/agents/plugins-axe.md` → "A server's playlists in its sheet"). The section's state (the rows, the open import question with its link, the import in progress) is `PluginPlaylistsModel`, held by `PluginConfigSheet`, and its alerts hang off the sheet's `Form` (`PluginPlaylistsAlerts`): a `Form` tears down a section scrolled off screen, and dismissing the question handed focus back to a field at the top, so `@State` in the section lost the question's link and the first Snapshot imported nothing. Import drops the keyboard first. A library-only track's play resolves once, through `fillLocalPlay`, not also from `playTrack`.
 
 ## A playlist whose source is gone (#872)
 
-A kept-updated link import whose source is gone becomes a snapshot and says so (root `CLAUDE.md` → "A source that's gone makes it a snapshot"). The rule is the shared `PlaylistLinkUpdater.markGone`; `IosResolverRuntime.lookupPlaylist` reads the plug-in's `not-found` through the shared `pluginPlaylistLookupAnswer` (the poll script is the shared `pluginPlaylistLookupScript`), and `HostedXspfService` passes a 404 or 410 to it. The message waits in the shared `PendingNotices` (a background task often finds it; saved in KvStore under `pending_notices`, so it outlives the process) until `RootView` is active with no other notice up, then shows as the coordinator's notice (`IosContainer.watchPendingNotices` / `takePendingNotice`, `PendingNoticeModel`).
+A kept-updated link import whose source is gone becomes a snapshot and says so (`docs/agents/plugins-axe.md` → "A source that's gone makes it a snapshot"). The rule is the shared `PlaylistLinkUpdater.markGone`; `IosResolverRuntime.lookupPlaylist` reads the plug-in's `not-found` through the shared `pluginPlaylistLookupAnswer` (the poll script is the shared `pluginPlaylistLookupScript`), and `HostedXspfService` passes a 404 or 410 to it. The message waits in the shared `PendingNotices` (a background task often finds it; saved in KvStore under `pending_notices`, so it outlives the process) until `RootView` is active with no other notice up, then shows as the coordinator's notice (`IosContainer.watchPendingNotices` / `takePendingNotice`, `PendingNoticeModel`).
 
 ## The playlist page's sync line (#898)
 
-`SavedPlaylistDetailView` draws `PlaylistSyncLineView` under the source line, in place of the old service badges (root `CLAUDE.md` → "The playlist page's sync line"). Everything it shows comes from the shared `PlaylistSyncLine` through `IosContainer.playlistSyncLine` (`IosSyncLine`: the source, the mirrors, two-way, paused, the summary, each icon's and the row's menu as `IosSyncLineMenu` / `IosSyncLineItem`); Swift draws it and acts on an item's `actionId` (the shared `SyncLineAction` names). Each icon and the chevron are a SwiftUI `Menu` with the shared heading as its section; the icons wrap through `PCSyncLineFlow` and the chevron stays on the first line. "Stop syncing to X…" asks keep or delete on the page (the Sync sheet's same choice, `disablePlaylistChannel`, with Apple Music's heads-up), "Sync to X" calls `startPlaylistSync`, Keep local only `setPlaylistLocalOnly`, a source's or signed-out mirror's item opens its plug-in sheet through `pcOpenPluginSettings`, and "Open in X" opens the copy's page. `SavedPlaylistModel` reloads the line when the playlist row changes and when the Sync sheet closes.
+`SavedPlaylistDetailView` draws `PlaylistSyncLineView` under the source line, in place of the old service badges (`docs/agents/sync-and-playlists.md` → "The playlist page's sync line"). Everything it shows comes from the shared `PlaylistSyncLine` through `IosContainer.playlistSyncLine` (`IosSyncLine`: the source, the mirrors, two-way, paused, the summary, each icon's and the row's menu as `IosSyncLineMenu` / `IosSyncLineItem`); Swift draws it and acts on an item's `actionId` (the shared `SyncLineAction` names). Each icon and the chevron are a SwiftUI `Menu` with the shared heading as its section; the icons wrap through `PCSyncLineFlow` and the chevron stays on the first line. "Stop syncing to X…" asks keep or delete on the page (the Sync sheet's same choice, `disablePlaylistChannel`, with Apple Music's heads-up), "Sync to X" calls `startPlaylistSync`, Keep local only `setPlaylistLocalOnly`, a source's or signed-out mirror's item opens its plug-in sheet through `pcOpenPluginSettings`, and "Open in X" opens the copy's page. `SavedPlaylistModel` reloads the line when the playlist row changes and when the Sync sheet closes.
 
 ## Playlist duplicates banner
 
-`SavedPlaylistDetailView` shows a banner under the top bar (not while editing) when `SavedPlaylistModel.duplicateCount` > 0; it's recounted whenever the playlist or its tracks change, through `IosContainer.playlistDuplicateCount` (shared `PlaylistDuplicates`), never in Swift. The confirm alert and the "Removed N duplicate tracks" note use `PlaylistDuplicateCopy`; the removal is `IosContainer.removePlaylistDuplicates`. See CLAUDE.md → "Playlist duplicates — the banner".
+`SavedPlaylistDetailView` shows a banner under the top bar (not while editing) when `SavedPlaylistModel.duplicateCount` > 0; it's recounted whenever the playlist or its tracks change, through `IosContainer.playlistDuplicateCount` (shared `PlaylistDuplicates`), never in Swift. The confirm alert and the "Removed N duplicate tracks" note use `PlaylistDuplicateCopy`; the removal is `IosContainer.removePlaylistDuplicates`. See `docs/agents/library-home-and-discover.md` → "Playlist duplicates — the banner".
 
 ## Ktor Darwin response-type guard (#368, KTOR-9807)
 
