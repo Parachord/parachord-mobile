@@ -220,14 +220,6 @@ fun qualityLabel(codecFamily: String?, isSpatial: Boolean): String? = when {
 /** [qualityLabel]'s name for a Dolby Atmos mix. */
 const val DOLBY_ATMOS_LABEL = "Dolby Atmos"
 
-/**
- * Whether the playing format, as [qualityLabel] named it, is immersive audio.
- * A car reads this as the media session's immersive-audio extra and should then
- * leave out sound effects that would interfere with it (Android for Cars,
- * "Indicate audio format").
- */
-fun isImmersiveQuality(label: String?): Boolean = label == DOLBY_ATMOS_LABEL
-
 /** A format's family from its codecs string, else its sample MIME type (`audio/flac`, `audio/eac3-joc`). */
 fun codecFamilyOf(codecs: String?, sampleMimeType: String?): String? {
     CodecFamilies.of(codecs)?.let { return it }

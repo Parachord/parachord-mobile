@@ -69,6 +69,14 @@ data class PlaybackState(
      * `qualityLabel`). Null for anything else, or a lossy stereo pick.
      */
     val playingQualityLabel: String? = null,
+    /**
+     * Classified audio format for the active ExoPlayer track. Spatial formats
+     * (`DOLBY_ATMOS`, `IMMERSIVE_OTHER`) are carried as Android Auto / AAOS
+     * Now Playing metadata extras (`KEY_IMMERSIVE_AUDIO` and Spatial Audio
+     * icons), while non-spatial `DOLBY_AUDIO` and `NONE` emit no extras.
+     */
+    val playingAudioFormat: com.parachord.shared.car.CarAudioFormat =
+        com.parachord.shared.car.CarAudioFormat.NONE,
 )
 
 /** The play buttons' spinner: the engine is buffering, or a play is still starting. */

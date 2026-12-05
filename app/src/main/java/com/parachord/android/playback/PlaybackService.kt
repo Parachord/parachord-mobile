@@ -407,11 +407,20 @@ class PlaybackService : MediaLibraryService() {
             .setTrackSelector(com.parachord.android.playback.drm.PluginDrmTrackSelector(this, pluginDrmSessions))
             .build()
         player = exoPlayer
-        // Which plugin DRM session the player is on, and the plugin's player events.
+        // Which plugin DRM session the player is on, the plugin's player events,
+        // and the active audio format for Now Playing quality chip and car attribution.
         exoPlayer.addListener(
-            com.parachord.android.playback.drm.PluginDrmTelemetry(exoPlayer, pluginDrmSessions, serviceScope) { label ->
-                stateHolder.update { copy(playingQualityLabel = label) }
-            },
+            com.parachord.android.playback.drm.PluginDrmTelemetry(
+                player = exoPlayer,
+                sessions = pluginDrmSessions,
+                scope = serviceScope,
+                onQualityLabel = { label ->
+                    stateHolder.update { copy(playingQualityLabel = label) }
+                },
+                onAudioFormat = { format ->
+                    stateHolder.update { copy(playingAudioFormat = format) }
+                },
+            ),
         )
         // Registered before the session, so it runs ahead of the session's
         // own listener and PlaybackController's: at a local track's end the
@@ -429,6 +438,7 @@ class PlaybackService : MediaLibraryService() {
             stateHolder = stateHolder,
             artworkUriMapper = { url -> MediaArtworkProvider.uriFor(packageName, url) },
             callerIsExternalController = { callerIsExternal(mediaSession?.controllerForCurrentRequest?.packageName, packageName) },
+            packageName = packageName,
         )
         forwardingPlayer = wrapper
 
@@ -634,11 +644,22 @@ class PlaybackService : MediaLibraryService() {
                 val starting = state.startingTrack?.takeIf { state.isStartingPlay && it.id != state.currentTrack?.id }
                 val current = starting?.let { it.copy(artworkUrl = carArtworkFor(it, trackArtwork)) }
                     ?: state.effectiveTrack?.let { it.copy(artworkUrl = state.effectiveArtwork(trackArtwork)) }
+                // Gate on the active track, play/source transitions, external playback, and
+                // ExoPlayer's loaded mediaId so a previous track's format never leaks across
+                // async IPC windows or onto external players.
+                val audioFormat = com.parachord.shared.car.effectiveCarAudioFormat(
+                    playingFormat = state.playingAudioFormat,
+                    currentTrackId = current?.id,
+                    playerMediaId = exoPlayer.currentMediaItem?.mediaId,
+                    isStartingPlay = state.isStartingPlay,
+                    hasPendingSourcePick = state.pendingSourcePick != null,
+                    isExternalPlayback = playbackController.isExternalPlaybackActive,
+                )
                 listOf(
                     current,
                     qs.upNext.map { it.copy(artworkUrl = carArtworkFor(it, trackArtwork)) },
-                    // A Dolby Atmos mix playing: the car leaves its own sound effects out.
-                    com.parachord.shared.playback.drm.isImmersiveQuality(state.playingQualityLabel),
+                    // Car Now Playing format attribution (Spatial Audio / immersive formats).
+                    audioFormat,
                     // Compact embedded artwork bytes (url → 256px JPEG) for
                     // Bluetooth AVRCP / legacy bitmap readers (AAOS reads the
                     // local content:// artworkUri from MediaArtworkProvider).
@@ -652,7 +673,7 @@ class PlaybackService : MediaLibraryService() {
                     wrapper.updateQueueSnapshot(
                         currentTrack = parts[0] as com.parachord.shared.model.Track?,
                         upNext = parts[1] as List<com.parachord.shared.model.Track>,
-                        currentImmersive = parts[2] as Boolean,
+                        currentAudioFormat = parts[2] as com.parachord.shared.car.CarAudioFormat,
                         currentArtworkData = artworkData,
                     )
                 }
@@ -2068,6 +2089,7 @@ class PlaybackService : MediaLibraryService() {
         /** Whether the command being handled came from a known external controller (the car or an assistant); false for our own or an unidentified one. */
         private val callerIsExternalController: () -> Boolean = { false },
         private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+        private val packageName: String = DEFAULT_CAR_PACKAGE_NAME,
     ) : ForwardingPlayer(delegate) {
 
         /** When true, next/prev commands are available and routed to PlaybackController. */
@@ -2249,8 +2271,9 @@ class PlaybackService : MediaLibraryService() {
             val durationsUs: LongArray,
             val timeline: Timeline,
             val currentMediaId: String?,
-            /** The current item carries [KEY_IMMERSIVE_AUDIO]. */
-            val currentImmersive: Boolean = false,
+            /** Car Now Playing format attribution carried on the current item's extras. */
+            val currentAudioFormat: com.parachord.shared.car.CarAudioFormat =
+                com.parachord.shared.car.CarAudioFormat.NONE,
         ) {
             companion object {
                 val EMPTY = QueueSnapshotState(
@@ -2720,7 +2743,8 @@ class PlaybackService : MediaLibraryService() {
         fun updateQueueSnapshot(
             currentTrack: TrackEntity?,
             upNext: List<TrackEntity>,
-            currentImmersive: Boolean = false,
+            currentAudioFormat: com.parachord.shared.car.CarAudioFormat =
+                com.parachord.shared.car.CarAudioFormat.NONE,
             currentArtworkData: Pair<String?, ByteArray?>? = null,
         ) {
             if (dispatching) {
@@ -2762,14 +2786,19 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     emptyList()
                 }
-                val immersive = currentTrack != null && currentImmersive
+                val audioFormat = if (currentTrack != null) {
+                    currentAudioFormat
+                } else {
+                    com.parachord.shared.car.CarAudioFormat.NONE
+                }
                 val items = combined.mapIndexed { i, t ->
                     // The current track's artwork rides as embedded bytes when the
                     // fetched artwork is for this track's URL, alongside the local
                     // content:// artworkUri from MediaArtworkProvider.
                     val data = currentArtworkData?.takeIf { it.first == t.artworkUrl && i == 0 }?.second
                     t.toAutoMediaItem(
-                        immersive = i == 0 && immersive,
+                        audioFormat = if (i == 0) audioFormat else com.parachord.shared.car.CarAudioFormat.NONE,
+                        packageName = packageName,
                         artistLink = if (i == 0) com.parachord.shared.car.carArtistLink(t.artist) else null,
                         subtitle = if (i == 0) com.parachord.shared.car.carNowPlayingSubtitle(t.artist, t.resolver) else null,
                         artworkData = data,
@@ -2783,14 +2812,14 @@ class PlaybackService : MediaLibraryService() {
                 val newTimeline = QueueTimeline(items, durationsUs)
                 val previousMediaId = queueSnapshot.currentMediaId
                 val previousMetadata = queueSnapshot.items.firstOrNull()?.mediaMetadata
-                val previousImmersive = queueSnapshot.currentImmersive
+                val previousAudioFormat = queueSnapshot.currentAudioFormat
                 val newCurrentId = currentTrack?.id
                 queueSnapshot = QueueSnapshotState(
                     items = items,
                     durationsUs = durationsUs,
                     timeline = newTimeline,
                     currentMediaId = newCurrentId,
-                    currentImmersive = immersive,
+                    currentAudioFormat = audioFormat,
                 )
 
                 // Re-emit timeline change to all external listeners.
@@ -2819,9 +2848,9 @@ class PlaybackService : MediaLibraryService() {
                         listener.onMediaMetadataChanged(newMetadata)
                     }
                 } else if (items.isNotEmpty() &&
-                    // Media3's MediaMetadata.equals leaves extras out, so the
-                    // immersive label's change is checked on its own.
-                    (items[0].mediaMetadata != previousMetadata || immersive != previousImmersive)
+                    // Media3's MediaMetadata.equals leaves extras out, so an
+                    // audio-format attribution change is checked on its own.
+                    (items[0].mediaMetadata != previousMetadata || !audioFormat.hasSameAttributionAs(previousAudioFormat))
                 ) {
                     // Same track, new metadata: usually its artwork, which
                     // PlaybackController.enrichArtworkIfMissing fills in after
