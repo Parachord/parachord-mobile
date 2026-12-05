@@ -789,7 +789,7 @@ class ListenBrainzClient(
      * 2. **All-or-nothing.** If the full list can't be retrieved (HTTP error,
      *    429, malformed body, a 404 mid-walk, or an empty page before reaching
      *    `playlist_count`) this THROWS rather than returning a partial list. Per
-     *    the LB sync interop contract (CLAUDE.md "ListenBrainz Playlist Sync —
+     *    the LB sync interop contract (docs/agents/sync-and-playlists.md "ListenBrainz Playlist Sync —
      *    Interop Contract", rule 4): a failed/partial fetch is NOT a
      *    confirmed-empty result. Returning a truncated list would make the dedup
      *    treat the un-fetched playlists as deleted-remotely and RECREATE them.

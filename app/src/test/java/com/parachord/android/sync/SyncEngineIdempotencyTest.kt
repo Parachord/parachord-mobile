@@ -41,7 +41,7 @@ import org.junit.Test
 /**
  * End-to-end idempotency harness for the playlist-sync push loop.
  *
- * This is the acceptance test called out in CLAUDE.md's "ListenBrainz
+ * This is the acceptance test called out in docs/agents/sync-and-playlists.md's "ListenBrainz
  * Playlist Sync — Interop Contract" item 5: a no-op sync run twice must
  * produce IDENTICAL remote state — same MBIDs, same link rows, and crucially
  * **zero new `createPlaylist` calls on the second run**. Counting playlists
@@ -263,7 +263,7 @@ class SyncEngineIdempotencyTest {
 
     /**
      * THE core regression guard. Two no-op syncs must not re-create a
-     * single remote playlist. (CLAUDE.md interop contract item 5.)
+     * single remote playlist. (docs/agents/sync-and-playlists.md interop contract item 5.)
      */
     @Test
     fun `sync x2 with no local changes creates each playlist exactly once`() = runBlocking {

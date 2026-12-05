@@ -991,7 +991,7 @@ class PluginManager constructor(
     /**
      * Run an async JS [expression] and return its JSON-stringified result via the
      * unique-key poll (a bare async IIFE yields the unresolved Promise on both
-     * runtimes; see CLAUDE.md "Extensibility principle"). Null on null/error/timeout,
+     * runtimes; see docs/agents/plugins-axe.md "Extensibility principle"). Null on null/error/timeout,
      * or, with [throwOnFailure], null only for a null answer and a throw for an
      * error or timeout.
      */

@@ -14,8 +14,7 @@ import kotlinx.serialization.json.longOrNull
  * build-time check agree on exactly one answer.
  *
  * Apple caps this token at **180 days**, and it is hand-pasted into several
- * places (see CLAUDE.md "Apple Music developer token — rotate BOTH
- * platforms"). When it lapses, every catalog request 401s and MusicKit
+ * places (see docs/agents/security-and-auth.md "Apple Music developer token"). When it lapses, every catalog request 401s and MusicKit
  * refuses to configure — which historically surfaced to the user as a bogus
  * "Sign in to Apple Music" prompt that no amount of signing in could fix,
  * because the failure is the app's own key, not the user's Apple ID.

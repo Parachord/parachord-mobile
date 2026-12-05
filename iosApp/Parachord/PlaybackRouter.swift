@@ -12,7 +12,7 @@ import Shared
 // Apple Music source that can't play (no subscription) falls to the NEXT
 // ranked source, not below a lower-confidence one.
 //
-// Engine routing mirrors CLAUDE.md "Playback Routing":
+// Engine routing mirrors docs/agents/playback-and-handlers.md "Playback Routing":
 //   localfiles / direct (a playable URL) → AVPlayer
 //   soundcloud                           → SoundCloud's widget (#495)
 //   bandcamp                             → Bandcamp's embed (#513)

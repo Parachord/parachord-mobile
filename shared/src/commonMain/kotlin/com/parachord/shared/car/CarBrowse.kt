@@ -1181,7 +1181,7 @@ class CarBrowse(
     /**
      * The repository's art lookups, for the tiles a screen is given: the tab's
      * sample, or a See all folder's rows. Never for a whole pool — the phone page
-     * asks only for what it draws (CLAUDE.md, Recommendations → covers and photos).
+     * asks only for what it draws (docs/agents/plugins-axe.md, Recommendations → covers and photos).
      */
     private suspend fun askShownArt(shown: List<CarItem>) {
         val source = recommendations ?: return
