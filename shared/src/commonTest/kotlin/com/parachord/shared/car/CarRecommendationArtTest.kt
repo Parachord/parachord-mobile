@@ -1,9 +1,8 @@
 package com.parachord.shared.car
 
-import com.parachord.shared.playback.CatalogQueue
-import com.parachord.shared.playback.PlaybackContext
 import com.parachord.shared.recommendations.RecommendationItem
 import com.parachord.shared.recommendations.RecommendationPageSection
+import com.parachord.shared.recommendations.RecommendationPlay
 import com.parachord.shared.recommendations.RecommendationRow
 import com.parachord.shared.recommendations.RecommendationType
 import com.parachord.shared.repository.RecommendationPageState
@@ -47,7 +46,7 @@ class CarRecommendationArtTest {
             row: RecommendationRow,
             item: RecommendationItem,
             rowItems: List<RecommendationItem>,
-        ): CatalogQueue = CatalogQueue(emptyList(), PlaybackContext("artist", "none"))
+        ): RecommendationPlay = RecommendationPlay.Message("nothing")
 
         override fun cardShown(item: RecommendationItem) {
             asked += item.id
