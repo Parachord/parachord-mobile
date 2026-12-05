@@ -150,10 +150,15 @@ data class PlaybackQualityCopy(
         const val ADJUST_BODY = "Lowers quality when your connection is slow, never above the level you chose."
         const val ATMOS_BODY = "Plays the 5.1 core of a track’s Atmos mix when there is one. " +
             "This isn’t full Atmos: it’s mixed down on stereo output, and it plays instead of lossless FLAC when quality is Max."
-        /** Shown in place of the Atmos switch on a phone with no E-AC-3 decoder. */
-        const val NO_ATMOS_DECODER = "This phone can’t play Dolby Atmos"
-        const val NO_ATMOS_DETAIL =
-            "Dolby Atmos needs a Dolby decoder in the phone, or speakers or a car that take Dolby Atmos directly."
+        /**
+         * Added under the Atmos switch while nothing here can play Dolby Atmos (no
+         * decoder in the phone, and the current output doesn't take it undecoded).
+         * The switch stays, so it can be turned on before connecting to a car or
+         * speaker that plays Atmos; each play still asks for Atmos only when it can
+         * be played then ([forDevice]).
+         */
+        const val ATMOS_NOT_HERE =
+            "This phone can’t play Dolby Atmos by itself. It plays when connected to a car or speaker that does."
 
         /** [plugins] are the loaded plug-ins; the names come from the same rule as each sheet's line. */
         fun build(plugins: List<PluginManager.PluginInfo>, platform: PlaybackPlatform): PlaybackQualityCopy {
@@ -173,6 +178,10 @@ data class PlaybackQualityCopy(
             val prefix = if (widevine.isEmpty()) "None of your plug-ins use this yet." else "${joinNames(widevine)} only."
             return PlaybackQualityCopy(description, "$prefix $ADJUST_BODY", "$prefix $ATMOS_BODY")
         }
+
+        /** The Atmos switch's hint, for what can play Atmos right now. */
+        fun atmosHintFor(hint: String, device: DeviceAudioCapabilities): String =
+            if (device.canPlayAtmos) hint else "$hint $ATMOS_NOT_HERE"
 
         /** "A", "A and B", "A, B and C". */
         fun joinNames(names: List<String>): String = when (names.size) {

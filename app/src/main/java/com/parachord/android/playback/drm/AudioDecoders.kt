@@ -19,8 +19,9 @@ import com.parachord.shared.playback.drm.DeviceAudioCapabilities
  *   goes, so it's asked on every read (`AudioTrack.isDirectPlaybackSupported`,
  *   Android 10 and later). ExoPlayer picks pass-through when both exist.
  *
- * With none of them, Playback Quality shows "This phone can't play Dolby Atmos"
- * and the play ignores the Atmos preference
+ * With none of them, Playback Quality's Atmos switch still shows (it can be
+ * turned on before connecting to a car or speaker that plays Atmos) with a hint
+ * that nothing here plays it now, and a play started then ignores the preference
  * ([com.parachord.shared.playback.drm.forDevice]).
  */
 object AudioDecoders {

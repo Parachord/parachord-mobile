@@ -541,7 +541,7 @@ class SettingsViewModel constructor(
             com.parachord.shared.playback.drm.PlaybackQualitySettings(t, a, s)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.drm.PlaybackQualitySettings())
 
-    /** This phone's Dolby decoders (read once): no E-AC-3, no Atmos switch. */
+    /** What can play Dolby Atmos here now (decoders read once, pass-through read each time): the Atmos switch's hint. */
     val audioCapabilities: com.parachord.shared.playback.drm.DeviceAudioCapabilities
         get() = com.parachord.android.playback.drm.AudioDecoders.capabilities
 
