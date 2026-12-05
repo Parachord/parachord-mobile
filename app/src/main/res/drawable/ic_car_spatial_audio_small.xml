@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto / AAOS Now Playing content-format small icon: Spatial Audio glyph. Tintable. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.7,12a2.3,2.3 0 1,0 4.6,0a2.3,2.3 0 1,0 -4.6,0z" />
+    <path
+        android:pathData="M7.69,15.88A5.8,5.8 0 0 1 7.69,8.12 M5.71,18.99A9.4,9.4 0 0 1 5.71,5.01 M16.31,8.12A5.8,5.8 0 0 1 16.31,15.88 M18.29,5.01A9.4,9.4 0 0 1 18.29,18.99"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9" />
+</vector>

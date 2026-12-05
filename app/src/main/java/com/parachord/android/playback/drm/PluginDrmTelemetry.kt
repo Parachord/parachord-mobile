@@ -6,6 +6,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.parachord.android.playback.isSilenceKeepAliveUri
+import com.parachord.shared.car.CarAudioFormat
+import com.parachord.shared.car.carAudioFormatFor
 import com.parachord.shared.platform.Log
 import com.parachord.shared.playback.drm.CodecFamilies
 import com.parachord.shared.playback.drm.PluginPlayerEvents
@@ -28,9 +31,25 @@ class PluginDrmTelemetry(
     scope: kotlinx.coroutines.CoroutineScope,
     /** Now Playing's quality chip for the selected audio format (null off a DRM session). */
     private val onQualityLabel: (String?) -> Unit = {},
+    /** Car Now Playing audio-format attribution for the active ExoPlayer track. */
+    private val onAudioFormat: (CarAudioFormat) -> Unit = {},
 ) : Player.Listener {
 
     private var lastQualityLabel: String? = null
+    private var lastAudioFormat: CarAudioFormat = CarAudioFormat.NONE
+    /**
+     * True after [onMediaItemTransition] until the new item reaches [Player.STATE_READY].
+     * Prevents classifying the previous item's stale `player.audioFormat` (still cached
+     * on ExoPlayer while the audio renderer disables asynchronously during `STATE_BUFFERING`)
+     * against the newly loaded item.
+     */
+    private var awaitingNewItemFormat: Boolean = false
+
+    private fun emitAudioFormat(format: CarAudioFormat) {
+        if (format == lastAudioFormat) return
+        lastAudioFormat = format
+        onAudioFormat(format)
+    }
 
     /** The label for the audio format the player selected, while it's on a DRM session. */
     private fun publishQualityLabel() {
@@ -45,6 +64,31 @@ class PluginDrmTelemetry(
         if (label == lastQualityLabel) return
         lastQualityLabel = label
         onQualityLabel(label)
+    }
+
+    /** Car Now Playing format attribution for any non-silence ExoPlayer item (DRM, local, or stream). */
+    private fun publishAudioFormat() {
+        val uri = player.currentMediaItem?.localConfiguration?.uri?.toString()
+        val state = player.playbackState
+        if (uri == null || isSilenceKeepAliveUri(uri) || state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
+            awaitingNewItemFormat = false
+            emitAudioFormat(CarAudioFormat.NONE)
+            return
+        }
+        if (awaitingNewItemFormat) {
+            if (state != Player.STATE_READY) {
+                emitAudioFormat(CarAudioFormat.NONE)
+                return
+            }
+            awaitingNewItemFormat = false
+        }
+        val format = player.audioFormat?.let {
+            carAudioFormatFor(
+                codecs = it.codecs,
+                sampleMimeType = it.sampleMimeType,
+            )
+        } ?: CarAudioFormat.NONE
+        emitAudioFormat(format)
     }
 
 
@@ -68,6 +112,8 @@ class PluginDrmTelemetry(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         sessions.onPlayerSession(PluginDrmUris.sessionIdOf(mediaItem?.localConfiguration?.uri?.toString()), lastPositionMs)
         lastPositionMs = 0
+        awaitingNewItemFormat = mediaItem != null
+        emitAudioFormat(CarAudioFormat.NONE)
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -139,5 +185,6 @@ class PluginDrmTelemetry(
         if (currentSessionId() != null) lastPositionMs = player.currentPosition.coerceAtLeast(0)
         // Tracks, the media item, or an adaptive switch to another format.
         publishQualityLabel()
+        publishAudioFormat()
     }
 }
