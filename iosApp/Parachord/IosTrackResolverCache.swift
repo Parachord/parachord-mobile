@@ -4,7 +4,7 @@ import Shared
 
 // MARK: - Track resolver cache (playback-loop phase, two-layer resolution)
 //
-// CLAUDE.md "On-the-fly Track Resolution" is a two-layer strategy:
+// docs/agents/resolvers-and-metadata.md "On-the-fly Track Resolution" is a two-layer strategy:
 //   1. Background pre-resolution — when a tracklist loads, resolve the whole
 //      visible list in the background and cache the ranked sources. This makes
 //      resolver badges appear AND playback start instantly from cache on tap.

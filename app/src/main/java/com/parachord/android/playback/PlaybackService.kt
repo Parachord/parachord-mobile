@@ -1473,7 +1473,7 @@ class PlaybackService : MediaLibraryService() {
         /**
          * Convert a metadata search hit into a metadata-only [TrackEntity].
          * `resolver` and `sourceUrl` are deliberately null — PlaybackController
-         * runs on-the-fly resolution via the resolver cascade (see CLAUDE.md
+         * runs on-the-fly resolution via the resolver cascade (see docs/agents/resolvers-and-metadata.md
          * "On-the-fly Track Resolution"). Hints (spotifyId, mbid) are passed
          * through so the cascade can fast-path the lookup.
          */
