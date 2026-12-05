@@ -167,7 +167,7 @@ Plugin types: content resolvers, AI providers, meta-services (Last.fm, MusicBrai
 Each music plug-in's settings have one **Enable** switch. While it's on, there are separate switches for **Play from**, **Use metadata from** and **Use recommendations from** that plug-in. A plug-in that reports its own account (Amazon Music) shows the account there, with Sign in and Sign out. A plan that can't play, or plays only your purchases, is shown on the plug-in's tile in the priority list.
 
 ### Background resilience (Android)
-External playback (Apple Music, Spotify Connect) survives screen-off, Doze mode and Android's foreground-service killer. A silent 1-second WAV loops on ExoPlayer, which keeps `MediaSessionService` happy while the DRM audio flows through MusicKit or Spotify. See [CLAUDE.md](CLAUDE.md), "External Playback Background Survival", for the rationale.
+External playback (Apple Music, Spotify Connect) survives screen-off, Doze mode and Android's foreground-service killer. A silent 1-second WAV loops on ExoPlayer, which keeps `MediaSessionService` happy while the DRM audio flows through MusicKit or Spotify. See [docs/agents/playback-and-handlers.md](docs/agents/playback-and-handlers.md), "External Playback Background Survival", for the rationale.
 
 ## Subscriptions and copy protection
 
@@ -282,7 +282,7 @@ The `v*` push triggers the release workflow. It signs the APK and AAB, attaches 
 
 ## Architecture
 
-Both apps mirror the [desktop Parachord app's](https://github.com/Parachord/parachord) architecture, adapted to each platform's idioms. Detailed design notes live in [CLAUDE.md](CLAUDE.md) (Android + shared) and [iosApp/AGENTS.md](iosApp/AGENTS.md) (iOS).
+Both apps mirror the [desktop Parachord app's](https://github.com/Parachord/parachord) architecture, adapted to each platform's idioms. Detailed design notes live in [CLAUDE.md](CLAUDE.md) and `docs/agents/` (Android + shared) and [iosApp/AGENTS.md](iosApp/AGENTS.md) (iOS).
 
 ### Tech stack
 
