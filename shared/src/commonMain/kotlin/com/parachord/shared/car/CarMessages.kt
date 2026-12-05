@@ -25,6 +25,9 @@ object CarMessages {
     /** A voice request ("play X on Parachord") whose music couldn't be found. */
     const val NOTHING_FOUND_FOR_VOICE = "Couldn’t find that in your music services."
 
+    /** A category's tile that opens its full list (desktop's "See all"). */
+    const val SEE_ALL = "See all"
+
     /** A voice request the app couldn't answer yet: still starting, offline, or a slow search. Not a "not found". */
     const val VOICE_NOT_READY = "Parachord is still starting. Try again in a moment."
 }

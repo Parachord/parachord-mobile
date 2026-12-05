@@ -1,7 +1,6 @@
 package com.parachord.shared.car
 
 import com.parachord.shared.home.HOME_RECENT_LOVES
-import com.parachord.shared.home.HOME_ROW_CARDS
 import com.parachord.shared.home.HistoryMix
 import com.parachord.shared.home.HomeQueue
 import com.parachord.shared.home.HomeQueues
@@ -22,7 +21,8 @@ import kotlinx.coroutines.launch
  * Home's top rows as the car's For You shows them: Jump back in (Home's own
  * [jumpBackInTiles]: a playlist, Recent Loves, the album behind the latest love,
  * a mix, never the one already playing) and Made from your listening (Recent
- * Loves, then the history mixes, up to [HOME_ROW_CARDS]).
+ * Loves, then the history mixes). The pools are whole: the car's categories
+ * sample what they show and their See all tile lists the rest ([CarSection]).
  */
 data class CarHomeRows(
     val jump: List<JumpTile>,
@@ -122,10 +122,12 @@ class RepositoryCarHome(
         val jump = jumpBackInTiles(playlists(), loves, mixes.flat, ActiveContexts(playing = playing()), nowMs())
         return CarHomeRows(
             jump, loves, mixes.flat,
-            freshDrops = fresh.items.take(HOME_ROW_CARDS).map {
+            // The whole feed: the car's category samples CAR_SECTION_TILES of it and
+            // its See all tile lists the rest. Truncating here left nothing to expand.
+            freshDrops = fresh.items.map {
                 CarAlbumCard(it.title, it.artist, it.albumArt, it.artist)
             },
-            criticalDarlings = critical.items.take(HOME_ROW_CARDS).map {
+            criticalDarlings = critical.items.map {
                 CarAlbumCard(it.title, it.artist, it.albumArt, it.artist)
             },
         )
@@ -136,7 +138,3 @@ class RepositoryCarHome(
     override suspend fun playLoves() = queues.loves()
     override suspend fun playAlbum(title: String, artist: String) = queues.album(title, artist)
 }
-
-/** How many mix cards Made from your listening shows beside Recent Loves. */
-internal fun carMixCards(rows: CarHomeRows): List<HistoryMix> =
-    rows.mixes.take(HOME_ROW_CARDS - (if (rows.loves.isNotEmpty()) 1 else 0))
