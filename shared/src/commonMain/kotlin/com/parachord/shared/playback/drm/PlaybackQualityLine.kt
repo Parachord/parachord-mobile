@@ -150,8 +150,8 @@ data class PlaybackQualityCopy(
 ) {
     companion object {
         const val ADJUST_BODY = "Lowers quality when your connection is slow, never above the level you chose."
-        const val ATMOS_BODY = "Plays the 5.1 core of a track’s Atmos mix when there is one. " +
-            "This isn’t full Atmos: it’s mixed down on stereo output, and it plays instead of lossless FLAC when quality is Max."
+        const val ATMOS_BODY =
+            "Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Max."
         /**
          * Added under the Atmos switch while nothing here can play Dolby Atmos (no
          * decoder in the phone, and the current output doesn't take it undecoded).
