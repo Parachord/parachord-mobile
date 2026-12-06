@@ -131,7 +131,7 @@ class PlaylistDetailViewModel constructor(
             // Spotify" banner here would offer the user a destructive no-op
             // (the next poll tick would overwrite it), so the flag is
             // suppressed entirely. Mirrors desktop's pull-banner behavior
-            // for hosted rows (CLAUDE.md "Hosted XSPF Playlists").
+            // for hosted rows (docs/agents/sync-and-playlists.md "Hosted XSPF Playlists").
             if (pl.sourceUrl != null) return@launch
             // Only the playlist's pull source may replace its tracks: a
             // Spotify copy of a ListenBrainz or Apple Music playlist is a

@@ -1252,7 +1252,7 @@ class SyncEngine constructor(
 
                 // Move sync_playlist_source: only when keeper has no
                 // syncedFrom yet. Otherwise keeper's pull source wins
-                // (preserves syncedFrom invariant from CLAUDE.md).
+                // (preserves syncedFrom invariant from docs/agents/sync-and-playlists.md).
                 val dupSource = syncPlaylistSourceDao.selectForLocal(dup.id)
                 if (dupSource != null && !keeperHasSource) {
                     syncPlaylistSourceDao.upsert(

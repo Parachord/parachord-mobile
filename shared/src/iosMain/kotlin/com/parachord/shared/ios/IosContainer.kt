@@ -2512,7 +2512,7 @@ class IosContainer private constructor() {
     fun chartCountries(): List<com.parachord.shared.model.ChartCountry> = com.parachord.shared.model.CHARTS_COUNTRIES
 
     // ── Metadata (Album + Artist detail) ───────────────────────────────
-    // Cascading providers per CLAUDE.md: MusicBrainz (discography/tracklists)
+    // Cascading providers per docs/agents/resolvers-and-metadata.md: MusicBrainz (discography/tracklists)
     // → Last.fm (images/bio/similar) → Spotify (art/IDs).
     /** The artist's MusicBrainz id without asking MusicBrainz (#429): the
      *  mapper cache, then the library. Lets the Wikipedia bio survive an outage. */
@@ -3422,7 +3422,7 @@ class IosContainer private constructor() {
      *  rate-limit cooldown is persisted to [kvStore] (matching Android) so a
      *  429 abuse window (Spotify's `Retry-After` can be 1h+) is honored across
      *  restarts — without this, every relaunch re-probes Spotify and gets a
-     *  FRESH window, restarting the punishment clock (CLAUDE.md SpotifyClient). */
+     *  FRESH window, restarting the punishment clock (docs/agents/resolvers-and-metadata.md SpotifyClient). */
     val spotifyClient: SpotifyClient by lazy {
         SpotifyClient(
             httpClient,

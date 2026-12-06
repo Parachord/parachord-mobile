@@ -6,7 +6,7 @@ import Shared
 //
 // Small brand-colored rounded squares (NOT text capsules) — the same visual
 // language as Android/desktop. Which badges show, in what order and how dim,
-// is the shared `ResolverBadges` rule (#592; CLAUDE.md "Resolver Badge
+// is the shared `ResolverBadges` rule (#592; docs/agents/resolvers-and-metadata.md "Resolver Badge
 // Display"); the leftmost square is the source that will actually play.
 //
 // In a track row each square plays that source (`ResolverBadgeRow.onTap`,

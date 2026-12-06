@@ -226,8 +226,8 @@ class ResolverManager constructor(
                     // Direct-ID hint: a previously-validated streaming ID is
                     // by definition correct, so stamp 1.0. Reserves 0.95 for
                     // fuzzy scoreConfidence() matches. Matches desktop's
-                    // two-tier model (see CLAUDE.md "Achordion Pre-resolution
-                    // Plugin" — tier-1 dispatch gates on >= 1.0).
+                    // two-tier model (see docs/agents/resolvers-and-metadata.md
+                    // "Resolver Scoring — Two-Tier System" — tier-1 dispatch gates on >= 1.0).
                     confidence = 1.0,
                 )
             )

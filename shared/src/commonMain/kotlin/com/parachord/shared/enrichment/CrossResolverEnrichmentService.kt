@@ -17,7 +17,7 @@ import kotlinx.coroutines.delay
  * streaming-service IDs (Spotify / Apple Music / SoundCloud) via the
  * resolver cascade and pushes the matches to Achordion's match cache.
  *
- * Mirrors desktop's slow-trickle path (CLAUDE.md "Cross-Resolver
+ * Mirrors desktop's slow-trickle path (docs/agents/resolvers-and-metadata.md "Cross-Resolver
  * Enrichment (Eager Gate + Slow Trickle)"). The purpose isn't user-
  * facing speed-up — it's the **Achordion contribution loop** for the
  * ~30% of users whose libraries are local-files only. Without this,

@@ -40,7 +40,7 @@ import org.junit.Test
 
 /**
  * Skip-unchanged short-circuit for the ListenBrainz playlist push
- * (CLAUDE.md "ListenBrainz Playlist Sync — Interop Contract", skip-unchanged
+ * (docs/agents/sync-and-playlists.md "ListenBrainz Playlist Sync — Interop Contract", skip-unchanged
  * rule). Pairs with [SyncEngineIdempotencyTest]: that file asserts sync×2 ⇒
  * zero new `createPlaylist` calls; this file asserts sync×2 ⇒ zero
  * `replacePlaylistTracks` (delete-all + add-all) calls for an UNCHANGED

@@ -9,7 +9,7 @@ shared sync engine, so "mobile" below means either.
 For implementation details (the `SyncProvider` interface, the four-piece
 propagation rules, Apple Music endpoint degradation, etc.) see the
 **Multi-Provider Sync**, **N-way Multimaster Reconcile** and **ListenBrainz
-Playlist Sync** sections in [`CLAUDE.md`](../CLAUDE.md).
+Playlist Sync** sections in [`docs/agents/sync-and-playlists.md`](agents/sync-and-playlists.md).
 
 The tables below describe the **default (legacy) sync engine**. The opt-in
 new engine changes how concurrent edits merge; see

@@ -160,7 +160,7 @@ class LastFmClient(
 
     // ── Scrobbling (#193, shared so iOS scrobbles too) ──────────────────────
     // Signed, authenticated POSTs (api_sig via LastFmSigning). Routed through the
-    // SAME rate-limit gate as reads (CLAUDE.md: write methods must honor the gate).
+    // SAME rate-limit gate as reads (docs/agents/spinoff-listen-along-scrobbling.md: write methods must honor the gate).
     // `apiUrl` lets Libre.fm reuse this against its own endpoint.
 
     private suspend fun postSigned(
