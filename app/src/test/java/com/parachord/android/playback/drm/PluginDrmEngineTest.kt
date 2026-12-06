@@ -554,6 +554,61 @@ class PluginDrmEngineTest {
         )
     }
 
+    @Test
+    fun `telemetry publishes Now Playing quality label using the car Atmos rule`() {
+        val js = FakeJs()
+        val s = sessions(js)
+        s.register(session("drm_1_a"))
+        val drmItem = MediaItem.fromUri(PluginDrmUris.uriFor("drm_1_a"))
+        val localItem = MediaItem.fromUri("content://media/external/audio/media/42")
+
+        val player = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        val events = mockk<androidx.media3.common.Player.Events>(relaxed = true)
+        val labels = mutableListOf<String?>()
+        val telemetry = PluginDrmTelemetry(
+            player = player,
+            sessions = s,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            onQualityLabel = { labels.add(it) },
+        )
+
+        // DRM E-AC-3 JOC → "Dolby Atmos"
+        io.mockk.every { player.currentMediaItem } returns drmItem
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ec-3")
+            .setSampleMimeType("audio/eac3-joc")
+            .build()
+        telemetry.onEvents(player, events)
+
+        // DRM plain 5.1 E-AC-3 (without JOC) → null (never "Dolby Atmos")
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ec-3")
+            .setSampleMimeType("audio/eac3")
+            .build()
+        telemetry.onEvents(player, events)
+
+        // DRM FLAC → "Lossless"
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("flac")
+            .setSampleMimeType("audio/flac")
+            .build()
+        telemetry.onEvents(player, events)
+
+        // Non-DRM local E-AC-3 JOC → null (quality chip is DRM-only)
+        io.mockk.every { player.currentMediaItem } returns localItem
+        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
+            .setCodecs("ec+3")
+            .setSampleMimeType("audio/eac3-joc")
+            .build()
+        telemetry.onEvents(player, events)
+
+        assertEquals(
+            listOf("Dolby Atmos", null, "Lossless", null),
+            labels,
+        )
+    }
+
     companion object {
         private val MPD = """
             <?xml version="1.0" encoding="UTF-8"?>

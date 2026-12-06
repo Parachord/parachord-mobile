@@ -10,10 +10,8 @@ import com.parachord.android.playback.isSilenceKeepAliveUri
 import com.parachord.shared.car.CarAudioFormat
 import com.parachord.shared.car.carAudioFormatFor
 import com.parachord.shared.platform.Log
-import com.parachord.shared.playback.drm.CodecFamilies
 import com.parachord.shared.playback.drm.PluginPlayerEvents
-import com.parachord.shared.playback.drm.codecFamilyOf
-import com.parachord.shared.playback.drm.qualityLabel
+import com.parachord.shared.playback.drm.qualityLabelFor
 import kotlinx.coroutines.launch
 
 /**
@@ -57,8 +55,7 @@ class PluginDrmTelemetry(
             null
         } else {
             player.audioFormat?.let {
-                val family = codecFamilyOf(it.codecs, it.sampleMimeType)
-                qualityLabel(family, family in CodecFamilies.SPATIAL)
+                qualityLabelFor(it.codecs, it.sampleMimeType)
             }
         }
         if (label == lastQualityLabel) return

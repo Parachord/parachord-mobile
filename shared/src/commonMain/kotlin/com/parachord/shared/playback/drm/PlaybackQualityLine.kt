@@ -1,5 +1,7 @@
 package com.parachord.shared.playback.drm
 
+import com.parachord.shared.car.CarAudioFormat
+import com.parachord.shared.car.carAudioFormatFor
 import com.parachord.shared.plugin.PluginManager
 
 /**
@@ -207,30 +209,54 @@ object MusicKitQuality {
 
 /**
  * Now Playing's quality label for what the player actually picked: "Dolby
- * Atmos" for a spatial family, "Lossless" for FLAC, else nothing. Android
- * reads it from a plugin DRM session's selected audio format; iOS has no
- * DRM engine yet and can use it once it does.
+ * Atmos" when [isSpatial] is true (specifically Dolby Atmos,
+ * [CarAudioFormat.DOLBY_ATMOS], not generic spatial formats like MPEG-H),
+ * "Lossless" for FLAC, else nothing. Callers with raw stream codec/MIME
+ * strings should prefer [qualityLabelFor] so Now Playing and the car apply
+ * the same Atmos rule.
  */
 fun qualityLabel(codecFamily: String?, isSpatial: Boolean): String? = when {
-    isSpatial || codecFamily in CodecFamilies.SPATIAL -> DOLBY_ATMOS_LABEL
+    isSpatial -> DOLBY_ATMOS_LABEL
     codecFamily == CodecFamilies.FLAC -> "Lossless"
     else -> null
 }
 
+/**
+ * Now Playing's quality label from a track's codecs string and sample MIME
+ * type: "Dolby Atmos" only when [carAudioFormatFor] classifies it as
+ * [CarAudioFormat.DOLBY_ATMOS] (explicit E-AC-3 JOC or AC-4, never plain 5.1
+ * E-AC-3), "Lossless" for FLAC, else null.
+ *
+ * Shared so Android and future iOS DRM playback apply the exact same Atmos
+ * rule as the car.
+ */
+fun qualityLabelFor(codecs: String?, sampleMimeType: String?): String? =
+    qualityLabel(
+        codecFamily = codecFamilyOf(codecs, sampleMimeType),
+        isSpatial = carAudioFormatFor(codecs, sampleMimeType) == CarAudioFormat.DOLBY_ATMOS,
+    )
+
 /** [qualityLabel]'s name for a Dolby Atmos mix. */
 const val DOLBY_ATMOS_LABEL = "Dolby Atmos"
 
+private val KNOWN_CODEC_FAMILIES: Set<String> = CodecFamilies.PLAYABLE + CodecFamilies.SPATIAL
+
 /** A format's family from its codecs string, else its sample MIME type (`audio/flac`, `audio/eac3-joc`). */
 fun codecFamilyOf(codecs: String?, sampleMimeType: String?): String? {
-    CodecFamilies.of(codecs)?.let { return it }
-    return when (sampleMimeType?.lowercase()) {
-        null -> null
+    val tokens = codecs
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+    val families = tokens.mapNotNull { CodecFamilies.of(it) }
+    families.firstOrNull { it in KNOWN_CODEC_FAMILIES }?.let { return it }
+    return when (sampleMimeType?.trim()?.lowercase()) {
         "audio/flac" -> CodecFamilies.FLAC
         "audio/opus" -> CodecFamilies.OPUS
         "audio/mp4a-latm", "audio/aac" -> CodecFamilies.AAC
         "audio/eac3", "audio/eac3-joc" -> CodecFamilies.EC3
         "audio/ac4" -> CodecFamilies.AC4
         "audio/mhm1", "audio/mha1" -> CodecFamilies.MPEGH
-        else -> null
+        else -> families.firstOrNull()
     }
 }

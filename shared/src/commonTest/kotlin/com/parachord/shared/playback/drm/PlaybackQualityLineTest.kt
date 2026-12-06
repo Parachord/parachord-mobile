@@ -131,7 +131,9 @@ class PlaybackQualityLineTest {
     @Test
     fun `the label names atmos and lossless only`() {
         assertEquals("Dolby Atmos", qualityLabel(CodecFamilies.EC3, isSpatial = true))
-        assertEquals("Dolby Atmos", qualityLabel(CodecFamilies.EC3, isSpatial = false))
+        assertNull(qualityLabel(CodecFamilies.EC3, isSpatial = false))
+        assertNull(qualityLabel(CodecFamilies.AC4, isSpatial = false))
+        assertNull(qualityLabel(CodecFamilies.MPEGH, isSpatial = false))
         assertEquals("Lossless", qualityLabel(CodecFamilies.FLAC, isSpatial = false))
         assertNull(qualityLabel(CodecFamilies.OPUS, isSpatial = false))
         assertNull(qualityLabel(CodecFamilies.AAC, isSpatial = false))
@@ -176,14 +178,34 @@ class PlaybackQualityLineTest {
     }
 
     @Test
-    fun `ec plus 3 maps to Dolby Atmos quality label`() {
-        assertEquals(
-            DOLBY_ATMOS_LABEL,
-            qualityLabel(codecFamilyOf("ec+3", "audio/eac3-joc"), isSpatial = true),
-        )
-        assertEquals(
-            DOLBY_ATMOS_LABEL,
-            qualityLabel(codecFamilyOf("ec+3", null), isSpatial = false),
-        )
+    fun `qualityLabelFor matches the car Atmos rule and keeps Lossless for FLAC`() {
+        // Explicit E-AC-3 JOC and AC-4 classify as Dolby Atmos.
+        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec+3", "audio/eac3-joc"))
+        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec+3", null))
+        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec-3", "audio/eac3-joc"))
+        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor(null, "audio/eac3-joc"))
+        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ac-4", "audio/ac4"))
+        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ac-4.02.02.00", null))
+        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor(null, "audio/ac4"))
+
+        // Plain 5.1 E-AC-3 without JOC, AC-3, and MPEG-H are not Dolby Atmos.
+        assertNull(qualityLabelFor("ec-3", "audio/eac3"))
+        assertNull(qualityLabelFor("ec-3", null))
+        assertNull(qualityLabelFor(null, "audio/eac3"))
+        assertNull(qualityLabelFor("ac-3", "audio/ac3"))
+        assertNull(qualityLabelFor("mha1.0x0e", "audio/mha1"))
+        assertNull(qualityLabelFor("mhm1", "audio/mhm1"))
+
+        // FLAC is Lossless (including whitespace and compound codec lists); lossy stereo and unknown formats emit no chip.
+        assertEquals("Lossless", qualityLabelFor("flac", "audio/flac"))
+        assertEquals("Lossless", qualityLabelFor("flac", null))
+        assertEquals("Lossless", qualityLabelFor(null, "audio/flac"))
+        assertEquals("Lossless", qualityLabelFor(" ", "audio/flac"))
+        assertEquals("Lossless", qualityLabelFor(" flac ", "audio/flac"))
+        assertEquals("Lossless", qualityLabelFor("avc1.640028, flac", "audio/flac"))
+        assertEquals("Lossless", qualityLabelFor(null, " AUDIO/FLAC "))
+        assertNull(qualityLabelFor("opus", "audio/opus"))
+        assertNull(qualityLabelFor("mp4a.40.2", "audio/mp4a-latm"))
+        assertNull(qualityLabelFor(null, null))
     }
 }

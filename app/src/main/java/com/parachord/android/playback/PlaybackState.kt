@@ -66,7 +66,8 @@ data class PlaybackState(
     /**
      * Now Playing's quality chip ("Dolby Atmos", "Lossless"): what the
      * service's ExoPlayer actually selected for a plugin DRM session (shared
-     * `qualityLabel`). Null for anything else, or a lossy stereo pick.
+     * `qualityLabelFor`, using `carAudioFormatFor`'s Atmos rule so plain 5.1
+     * E-AC-3 isn't labeled Atmos). Null for anything else, or a lossy stereo pick.
      */
     val playingQualityLabel: String? = null,
     /**
