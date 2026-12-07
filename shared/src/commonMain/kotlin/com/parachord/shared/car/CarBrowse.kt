@@ -182,6 +182,7 @@ object CarIds {
     private const val ARTIST_TRACK_PREFIX = "artist-track:"
     private const val PLAYLIST_PREFIX = "playlist:"
     private const val PLAYLIST_SHUFFLE_PREFIX = "playlist-shuffle:"
+    private const val PLAYLIST_PLAY_PREFIX = "playlist-play:"
     private const val PLAYLIST_TRACK_PREFIX = "playlist-track:"
     private const val LOVED_TRACK_PREFIX = "loved-track:"
 
@@ -296,6 +297,8 @@ object CarIds {
 
     fun playlist(id: String) = "$PLAYLIST_PREFIX$id"
     fun playlistShuffle(id: String) = "$PLAYLIST_SHUFFLE_PREFIX$id"
+    /** A playlist page's Play row: the whole playlist in order, from the top. */
+    fun playlistPlay(id: String) = "$PLAYLIST_PLAY_PREFIX$id"
 
     /** Position first, so a playlist id containing ':' still parses. */
     fun playlistTrack(playlistId: String, position: Int) = "$PLAYLIST_TRACK_PREFIX$position:$playlistId"
@@ -367,6 +370,8 @@ object CarIds {
     internal fun playlistIdOrNull(id: String) = id.takeIf { it.startsWith(PLAYLIST_PREFIX) }?.removePrefix(PLAYLIST_PREFIX)
     internal fun playlistShuffleIdOrNull(id: String) =
         id.takeIf { it.startsWith(PLAYLIST_SHUFFLE_PREFIX) }?.removePrefix(PLAYLIST_SHUFFLE_PREFIX)
+    internal fun playlistPlayIdOrNull(id: String) =
+        id.takeIf { it.startsWith(PLAYLIST_PLAY_PREFIX) }?.removePrefix(PLAYLIST_PLAY_PREFIX)
     internal fun lovedTrackIdOrNull(id: String) = id.takeIf { it.startsWith(LOVED_TRACK_PREFIX) }?.removePrefix(LOVED_TRACK_PREFIX)
 }
 
@@ -933,6 +938,7 @@ class CarBrowse(
         }
         CarIds.playlistIdOrNull(id)?.let { return playlistRequest(it, null, false) }
         CarIds.playlistShuffleIdOrNull(id)?.let { return playlistRequest(it, null, true) }
+        CarIds.playlistPlayIdOrNull(id)?.let { return playlistRequest(it, null, false) }
         CarIds.parsePlaylistTrack(id)?.let { (playlistId, position) ->
             return playlistRequest(playlistId, position, false)
         }
@@ -964,6 +970,7 @@ class CarBrowse(
             CarIds.parseArtistTrack(id) != null ||
             CarIds.playlistIdOrNull(id) != null ||
             CarIds.playlistShuffleIdOrNull(id) != null ||
+            CarIds.playlistPlayIdOrNull(id) != null ||
             CarIds.parsePlaylistTrack(id) != null ||
             CarIds.lovedTrackIdOrNull(id) != null
 
@@ -1862,7 +1869,9 @@ class CarBrowse(
         val rows = source.playlistTracks(playlistId).take(CAR_PLAYLIST_CAP)
         return buildList {
             if (rows.isNotEmpty()) {
-                add(shuffleRow(CarIds.playlistShuffle(playlistId), playlist?.name ?: "${rows.size} tracks"))
+                val subtitle = playlist?.name ?: "${rows.size} tracks"
+                add(playRow(CarIds.playlistPlay(playlistId), "Play", subtitle))
+                add(shuffleRow(CarIds.playlistShuffle(playlistId), subtitle))
             }
             rows.forEach { add(playlistTrackItem(it)) }
         }
