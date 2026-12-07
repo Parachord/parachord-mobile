@@ -94,16 +94,22 @@ class CarBrowseTest {
     }
 
     @Test
-    fun `a playlist opens to Shuffle then its tracks`() = runTest {
+    fun `a playlist opens to Play and Shuffle then its tracks`() = runTest {
         val src = FakeSource(playlists = listOf(pl("p1", "Road")), rows = mapOf("p1" to listOf(row("p1", 0), row("p1", 1))))
         val items = CarBrowse(src).children("playlist:p1")
-        assertEquals(listOf("playlist-shuffle:p1", "playlist-track:0:p1", "playlist-track:1:p1"), items.map { it.id })
-        assertEquals("Shuffle", items[0].title)
+        assertEquals(
+            listOf("playlist-play:p1", "playlist-shuffle:p1", "playlist-track:0:p1", "playlist-track:1:p1"),
+            items.map { it.id },
+        )
+        assertEquals("Play", items[0].title)
         assertEquals("Road", items[0].subtitle)
-        assertEquals(CarItemKind.TRACK, items[1].kind)
-        assertEquals("T0", items[1].title)
-        assertEquals("A0", items[1].subtitle)
-        assertEquals("Al0", items[1].album)
+        assertTrue(items[0].isPlayable && !items[0].isBrowsable)
+        assertEquals("Shuffle", items[1].title)
+        assertEquals("Road", items[1].subtitle)
+        assertEquals(CarItemKind.TRACK, items[2].kind)
+        assertEquals("T0", items[2].title)
+        assertEquals("A0", items[2].subtitle)
+        assertEquals("Al0", items[2].album)
     }
 
     @Test
@@ -113,7 +119,7 @@ class CarBrowseTest {
     }
 
     @Test
-    fun `an empty playlist has no Shuffle row`() = runTest {
+    fun `an empty playlist has no Play or Shuffle row`() = runTest {
         val src = FakeSource(playlists = listOf(pl("p1")))
         assertEquals(emptyList(), CarBrowse(src).children("playlist:p1"))
     }
@@ -121,7 +127,7 @@ class CarBrowseTest {
     @Test
     fun `a playlist's tracklist is capped at 500`() = runTest {
         val rows = FakeSource(rows = mapOf("p" to (0 until 600).map { row("p", it) }))
-        assertEquals(501, CarBrowse(rows).children("playlist:p").size) // Shuffle + 500
+        assertEquals(502, CarBrowse(rows).children("playlist:p").size) // Play + Shuffle + 500
     }
 
     @Test
@@ -626,6 +632,12 @@ class CarBrowseTest {
         assertEquals(0, whole.startIndex)
         assertEquals(false, whole.shuffle)
         assertEquals(true, b.playRequest("playlist-shuffle:p")!!.shuffle)
+        // The page's Play row: every row, in order, from the top.
+        val play = b.playRequest(CarIds.playlistPlay("p"))!!
+        assertEquals(600, play.tracks.size)
+        assertEquals(0, play.startIndex)
+        assertEquals(false, play.shuffle)
+        assertTrue(b.isBrowseTreeId(CarIds.playlistPlay("p")))
     }
 
     @Test
@@ -645,6 +657,7 @@ class CarBrowseTest {
         assertNull(b.playRequest("loved-track:zzz"))
         assertNull(b.playRequest("playlist:missing"))
         assertNull(b.playRequest("playlist-shuffle:missing"))
+        assertNull(b.playRequest("playlist-play:missing"))
         assertNull(b.playRequest(CarIds.playlistTrack("missing", 0)))
         assertNull(CarBrowse(FakeSource()).playRequest(CarIds.COLLECTION_RADIO))
         assertNull(b.playRequest("browse:playlists"))
