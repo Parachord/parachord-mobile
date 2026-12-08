@@ -82,6 +82,8 @@ class SettingsStore(
         const val THEME_MODE = "theme_mode"
         const val SCROBBLING_ENABLED = "scrobbling_enabled"
         const val PERSIST_QUEUE = "persist_queue"
+        /** What a tile on the car's Home does when tapped (`play` / `open`, [com.parachord.shared.car.CarHomeTileTap]). */
+        const val CAR_HOME_TILE_TAP = "car_home_tile_tap"
         /** Plugin Widevine streams' quality tier (`max`/`high`/`standard`/`saver`), desktop's key. */
         const val PLAYBACK_QUALITY = "playback_quality"
         /** Adapt the stream's quality to the connection (at or below the tier), desktop's key. */
@@ -648,6 +650,22 @@ class SettingsStore(
             RESOLVER_VOLUME_OFFSETS,
             offsets.entries.joinToString(",") { (k, v) -> "$k:$v" },
         )
+    }
+
+    // ── Car (Android Auto, Android Automotive, CarPlay) ───────────────
+
+    val carHomeTileTap: Flow<com.parachord.shared.car.CarHomeTileTap> = migratedFlow().flatMapConcat {
+        kv.observeString(CAR_HOME_TILE_TAP, default = com.parachord.shared.car.CarHomeTileTap.DEFAULT.key)
+    }.map { com.parachord.shared.car.CarHomeTileTap.fromKey(it) }
+
+    @Throws(Throwable::class)
+    suspend fun getCarHomeTileTap(): com.parachord.shared.car.CarHomeTileTap {
+        ensureMigrated(); return com.parachord.shared.car.CarHomeTileTap.fromKey(kv.getStringOrNull(CAR_HOME_TILE_TAP))
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setCarHomeTileTap(tap: com.parachord.shared.car.CarHomeTileTap) {
+        ensureMigrated(); kv.setString(CAR_HOME_TILE_TAP, tap.key)
     }
 
     // ── Queue persistence ────────────────────────────────────────────

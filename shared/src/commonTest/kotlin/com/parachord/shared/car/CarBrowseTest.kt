@@ -832,6 +832,72 @@ class CarForYouHomeRowsTest {
     }
 
     @Test
+    fun `with Home tiles set to open — tiles with a page open it and the rest still play`() = runTest {
+        val feeds = object : CarHomeSource by home {
+            override suspend fun rows() = CarHomeRows(
+                jump = listOf(
+                    com.parachord.shared.home.JumpTile.Playlist(playlist, "Playlist"),
+                    com.parachord.shared.home.JumpTile.Album(com.parachord.shared.home.LoveAlbum("Cardinal", "Pinegrove", "Old Friends", null)),
+                ),
+                loves = listOf(love),
+                mixes = listOf(mix),
+                freshDrops = listOf(CarAlbumCard("Cardinal", "Pinegrove", null, "2016"), CarAlbumCard("Fresh", "Artist F", null, "2026")),
+            )
+        }
+        val b = CarBrowse(
+            FakeSource(playlists = listOf(playlist), collection = listOf(love)), home = feeds, nowMs = { NOW },
+            homeTileTap = { CarHomeTileTap.OPEN },
+        )
+        val items = b.children(CarIds.HOME)
+        fun opens(id: String) = items.single { it.id == id }.let { it.isBrowsable && !it.isPlayable }
+        fun plays(id: String) = items.single { it.id == id }.let { it.isPlayable && !it.isBrowsable }
+
+        // Your playlists, and a playlist in Jump back in: the playlist's page.
+        assertTrue(opens(CarIds.homePlaylist(playlist.id)))
+        assertEquals(b.children(CarIds.playlist(playlist.id)), b.children(CarIds.homePlaylist(playlist.id)))
+        val jumpPlaylist = items.single { it.group == HomeCopy.JUMP_BACK_IN && it.title == playlist.name }
+        assertTrue(jumpPlaylist.isBrowsable && !jumpPlaylist.isPlayable)
+        assertEquals(b.children(CarIds.playlist(playlist.id)), b.children(jumpPlaylist.id))
+        // Recent Loves: Loved Songs.
+        assertTrue(opens(CarIds.HOME_LOVES))
+        assertEquals(b.children(CarIds.LOVED), b.children(CarIds.HOME_LOVES))
+        // An album you have opens its page, from Jump back in or a feed.
+        val jumpAlbum = items.single { it.group == HomeCopy.JUMP_BACK_IN && it.title == "Cardinal" }
+        assertTrue(jumpAlbum.isBrowsable)
+        val albumPage = b.children(jumpAlbum.id)
+        assertTrue(albumPage.isNotEmpty())
+        assertTrue(opens(CarIds.homeAlbum("Cardinal", "Pinegrove")))
+        assertEquals(albumPage, b.children(CarIds.homeAlbum("Cardinal", "Pinegrove")))
+        // No page in the car: an album you don't have, a mix, Collection Radio.
+        assertTrue(plays(CarIds.homeAlbum("Fresh", "Artist F")))
+        assertTrue(plays(CarIds.mix(mix.id)))
+        assertTrue(plays(CarIds.COLLECTION_RADIO))
+        assertTrue(b.children(CarIds.mix(mix.id)).isEmpty())
+        // A car that cached the playlist tile's id finds it opening too.
+        assertTrue(b.item(CarIds.homePlaylist(playlist.id))!!.isBrowsable)
+        // The Playlists tab is unchanged.
+        assertTrue(b.children(CarIds.PLAYLISTS).single { it.id == CarIds.playlist(playlist.id) }.isBrowsable)
+    }
+
+    @Test
+    fun `Home tiles play when the setting is play`() = runTest {
+        val b = CarBrowse(
+            FakeSource(playlists = listOf(playlist), collection = listOf(love)), home = home, nowMs = { NOW },
+            homeTileTap = { CarHomeTileTap.PLAY },
+        )
+        val items = b.children(CarIds.HOME).filter { it.kind != CarItemKind.FOLDER }
+        assertTrue(items.isNotEmpty())
+        assertTrue(items.all { it.isPlayable && !it.isBrowsable })
+    }
+
+    @Test
+    fun `the Home tile setting reads an unknown value as play`() {
+        assertEquals(CarHomeTileTap.PLAY, CarHomeTileTap.fromKey(null))
+        assertEquals(CarHomeTileTap.PLAY, CarHomeTileTap.fromKey("bogus"))
+        assertEquals(CarHomeTileTap.OPEN, CarHomeTileTap.fromKey("open"))
+    }
+
+    @Test
     fun `a Home playlist that's gone says there's nothing to play`() = runTest {
         val b = CarBrowse(FakeSource(), home = home, nowMs = { NOW })
         assertEquals(CarTap.Say(CarMessages.NOTHING_TO_PLAY), b.tap(CarIds.homePlaylist("gone")))

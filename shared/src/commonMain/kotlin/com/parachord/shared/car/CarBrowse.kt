@@ -260,8 +260,9 @@ object CarIds {
     fun mix(mixId: String) = "$MIX_PREFIX$mixId"
 
     /**
-     * A playlist on Home's Your playlists row: a tap plays it. The Playlists tab's
-     * [playlist] opens it instead, so the two need their own ids.
+     * A playlist on Home's Your playlists row: a tap plays it, or opens it when
+     * Settings → Auto says Home tiles open their page ([CarHomeTileTap]). The
+     * Playlists tab's [playlist] always opens it, so the two need their own ids.
      */
     fun homePlaylist(playlistId: String) = "$HOME_PLAYLIST_PREFIX$playlistId"
     internal fun homePlaylistIdOrNull(id: String) =
@@ -770,10 +771,18 @@ class CarBrowse(
     /** Where a friend's lists keep loading after their page was built. */
     private val backgroundScope: kotlinx.coroutines.CoroutineScope =
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+    /**
+     * Settings → Auto (CarPlay on iOS): whether a Home tile plays or opens its page
+     * ([CarHomeTileTap]). Read each time Home is built, so a change shows on the
+     * next read of the tab.
+     */
+    private val homeTileTap: suspend () -> CarHomeTileTap = { CarHomeTileTap.DEFAULT },
 ) {
 
     suspend fun children(parentId: String): List<CarItem> {
         CarIds.seeAllKeyOrNull(parentId)?.let { return seeAllChildren(it) }
+        // A Home tile opened as a page (Settings → Auto: Opens its page) lists that page.
+        homeTilePage(parentId)?.let { return children(it) }
         CarIds.playlistIdOrNull(parentId)?.let { return playlistChildren(it) }
         CarIds.albumKeyOrNull(parentId)?.let { return albumChildren(it) }
         CarIds.artistKeyOrNull(parentId)?.let { return artistChildren(it) }
@@ -853,7 +862,8 @@ class CarBrowse(
             return source.playlist(playlistId)?.let { playlistItem(it) }
         }
         CarIds.homePlaylistIdOrNull(id)?.let { playlistId ->
-            return source.playlist(playlistId)?.let { homePlaylistItem(it) }
+            val item = source.playlist(playlistId)?.let { homePlaylistItem(it) } ?: return null
+            return if (homeTileTap() == CarHomeTileTap.OPEN) item.copy(isBrowsable = true, isPlayable = false) else item
         }
         return null
     }
@@ -1009,6 +1019,63 @@ class CarBrowse(
      */
     private suspend fun homeSections(): List<CarSection> {
         val rows = homeRows()
+        val sections = homeSectionsAsPlayed(rows)
+        if (homeTileTap() != CarHomeTileTap.OPEN) return sections
+        val albums = HomeTileAlbums()
+        suspend fun opened(item: CarItem) =
+            if (homeTilePage(item.id, rows, albums) != null) item.copy(isBrowsable = true, isPlayable = false) else item
+        return sections.map { section ->
+            section.copy(items = section.items.map { opened(it) }, pinned = section.pinned.map { opened(it) })
+        }
+    }
+
+    /**
+     * The Collection's albums by [CollectionLibrary.albumIdentity], read once and only
+     * when a tile asks: an album tile opens its page only when you have the album.
+     */
+    private inner class HomeTileAlbums {
+        private var byIdentity: Map<String, String>? = null
+        suspend fun keyOf(title: String, artist: String): String? {
+            val identity = CollectionLibrary.albumIdentity(artist, title) ?: return null
+            val map = byIdentity ?: albumGroups().mapNotNull { g ->
+                CollectionLibrary.albumIdentity(g.artist, g.title)?.let { it to g.key }
+            }.toMap().also { byIdentity = it }
+            return map[identity]
+        }
+    }
+
+    /**
+     * The page a Home tile opens under [CarHomeTileTap.OPEN]: a playlist's, Loved Songs
+     * for Recent Loves, an album's when it's in the Collection. Null for any other id,
+     * and for a tile the car has no page for (a mix, an album you don't have), which plays.
+     */
+    private suspend fun homeTilePage(
+        id: String,
+        rows: CarHomeRows? = null,
+        albums: HomeTileAlbums = HomeTileAlbums(),
+    ): String? {
+        if (id == CarIds.HOME_LOVES) return CarIds.LOVED
+        CarIds.homePlaylistIdOrNull(id)?.let { playlistId ->
+            return source.playlist(playlistId)?.let { CarIds.playlist(it.id) }
+        }
+        CarIds.parseHomeAlbum(id)?.let { (title, artist) ->
+            return albums.keyOf(title, artist)?.let { CarIds.album(it) }
+        }
+        CarIds.jumpKeyOrNull(id)?.let { key ->
+            val tile = (rows ?: homeRows())?.jump?.firstOrNull { com.parachord.shared.home.jumpTileKey(it) == key }
+                ?: return null
+            return when (tile) {
+                is com.parachord.shared.home.JumpTile.Playlist -> source.playlist(tile.playlist.id)?.let { CarIds.playlist(it.id) }
+                is com.parachord.shared.home.JumpTile.Loves -> CarIds.LOVED
+                is com.parachord.shared.home.JumpTile.Album -> albums.keyOf(tile.album.album, tile.album.artist)?.let { CarIds.album(it) }
+                is com.parachord.shared.home.JumpTile.Mix -> null
+            }
+        }
+        return null
+    }
+
+    /** Home's categories with every tile playing on tap; [homeSections] opens some under [CarHomeTileTap.OPEN]. */
+    private suspend fun homeSectionsAsPlayed(rows: CarHomeRows?): List<CarSection> {
         // Collection Radio always: it is in the Jump back in row so it doesn't sit
         // alone on one of its own, and a car with no Home source still plays it.
         val radio = CarSection(

@@ -2129,6 +2129,26 @@ class IosContainer private constructor() {
         com.parachord.shared.car.CarChildrenChanges()
     }
 
+    /** Settings → CarPlay: what a Home tile does (`play` / `open`, [com.parachord.shared.car.CarHomeTileTap]). */
+    @Throws(Throwable::class)
+    suspend fun carHomeTileTap(): String = settingsStore.getCarHomeTileTap().key
+
+    /** Saves Settings → CarPlay's choice; CarPlay's Home tab is read again. */
+    @Throws(Throwable::class)
+    suspend fun setCarHomeTileTap(key: String) {
+        settingsStore.setCarHomeTileTap(com.parachord.shared.car.CarHomeTileTap.fromKey(key))
+        carChildrenChanges.notify(com.parachord.shared.car.CarIds.HOME)
+    }
+
+    /** Settings → CarPlay's words and choices, from the shared [com.parachord.shared.car.CarSettingsCopy]. */
+    fun carHomeTileChoices(): List<IosCarHomeTileChoice> = com.parachord.shared.car.CarHomeTileTap.entries.map {
+        IosCarHomeTileChoice(
+            key = it.key,
+            label = com.parachord.shared.car.CarSettingsCopy.label(it),
+            detail = com.parachord.shared.car.CarSettingsCopy.detail(it),
+        )
+    }
+
     /** CarPlay's side of [carChildrenChanges]: each parent id whose list should be read again. */
     fun watchCarChildrenChanges(onChange: (String) -> Unit): Cancellable =
         FlowWatcher(appScope).watch(carChildrenChanges.changes) { id -> (id as? String)?.let(onChange) }
@@ -2138,6 +2158,8 @@ class IosContainer private constructor() {
             // A friend's late recent or top list, or a cover found after the page was
             // drawn: CarPlay rebuilds that list if it's on screen (CarBrowseTemplates).
             onChildrenChanged = carChildrenChanges::notify,
+            // Settings → CarPlay: whether a Home tile plays or opens its page.
+            homeTileTap = { settingsStore.getCarHomeTileTap() },
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
             artistTopSongs = { name -> catalogQueues.artistTopSongs(name) },
@@ -6384,3 +6406,6 @@ data class IosScrobblerStatus(
     val lastFmOffersSignIn: Boolean,
     val listenBrainzLine: String?,
 )
+
+/** One choice of Settings → CarPlay's "Tapping a Home tile" (shared `CarSettingsCopy`). */
+data class IosCarHomeTileChoice(val key: String, val label: String, val detail: String)

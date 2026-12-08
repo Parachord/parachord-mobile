@@ -527,6 +527,14 @@ class SettingsViewModel constructor(
     val persistQueue: StateFlow<Boolean> = settingsStore.persistQueue
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** Settings → Auto: what a tile on the car's Home does. */
+    val carHomeTileTap: StateFlow<com.parachord.shared.car.CarHomeTileTap> = settingsStore.carHomeTileTap
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.car.CarHomeTileTap.DEFAULT)
+
+    fun setCarHomeTileTap(tap: com.parachord.shared.car.CarHomeTileTap) {
+        viewModelScope.launch { settingsStore.setCarHomeTileTap(tap) }
+    }
+
     /** Playback Quality for plugin Widevine streams (desktop's keys and defaults). */
     val playbackQuality: StateFlow<com.parachord.shared.playback.drm.PlaybackQualityTier> = settingsStore.playbackQuality
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.drm.PlaybackQualityTier.DEFAULT)
