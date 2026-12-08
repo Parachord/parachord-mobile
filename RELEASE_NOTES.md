@@ -1,8 +1,8 @@
-# Parachord v0.9.14 (draft)
+# Parachord v0.9.14
 
-**Release date:** not released yet
+**Release date:** 2026-12-07
 
-> Sync stops damaging your playlists on other services: a push waits until every track has been matched, stopping one service's sync stops only that one, and a pull never empties a playlist. Playlist links can stay updated, Parachord tells you when Last.fm turns down its key, and no scrobble is lost. Cars running Android Automotive get Parachord's own screens, compilations and albums by two artists open and play properly, and both apps now share desktop's cards, page headers, menus and empty states.
+> Sync stops damaging your playlists on other services, and each playlist's page shows where it comes from and where it syncs to. Your music server's library joins the Collection beside your saved music and local files, loves reach every service that takes them, and one encrypted file backs up everything Parachord stores. In the car, Parachord shows the phone's tabs in the car's own media screen and plays by voice. Playlist links can stay updated, no scrobble is lost, and both apps now share desktop's cards, page headers, menus and empty states.
 
 ---
 
@@ -17,10 +17,25 @@
 
 ## Playlists
 
-- **Keep a playlist link updated, or take a snapshot.** Importing a playlist link asks which you want. Kept updated, Parachord checks the link every hour and takes its changes; the playlist's page shows which it is, with Check now and Stop updating. Importing the same link again updates that playlist instead of making a second one.
+- **Keep a playlist link updated, or take a snapshot.** Importing a playlist link asks which you want. Kept updated, Parachord checks the link every hour and takes its changes; the playlist's page has an **Auto-update** menu to turn it on or off and refresh now. Importing the same link again updates that playlist instead of making a second one.
 - **A playlist's own cover wins.** A service's or a link's cover is kept; the mosaic of its tracks' covers is what shows when it has none, or when the cover won't load.
 - **Remove duplicates.** A playlist that holds the same song more than once shows a banner with **Remove duplicates**, which keeps the first copy of each.
-- **A playlist's page says where it comes from** ("Source: Spotify", "A playlist link", "An imported file").
+- **A playlist's page shows where it comes from and where it syncs to**: the services' icons in a line under the title, with what's happening ("Kept the same on Spotify and Apple Music · 4m ago"). Each icon has a menu, and **Keep local only** stops sending changes without unlinking anything.
+- **A deleted playlist's copies on other services stay deleted** here: a copy you kept on a service isn't imported again on the next sync.
+
+## Your music
+
+- **One Collection.** Songs, Albums and Artists list what you've saved and the music on your phone together, each once, and your local albums and artists show there too.
+- **Your music server's library shows in the Collection** (Subsonic, and Plex from the plug-in marketplace), alongside your music and without being saved. Its playlists can be imported from its plug-in sheet, and a playlist removed from the server becomes a snapshot with its tracks kept.
+
+## Loves
+
+- **Loves go to every service that takes them**: Last.fm, ListenBrainz, your Subsonic server's stars and Apple Music favourites. Each service's sheet has **Push loves**, **Send** for the loves it hasn't got yet and, where the service lists them, **Import**.
+- **The Collection's Sync menu** has a row for each service's loves.
+
+## Backup and restore
+
+- **Settings › Backup** saves everything Parachord stores (your collection, playlists, friends, chats, settings and sign-ins) to one passphrase-protected file, and restores it on another phone or iPad. A restore replaces what's on the phone, and Parachord says so first.
 
 ## Albums
 
@@ -51,6 +66,8 @@
 
 - **A signed-out plug-in steps aside.** A track that would have played from a plug-in you're signed out of (Amazon Music) plays from another source, with a note and a Sign in button; a track only that plug-in has asks you to sign in.
 - **A plug-in that couldn't be asked is asked again.** Tracks looked up while the plug-in host was starting no longer miss Bandcamp, SoundCloud or Amazon Music for good.
+- **Plug-in settings draw each field by its kind** (lists, model pickers, passwords), and an AI service turns on from its own settings.
+- **A plug-in can keep its own sign-in** (Plex).
 - **A track never takes another song's identity**: a wrong match's ISRC, stored id or cover no longer sticks to it.
 
 ## Look and feel
@@ -61,17 +78,28 @@
 - **One track menu on both apps**, in desktop's order.
 - **Desktop's empty and error states**, with a filled "Try again".
 - **Artist pages show top tracks' lengths** (Android).
+- **Track rows show which services are still being asked** beside a match.
+- **Tile grids on tablets and wide screens** keep a sensible size (Android).
 
 ## In the car
 
 - **The car's tabs match the phone.** Android Auto, Android Automotive and CarPlay open to Home, Recommendations, Collection and Playlists, with the phone's icons. Collection lists Collection Radio, Artists, Albums, Tracks and your recently active Friends; a friend's page offers Listen Along while they're on air, their recent listens and their top tracks.
 - **Play by voice on Android.** "Hey Google, play Radiohead on Parachord" plays from your services; "play Parachord" carries on, or starts Collection Radio. Siri on CarPlay comes later.
 - **Android Automotive.** Cars that run Android themselves show Parachord in their own media app, including cars like the Volvo EX90 whose launcher opens media apps its own way. Opening Parachord itself is for setup, settings and signing in, while parked.
+- **Home in the car** opens each category to show all of it, and its first rows change a little each time.
+- **A recommended playlist or mix plays on one tap; your own playlists open** with **Play** and **Shuffle** at the top, then their tracks.
+- **A recommended artist plays something**, and a tap always gets an answer.
 - **Android Auto stays on Now Playing between two tracks** instead of jumping back to browsing.
+- **Parachord stays available in Android Auto after the car restarts** without the phone app having been opened: the car's play resumes the track you left, where you left it.
+- **Play from the car no longer pauses what's playing.** Android Auto sends Play when it connects; it used to pause Apple Music when it arrived mid-song.
+- **A buffering Apple Music track shows the car's loading spinner** instead of flipping between Play and Pause.
+- **Now Playing in the car shows a Spatial Audio mark** when a Dolby Atmos mix plays, and the track's quality.
 
 ## Playback
 
-- **Dolby Atmos on a car or soundbar that decodes it.** "Prefer Dolby Atmos mixes" now counts an output that plays Atmos itself, not just a decoder in the phone, and the car is told when a mix is Atmos (Android).
+- **Dolby Atmos on a car or soundbar that decodes it.** "Prefer Dolby Atmos mixes" shows on every phone, plays Atmos where the phone or what it's connected to can, and says when nothing connected right now can. Now Playing's "Dolby Atmos" label appears only for a real Atmos mix (Android).
+- **Volume offsets**: Apple Music's works on Android; Spotify on this phone follows the phone's own volume, and its row says so.
+- **Shuffle starts anywhere.** Shuffling a playlist, album, artist or your Collection without picking a track starts on a random one, on the phones and in the car, instead of always the first.
 
 ---
 
