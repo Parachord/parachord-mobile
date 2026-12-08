@@ -233,6 +233,12 @@ final class SyncViewModel {
     func syncNow() async {
         guard anyOn else { return }
         status = nil
+        // A sync started here keeps running for iOS's background time (about
+        // 30 s) if the app goes to the background, instead of being suspended
+        // with its requests cut off (#957, Android's job-based sync). A longer
+        // run finishes on the next sync.
+        let bgTask = UIApplication.shared.beginBackgroundTask(withName: "sync-now")
+        defer { if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) } }
         let outcome = try? await container.syncNowOutcome()
         let err = outcome?.error ?? "Sync error"   // "" = success
         spotifyCooldownMs = container.spotifyCooldownRemainingMs()
