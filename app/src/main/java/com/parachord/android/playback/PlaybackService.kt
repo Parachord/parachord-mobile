@@ -932,6 +932,9 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
+            // Every connection is logged, so a car that can't open the app (#938)
+            // leaves a trace in the app's own bug report.
+            Log.i(TAG, "Session: ${controller.packageName} connecting (trusted=${controller.isTrusted}, version=${controller.controllerVersion})")
             // Android Auto connecting: the controller's car rules
             // (CarUnplayableRun) apply while it stays connected.
             playbackController.carConnections.connected(controller.packageName, controller)
@@ -950,7 +953,44 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ) {
+            Log.i(TAG, "Session: ${controller.packageName} disconnected")
             playbackController.carConnections.disconnected(controller)
+        }
+
+        /**
+         * A play that arrives with nothing loaded: the app was just started
+         * for it (Android Auto's autoplay when the car starts, a headset's
+         * play), and the saved queue's restore may not have finished. Media3
+         * then prepares and plays the player as it is; before the restore,
+         * ExoPlayer is empty, ends at once, and the queue skipped to the next
+         * track (#938). Wait for the restore (at most
+         * [PlaybackController.CONNECT_WAIT_MS]) and answer with what ExoPlayer
+         * holds: the play that follows starts the restored track through the
+         * controller, where it was ([PlaybackController.togglePlayPause]).
+         */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val answer = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            serviceScope.launch {
+                try {
+                    val ready = playbackController.awaitRestored()
+                    Log.i(
+                        TAG,
+                        "Resumption for ${controller.packageName}: " +
+                            (if (ready) "queue restored" else "restore still running after the wait") +
+                            ", current '${stateHolder.state.value.currentTrack?.title}'",
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    answer.set(voiceUnchangedAnswer(player))
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Resumption for ${controller.packageName} failed", e)
+                }
+                answer.set(voiceUnchangedAnswer(player))
+            }
+            return answer
         }
 
         override fun onCustomCommand(
@@ -993,6 +1033,11 @@ class PlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
+            Log.i(
+                TAG,
+                "Browse: root for ${browser.packageName}" +
+                    (params?.let { " (recent=${it.isRecent}, offline=${it.isOffline}, suggested=${it.isSuggested})" } ?: ""),
+            )
             return Futures.immediateFuture(LibraryResult.ofItem(rootItem(), params))
         }
 

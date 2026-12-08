@@ -222,6 +222,13 @@ class PlaybackController constructor(
     private var connected = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /**
+     * Completes once the saved-queue restore that follows [connect] has finished
+     * (applied, skipped or failed), or the controller couldn't connect; replaced
+     * with [connected]. [awaitRestored] waits on it.
+     */
+    private var restored = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /**
      * The service was put in the foreground at the start of the play in
      * progress ([shouldPromoteAtPlayStart]) and no route has taken it over yet.
      */
@@ -534,6 +541,7 @@ class PlaybackController constructor(
         val future = MediaController.Builder(context, sessionToken).buildAsync()
         controllerFuture = future
         val connectedSignal = connected
+        val restoredSignal = restored
 
         future.addListener({
             controller = try {
@@ -546,18 +554,25 @@ class PlaybackController constructor(
                 // Let a later connect() try again; callers waiting go on without one.
                 if (controllerFuture === future) controllerFuture = null
                 connectedSignal.complete(Unit)
+                restoredSignal.complete(Unit)
                 return@addListener
             }
             setupPlayerListener()
             connectedSignal.complete(Unit)
             // Restore persisted queue (if enabled) and start auto-save
             scope.launch {
-                val restoredTrack = queuePersistence.restoreIfEnabled(canApply = {
-                    QueueRestorePolicy.shouldApply(
-                        hasCurrentTrack = stateHolder.state.value.currentTrack != null,
-                        playRequested = playRequestedThisRun,
-                    )
-                })
+                val restoredTrack = try {
+                    queuePersistence.restoreIfEnabled(canApply = {
+                        QueueRestorePolicy.shouldApply(
+                            hasCurrentTrack = stateHolder.state.value.currentTrack != null,
+                            playRequested = playRequestedThisRun,
+                        )
+                    })
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.e(TAG, "Queue restore failed: ${e.message}")
+                    null
+                }
                 if (restoredTrack != null) {
                     playedSinceWrap = false
                     queueGeneration++
@@ -587,6 +602,9 @@ class PlaybackController constructor(
                     // that's where this track plays.
                     prewarmSpotifyFor(restoredTrack)
                 }
+                // The track is on screen and waits for Play ([loadOnPlay]):
+                // a resumption play may go ahead (onPlaybackResumption).
+                restoredSignal.complete(Unit)
                 queuePersistence.startObserving()
                 scrobbleManager.startObserving()
                 widgetUpdater.startObserving()
@@ -647,6 +665,18 @@ class PlaybackController constructor(
             ?: Log.w(TAG, "MediaController not connected after ${CONNECT_WAIT_MS}ms; playing without it")
     }
 
+    /**
+     * [connect] if needed and wait (up to [CONNECT_WAIT_MS]) for the saved
+     * queue's restore to finish, so a play that arrives with the app just
+     * started (Android Auto's autoplay, a headset's play) resumes the saved
+     * track where it was instead of racing the restore. False if it timed out.
+     */
+    suspend fun awaitRestored(): Boolean {
+        connect()
+        val signal = restored
+        return kotlinx.coroutines.withTimeoutOrNull(CONNECT_WAIT_MS) { signal.await() } != null
+    }
+
     fun release() {
         positionUpdateJob?.cancel()
         spotifyStateJob?.cancel()
@@ -658,6 +688,7 @@ class PlaybackController constructor(
         controllerFuture = null
         controller = null
         connected = kotlinx.coroutines.CompletableDeferred()
+        restored = kotlinx.coroutines.CompletableDeferred()
         scope.launch { router.stopExternalPlayback() }
     }
 
