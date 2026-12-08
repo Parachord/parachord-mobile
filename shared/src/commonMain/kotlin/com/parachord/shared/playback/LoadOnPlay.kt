@@ -110,3 +110,12 @@ fun LoadOnPlay.restartedFromTop(): LoadOnPlay = copy(positionMs = 0, continuesSc
  */
 fun playStartsNothing(hasCurrentTrack: Boolean, isPlaying: Boolean, isStarting: Boolean): Boolean =
     !hasCurrentTrack && !isPlaying && !isStarting
+
+/**
+ * Whether a Play or a Pause command (the lock screen, a headset, the car)
+ * changes anything: only when it asks for the other state. Engines that answer
+ * a command with a toggle check this first, so a Play while playing (Android
+ * Auto's autoplay arriving after playback already resumed, a car that sends
+ * Play when it connects) doesn't pause, and a Pause while paused doesn't resume.
+ */
+fun playPauseCommandToggles(play: Boolean, isPlaying: Boolean): Boolean = play != isPlaying
