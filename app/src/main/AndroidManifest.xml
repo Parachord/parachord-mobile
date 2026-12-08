@@ -21,10 +21,12 @@
       `CarBrowse`). The app ships no driving-time UI of its own: Play scores
       files for driving-time media apps (PE-1) allow only setup, settings and
       sign-in through the app's own activities, and only while parked.
+
+      The phone bundle must NOT declare android.hardware.type.automotive, not
+      even as optional: Play refuses a bundle that declares it beside Android
+      Auto's com.google.android.gms.car.application (403 on the v0.9.14
+      upload). Only the car bundle declares it (src/automotiveRelease).
     -->
-    <uses-feature
-        android:name="android.hardware.type.automotive"
-        android:required="false" />
 
     <!--
       Package visibility (Android 11+): without this Parachord can't see Spotify,
