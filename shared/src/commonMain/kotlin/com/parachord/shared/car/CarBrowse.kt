@@ -166,6 +166,7 @@ object CarIds {
     private const val JUMP_PREFIX = "jump:"
     private const val MIX_PREFIX = "mix:"
     private const val HOME_ALBUM_PREFIX = "home-album:"
+    private const val HOME_PLAYLIST_PREFIX = "home-playlist:"
     private const val LISTEN_ALONG_PREFIX = "listen-along:"
     private const val FRIEND_PREFIX = "friend:"
     private const val FRIEND_RECENT_PREFIX = "friend-recent:"
@@ -257,6 +258,14 @@ object CarIds {
 
     /** A history mix in Made from your listening, keyed by the mix's id. */
     fun mix(mixId: String) = "$MIX_PREFIX$mixId"
+
+    /**
+     * A playlist on Home's Your playlists row: a tap plays it. The Playlists tab's
+     * [playlist] opens it instead, so the two need their own ids.
+     */
+    fun homePlaylist(playlistId: String) = "$HOME_PLAYLIST_PREFIX$playlistId"
+    internal fun homePlaylistIdOrNull(id: String) =
+        id.takeIf { it.startsWith(HOME_PLAYLIST_PREFIX) }?.removePrefix(HOME_PLAYLIST_PREFIX)
     internal fun mixIdOrNull(id: String) = id.takeIf { it.startsWith(MIX_PREFIX) }?.removePrefix(MIX_PREFIX)
 
     /** (type token, item id) from [forYouItem]; the item id may itself contain ':'. */
@@ -843,6 +852,9 @@ class CarBrowse(
         CarIds.playlistIdOrNull(id)?.let { playlistId ->
             return source.playlist(playlistId)?.let { playlistItem(it) }
         }
+        CarIds.homePlaylistIdOrNull(id)?.let { playlistId ->
+            return source.playlist(playlistId)?.let { homePlaylistItem(it) }
+        }
         return null
     }
 
@@ -955,6 +967,7 @@ class CarBrowse(
             CarIds.jumpKeyOrNull(id) != null ||
             CarIds.mixIdOrNull(id) != null ||
             CarIds.parseHomeAlbum(id) != null ||
+            CarIds.homePlaylistIdOrNull(id) != null ||
             CarIds.listenAlongFriendIdOrNull(id) != null ||
             CarIds.friendIdOrNull(id) != null ||
             CarIds.friendRecentIdOrNull(id) != null ||
@@ -1027,7 +1040,7 @@ class CarBrowse(
                         title = HomeCopy.PLAYLISTS_TITLE,
                         items = com.parachord.shared.home.freshestPlaylists(
                             source.playlists(), limit = CAR_SEE_ALL_CAP,
-                        ).map { playlistItem(it) },
+                        ).map { homePlaylistItem(it) },
                         group = HomeCopy.PLAYLISTS_TITLE,
                         // Freshest first is what the category means.
                         rotation = CarRotation.NONE,
@@ -1613,6 +1626,15 @@ class CarBrowse(
             return source?.let { homeTap { it.playAlbum(title, artist) } }
                 ?: CarTap.Say(CarMessages.NOTHING_TO_PLAY)
         }
+        CarIds.homePlaylistIdOrNull(id)?.let { playlistId ->
+            val playlist = this.source.playlist(playlistId)
+            return when {
+                playlist == null -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+                source != null -> homeTap { source.playPlaylist(playlist.id, playlist.name) }
+                else -> playlistRequest(playlist.id, null, false)?.let { CarTap.Play(it) }
+                    ?: CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+            }
+        }
         CarIds.mixIdOrNull(id)?.let { mixId ->
             val mix = homeRows()?.mixes?.firstOrNull { it.id == mixId }
             return when {
@@ -2072,6 +2094,10 @@ class CarBrowse(
             artworkUrl = p.artworkUrl, album = null,
             isBrowsable = true, isPlayable = false, kind = CarItemKind.PLAYLIST,
         )
+
+    /** Home's playlist card: played by a tap, as Home's other cards are. */
+    private fun homePlaylistItem(p: Playlist) =
+        playlistItem(p).copy(id = CarIds.homePlaylist(p.id), isBrowsable = false, isPlayable = true)
 
     private fun songItem(t: Track, id: String) =
         CarItem(
