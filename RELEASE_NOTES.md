@@ -90,6 +90,9 @@
 - **A recommended playlist or mix plays on one tap; your own playlists open** with **Play** and **Shuffle** at the top, then their tracks.
 - **A recommended artist plays something**, and a tap always gets an answer.
 - **Android Auto stays on Now Playing between two tracks** instead of jumping back to browsing.
+- **Parachord stays available in Android Auto after the car restarts** without the phone app having been opened: the car's play resumes the track you left, where you left it.
+- **Play from the car no longer pauses what's playing.** Android Auto sends Play when it connects; it used to pause Apple Music when it arrived mid-song.
+- **A buffering Apple Music track shows the car's loading spinner** instead of flipping between Play and Pause.
 - **Now Playing in the car shows a Spatial Audio mark** when a Dolby Atmos mix plays, and the track's quality.
 
 ## Playback
