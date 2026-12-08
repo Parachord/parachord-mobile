@@ -610,7 +610,15 @@ class CarBrowseTest {
         val src = FakeSource(collection = (0 until 150).map { tr("$it") })
         val req = CarBrowse(src).playRequest(CarIds.COLLECTION_RADIO)!!
         assertEquals(150, req.tracks.size)
-        assertEquals(0, req.startIndex)
+        assertEquals(com.parachord.shared.playback.PLAY_ALL_START, req.startIndex)
+        assertEquals(true, req.shuffle)
+    }
+
+    @Test
+    fun `a shuffle row picks no start track`() = runTest {
+        val src = FakeSource(collection = (0 until 50).map { tr("$it") })
+        val req = CarBrowse(src).playRequest(CarIds.TRACKS_SHUFFLE)!!
+        assertEquals(com.parachord.shared.playback.PLAY_ALL_START, req.startIndex)
         assertEquals(true, req.shuffle)
     }
 

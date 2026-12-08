@@ -107,7 +107,7 @@ class PlaylistsViewModel constructor(
             val entities = playlistTracks.map { libraryRepository.playlistTrackToTrackEntity(it) }
             playbackController.playQueue(
                 entities,
-                startIndex = 0,
+                startIndex = com.parachord.shared.playback.PLAY_ALL_START,
                 context = PlaybackContext(type = "playlist", name = playlistName),
             )
         }

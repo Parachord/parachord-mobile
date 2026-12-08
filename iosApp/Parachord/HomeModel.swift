@@ -49,7 +49,7 @@ final class HomeModel {
     /// current shuffle setting, so it is passed as nil, never as false.
     func play(_ q: IosHomeQueue, coordinator: QueuePlaybackCoordinator) {
         if !q.tracks.isEmpty {
-            coordinator.setQueue(q.tracks, startIndex: 0, context: q.context, shuffle: q.shuffle ? true : nil)
+            coordinator.setQueue(q.tracks, startIndex: Int(q.startIndex), context: q.context, shuffle: q.shuffle ? true : nil)
         } else if let message = q.message {
             coordinator.notice = QueuePlaybackCoordinator.Notice(message: message, showInCar: false)
         }

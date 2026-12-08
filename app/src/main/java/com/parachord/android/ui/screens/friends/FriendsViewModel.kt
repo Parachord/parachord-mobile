@@ -26,7 +26,7 @@ class FriendsViewModel constructor(
                 friend.service, friend.username, friend.displayName, friendsRepository::listenerTopTracks,
             )) {
                 is com.parachord.shared.recommendations.ListenerPlay.Play ->
-                    playbackController.playQueue(play.queue.tracks, startIndex = 0, context = play.queue.context)
+                    playbackController.playQueue(play.queue.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = play.queue.context)
                 is com.parachord.shared.recommendations.ListenerPlay.Message -> _messages.tryEmit(play.text)
             }
         }

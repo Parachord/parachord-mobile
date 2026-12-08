@@ -337,7 +337,7 @@ class AlbumViewModel constructor(
                 val entities = resolveAllTracks(detail)
                 if (entities.isNotEmpty()) {
                     val context = CatalogQueues.albumContext(detail.title, detail.artist)
-                    playbackController.playQueue(entities, startIndex = 0, context = context)
+                    playbackController.playQueue(entities, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = context)
                 }
             } catch (_: Exception) {
                 // resolution failed

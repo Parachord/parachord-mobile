@@ -129,7 +129,7 @@ class HomeViewModelTest {
         vm.playRecentLoves()
         advanceUntilIdle()
         verify {
-            controller.playQueue(listOf(newer, older), 0, PlaybackContext("loves", "Recent Loves"), any())
+            controller.playQueue(listOf(newer, older), com.parachord.shared.playback.PLAY_ALL_START, PlaybackContext("loves", "Recent Loves"), any())
         }
     }
 

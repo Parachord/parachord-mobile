@@ -291,7 +291,7 @@ class LibraryViewModel constructor(
                 if (albumTracks.isEmpty()) return@launch
                 playbackController.playQueue(
                     albumTracks,
-                    startIndex = 0,
+                    startIndex = com.parachord.shared.playback.PLAY_ALL_START,
                     context = com.parachord.shared.playback.CatalogQueues.albumContext(albumTitle, albumArtist),
                 )
             } catch (e: Exception) {
@@ -320,7 +320,7 @@ class LibraryViewModel constructor(
         viewModelScope.launch {
             try {
                 val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
-                playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
+                playbackController.playQueue(queue.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e("LibraryVM", "Failed to play top songs for '$artistName'", e)

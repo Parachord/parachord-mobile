@@ -911,7 +911,7 @@ class CarBrowse(
         if (id == CarIds.COLLECTION_RADIO) {
             val all = source.collectionRadioTracks()
             return if (all.isEmpty()) null else CarPlayRequest(
-                all, 0, true,
+                all, com.parachord.shared.playback.PLAY_ALL_START, true,
                 PlaybackContext(type = COLLECTION_CONTEXT, name = HomeCopy.PLAY_COLLECTION_RADIO),
             )
         }
@@ -1633,7 +1633,7 @@ class CarBrowse(
         when (val q = try { queue() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }) {
             is com.parachord.shared.home.HomeQueue.Play ->
                 if (q.tracks.isEmpty()) CarTap.Say(CarMessages.NOTHING_TO_PLAY)
-                else CarTap.Play(CarPlayRequest(q.tracks, 0, q.shuffle, q.context))
+                else CarTap.Play(CarPlayRequest(q.tracks, q.startIndex, q.shuffle, q.context))
             is com.parachord.shared.home.HomeQueue.Failed -> CarTap.Say(q.message)
             else -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
         }
@@ -1881,7 +1881,8 @@ class CarBrowse(
     private suspend fun playlistRequest(playlistId: String, startPosition: Int?, shuffle: Boolean): CarPlayRequest? {
         val rows = source.playlistTracks(playlistId)
         if (rows.isEmpty()) return null
-        val startIndex = startPosition?.let { p -> rows.indexOfFirst { it.position == p } }?.takeIf { it >= 0 } ?: 0
+        val startIndex = startPosition?.let { p -> rows.indexOfFirst { it.position == p } }?.takeIf { it >= 0 }
+            ?: if (shuffle) com.parachord.shared.playback.PLAY_ALL_START else 0
         val name = source.playlist(playlistId)?.name ?: "Playlist"
         return CarPlayRequest(
             rows.map { source.toTrack(it) }, startIndex, shuffle,
@@ -1896,7 +1897,13 @@ class CarBrowse(
         context: PlaybackContext? = null,
     ): CarPlayRequest? =
         if (tracks.isEmpty()) null
-        else CarPlayRequest(tracks, startIndex.takeIf { it in tracks.indices } ?: 0, shuffle, context)
+        else CarPlayRequest(
+            tracks,
+            // A Shuffle row picks no track: the queue starts it anywhere (PLAY_ALL_START).
+            if (shuffle == true) com.parachord.shared.playback.PLAY_ALL_START
+            else startIndex.takeIf { it in tracks.indices } ?: 0,
+            shuffle, context,
+        )
 
     // Loves only: local files the user never hearted aren't loved songs (#705).
     private fun lovedSongs(tracks: List<Track>): List<Track> =

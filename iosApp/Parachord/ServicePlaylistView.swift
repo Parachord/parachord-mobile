@@ -132,7 +132,7 @@ struct ServicePlaylistView: View {
             Text(RecommendationCopy.shared.recommendedBy(sourceName: model.source))
                 .font(.system(size: 13)).foregroundStyle(PC.fg2)
             HStack(spacing: 10) {
-                Button { coordinator.setQueue(model.tracks, startIndex: 0, context: model.context) } label: {
+                Button { coordinator.setQueue(model.tracks, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: model.context) } label: {
                     HStack(spacing: 6) {
                         PCIcon(icon: .play, size: 16, tint: PC.onAccent)
                         Text(RecommendationCopy.shared.PLAY)

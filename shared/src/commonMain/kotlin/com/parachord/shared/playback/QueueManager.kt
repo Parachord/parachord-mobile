@@ -142,7 +142,8 @@ class QueueManager {
     /**
      * Set a new queue from a collection of tracks.
      *
-     * Splits the track at [startIndex] out as the return value (to be played),
+     * Splits the track at [startIndex] out as the return value (to be played;
+     * [PLAY_ALL_START] when no track was picked),
      * and puts everything after it into [upNext]. If shuffle is enabled,
      * shuffles upNext and saves original order.
      *
@@ -159,10 +160,22 @@ class QueueManager {
         shuffle: Boolean = false,
         outgoing: Track? = null,
     ): Track? {
-        if (tracks.isEmpty() || startIndex !in tracks.indices) return null
+        // No track picked (PLAY_ALL_START) and shuffling: start anywhere and
+        // queue every other track, before it as well as after. Otherwise the
+        // start track and what follows it (no track picked: the first).
+        val anywhere = startIndex == PLAY_ALL_START && shuffle
+        val start = when {
+            anywhere -> shufflePlayStartIndex(tracks.size)
+            startIndex == PLAY_ALL_START -> 0
+            else -> startIndex
+        }
+        if (tracks.isEmpty() || start !in tracks.indices) return null
 
-        val trackToPlay = tracks[startIndex]
-        val remaining = tracks.subList(startIndex + 1, tracks.size).toMutableList()
+        val trackToPlay = tracks[start]
+        val remaining = (
+            if (anywhere) tracks.filterIndexed { i, _ -> i != start }
+            else tracks.subList(start + 1, tracks.size)
+        ).toMutableList()
 
         val leaving = outgoing?.let { outgoingFor(it) }
         leaveLap()

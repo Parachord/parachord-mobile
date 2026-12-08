@@ -158,7 +158,7 @@ class RecommendationsViewModel(
     }
 
     fun playAlbum(item: RecommendationItem) = withItemQueue(item, announceLoading = true) { q ->
-        playbackController.playQueue(q.tracks, startIndex = 0, context = q.context)
+        playbackController.playQueue(q.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = q.context)
     }
 
     fun queueAlbum(item: RecommendationItem) = withItemQueue(item, announceLoading = true) { q ->
@@ -168,7 +168,7 @@ class RecommendationsViewModel(
     fun playWeekly(item: RecommendationItem) {
         if (item.weekly == null) return
         withItemQueue(item, announceLoading = false) { q ->
-            playbackController.playQueue(q.tracks, startIndex = 0, context = q.context)
+            playbackController.playQueue(q.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = q.context)
             say(RecommendationCopy.playing(item.name))
         }
     }
@@ -181,7 +181,7 @@ class RecommendationsViewModel(
     fun weeklyCovers(id: String): StateFlow<List<String>> = weeklyCoverLoader.covers(id)
 
     fun playServicePlaylist(item: RecommendationItem) = withItemQueue(item, announceLoading = false) { q ->
-        playbackController.playQueue(q.tracks, startIndex = 0, context = q.context)
+        playbackController.playQueue(q.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = q.context)
     }
 
     fun queueServicePlaylist(item: RecommendationItem) = withItemQueue(item, announceLoading = false) { q ->
@@ -232,7 +232,7 @@ class RecommendationsViewModel(
         viewModelScope.launch {
             when (val play = listenerPlay(item.service, item.name, item.name, friendsRepository::listenerTopTracks)) {
                 is ListenerPlay.Play ->
-                    playbackController.playQueue(play.queue.tracks, startIndex = 0, context = play.queue.context)
+                    playbackController.playQueue(play.queue.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = play.queue.context)
                 is ListenerPlay.Message -> say(play.text)
             }
         }
@@ -311,7 +311,7 @@ class RecommendationsViewModel(
         viewModelScope.launch {
             try {
                 val queue = catalogQueues.artistPlay(artistName) ?: run { playbackController.showNoArtistTracks(artistName); return@launch }
-                playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
+                playbackController.playQueue(queue.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = queue.context)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e(TAG, "Failed to play top songs for '$artistName'", e)

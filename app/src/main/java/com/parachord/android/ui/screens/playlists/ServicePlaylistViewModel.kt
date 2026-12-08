@@ -120,7 +120,8 @@ class ServicePlaylistViewModel(
     fun playFrom(index: Int) {
         val list = (tracks.value as? Resource.Success)?.data ?: return
         if (list.isEmpty()) return
-        playbackController.playQueue(list, index.coerceIn(0, list.lastIndex), context = servicePlaylistContext(title, url))
+        val start = if (index == com.parachord.shared.playback.PLAY_ALL_START) index else index.coerceIn(0, list.lastIndex)
+        playbackController.playQueue(list, start, context = servicePlaylistContext(title, url))
     }
 
     fun playNext(track: TrackEntity) = playbackController.insertNext(listOf(track))

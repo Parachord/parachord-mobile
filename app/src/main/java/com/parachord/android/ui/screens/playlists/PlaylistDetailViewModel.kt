@@ -216,7 +216,7 @@ class PlaylistDetailViewModel constructor(
     }
 
     /** Play all tracks starting from the given index. */
-    fun playAll(startIndex: Int = 0) {
+    fun playAll(startIndex: Int = com.parachord.shared.playback.PLAY_ALL_START) {
         val trackList = tracks.value
         if (trackList.isEmpty()) return
         val entities = trackList.map { libraryRepository.playlistTrackToTrackEntity(it) }

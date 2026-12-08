@@ -302,7 +302,7 @@ data class IosGsTile(
 )
 
 /**
- * What a tap plays: [tracks] from the top under [context]. [shuffle] true plays
+ * What a tap plays: [tracks] from [startIndex] under [context]. [shuffle] true plays
  * them shuffled; false keeps the current setting. No tracks and a [message]:
  * show it; no tracks and no message: nothing to do.
  */
@@ -311,6 +311,7 @@ data class IosHomeQueue(
     val context: PlaybackContext?,
     val shuffle: Boolean,
     val message: String?,
+    val startIndex: Int = 0,
 )
 
 // ── The page ─────────────────────────────────────────────────────────
@@ -737,7 +738,7 @@ class IosHomeSession internal constructor(
      */
     private suspend fun run(name: String, block: suspend () -> HomeQueue): IosHomeQueue = try {
         when (val q = block()) {
-            is HomeQueue.Play -> IosHomeQueue(q.tracks, q.context, q.shuffle == true, null)
+            is HomeQueue.Play -> IosHomeQueue(q.tracks, q.context, q.shuffle == true, null, q.startIndex)
             is HomeQueue.Failed -> IosHomeQueue(emptyList(), null, false, q.message)
             HomeQueue.Empty -> STALE
         }

@@ -202,8 +202,8 @@ class HomeViewModel(
                 when (val q = queue()) {
                     is HomeQueue.Play -> {
                         val shuffle = q.shuffle
-                        if (shuffle == null) playbackController.playQueue(q.tracks, 0, q.context)
-                        else playbackController.playQueue(q.tracks, 0, q.context, shuffle)
+                        if (shuffle == null) playbackController.playQueue(q.tracks, q.startIndex, q.context)
+                        else playbackController.playQueue(q.tracks, q.startIndex, q.context, shuffle)
                     }
                     is HomeQueue.Failed -> _toastEvents.trySend(q.message)
                     HomeQueue.Empty -> emptyMessage?.let { _toastEvents.trySend(it) }

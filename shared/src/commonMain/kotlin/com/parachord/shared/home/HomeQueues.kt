@@ -10,7 +10,13 @@ import kotlinx.coroutines.CancellationException
 /** What a Home tap plays, or why it plays nothing. */
 sealed class HomeQueue {
     /** Play [tracks] from the top under [context]; [shuffle] null keeps the current setting. */
-    data class Play(val tracks: List<Track>, val context: PlaybackContext, val shuffle: Boolean? = null) : HomeQueue()
+    data class Play(
+        val tracks: List<Track>,
+        val context: PlaybackContext,
+        val shuffle: Boolean? = null,
+        /** Where it starts: no track picked ([PLAY_ALL_START]), or the Shuffle play's start. */
+        val startIndex: Int = com.parachord.shared.playback.PLAY_ALL_START,
+    ) : HomeQueue()
 
     /** The tap couldn't be played; [message] is for a toast. */
     data class Failed(val message: String) : HomeQueue()
@@ -74,7 +80,10 @@ class HomeQueues(
     suspend fun collectionRadio(): HomeQueue = loading(HomeCopy.COLLECTION_RADIO) {
         val request = collectionRadio.invoke()
         if (request == null) HomeQueue.Empty
-        else HomeQueue.Play(request.tracks, PlaybackContext(COLLECTION_CONTEXT, HomeCopy.COLLECTION_RADIO), request.shuffle ?: true)
+        else HomeQueue.Play(
+            request.tracks, PlaybackContext(COLLECTION_CONTEXT, HomeCopy.COLLECTION_RADIO), request.shuffle ?: true,
+            startIndex = request.startIndex,
+        )
     }
 
     /** Runs a load; one that throws is logged and fails with "Could not load [name]". */
