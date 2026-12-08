@@ -63,8 +63,8 @@ jobs:
       - name: Build release APK and AAB
         # bundleAutomotiveRelease: the car-only bundle for Play's Android
         # Automotive OS track (app/src/automotiveRelease). It's attached to the
-        # GitHub Release and uploaded to that track by hand; publishBundle
-        # below leaves it out (playConfigs in app/build.gradle.kts).
+        # GitHub Release, and publishBundle below uploads it to the Android
+        # Automotive OS closed track (playConfigs in app/build.gradle.kts).
         # R8 runs once per bundle in the one Gradle daemon; gradle.properties'
         # 2 GB heap ran out on main (the runner has 16 GB), so CI gets 4 GB.
         run: ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" assembleRelease bundleRelease bundleAutomotiveRelease
@@ -136,4 +136,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && env.HAS_PLAY_CREDS == 'true'
         # `alpha` is the API name for Play's default "Closed testing" track.
         # If you use a CUSTOM-named closed track, change this to that name.
+        # -Pplay.track sets the phone's track only: the car bundle goes to
+        # AUTOMOTIVE_PLAY_TRACK (app/build.gradle.kts).
         run: ./gradlew publishBundle -Pplay.track=alpha --stacktrace

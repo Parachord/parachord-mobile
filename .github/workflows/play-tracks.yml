@@ -1,0 +1,51 @@
+# Lists the app's Google Play tracks and the releases on them, by their API
+# names (the names `publishBundle` and AUTOMOTIVE_PLAY_TRACK in
+# app/build.gradle.kts use). Read-only: it opens an edit, lists the tracks and
+# deletes the edit without committing it. Prints names, version codes and
+# statuses only.
+name: List Play tracks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/play-tracks.yml
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    env:
+      HAS_PLAY_CREDS: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    steps:
+      - name: List tracks
+        if: env.HAS_PLAY_CREDS == 'true'
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PACKAGE: com.parachord.android
+        run: |
+          pip install --quiet google-auth requests
+          python3 - <<'EOF'
+          import json, os
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+
+          creds = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ["PLAY_SERVICE_ACCOUNT_JSON"]),
+              scopes=["https://www.googleapis.com/auth/androidpublisher"],
+          )
+          s = AuthorizedSession(creds)
+          base = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{os.environ['PACKAGE']}/edits"
+          edit = s.post(base).json()["id"]
+          try:
+              r = s.get(f"{base}/{edit}/tracks")
+              r.raise_for_status()
+              for t in r.json().get("tracks", []):
+                  print(f"track: {t['track']!r}")
+                  for rel in t.get("releases", []):
+                      print(f"    {rel.get('status')}: {rel.get('name', '')} {rel.get('versionCodes', [])}")
+          finally:
+              s.delete(f"{base}/{edit}")
+          EOF
