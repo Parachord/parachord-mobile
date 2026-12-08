@@ -99,6 +99,7 @@
 
 - **Dolby Atmos on a car or soundbar that decodes it.** "Prefer Dolby Atmos mixes" shows on every phone, plays Atmos where the phone or what it's connected to can, and says when nothing connected right now can. Now Playing's "Dolby Atmos" label appears only for a real Atmos mix (Android).
 - **Volume offsets**: Apple Music's works on Android; Spotify on this phone follows the phone's own volume, and its row says so.
+- **Shuffle starts anywhere.** Shuffling a playlist, album, artist or your Collection without picking a track starts on a random one, on the phones and in the car, instead of always the first.
 
 ---
 
