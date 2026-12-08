@@ -76,6 +76,11 @@ fun appleMusicDeveloperToken(): String {
     return token
 }
 
+// The Play API name of the Android Automotive OS closed testing track, which
+// the Console shows as "Parachord AAOS (closed testing)". List the app's tracks
+// with the "List Play tracks" workflow (.github/workflows/play-tracks.yml).
+val AUTOMOTIVE_PLAY_TRACK = "automotive:Parachord AAOS (closed testing)"
+
 android {
     namespace = "com.parachord.android"
     compileSdk = 36
@@ -147,19 +152,28 @@ android {
         // laid over it (the automotive feature required, `com.android.automotive`
         // declared, Android Auto's entry removed) and its own version code
         // (automotiveVersionCode below). Same package and signing as release.
-        // Play wants a car-only artifact on that track: the phone bundle marks
-        // the automotive feature optional so phones can install it.
+        // Play wants a car-only artifact on that track. Only this bundle declares
+        // the automotive feature: Play refuses a phone bundle that declares it,
+        // even as optional, beside Android Auto's metadata (CarManifestTest).
         create("automotiveRelease") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
         }
     }
 
-    // CI's `publishBundle` uploads every variant's bundle to the phone track.
-    // The automotive bundle goes to the Automotive OS track by hand for now.
+    // CI's `publishBundle` uploads each variant's bundle: the phone's to the
+    // track `play { }` below picks, the car's to the Android Automotive OS
+    // closed track. Form factor tracks carry their form factor as a prefix in
+    // Play's API (`automotive:<track>`); override with -Pplay.automotiveTrack.
+    // A prerelease tag doesn't upload a car bundle.
     playConfigs {
         register("automotiveRelease") {
-            enabled.set(false)
+            val isPrerelease = defaultConfig.versionName?.contains("-") == true
+            enabled.set(!isPrerelease)
+            track.set(
+                project.findProperty("play.automotiveTrack")?.toString()
+                    ?: AUTOMOTIVE_PLAY_TRACK,
+            )
         }
     }
 
