@@ -2646,6 +2646,9 @@ class PlaybackController constructor(
                 // isPlaying=false can trigger a false isOurTrackDone().
                 var consecutivePollTimeouts = 0
 
+                // Whether MusicKit was playing before a state it only passes through.
+                var musicKitWasPlaying = handler.isPlaying()
+
                 while (isActive && isExternalPlayback) {
                     // Actively poll JS for fresh position/duration — the
                     // playbackStateDidChange event only fires on state transitions,
@@ -2687,11 +2690,14 @@ class PlaybackController constructor(
                         actualArtworkUrl = handler.musicKitBridge.actualArtworkUrl,
                     )
 
-                    val isStalled = stateName == "stalled" || stateName == "loading"
+                    // A stall, a buffer refill or a seek mid-play shows as
+                    // buffering, not paused (musicKitShownState).
+                    val shown = musicKitShownState(stateName, wasPlaying = musicKitWasPlaying)
+                    if (!isMusicKitTransientState(stateName)) musicKitWasPlaying = playing
                     stateHolder.update {
                         copy(
-                            isPlaying = playing,
-                            isBuffering = isStalled,
+                            isPlaying = shown.isPlaying,
+                            isBuffering = shown.isBuffering,
                             position = position,
                             duration = duration,
                             // Keep previous streaming metadata during transient states

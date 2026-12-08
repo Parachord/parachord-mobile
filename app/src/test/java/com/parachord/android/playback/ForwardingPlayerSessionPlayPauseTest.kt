@@ -27,6 +27,7 @@ class ForwardingPlayerSessionPlayPauseTest {
         needsLoad: Boolean = false,
         listenerTakesResume: Boolean = false,
         controllerExternal: Boolean = external,
+        stateHolder: PlaybackStateHolder = PlaybackStateHolder().apply { update { copy(isPlaying = true) } },
     ):
         Triple<PlaybackService.ExternalPlaybackForwardingPlayer, androidx.media3.exoplayer.ExoPlayer, PlaybackController> {
         val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
@@ -37,8 +38,6 @@ class ForwardingPlayerSessionPlayPauseTest {
         every { controller.wasRecentlyUserPaused() } returns false
         every { controller.onSessionPlayPause(true) } returns listenerTakesResume
         every { controller.isExternalPlaybackActive } returns controllerExternal
-        val stateHolder = PlaybackStateHolder()
-        stateHolder.update { copy(isPlaying = true) }
         val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(delegate, controller, stateHolder)
         wrapper.externalMode = external
         return Triple(wrapper, delegate, controller)
@@ -119,16 +118,33 @@ class ForwardingPlayerSessionPlayPauseTest {
     }
 
     @Test fun `external mode on both sides sends play and pause to togglePlayPause`() {
-        val (wrapper, delegate, controller) = wrapper(external = true)
+        val state = PlaybackStateHolder().apply { update { copy(isPlaying = true) } }
+        val (wrapper, delegate, controller) = wrapper(external = true, stateHolder = state)
         wrapper.pause()
+        state.update { copy(isPlaying = false) }
         wrapper.play()
         verify(exactly = 2) { controller.togglePlayPause() }
         verify(exactly = 0) { delegate.play() }
         verify(exactly = 0) { delegate.pause() }
     }
 
-    @Test fun `a session play that comes back during togglePlayPause goes to ExoPlayer once`() {
+    @Test fun `an external play while the engine plays doesn't toggle it to pause`() {
+        // Android Auto's autoplay arriving after playback already resumed.
         val (wrapper, delegate, controller) = wrapper(external = true)
+        wrapper.play()
+        verify(exactly = 0) { controller.togglePlayPause() }
+        verify(exactly = 0) { delegate.play() }
+    }
+
+    @Test fun `an external pause while paused doesn't toggle it to play`() {
+        val (wrapper, _, controller) = wrapper(external = true, stateHolder = PlaybackStateHolder())
+        wrapper.pause()
+        verify(exactly = 0) { controller.togglePlayPause() }
+    }
+
+    @Test fun `a session play that comes back during togglePlayPause goes to ExoPlayer once`() {
+        // A user's play while paused; the controller's own play echoes back.
+        val (wrapper, delegate, controller) = wrapper(external = true, stateHolder = PlaybackStateHolder())
         var calls = 0
         every { controller.togglePlayPause() } answers {
             calls++

@@ -2509,6 +2509,13 @@ class PlaybackService : MediaLibraryService() {
                 Log.w(TAG, "Suppressing wrapper.play() — recent user pause (sincePauseMs=${playbackController.msSinceLastUserPause()})")
                 return
             }
+            // External-mode togglePlayPause is symmetric, so a Play while the
+            // engine plays would pause it: Android Auto's autoplay arriving
+            // after playback already resumed did exactly that.
+            if (external && !com.parachord.shared.playback.playPauseCommandToggles(play = true, isPlaying = stateHolder.state.value.isPlaying)) {
+                Log.w(TAG, "Suppressing wrapper.play() — already playing (toggle would pause)")
+                return
+            }
             if (external) { toggleOnController(); return }
             // A track on screen that ExoPlayer doesn't hold: a queue restored
             // at launch (playing skipped to the empty next item and stopped,
@@ -2547,7 +2554,7 @@ class PlaybackService : MediaLibraryService() {
             // a BT route change) would flip us to PLAYING. Suppress it.
             if (inControllerPlayPause) { super.pause(); return }
             val external = playPauseGoesToController()
-            if (external && !stateHolder.state.value.isPlaying) {
+            if (external && !com.parachord.shared.playback.playPauseCommandToggles(play = false, isPlaying = stateHolder.state.value.isPlaying)) {
                 Log.w(TAG, "Suppressing wrapper.pause() — already paused (toggle would resume)")
                 return
             }

@@ -130,4 +130,12 @@ class LoadOnPlayTest {
         assertFalse(playStartsNothing(hasCurrentTrack = false, isPlaying = false, isStarting = true))
         assertFalse(playStartsNothing(hasCurrentTrack = false, isPlaying = true, isStarting = false))
     }
+
+    @Test
+    fun `a Play or Pause command toggles only when it asks for the other state`() {
+        assertTrue(playPauseCommandToggles(play = true, isPlaying = false))
+        assertFalse(playPauseCommandToggles(play = true, isPlaying = true))
+        assertTrue(playPauseCommandToggles(play = false, isPlaying = true))
+        assertFalse(playPauseCommandToggles(play = false, isPlaying = false))
+    }
 }

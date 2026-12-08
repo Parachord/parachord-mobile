@@ -97,8 +97,8 @@ final class NowPlayingPublisher {
         // A browser-only source plays outside the app; "play" would reopen the page.
         if coord.activeEngine == .browser { return .commandFailed }
         switch command {
-        case .play: if !coord.isPlaying { coord.togglePlayPause() }
-        case .pause: if coord.isPlaying { coord.togglePlayPause() }
+        case .play: if LoadOnPlayKt.playPauseCommandToggles(play: true, isPlaying: coord.isPlaying) { coord.togglePlayPause() }
+        case .pause: if LoadOnPlayKt.playPauseCommandToggles(play: false, isPlaying: coord.isPlaying) { coord.togglePlayPause() }
         case .toggle: coord.togglePlayPause()
         case .next: coord.skipNext()
         case .previous: coord.skipPrevious()
