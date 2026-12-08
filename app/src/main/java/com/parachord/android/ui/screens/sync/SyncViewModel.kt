@@ -56,13 +56,20 @@ class SyncViewModel constructor(
         val itemCountByAxis: Map<String, Int>,   // "artists" → 84
     )
 
-    private val _syncProgress = MutableStateFlow(com.parachord.shared.sync.SyncEngine.SyncProgress(com.parachord.shared.sync.SyncEngine.SyncPhase.TRACKS))
-    val syncProgress: StateFlow<com.parachord.shared.sync.SyncEngine.SyncProgress> = _syncProgress
+    /** The running sync's progress. The sync runs in a WorkManager job, not
+     *  here (#957), so this reads the engine's own progress flow. */
+    val syncProgress: StateFlow<com.parachord.shared.sync.SyncEngine.SyncProgress> =
+        syncEngine.syncProgress.filterNotNull().stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            com.parachord.shared.sync.SyncEngine.SyncProgress(com.parachord.shared.sync.SyncEngine.SyncPhase.TRACKS),
+        )
 
-    /** True while a full sync is running — drives the Sync-settings status header
-     *  (animated indicator + disabled "Sync now"). Set by [syncNow]. */
-    private val _isSyncing = MutableStateFlow(false)
-    val isSyncing: StateFlow<Boolean> = _isSyncing
+    /** True while a sync runs, or one the user started is waiting to — drives the
+     *  Sync-settings status header (animated indicator + disabled "Sync now"). */
+    val isSyncing: StateFlow<Boolean> =
+        combine(syncEngine.syncing, syncScheduler.userSyncPending) { running, pending -> running || pending }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** Per-provider "what's synced" summary for the Sync-settings cards (#303 item
      *  10), e.g. "Liked Songs · Albums · Playlists". Refreshed by
@@ -139,30 +146,15 @@ class SyncViewModel constructor(
             }
             syncScheduler.startInAppTimer()
             syncScheduler.enableWorkManagerSync()
-            _isSyncing.value = true
-            try {
-                syncEngine.syncAll(
-                    onProgress = { progress -> _syncProgress.value = progress },
-                    providerFilter = providerId,
-                )
-            } finally {
-                _isSyncing.value = false
-            }
+            syncScheduler.runNow(providerFilter = providerId)
         }
     }
 
+    /** The user's "Sync now". It runs as a WorkManager job (#957), which keeps its
+     *  network when the screen sleeps or the app goes to the background. */
     fun syncNow() {
-        if (_isSyncing.value) return // guard: ignore taps while a sync is running
-        _isSyncing.value = true
-        viewModelScope.launch {
-            try {
-                syncEngine.syncAll(
-                    onProgress = { progress -> _syncProgress.value = progress },
-                )
-            } finally {
-                _isSyncing.value = false
-            }
-        }
+        if (isSyncing.value) return // guard: ignore taps while a sync is running
+        syncScheduler.runNow()
     }
 
     /**

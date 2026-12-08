@@ -2,11 +2,11 @@ package com.parachord.android.sync
 
 import android.content.Context
 import com.parachord.shared.platform.Log
-import android.widget.Toast
 import androidx.work.*
 import com.parachord.android.data.store.SettingsStore
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
 
 class SyncScheduler constructor(
@@ -17,14 +17,11 @@ class SyncScheduler constructor(
     companion object {
         private const val TAG = "SyncScheduler"
         private const val IN_APP_INTERVAL_MS = 15 * 60 * 1000L
-        private const val MIN_SYNC_GAP_MS = 10 * 60 * 1000L
+        private const val USER_WORK_NAME = "library_sync_now"
+        private const val TIMER_WORK_NAME = "library_sync_timer"
     }
 
-    // Default, NOT Main: syncAll must not run on the main thread. On Main, the
-    // 10-min watchdog's TimeoutCancellationException is posted to the main looper
-    // and can't be delivered while the sync body is busy, so a hang can never
-    // self-recover (the WorkManager worker runs off-Main and never wedged — the
-    // dispatcher was the differentiator). The Toast below marshals to Main itself.
+    // Only the timer's loop runs here; every sync itself runs in [LibrarySyncWorker].
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var timerJob: Job? = null
 
@@ -45,43 +42,43 @@ class SyncScheduler constructor(
         Log.d(TAG, "In-app sync timer stopped")
     }
 
-    private suspend fun runBackgroundSync() {
-        val settings = settingsStore.getSyncSettings()
-        // Spotify-only flag; see isAnySyncProviderEnabled (#377).
-        if (!com.parachord.shared.sync.isAnySyncProviderEnabled(
-                settings.enabled,
-                settingsStore.getEnabledSyncProviders(),
-            )
-        ) {
-            return
-        }
+    /**
+     * The in-app timer's sync, as a job: [LibrarySyncWorker] skips it when the
+     * last sync was recent, and shows the "Synced" toast when it changed something.
+     */
+    private fun runBackgroundSync() {
+        enqueueOneTime(TIMER_WORK_NAME, LibrarySyncWorker.TRIGGER_TIMER, providerFilter = null)
+    }
 
-        val lastSync = settingsStore.lastSyncAtFlow.first()
-        if (System.currentTimeMillis() - lastSync < MIN_SYNC_GAP_MS) {
-            Log.d(TAG, "Skipping background sync — last sync was recent")
-            return
-        }
+    /**
+     * A sync the user started (Sync now, or a service just turned on), as a
+     * WorkManager job rather than a coroutine in the app (#957). A running job
+     * keeps its network while the screen is off or the app is in the background;
+     * a coroutine there lost it under battery optimization ("Unable to resolve
+     * host api.spotify.com") and the sync failed. A second tap while one is
+     * pending or running is ignored ([ExistingWorkPolicy.KEEP]).
+     */
+    fun runNow(providerFilter: String? = null) {
+        enqueueOneTime(USER_WORK_NAME, LibrarySyncWorker.TRIGGER_USER, providerFilter)
+    }
 
-        try {
-            val result = syncEngine.syncAll()
-            if (result.success) {
-                val added = result.tracks.added + result.albums.added +
-                    result.artists.added + result.playlists.added
-                val removed = result.tracks.removed + result.albums.removed +
-                    result.artists.removed + result.playlists.removed
-                if (added > 0 || removed > 0) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            context,
-                            "Synced: +$added added, -$removed removed",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Background sync failed", e)
-        }
+    /** True while a sync the user started is queued or running. */
+    val userSyncPending: Flow<Boolean> =
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(USER_WORK_NAME)
+            .map { infos -> infos.any { !it.state.isFinished } }
+
+    private fun enqueueOneTime(name: String, trigger: String, providerFilter: String?) {
+        val input = Data.Builder().putString(LibrarySyncWorker.KEY_TRIGGER, trigger)
+        if (providerFilter != null) input.putString(LibrarySyncWorker.KEY_PROVIDER, providerFilter)
+        // Not expedited: on Android 11 and older an expedited job must run as a
+        // foreground service with its own notification. Queued while the app is
+        // in use, the job starts at once anyway.
+        val builder = OneTimeWorkRequestBuilder<LibrarySyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(input.build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+        WorkManager.getInstance(context).enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, builder.build())
+        Log.d(TAG, "Sync queued as a job ($trigger${providerFilter?.let { ", $it" } ?: ""})")
     }
 
     fun enableWorkManagerSync() {
