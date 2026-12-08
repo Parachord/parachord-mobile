@@ -3,8 +3,9 @@
     The Android Automotive bundle (`bundleAutomotiveRelease`), for Play's
     "Android Automotive OS only" track. Merged over src/main's manifest; the
     phone bundle never sees it. Google's rules for that track:
-    - android.hardware.type.automotive must be required or unset (main marks
-      it optional so phones install the same code);
+    - android.hardware.type.automotive must be required or unset. Only this
+      bundle declares it: Play refuses a phone bundle that declares it (even
+      as optional) beside Android Auto's car metadata;
     - an Android Automotive media app declares `com.android.automotive`, and
       not Android Auto's `com.google.android.gms.car.application`;
     - no hardware a car may lack may be required (screen orientation, Wi-Fi,
@@ -17,8 +18,7 @@
 
     <uses-feature
         android:name="android.hardware.type.automotive"
-        android:required="true"
-        tools:replace="android:required" />
+        android:required="true" />
 
     <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
     <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
