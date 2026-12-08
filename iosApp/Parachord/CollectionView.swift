@@ -145,7 +145,7 @@ final class CollectionModel {
         Task {
             guard let q = try? await container.collectionAlbumQueue(album: a) else { return }
             if queue { q.tracks.forEach { coordinator.addToQueue($0) } }
-            else { coordinator.setQueue(q.tracks, startIndex: 0, context: q.context) }
+            else { coordinator.setQueue(q.tracks, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: q.context) }
         }
     }
     func albumShown(_ a: IosCollectionAlbum) { container.collectionAlbumShown(album: a) }
@@ -538,7 +538,7 @@ struct CollectionView: View {
         Task {
             guard let r = try? await IosContainer.companion.shared.friendTopTracksPlay(
                 service: f.service, username: f.username, name: f.displayName) else { return }
-            if let q = r.queue { coordinator.setQueue(q.tracks, startIndex: 0, context: q.context) }
+            if let q = r.queue { coordinator.setQueue(q.tracks, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: q.context) }
             if let m = r.message { coordinator.notice = QueuePlaybackCoordinator.Notice(message: m) }
         }
     }

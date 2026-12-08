@@ -443,7 +443,7 @@ private func recPlay(_ result: IosRecQueueResult, coordinator: QueuePlaybackCoor
                      say: (String) -> Void) {
     if let q = result.queue {
         if queue { q.tracks.forEach { coordinator.addToQueue($0) } }
-        else { coordinator.setQueue(q.tracks, startIndex: 0, context: q.context) }
+        else { coordinator.setQueue(q.tracks, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: q.context) }
     }
     if let m = result.message { say(m) }
 }
@@ -484,7 +484,7 @@ private struct RecCardFor: View {
         actions.say(copy.loading(name: item.name))
         Task {
             if let q = try? await container.albumQueue(title: item.name, artist: albumArtist) {
-                coordinator.setQueue(q.tracks, startIndex: 0, context: q.context)
+                coordinator.setQueue(q.tracks, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: q.context)
             } else {
                 actions.say(copy.couldntLoad(name: item.name))
             }

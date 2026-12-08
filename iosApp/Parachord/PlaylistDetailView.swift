@@ -228,7 +228,7 @@ struct PlaylistDetailView: View {
             }
 
             HStack(spacing: 10) {
-                Button { coordinator.setQueue(model.trackEntities, startIndex: 0, context: playlistContext) } label: {
+                Button { coordinator.setQueue(model.trackEntities, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: playlistContext) } label: {
                     Label("Play All", systemImage: "play.fill").font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white).padding(.horizontal, 22).frame(height: 40)
                         .background(PC.fillAccent, in: Capsule())
@@ -637,7 +637,7 @@ struct PlaylistsScreen: View {
             let tracks = (try? await container.getPlaylistTracksOnce(id: p.id)) ?? []
             let entities = tracks.map { pcTrack(from: $0) }
             guard !entities.isEmpty else { return }
-            coordinator.setQueue(entities, startIndex: 0, context: PlaybackContext(type: "playlist", name: p.name, id: p.id))
+            coordinator.setQueue(entities, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: PlaybackContext(type: "playlist", name: p.name, id: p.id))
         }
     }
 
@@ -1207,7 +1207,7 @@ struct SavedPlaylistDetailView: View {
                     .padding(.horizontal, 24)
             }
             HStack(spacing: 10) {
-                Button { coordinator.setQueue(model.entities, startIndex: 0, context: ctx) } label: {
+                Button { coordinator.setQueue(model.entities, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: ctx) } label: {
                     Label("Play All", systemImage: "play.fill").font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white).padding(.horizontal, 22).frame(height: 40)
                         .background(PC.fillAccent, in: Capsule())

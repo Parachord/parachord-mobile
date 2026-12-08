@@ -208,7 +208,7 @@ class PopOfTheTopsViewModel constructor(
         viewModelScope.launch {
             try {
                 val queue = catalogQueues.album(albumTitle, albumArtist) ?: run { playbackController.showAlbumNotLoadable(albumTitle); return@launch }
-                playbackController.playQueue(queue.tracks, startIndex = 0, context = queue.context)
+                playbackController.playQueue(queue.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = queue.context)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e("PopOfTheTopsVM", "Failed to play album '$albumTitle'", e)

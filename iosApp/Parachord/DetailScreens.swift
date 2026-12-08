@@ -625,7 +625,7 @@ struct AlbumScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 if !model.entities.isEmpty {
-                    Button { coordinator.setQueue(model.entities, startIndex: 0, context: albumContext) } label: {
+                    Button { coordinator.setQueue(model.entities, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: albumContext) } label: {
                         Label("Play All", systemImage: "play.fill")
                             .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
                             .padding(.horizontal, 28).frame(height: 48)
@@ -1109,7 +1109,7 @@ struct ArtistScreen: View {
 
     private var cta: some View {
         Button {
-            if !model.topEntities.isEmpty { coordinator.setQueue(model.topEntities, startIndex: 0, context: artistContext) }
+            if !model.topEntities.isEmpty { coordinator.setQueue(model.topEntities, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: artistContext) }
         } label: {
             Label("Play Top Tracks", systemImage: "play.fill")
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)

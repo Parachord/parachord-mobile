@@ -58,7 +58,7 @@ class HomeQueuesTest {
     @Test
     fun `collection radio shuffles by default`() = runTest {
         val r = queues(radio = CarPlayRequest(listOf(track("a")), 0, null)).collectionRadio()
-        assertEquals(HomeQueue.Play(listOf(track("a")), PlaybackContext(COLLECTION_CONTEXT, HomeCopy.COLLECTION_RADIO), shuffle = true), r)
+        assertEquals(HomeQueue.Play(listOf(track("a")), PlaybackContext(COLLECTION_CONTEXT, HomeCopy.COLLECTION_RADIO), shuffle = true, startIndex = 0), r)
         assertIs<HomeQueue.Empty>(queues().collectionRadio())
     }
 

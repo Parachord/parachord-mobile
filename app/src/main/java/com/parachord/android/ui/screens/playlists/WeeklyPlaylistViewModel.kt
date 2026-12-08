@@ -165,7 +165,7 @@ class WeeklyPlaylistViewModel constructor(
     fun resolveVisibleTrack(track: TrackEntity): Job =
         trackResolverCache.resolveInBackground(listOf(track), backfillDb = false)
 
-    fun playAll(startIndex: Int = 0) {
+    fun playAll(startIndex: Int = com.parachord.shared.playback.PLAY_ALL_START) {
         val trackList = tracks.value
         if (trackList.isEmpty()) return
         val label = if (contextType == "weekly-jam") "Weekly Jams" else "Weekly Exploration"

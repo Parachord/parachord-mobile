@@ -136,7 +136,7 @@ fun ServicePlaylistScreen(
                     if (tracksState is Resource.Success) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Button(
-                                onClick = { viewModel.playFrom(0) },
+                                onClick = { viewModel.playFrom(com.parachord.shared.playback.PLAY_ALL_START) },
                                 shape = RoundedCornerShape(24.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = FillAccent, contentColor = Color.White),
                             ) {

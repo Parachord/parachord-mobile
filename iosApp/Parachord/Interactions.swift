@@ -316,7 +316,7 @@ private struct PCAlbumMenuItems: View {
             if queue {
                 q.tracks.forEach { coordinator.addToQueue($0) }
             } else {
-                coordinator.setQueue(q.tracks, startIndex: 0, context: q.context)
+                coordinator.setQueue(q.tracks, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: q.context)
             }
         }
     }
@@ -357,7 +357,7 @@ private struct PCArtistMenuItems: View {
             if queue {
                 q.tracks.forEach { coordinator.addToQueue($0) }
             } else {
-                coordinator.setQueue(q.tracks, startIndex: 0, context: q.context)
+                coordinator.setQueue(q.tracks, startIndex: Int(ShufflePlayKt.PLAY_ALL_START), context: q.context)
             }
         }
     }
