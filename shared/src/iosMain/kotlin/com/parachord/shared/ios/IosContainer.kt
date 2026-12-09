@@ -2129,15 +2129,15 @@ class IosContainer private constructor() {
         com.parachord.shared.car.CarChildrenChanges()
     }
 
-    /** Settings → CarPlay: what a Home tile does (`play` / `open`, [com.parachord.shared.car.CarHomeTileTap]). */
+    /** Settings → CarPlay: what a Home or Recommendations tile does (`play` / `open`, [com.parachord.shared.car.CarHomeTileTap]). */
     @Throws(Throwable::class)
     suspend fun carHomeTileTap(): String = settingsStore.getCarHomeTileTap().key
 
-    /** Saves Settings → CarPlay's choice; CarPlay's Home tab is read again. */
+    /** Saves Settings → CarPlay's choice; CarPlay's Home and Recommendations tabs are read again. */
     @Throws(Throwable::class)
     suspend fun setCarHomeTileTap(key: String) {
         settingsStore.setCarHomeTileTap(com.parachord.shared.car.CarHomeTileTap.fromKey(key))
-        carChildrenChanges.notify(com.parachord.shared.car.CarIds.HOME)
+        com.parachord.shared.car.carTileTapParents.forEach { carChildrenChanges.notify(it) }
     }
 
     /** Settings → CarPlay's words and choices, from the shared [com.parachord.shared.car.CarSettingsCopy]. */
@@ -2158,7 +2158,7 @@ class IosContainer private constructor() {
             // A friend's late recent or top list, or a cover found after the page was
             // drawn: CarPlay rebuilds that list if it's on screen (CarBrowseTemplates).
             onChildrenChanged = carChildrenChanges::notify,
-            // Settings → CarPlay: whether a Home tile plays or opens its page.
+            // Settings → CarPlay: whether a Home or Recommendations tile plays or opens its page.
             homeTileTap = { settingsStore.getCarHomeTileTap() },
             source = com.parachord.shared.car.daoCarLibrarySource(trackDao, playlistDao, playlistTrackDao, libraryRepository, collectionRepository),
             // The artist page's Top 10: the phone's artist menu's own list.
@@ -6407,5 +6407,5 @@ data class IosScrobblerStatus(
     val listenBrainzLine: String?,
 )
 
-/** One choice of Settings → CarPlay's "Tapping a Home tile" (shared `CarSettingsCopy`). */
+/** One choice of Settings → CarPlay's tile setting (shared `CarSettingsCopy`). */
 data class IosCarHomeTileChoice(val key: String, val label: String, val detail: String)

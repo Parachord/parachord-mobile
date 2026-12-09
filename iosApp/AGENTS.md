@@ -1528,9 +1528,11 @@ Playlists, drawn from the shared `CarBrowse` root with desktop's tab icons
 (shared `carTabIcon` / `carTabAppIcon`, rendered through `PCIcon`). Re-selecting
 a tab refreshes it. Home is Collection Radio, Jump back in, Made from your
 listening, Your playlists, Fresh Drops, Critical Darlings and On air now; a
-Home tile plays on tap, or, with Settings → CarPlay → "Tapping a Home tile" set to
-"Opens its page" (shared `CarHomeTileTap`, `GeneralTab.carPlaySection`), a playlist,
-Recent Loves or an album you have opens its page; the Playlists tab always opens a playlist;
+Home or Recommendations tile plays on tap, or, with Settings → CarPlay → "Tapping a
+tile on Home or Recommendations" set to "Opens its page" (shared `CarHomeTileTap`,
+`GeneralTab.carPlaySection`), a Home playlist, Recent Loves or an album you have
+opens its page, and every Recommendations tile opens one (an artist's page, an
+album you have, else the tracks it would play); the Playlists tab always opens a playlist;
 Collection lists Collection Radio, Artists, Albums, Tracks (Shuffle, then every
 song A-Z) and Friends. Friends is the phone's Recently Active list (shared
 `CollectionSort` `ACTIVE`: played something in the last 14 days, newest first),

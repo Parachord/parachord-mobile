@@ -1083,7 +1083,7 @@ val androidModule = module {
         com.parachord.shared.car.CarBrowse(
             // A friend's list that landed after their page was built: the car reads the page again.
             onChildrenChanged = get<com.parachord.shared.car.CarChildrenChanges>()::notify,
-            // Settings → Auto: whether a Home tile plays or opens its page.
+            // Settings → Auto: whether a Home or Recommendations tile plays or opens its page.
             homeTileTap = { get<SettingsStore>().getCarHomeTileTap() },
             source = com.parachord.shared.car.daoCarLibrarySource(get(), get(), get(), get(), get()),
             // The artist page's Top 10 decides whether it can offer that row, so it

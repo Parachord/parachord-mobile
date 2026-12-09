@@ -509,10 +509,13 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        // Settings → Auto changed what a Home tile does: the car reads Home again.
+        // Settings → Auto changed what a tile does: the car reads Home, Recommendations
+        // and their See all folders again.
         serviceScope.launch {
             settingsStore.carHomeTileTap.distinctUntilChanged().drop(1).collect {
-                mediaSession?.notifyChildrenChanged(com.parachord.shared.car.CarIds.HOME, Int.MAX_VALUE, null)
+                com.parachord.shared.car.carTileTapParents.forEach { parent ->
+                    mediaSession?.notifyChildrenChanged(parent, Int.MAX_VALUE, null)
+                }
             }
         }
 

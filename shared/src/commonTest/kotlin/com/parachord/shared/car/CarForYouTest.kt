@@ -310,4 +310,110 @@ class CarForYouTest {
         browse.children(CarIds.RECOMMENDATIONS)
         assertNotNull(browse.playRequest(CarIds.forYouItem("ALBUM", "a")))
     }
+
+    @Test
+    fun `with tiles set to open — every recommendation opens a page and the page plays its queue`() = runTest {
+        val owned = listOf(
+            Track(id = "o1", title = "First", artist = "Artist o", album = "Owned", trackNumber = 1),
+            Track(id = "o2", title = "Second", artist = "Artist o", album = "Owned", trackNumber = 2),
+        )
+        val library = object : CarLibrarySource {
+            override suspend fun playlists() = emptyList<com.parachord.shared.model.Playlist>()
+            override suspend fun playlist(id: String) = null
+            override suspend fun playlistTracks(playlistId: String) = emptyList<com.parachord.shared.model.PlaylistTrack>()
+            override suspend fun collectionTracks() = owned
+            override suspend fun songs() = owned
+            override suspend fun collectionRadioTracks() = owned
+            override fun toTrack(row: com.parachord.shared.model.PlaylistTrack): Track = Track(id = "t", title = "", artist = "")
+        }
+        val weekly = RecommendationItem(type = RecommendationType.PLAYLIST, id = "p", name = "Weekly Jams")
+        val state = page(
+            section(
+                RecommendationType.ALBUM, "Albums",
+                row("type:album", RecommendationType.ALBUM, listOf(album("o", name = "Owned", artist = "Artist o"), album("n"))),
+            ),
+            section(RecommendationType.ARTIST, "Artists", row("type:artist", RecommendationType.ARTIST, listOf(artistItem("x")))),
+            section(RecommendationType.PLAYLIST, "Playlists", row("type:playlist", RecommendationType.PLAYLIST, listOf(weekly))),
+        )
+        val queue = listOf(Track(id = "q1", title = "One", artist = "Artist n"), Track(id = "q2", title = "Two", artist = "Artist n"))
+        val asked = mutableListOf<String>()
+        val source = object : CarRecommendationSource {
+            override suspend fun page() = state
+            override suspend fun playItem(
+                row: RecommendationRow,
+                item: RecommendationItem,
+                rowItems: List<RecommendationItem>,
+            ): com.parachord.shared.recommendations.RecommendationPlay {
+                asked += item.id
+                return com.parachord.shared.recommendations.RecommendationPlay.Play(
+                    CatalogQueue(queue, PlaybackContext(type = "album", name = item.name)),
+                )
+            }
+        }
+        val b = CarBrowse(
+            library, source,
+            artistTopSongs = { name -> CatalogQueue(queue, com.parachord.shared.playback.CatalogQueues.artistContext(name)) },
+            homeTileTap = { CarHomeTileTap.OPEN },
+        )
+
+        val tiles = b.children(CarIds.RECOMMENDATIONS).filter { it.kind == CarItemKind.RECOMMENDATION }
+        assertEquals(4, tiles.size)
+        assertTrue(tiles.all { it.isBrowsable && !it.isPlayable })
+        // A car that cached a tile's id finds it opening too.
+        val notOwned = CarIds.forYouItem("ALBUM", "n")
+        assertTrue(b.item(notOwned)!!.isBrowsable)
+
+        // An artist: their artist page.
+        val artistPage = b.children(CarIds.forYouItem("ARTIST", "x"))
+        assertEquals("Play top 10 tracks", artistPage.first().title)
+        assertEquals(b.children(CarIds.artistNamed("Artist x")), artistPage)
+        // An album you have: its album page.
+        assertEquals(b.children(b.children(CarIds.ALBUMS).single().id), b.children(CarIds.forYouItem("ALBUM", "o")))
+        assertTrue(asked.isEmpty())
+
+        // An album you don't have: Play, Shuffle, then the tracks it would play.
+        val rows = b.children(notOwned).filter { it.kind != CarItemKind.ARTIST }
+        assertEquals(listOf("Play", "Shuffle", "One", "Two"), rows.map { it.title })
+        assertEquals("2 tracks", rows[0].subtitle)
+        val fromSecond = (b.tap(rows[3].id) as CarTap.Play).request
+        assertEquals(listOf("q1", "q2"), fromSecond.tracks.map { it.id })
+        assertEquals(1, fromSecond.startIndex)
+        val shuffled = (b.tap(rows[1].id) as CarTap.Play).request
+        assertEquals(true, shuffled.shuffle)
+        assertEquals(com.parachord.shared.playback.PLAY_ALL_START, shuffled.startIndex)
+        assertEquals(0, (b.tap(rows[0].id) as CarTap.Play).request.startIndex)
+        // The page and its rows read one lookup.
+        assertEquals(listOf("n"), asked)
+
+        // A playlist: its tracks too.
+        assertEquals(listOf("Play", "Shuffle", "One", "Two"), b.children(CarIds.forYouItem("PLAYLIST", "p")).map { it.title })
+    }
+
+    @Test
+    fun `an opened recommendation with nothing to play says why when tapped`() = runTest {
+        val state = page(
+            section(RecommendationType.ALBUM, "Albums", row("type:album", RecommendationType.ALBUM, listOf(album("a")))),
+        )
+        val b = CarBrowse(
+            FakeSourceForYou(),
+            FakeRecommendations(state, answer = com.parachord.shared.recommendations.RecommendationPlay.Message("Couldn’t load Album a")),
+            homeTileTap = { CarHomeTileTap.OPEN },
+        )
+        val id = CarIds.forYouItem("ALBUM", "a")
+        val rows = b.children(id)
+        assertEquals(listOf("Play"), rows.map { it.title })
+        assertEquals("Couldn’t load Album a", rows.single().subtitle)
+        assertEquals(CarTap.Say("Couldn’t load Album a"), b.tap(rows.single().id))
+    }
+
+    @Test
+    fun `recommendation rows round-trip their tile — and other ids don't parse`() {
+        val tile = CarIds.forYouItem("ALBUM", "mbid:with:colons")
+        assertEquals(tile, CarIds.forYouPlayTileOrNull(CarIds.forYouPlay(tile)))
+        assertEquals(tile, CarIds.forYouShuffleTileOrNull(CarIds.forYouShuffle(tile)))
+        assertEquals(tile to 3, CarIds.parseForYouTrack(CarIds.forYouTrack(tile, 3)))
+        assertNull(CarIds.forYouItemKeyOrNull(CarIds.forYouPlay(tile)))
+        assertNull(CarIds.forYouPlayTileOrNull("for-you-play:browse:home"))
+        assertNull(CarIds.parseForYouTrack("for-you-track:x:$tile"))
+    }
 }

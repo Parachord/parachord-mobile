@@ -109,7 +109,7 @@ final class SettingsViewModel {
     var themeMode = "system"
     var scrobblingEnabled = false
     var persistQueue = true   // "Remember queue" (#220) — default on, Android parity
-    /// Settings → CarPlay: what a Home tile does (`play` / `open`, shared `CarHomeTileTap`).
+    /// Settings → CarPlay: what a Home or Recommendations tile does (`play` / `open`, shared `CarHomeTileTap`).
     var carHomeTileTap = "play"
     /// Its choices and words, from the shared `CarSettingsCopy`.
     let carHomeTileChoices: [IosCarHomeTileChoice] = IosContainer.companion.shared.carHomeTileChoices()

@@ -162,6 +162,9 @@ object CarIds {
     const val COLLECTION_RADIO = "action:collection-radio"
 
     private const val FOR_YOU_ITEM_PREFIX = "for-you:"
+    private const val FOR_YOU_PLAY_PREFIX = "for-you-play:"
+    private const val FOR_YOU_SHUFFLE_PREFIX = "for-you-shuffle:"
+    private const val FOR_YOU_TRACK_PREFIX = "for-you-track:"
     private const val SEE_ALL_PREFIX = "see-all:"
     private const val JUMP_PREFIX = "jump:"
     private const val MIX_PREFIX = "mix:"
@@ -276,6 +279,32 @@ object CarIds {
         val type = rest.substringBefore(':', missingDelimiterValue = "").ifEmpty { return null }
         val itemId = rest.substringAfter(':', missingDelimiterValue = "").ifEmpty { return null }
         return type to itemId
+    }
+
+    /**
+     * A recommendation's page rows (Settings → Auto: Opens its page): Play, Shuffle
+     * and a track, each carrying the [forYouItem] tile id it belongs to. A track is
+     * its index in the recommendation's queue, which [CarBrowse] keeps for a while
+     * after the page is built, so the row and the tap read the same queue.
+     */
+    fun forYouPlay(tileId: String) = "$FOR_YOU_PLAY_PREFIX$tileId"
+    fun forYouShuffle(tileId: String) = "$FOR_YOU_SHUFFLE_PREFIX$tileId"
+    fun forYouTrack(tileId: String, index: Int) = "$FOR_YOU_TRACK_PREFIX$index:$tileId"
+
+    internal fun forYouPlayTileOrNull(id: String) =
+        id.takeIf { it.startsWith(FOR_YOU_PLAY_PREFIX) }?.removePrefix(FOR_YOU_PLAY_PREFIX)
+            ?.takeIf { forYouItemKeyOrNull(it) != null }
+    internal fun forYouShuffleTileOrNull(id: String) =
+        id.takeIf { it.startsWith(FOR_YOU_SHUFFLE_PREFIX) }?.removePrefix(FOR_YOU_SHUFFLE_PREFIX)
+            ?.takeIf { forYouItemKeyOrNull(it) != null }
+
+    /** (tile id, index) from [forYouTrack]. */
+    internal fun parseForYouTrack(id: String): Pair<String, Int>? {
+        if (!id.startsWith(FOR_YOU_TRACK_PREFIX)) return null
+        val rest = id.removePrefix(FOR_YOU_TRACK_PREFIX)
+        val index = rest.substringBefore(':', missingDelimiterValue = "").toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val tile = rest.substringAfter(':', missingDelimiterValue = "").takeIf { forYouItemKeyOrNull(it) != null } ?: return null
+        return tile to index
     }
 
     /**
@@ -634,6 +663,9 @@ sealed class CarTap {
 /** How long a "nothing to play" answer stands for a second ask for the same row. */
 private const val SAY_REUSE_MS = 5_000L
 
+/** How long a Recommendations tile's queue is kept, so its page's rows play what the page listed. */
+private const val FOR_YOU_QUEUE_KEEP_MS = 10 * 60_000L
+
 /** One tile of the car's For You tab: an item and the row it came from. */
 data class CarForYouEntry(val row: RecommendationRow, val item: RecommendationItem)
 
@@ -772,9 +804,9 @@ class CarBrowse(
     private val backgroundScope: kotlinx.coroutines.CoroutineScope =
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
     /**
-     * Settings → Auto (CarPlay on iOS): whether a Home tile plays or opens its page
-     * ([CarHomeTileTap]). Read each time Home is built, so a change shows on the
-     * next read of the tab.
+     * Settings → Auto (CarPlay on iOS): whether a Home or Recommendations tile plays
+     * or opens its page ([CarHomeTileTap]). Read each time a tab is built, so a change
+     * shows on the next read of the tab.
      */
     private val homeTileTap: suspend () -> CarHomeTileTap = { CarHomeTileTap.DEFAULT },
 ) {
@@ -783,6 +815,8 @@ class CarBrowse(
         CarIds.seeAllKeyOrNull(parentId)?.let { return seeAllChildren(it) }
         // A Home tile opened as a page (Settings → Auto: Opens its page) lists that page.
         homeTilePage(parentId)?.let { return children(it) }
+        // …and so does a Recommendations tile.
+        if (CarIds.forYouItemKeyOrNull(parentId) != null) return forYouChildren(parentId)
         CarIds.playlistIdOrNull(parentId)?.let { return playlistChildren(it) }
         CarIds.albumKeyOrNull(parentId)?.let { return albumChildren(it) }
         CarIds.artistKeyOrNull(parentId)?.let { return artistChildren(it) }
@@ -840,7 +874,8 @@ class CarBrowse(
                 ?: savedFriends().firstOrNull { it.id == friendId }?.let { friendItem(it) }
         }
         CarIds.forYouItemKeyOrNull(id)?.let {
-            return forYouEntry(id)?.let { entry -> forYouTile(entry, id) }
+            val opens = homeTileTap() == CarHomeTileTap.OPEN
+            return forYouEntry(id)?.let { entry -> forYouTile(entry, id, opens = opens) }
         }
         CarIds.albumKeyOrNull(id)?.let { key ->
             return albumGroups().firstOrNull { it.key == key }?.let { albumItem(it) }
@@ -883,6 +918,13 @@ class CarBrowse(
             home
         } else if (CarIds.forYouItemKeyOrNull(id) != null) {
             forYouTap(id)
+        } else if (CarIds.forYouPlayTileOrNull(id) != null) {
+            forYouTap(CarIds.forYouPlayTileOrNull(id)!!)
+        } else if (CarIds.forYouShuffleTileOrNull(id) != null) {
+            forYouTap(CarIds.forYouShuffleTileOrNull(id)!!, shuffle = true)
+        } else if (CarIds.parseForYouTrack(id) != null) {
+            val (tile, index) = CarIds.parseForYouTrack(id)!!
+            forYouTap(tile, startIndex = index)
         } else {
             val request = playRequestOrNull(id)
             when {
@@ -972,6 +1014,9 @@ class CarBrowse(
             id == CarIds.TRACKS_SHUFFLE ||
             CarIds.trackIdOrNull(id) != null ||
             CarIds.forYouItemKeyOrNull(id) != null ||
+            CarIds.forYouPlayTileOrNull(id) != null ||
+            CarIds.forYouShuffleTileOrNull(id) != null ||
+            CarIds.parseForYouTrack(id) != null ||
             CarIds.seeAllKeyOrNull(id) != null ||
             id == CarIds.HOME_LOVES ||
             CarIds.jumpKeyOrNull(id) != null ||
@@ -1219,6 +1264,8 @@ class CarBrowse(
         // page actually holds (the phone's per-type budget is what the old flat list needed).
         val entries = carForYouTiles(page, cap = CAR_SEE_ALL_CAP, budgeted = false)
         if (entries.isEmpty()) return emptyList()
+        // Settings → Auto: every recommendation has a page, so every tile opens it.
+        val opens = homeTileTap() == CarHomeTileTap.OPEN
         val arts = entries.map { entry ->
             val found = try {
                 recommendations?.imageFor(entry.item)
@@ -1252,6 +1299,7 @@ class CarBrowse(
                         entries[index],
                         CarIds.forYouItem(type.name, entries[index].item.id),
                         arts[index],
+                        opens,
                     )
                 },
                 group = carForYouGroup(type),
@@ -1735,22 +1783,93 @@ class CarBrowse(
             .firstOrNull { it.item.type.name == type && it.item.id == itemId }
     }
 
-    /** A For You tile: its queue, or the service's reason there is none. */
-    private suspend fun forYouTap(id: String): CarTap {
-        val entry = forYouEntry(id) ?: return CarTap.Say(CarMessages.NOTHING_TO_PLAY)
-        val source = recommendations ?: return CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+    /**
+     * A For You tile: its queue, or the service's reason there is none. A row of the
+     * tile's page ([forYouChildren]) plays the same queue, from [startIndex] or shuffled.
+     */
+    private suspend fun forYouTap(id: String, startIndex: Int = 0, shuffle: Boolean? = null): CarTap =
+        when (val answer = forYouAnswer(id)) {
+            null -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+            is com.parachord.shared.recommendations.RecommendationPlay.Play -> {
+                val tracks = answer.queue.tracks
+                if (tracks.isEmpty()) CarTap.Say(CarMessages.NOTHING_TO_PLAY)
+                else CarTap.Play(
+                    CarPlayRequest(
+                        tracks,
+                        if (shuffle == true) com.parachord.shared.playback.PLAY_ALL_START
+                        else startIndex.takeIf { it in tracks.indices } ?: 0,
+                        shuffle, answer.queue.context,
+                    ),
+                )
+            }
+            is com.parachord.shared.recommendations.RecommendationPlay.Message -> CarTap.Say(answer.text)
+        }
+
+    /**
+     * What the tile [id] plays, from the shared per-type rules. The last queue is kept
+     * for [FOR_YOU_QUEUE_KEEP_MS], so a page's rows play the tracks the page listed
+     * (an index means the same track) and a page and its tap cost one catalog lookup.
+     * Null when the tile is gone from the page.
+     */
+    private suspend fun forYouAnswer(id: String): com.parachord.shared.recommendations.RecommendationPlay? {
+        forYouQueueLock.withLock {
+            forYouQueue?.takeIf { (kept, _, at) -> kept == id && nowMs() - at <= FOR_YOU_QUEUE_KEEP_MS }
+                ?.let { return it.second }
+        }
+        val entry = forYouEntry(id) ?: return null
+        val source = recommendations ?: return null
         val answer = try {
             source.playItem(entry.row, entry.item, entry.row.items)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            return CarTap.Say(com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(entry.item.name))
+            return com.parachord.shared.recommendations.RecommendationPlay.Message(
+                com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(entry.item.name),
+            )
         }
-        return when (answer) {
-            is com.parachord.shared.recommendations.RecommendationPlay.Play ->
-                if (answer.queue.tracks.isEmpty()) CarTap.Say(CarMessages.NOTHING_TO_PLAY)
-                else CarTap.Play(CarPlayRequest(answer.queue.tracks, 0, null, answer.queue.context))
-            is com.parachord.shared.recommendations.RecommendationPlay.Message -> CarTap.Say(answer.text)
+        if (answer is com.parachord.shared.recommendations.RecommendationPlay.Play && answer.queue.tracks.isNotEmpty()) {
+            forYouQueueLock.withLock { forYouQueue = Triple(id, answer, nowMs()) }
+        }
+        return answer
+    }
+
+    private var forYouQueue: Triple<String, com.parachord.shared.recommendations.RecommendationPlay, Long>? = null
+    private val forYouQueueLock = Mutex()
+
+    /**
+     * A Recommendations tile's page (Settings → Auto: Opens its page). An artist opens
+     * their artist page and an album in the Collection its album page. Any other album,
+     * and a playlist, lists the tracks the tile would play: Play, Shuffle, then each
+     * track. With nothing to play, its one row says why when tapped.
+     */
+    private suspend fun forYouChildren(id: String): List<CarItem> {
+        val entry = forYouEntry(id) ?: return emptyList()
+        val item = entry.item
+        if (item.type == RecommendationType.ARTIST) return children(CarIds.artistNamed(item.name))
+        val artist = item.artist.orEmpty()
+        if (item.type == RecommendationType.ALBUM) {
+            HomeTileAlbums().keyOf(item.name, artist)?.let { return children(CarIds.album(it)) }
+        }
+        val answer = forYouAnswer(id)
+        val tracks = (answer as? com.parachord.shared.recommendations.RecommendationPlay.Play)?.queue?.tracks.orEmpty()
+        if (tracks.isEmpty()) {
+            val why = (answer as? com.parachord.shared.recommendations.RecommendationPlay.Message)?.text
+                ?: CarMessages.NOTHING_TO_PLAY
+            return listOf(playRow(CarIds.forYouPlay(id), "Play", why))
+        }
+        val goToArtist = if (item.type == RecommendationType.ALBUM && artist.isNotBlank()) {
+            CollectionLibrary.nameOf(artist).takeIf {
+                it.isNotEmpty() && com.parachord.shared.metadata.hasArtistPage(artist, null)
+            }?.let { artistLinkItem(it, artist) }
+        } else null
+        val count = countOf(tracks.size, "track")
+        return buildList {
+            goToArtist?.let { add(it) }
+            add(playRow(CarIds.forYouPlay(id), "Play", count))
+            add(shuffleRow(CarIds.forYouShuffle(id), count))
+            tracks.take(CAR_PLAYLIST_CAP).forEachIndexed { index, track ->
+                add(songItem(track, CarIds.forYouTrack(id, index)))
+            }
         }
     }
 
@@ -2073,8 +2192,8 @@ class CarBrowse(
     private fun collectionFolder() =
         CarItem(CarIds.COLLECTION, "Collection", null, null, null, true, false, CarItemKind.FOLDER)
 
-    /** One For You tile: a playable card carrying the service's cover. */
-    private fun forYouTile(entry: CarForYouEntry, id: String, art: String? = null): CarItem {
+    /** One For You tile carrying the service's cover: it plays, or opens its page when [opens] (Settings → Auto). */
+    private fun forYouTile(entry: CarForYouEntry, id: String, art: String? = null, opens: Boolean = false): CarItem {
         val item = entry.item
         return CarItem(
             id = id,
@@ -2082,8 +2201,8 @@ class CarBrowse(
             subtitle = carForYouSubtitle(item),
             artworkUrl = art ?: item.imageUrl,
             album = if (item.type == RecommendationType.ALBUM) item.name else null,
-            isBrowsable = false,
-            isPlayable = true,
+            isBrowsable = opens,
+            isPlayable = !opens,
             kind = CarItemKind.RECOMMENDATION,
         )
     }
