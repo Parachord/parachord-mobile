@@ -846,7 +846,7 @@ class IosContainer private constructor() {
             libraryRepository = libraryRepository,
             providers = mapOf(
                 "chatgpt" to AiProviderEntry(chatGptProvider, "gpt-4o-mini"),
-                "claude" to AiProviderEntry(claudeProvider, "claude-sonnet-4-6-20250320"),
+                "claude" to AiProviderEntry(claudeProvider, com.parachord.shared.ai.providers.ClaudeModels.DEFAULT),
                 "gemini" to AiProviderEntry(geminiProvider, "gemini-2.0-flash"),
             ),
             metadataService = metadataService,

@@ -179,7 +179,7 @@ object PluginFields {
     /**
      * The `dynamic-select` model field — the only one a `listModels` call
      * serves, and the one the editor fetches a list for. A static `select`
-     * model field (Claude's) is found by key alone: see
+     * model field is found by key alone: see
      * [PluginManager.modelChoices].
      */
     fun modelField(fields: List<PluginManager.PluginConfigField>): PluginManager.PluginConfigField? =

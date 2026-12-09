@@ -37,7 +37,15 @@
 
 - **ChatGPT requires strict tool message ordering:** `[ASSISTANT(toolCalls), TOOL(result1), TOOL(result2), ...]`. Tool result messages must immediately follow the assistant message that requested them, paired by `tool_call_id`.
 - **History pruning can orphan tool messages.** When trimming old messages, never split an ASSISTANT+toolCalls message from its TOOL result messages. Walk backward to keep these groups intact. Add a `sanitizeHistory()` pass to remove any orphaned TOOL messages.
-- **Claude expects tool results as user messages** with `tool_result` content blocks and `tool_use_id` fields.
+- **Claude expects tool results as user messages** with `tool_result` content blocks and `tool_use_id` fields. One assistant turn's results go back in **one** user message (`claudeRequestBody`), as desktop's `claude.axe` 1.1.0 sends them.
+- **Gemini takes only the `user` and `model` roles** (`geminiContents`, desktop's `gemini.axe` 2.3.6, #962). An assistant turn is one `model` turn: a text part only if the text isn't blank, then a `functionCall` part per call. The results that follow are **one** `user` turn of `functionResponse` parts. An assistant turn with neither text nor calls is skipped, never sent as an empty part. Role `function` is refused ("Role 'function' is not supported"), which broke every message after the first tool call.
+- **Gemini's `thoughtSignature` goes back on its call.** A `functionCall` part may carry one; `geminiResponse` keeps it on the `ToolCall`, the saved history keeps it (`toolCallsJson`), and the next request sends it on that same call's part. Gemini 3 refuses a history whose calls lack their signatures; for parallel calls it signs only the first, so the calls keep their order.
+
+### Claude's Model and Token Cap
+
+- **The model list is the plug-in's** (`claude.axe` 1.1.0: `listModels` over `GET /v1/models`, falling back to `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`), read through `PluginManager.modelChoices` on both apps. Android's Settings and iOS's keep a last-resort copy of those three ids for when the plug-in isn't loaded.
+- **A saved model that no longer exists is sent as the default** (`ClaudeModels.effective`: Sonnet 4, Sonnet 3.5, Haiku 3.5, and `claude-sonnet-4-6-20250320`, an id that never existed and was the apps' old default), so nobody has to open Settings to get chat working again. `ClaudeModels.DEFAULT` (`claude-opus-5-5`) is also the AI suggestions' default on both apps.
+- **`max_tokens` is 16000** (`CLAUDE_MAX_TOKENS`), desktop's value: current models think before answering, and the thinking counts against the cap.
 
 ### AI Suggestions Caching (Stale-While-Revalidate)
 

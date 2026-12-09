@@ -14,11 +14,19 @@ data class ChatMessage(
     val toolName: String? = null,
 )
 
-/** A tool call requested by the AI. */
+/**
+ * A tool call requested by the AI.
+ *
+ * [thoughtSignature] is Gemini's opaque signature on a `functionCall` part.
+ * Gemini 3 refuses a history whose function calls lack the signatures it gave
+ * them, so it's kept with the call (and in saved history) and sent back on the
+ * same call's part. Other providers leave it null.
+ */
 data class ToolCall(
     val id: String,
     val name: String,
     val arguments: Map<String, Any?>,
+    val thoughtSignature: String? = null,
 )
 
 /** Response from an AI provider. */

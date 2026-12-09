@@ -398,7 +398,7 @@ final class SettingsViewModel {
     static let aiProviders = ["chatgpt", "claude", "gemini"]
     static let aiModelOptions: [String: [String]] = [
         "chatgpt": ["gpt-4o-mini", "gpt-4o", "gpt-4-turbo"],
-        "claude": ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022"],
+        "claude": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
         "gemini": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"],
     ]
 
