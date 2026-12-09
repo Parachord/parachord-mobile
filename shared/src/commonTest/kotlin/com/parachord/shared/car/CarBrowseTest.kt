@@ -542,6 +542,8 @@ class CarBrowseTest {
         override suspend fun playAlbum(title: String, artist: String) =
             com.parachord.shared.home.HomeQueue.Failed("no")
         override suspend fun playLoves() = com.parachord.shared.home.HomeQueue.Failed("no")
+        override suspend fun playPlaylist(id: String, name: String) =
+            com.parachord.shared.home.HomeQueue.Failed("no")
     }
 
     @Test
@@ -597,7 +599,7 @@ class CarBrowseTest {
         ).children(CarIds.HOME).filter { it.group == HomeCopy.PLAYLISTS_TITLE && it.kind != CarItemKind.FOLDER }
 
         assertEquals(browse(1).map { it.id }, browse(99).map { it.id })
-        assertEquals((1..CAR_SECTION_TILES).map { "playlist:q$it" }, browse(1).map { it.id })
+        assertEquals((1..CAR_SECTION_TILES).map { CarIds.homePlaylist("q$it") }, browse(1).map { it.id })
     }
 
     @Test
@@ -801,6 +803,115 @@ class CarForYouHomeRowsTest {
             played += "loves"
             return com.parachord.shared.home.HomeQueue.Play(listOf(love), com.parachord.shared.playback.PlaybackContext("loves", "Recent Loves"), null)
         }
+        override suspend fun playPlaylist(id: String, name: String): com.parachord.shared.home.HomeQueue {
+            played += "playlist:$id"
+            return com.parachord.shared.home.HomeQueue.Play(
+                listOf(love), com.parachord.shared.playback.PlaybackContext("playlist", name, id),
+            )
+        }
+    }
+
+    @Test
+    fun `a playlist on Home plays when tapped — the Playlists tab still opens it`() = runTest {
+        val b = CarBrowse(FakeSource(playlists = listOf(playlist), collection = listOf(love)), home = home, nowMs = { NOW })
+        val tile = b.children(CarIds.HOME).single { it.group == HomeCopy.PLAYLISTS_TITLE }
+        assertEquals(CarIds.homePlaylist(playlist.id), tile.id)
+        assertEquals(playlist.name, tile.title)
+        assertTrue(tile.isPlayable && !tile.isBrowsable)
+        assertEquals(CarItemKind.PLAYLIST, tile.kind)
+        // A car that cached the id finds the same playable tile.
+        assertEquals(tile.copy(group = null), b.item(tile.id))
+
+        val tap = b.tap(tile.id) as CarTap.Play
+        assertEquals(listOf("playlist:${playlist.id}"), played)
+        assertEquals(com.parachord.shared.playback.PlaybackContext("playlist", playlist.name, playlist.id), tap.request.context)
+        assertEquals(null, tap.request.shuffle)
+
+        val row = b.children(CarIds.PLAYLISTS).single { it.id == CarIds.playlist(playlist.id) }
+        assertTrue(row.isBrowsable && !row.isPlayable)
+    }
+
+    @Test
+    fun `with Home tiles set to open — tiles with a page open it and the rest still play`() = runTest {
+        val feeds = object : CarHomeSource by home {
+            override suspend fun rows() = CarHomeRows(
+                jump = listOf(
+                    com.parachord.shared.home.JumpTile.Playlist(playlist, "Playlist"),
+                    com.parachord.shared.home.JumpTile.Album(com.parachord.shared.home.LoveAlbum("Cardinal", "Pinegrove", "Old Friends", null)),
+                ),
+                loves = listOf(love),
+                mixes = listOf(mix),
+                freshDrops = listOf(CarAlbumCard("Cardinal", "Pinegrove", null, "2016"), CarAlbumCard("Fresh", "Artist F", null, "2026")),
+            )
+        }
+        val b = CarBrowse(
+            FakeSource(playlists = listOf(playlist), collection = listOf(love)), home = feeds, nowMs = { NOW },
+            homeTileTap = { CarHomeTileTap.OPEN },
+        )
+        val items = b.children(CarIds.HOME)
+        fun opens(id: String) = items.single { it.id == id }.let { it.isBrowsable && !it.isPlayable }
+        fun plays(id: String) = items.single { it.id == id }.let { it.isPlayable && !it.isBrowsable }
+
+        // Your playlists, and a playlist in Jump back in: the playlist's page.
+        assertTrue(opens(CarIds.homePlaylist(playlist.id)))
+        assertEquals(b.children(CarIds.playlist(playlist.id)), b.children(CarIds.homePlaylist(playlist.id)))
+        val jumpPlaylist = items.single { it.group == HomeCopy.JUMP_BACK_IN && it.title == playlist.name }
+        assertTrue(jumpPlaylist.isBrowsable && !jumpPlaylist.isPlayable)
+        assertEquals(b.children(CarIds.playlist(playlist.id)), b.children(jumpPlaylist.id))
+        // Recent Loves: Loved Songs.
+        assertTrue(opens(CarIds.HOME_LOVES))
+        assertEquals(b.children(CarIds.LOVED), b.children(CarIds.HOME_LOVES))
+        // An album you have opens its page, from Jump back in or a feed.
+        val jumpAlbum = items.single { it.group == HomeCopy.JUMP_BACK_IN && it.title == "Cardinal" }
+        assertTrue(jumpAlbum.isBrowsable)
+        val albumPage = b.children(jumpAlbum.id)
+        assertTrue(albumPage.isNotEmpty())
+        assertTrue(opens(CarIds.homeAlbum("Cardinal", "Pinegrove")))
+        assertEquals(albumPage, b.children(CarIds.homeAlbum("Cardinal", "Pinegrove")))
+        // An album you don't have: the tracks it would play, from Home's own queue.
+        val fresh = CarIds.homeAlbum("Fresh", "Artist F")
+        assertTrue(opens(fresh))
+        val freshPage = b.children(fresh).filter { it.kind != CarItemKind.ARTIST }
+        assertEquals(listOf("Play", "Shuffle", love.title), freshPage.map { it.title })
+        val fromTrack = (b.tap(freshPage[2].id) as CarTap.Play).request
+        assertEquals(listOf(love.id), fromTrack.tracks.map { it.id })
+        assertEquals(0, fromTrack.startIndex)
+        assertEquals(true, (b.tap(freshPage[1].id) as CarTap.Play).request.shuffle)
+        // The page and its rows read Home's queue once.
+        assertEquals(1, played.count { it.startsWith("album:") })
+        // No page in the car: a mix, Collection Radio.
+        assertTrue(plays(CarIds.mix(mix.id)))
+        assertTrue(plays(CarIds.COLLECTION_RADIO))
+        assertTrue(b.children(CarIds.mix(mix.id)).isEmpty())
+        // A car that cached the playlist tile's id finds it opening too.
+        assertTrue(b.item(CarIds.homePlaylist(playlist.id))!!.isBrowsable)
+        // The Playlists tab is unchanged.
+        assertTrue(b.children(CarIds.PLAYLISTS).single { it.id == CarIds.playlist(playlist.id) }.isBrowsable)
+    }
+
+    @Test
+    fun `Home tiles play when the setting is play`() = runTest {
+        val b = CarBrowse(
+            FakeSource(playlists = listOf(playlist), collection = listOf(love)), home = home, nowMs = { NOW },
+            homeTileTap = { CarHomeTileTap.PLAY },
+        )
+        val items = b.children(CarIds.HOME).filter { it.kind != CarItemKind.FOLDER }
+        assertTrue(items.isNotEmpty())
+        assertTrue(items.all { it.isPlayable && !it.isBrowsable })
+    }
+
+    @Test
+    fun `the Home tile setting reads an unknown value as play`() {
+        assertEquals(CarHomeTileTap.PLAY, CarHomeTileTap.fromKey(null))
+        assertEquals(CarHomeTileTap.PLAY, CarHomeTileTap.fromKey("bogus"))
+        assertEquals(CarHomeTileTap.OPEN, CarHomeTileTap.fromKey("open"))
+    }
+
+    @Test
+    fun `a Home playlist that's gone says there's nothing to play`() = runTest {
+        val b = CarBrowse(FakeSource(), home = home, nowMs = { NOW })
+        assertEquals(CarTap.Say(CarMessages.NOTHING_TO_PLAY), b.tap(CarIds.homePlaylist("gone")))
+        assertTrue(played.isEmpty())
     }
 
     @Test
@@ -850,7 +961,7 @@ class CarForYouHomeRowsTest {
         // then the See all tile that opens the rest.
         val yours = items.filter { it.group == HomeCopy.PLAYLISTS_TITLE && it.kind != CarItemKind.FOLDER }
         assertEquals(CAR_SECTION_TILES, yours.size)
-        assertTrue(yours.all { it.id.startsWith("playlist:") })
+        assertTrue(yours.all { it.id.startsWith("home-playlist:") && it.isPlayable && !it.isBrowsable })
         val seeAll = items.single { it.group == HomeCopy.PLAYLISTS_TITLE && it.kind == CarItemKind.FOLDER }
         assertEquals(CarIds.seeAll(CarSectionKeys.HOME_PLAYLISTS), seeAll.id)
         assertEquals("See all", seeAll.title)

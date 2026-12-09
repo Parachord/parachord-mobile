@@ -109,6 +109,10 @@ final class SettingsViewModel {
     var themeMode = "system"
     var scrobblingEnabled = false
     var persistQueue = true   // "Remember queue" (#220) — default on, Android parity
+    /// Settings → CarPlay: what a Home or Recommendations tile does (`play` / `open`, shared `CarHomeTileTap`).
+    var carHomeTileTap = "play"
+    /// Its choices and words, from the shared `CarSettingsCopy`.
+    let carHomeTileChoices: [IosCarHomeTileChoice] = IosContainer.companion.shared.carHomeTileChoices()
     var spotifyConnected = false
     var spotifyClientId = ""        // BYO Developer Client ID (Parachord ships none)
     var spotifyError: String?
@@ -407,6 +411,9 @@ final class SettingsViewModel {
         subs.append(watcher.watch(flow: store.themeMode) { [weak self] v in if let s = v as? String { self?.themeMode = s } })
         subs.append(watcher.watch(flow: store.scrobblingEnabled) { [weak self] v in if let b = v as? Bool { self?.scrobblingEnabled = b } })
         subs.append(watcher.watch(flow: store.persistQueue) { [weak self] v in if let b = v as? Bool { self?.persistQueue = b } })
+        Task { [weak self] in
+            if let key = try? await self?.container.carHomeTileTap() { self?.carHomeTileTap = key }
+        }
         subs.append(watcher.watch(flow: store.getDisabledPluginsFlow()) { [weak self] v in self?.disabledPlugins = (v as? Set<String>) ?? [] })
         subs.append(watcher.watch(flow: container.pluginStatusStore.statuses) { [weak self] _ in self?.statusTick += 1 })
         refreshPluginStatus(nil)
@@ -746,6 +753,10 @@ final class SettingsViewModel {
         container.answerLoveImport(service: q.service, confirmed: confirmed)
     }
     func setPersistQueue(_ b: Bool) { persistQueue = b; Task { try? await store.setPersistQueue(enabled: b) } }
+    func setCarHomeTileTap(_ key: String) {
+        carHomeTileTap = key
+        Task { try? await container.setCarHomeTileTap(key: key) }
+    }
 
     // ── Spotify OAuth (BYO Client ID) ─────────────────────────────────
     func setSpotifyClientId(_ id: String) {
@@ -1812,8 +1823,27 @@ private struct GeneralTab: View {
             .padding(.horizontal, 20).padding(.top, 4)
 
             volumeNormalizationSection
+
+            carPlaySection
         }
         .padding(.bottom, 130)
+    }
+
+    /// What a tile on CarPlay's Home does (Android's Settings → Auto; the words are
+    /// the shared `CarSettingsCopy`, the rule `CarBrowse`'s).
+    @ViewBuilder private var carPlaySection: some View {
+        label(CarSettingsCopy.shared.SECTION_IOS)
+        Text(CarSettingsCopy.shared.HOME_TILES_TITLE).font(.system(size: 15)).foregroundStyle(PC.fg1)
+            .padding(.horizontal, 20).padding(.bottom, 8)
+        Picker(CarSettingsCopy.shared.HOME_TILES_TITLE, selection: Binding(get: { model.carHomeTileTap }, set: { model.setCarHomeTileTap($0) })) {
+            ForEach(model.carHomeTileChoices, id: \.key) { Text($0.label).tag($0.key) }
+        }.pickerStyle(.segmented).padding(.horizontal, 20)
+        if let chosen = model.carHomeTileChoices.first(where: { $0.key == model.carHomeTileTap }) {
+            Text(chosen.detail).font(.system(size: 12)).foregroundStyle(PC.fg3)
+                .padding(.horizontal, 20).padding(.top, 6)
+        }
+        Text(CarSettingsCopy.shared.HOME_TILES_HINT).font(.system(size: 12)).foregroundStyle(PC.fg3)
+            .padding(.horizontal, 20).padding(.top, 4)
     }
 
     /// Per-resolver loudness trim (desktop parity: -12…+6 dB sliders).

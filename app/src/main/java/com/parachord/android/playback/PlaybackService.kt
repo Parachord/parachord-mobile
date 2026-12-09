@@ -63,6 +63,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -505,6 +506,16 @@ class PlaybackService : MediaLibraryService() {
         serviceScope.launch {
             stateHolder.state.map { it.shuffleEnabled }.distinctUntilChanged().collect {
                 wrapper.publishShuffleMode()
+            }
+        }
+
+        // Settings → Auto changed what a tile does: the car reads Home, Recommendations
+        // and their See all folders again.
+        serviceScope.launch {
+            settingsStore.carHomeTileTap.distinctUntilChanged().drop(1).collect {
+                com.parachord.shared.car.carTileTapParents.forEach { parent ->
+                    mediaSession?.notifyChildrenChanged(parent, Int.MAX_VALUE, null)
+                }
             }
         }
 

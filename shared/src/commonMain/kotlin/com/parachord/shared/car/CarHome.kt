@@ -50,6 +50,9 @@ interface CarHomeSource {
 
     /** An album card: the album's tracks through the catalog (Home's half-card tap). */
     suspend fun playAlbum(title: String, artist: String): HomeQueue
+
+    /** A Your playlists card: the playlist, as the phone's Home card's Play plays it. */
+    suspend fun playPlaylist(id: String, name: String): HomeQueue
 }
 
 /**
@@ -137,4 +140,5 @@ class RepositoryCarHome(
     override suspend fun playMix(mix: HistoryMix) = queues.mix(mix)
     override suspend fun playLoves() = queues.loves()
     override suspend fun playAlbum(title: String, artist: String) = queues.album(title, artist)
+    override suspend fun playPlaylist(id: String, name: String) = queues.playlist(id, name)
 }
