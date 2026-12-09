@@ -409,11 +409,11 @@ class CarForYouTest {
     @Test
     fun `recommendation rows round-trip their tile — and other ids don't parse`() {
         val tile = CarIds.forYouItem("ALBUM", "mbid:with:colons")
-        assertEquals(tile, CarIds.forYouPlayTileOrNull(CarIds.forYouPlay(tile)))
-        assertEquals(tile, CarIds.forYouShuffleTileOrNull(CarIds.forYouShuffle(tile)))
-        assertEquals(tile to 3, CarIds.parseForYouTrack(CarIds.forYouTrack(tile, 3)))
-        assertNull(CarIds.forYouItemKeyOrNull(CarIds.forYouPlay(tile)))
-        assertNull(CarIds.forYouPlayTileOrNull("for-you-play:browse:home"))
-        assertNull(CarIds.parseForYouTrack("for-you-track:x:$tile"))
+        assertEquals(tile, CarIds.tilePlayTileOrNull(CarIds.tilePlay(tile)))
+        assertEquals(tile, CarIds.tileShuffleTileOrNull(CarIds.tileShuffle(tile)))
+        assertEquals(tile to 3, CarIds.parseTileTrack(CarIds.tileTrack(tile, 3)))
+        assertNull(CarIds.forYouItemKeyOrNull(CarIds.tilePlay(tile)))
+        assertNull(CarIds.tilePlayTileOrNull("tile-play:browse:home"))
+        assertNull(CarIds.parseTileTrack("tile-track:x:$tile"))
     }
 }

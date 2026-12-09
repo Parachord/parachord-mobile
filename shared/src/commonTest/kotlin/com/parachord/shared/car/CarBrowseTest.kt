@@ -868,8 +868,18 @@ class CarForYouHomeRowsTest {
         assertTrue(albumPage.isNotEmpty())
         assertTrue(opens(CarIds.homeAlbum("Cardinal", "Pinegrove")))
         assertEquals(albumPage, b.children(CarIds.homeAlbum("Cardinal", "Pinegrove")))
-        // No page in the car: an album you don't have, a mix, Collection Radio.
-        assertTrue(plays(CarIds.homeAlbum("Fresh", "Artist F")))
+        // An album you don't have: the tracks it would play, from Home's own queue.
+        val fresh = CarIds.homeAlbum("Fresh", "Artist F")
+        assertTrue(opens(fresh))
+        val freshPage = b.children(fresh).filter { it.kind != CarItemKind.ARTIST }
+        assertEquals(listOf("Play", "Shuffle", love.title), freshPage.map { it.title })
+        val fromTrack = (b.tap(freshPage[2].id) as CarTap.Play).request
+        assertEquals(listOf(love.id), fromTrack.tracks.map { it.id })
+        assertEquals(0, fromTrack.startIndex)
+        assertEquals(true, (b.tap(freshPage[1].id) as CarTap.Play).request.shuffle)
+        // The page and its rows read Home's queue once.
+        assertEquals(1, played.count { it.startsWith("album:") })
+        // No page in the car: a mix, Collection Radio.
         assertTrue(plays(CarIds.mix(mix.id)))
         assertTrue(plays(CarIds.COLLECTION_RADIO))
         assertTrue(b.children(CarIds.mix(mix.id)).isEmpty())

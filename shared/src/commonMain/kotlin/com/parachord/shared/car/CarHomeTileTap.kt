@@ -11,12 +11,11 @@ enum class CarHomeTileTap(val key: String) {
 
     /**
      * A tile the car has a page for opens it. On Home: a playlist, Recent Loves
-     * (the Loved Songs list) and an album that's in the Collection; tiles with no
-     * page in the car (mixes, Collection Radio, a Fresh Drops or Critical
-     * Darlings album you don't have, Listen Along) still play. On
-     * Recommendations every tile opens: an artist their artist page, an album in
-     * the Collection its album page, and any other album or playlist the tracks
-     * it would play.
+     * (the Loved Songs list), an album that's in the Collection, and any other
+     * album the tracks it would play; mixes, Collection Radio and On air now
+     * (Listen Along) still play. On Recommendations every tile opens: an artist
+     * their artist page, an album in the Collection its album page, and any other
+     * album or playlist the tracks it would play.
      */
     OPEN("open");
 
@@ -35,7 +34,7 @@ object CarSettingsCopy {
     const val SECTION_IOS = "CarPlay"
     const val HOME_TILES_TITLE = "Tapping a tile on Home or Recommendations"
     const val HOME_TILES_HINT =
-        "On Home, mixes, Collection Radio and albums you don’t have always play."
+        "Mixes and Collection Radio always play."
 
     fun label(tap: CarHomeTileTap): String = when (tap) {
         CarHomeTileTap.PLAY -> "Plays it"

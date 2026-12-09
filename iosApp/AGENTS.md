@@ -1530,9 +1530,10 @@ a tab refreshes it. Home is Collection Radio, Jump back in, Made from your
 listening, Your playlists, Fresh Drops, Critical Darlings and On air now; a
 Home or Recommendations tile plays on tap, or, with Settings → CarPlay → "Tapping a
 tile on Home or Recommendations" set to "Opens its page" (shared `CarHomeTileTap`,
-`GeneralTab.carPlaySection`), a Home playlist, Recent Loves or an album you have
-opens its page, and every Recommendations tile opens one (an artist's page, an
-album you have, else the tracks it would play); the Playlists tab always opens a playlist;
+`GeneralTab.carPlaySection`), a Home playlist, Recent Loves or an album opens its
+page (an album you don't have lists the tracks it would play), and every
+Recommendations tile opens one (an artist's page, an album you have, else the
+tracks it would play); mixes and Collection Radio always play; the Playlists tab always opens a playlist;
 Collection lists Collection Radio, Artists, Albums, Tracks (Shuffle, then every
 song A-Z) and Friends. Friends is the phone's Recently Active list (shared
 `CollectionSort` `ACTIVE`: played something in the last 14 days, newest first),
