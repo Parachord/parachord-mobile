@@ -507,7 +507,8 @@ private fun ChatMessageRecord.toChatMessage(): ChatMessage {
                 val name = (obj["name"] as? JsonPrimitive)?.content ?: ""
                 val argsObj = obj["arguments"] as? JsonObject
                 val args = argsObj?.let { jsonElementToMap(it) } ?: emptyMap()
-                ToolCall(id = id, name = name, arguments = args)
+                val signature = (obj["thoughtSignature"] as? JsonPrimitive)?.content
+                ToolCall(id = id, name = name, arguments = args, thoughtSignature = signature)
             }
         } catch (_: Exception) {
             null
@@ -531,6 +532,7 @@ private fun ChatMessage.toEntity(providerId: String): ChatMessageRecord {
                     put("id", JsonPrimitive(call.id))
                     put("name", JsonPrimitive(call.name))
                     put("arguments", mapToJsonElement(call.arguments))
+                    call.thoughtSignature?.let { put("thoughtSignature", JsonPrimitive(it)) }
                 })
             }
         }

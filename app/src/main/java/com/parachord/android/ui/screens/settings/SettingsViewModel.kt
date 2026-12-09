@@ -439,45 +439,27 @@ class SettingsViewModel constructor(
     private val _modelsLoading = MutableStateFlow(false)
     val modelsLoading: StateFlow<Boolean> = _modelsLoading.asStateFlow()
 
-    /** Fetch available models from an AI provider's .axe plugin. */
+    /**
+     * The models an AI provider's `.axe` plug-in offers, as iOS reads them
+     * (`PluginManager.modelChoices`): its live `listModels`, else its
+     * manifest's `fallbackOptions` (a static `select`'s `options`). Empty only
+     * when the plug-in isn't loaded; the screen then shows its last-resort list.
+     */
     fun loadModelsForProvider(providerId: String) {
         viewModelScope.launch {
             _modelsLoading.value = true
-            try {
+            val models = try {
                 val apiKey = settingsStore.getAiProviderApiKey(providerId) ?: ""
-                val configJson = """{"apiKey":"${apiKey.replace("\"", "\\\"")}"}"""
-                val resultJson = pluginManager.listModels(providerId, configJson)
-                if (resultJson != null) {
-                    val models = parseModelList(resultJson)
-                    if (models.isNotEmpty()) {
-                        _dynamicModels.value = models
-                        _modelsLoading.value = false
-                        return@launch
-                    }
-                }
+                pluginManager.modelChoices(providerId, pluginUserConfig.aiConfig(providerId, apiKey))
+                    .map { ModelOption(it.value, it.label) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("SettingsVM", "Failed to load models for $providerId: ${e.message}")
+                emptyList()
             }
-            // Fallback to empty — UI will use hardcoded defaults
-            _dynamicModels.value = emptyList()
+            _dynamicModels.value = models
             _modelsLoading.value = false
-        }
-    }
-
-    private fun parseModelList(json: String): List<ModelOption> {
-        return try {
-            val array = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-                .parseToJsonElement(json)
-            if (array is kotlinx.serialization.json.JsonArray) {
-                array.mapNotNull { element ->
-                    val obj = element as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
-                    val value = obj["value"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: return@mapNotNull null
-                    val label = obj["label"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: value
-                    ModelOption(value, label)
-                }
-            } else emptyList()
-        } catch (e: Exception) {
-            emptyList()
         }
     }
 

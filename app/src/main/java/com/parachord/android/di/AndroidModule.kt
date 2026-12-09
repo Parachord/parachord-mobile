@@ -1478,7 +1478,7 @@ val androidModule = module {
                 ),
                 "claude" to com.parachord.shared.ai.AiProviderEntry(
                     provider = get<ClaudeProvider>(),
-                    defaultModel = "claude-sonnet-4-6-20250320",
+                    defaultModel = com.parachord.shared.ai.providers.ClaudeModels.DEFAULT,
                 ),
                 "gemini" to com.parachord.shared.ai.AiProviderEntry(
                     provider = get<GeminiProvider>(),

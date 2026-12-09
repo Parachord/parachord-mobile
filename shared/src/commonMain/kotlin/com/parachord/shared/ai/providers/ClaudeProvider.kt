@@ -21,6 +21,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -29,16 +30,41 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-private const val DEFAULT_MODEL = "claude-sonnet-4-6-20250320"
 private const val DEFAULT_ENDPOINT = "https://api.anthropic.com/v1/messages"
 private const val ANTHROPIC_VERSION = "2023-06-01"
 /**
- * The reply's token cap. Desktop's `claude.axe` sends 1024; mobile has sent
- * 4096 since the native provider landed, and it's kept, so a long playlist
- * answer isn't cut off. A higher cap counts against Anthropic's output-token
- * rate limit sooner on low tiers.
+ * The reply's token cap, desktop's `claude.axe` 1.1.0 value (parachord#1764).
+ * Current models think before they answer and the thinking counts against
+ * `max_tokens`, so the old 4096 could cut a reply off.
  */
-private const val MAX_TOKENS = 4096
+internal const val CLAUDE_MAX_TOKENS = 16000
+
+/**
+ * Which Claude model a request names, desktop's `claude.axe` 1.1.0 rules
+ * (#962, parachord#1764). The picker's list comes from the plug-in
+ * (`listModels`, else its `fallbackOptions`); this only covers a saved id that
+ * no longer exists, so nobody has to open Settings to get chat working again.
+ */
+object ClaudeModels {
+    /** The plug-in's `default`, and the first of its `fallbackOptions`. */
+    const val DEFAULT = "claude-opus-5-5"
+
+    /**
+     * Ids Anthropic has retired (Sonnet 4 on 2026-06-15, Haiku 3.5 on
+     * 2026-02-19, Sonnet 3.5 on 2025-10-28), plus `claude-sonnet-4-6-20250320`,
+     * an id that never existed and was the apps' old default.
+     */
+    val RETIRED = setOf(
+        "claude-sonnet-4-20250514",
+        "claude-3-5-sonnet-20241022",
+        "claude-3-5-haiku-20241022",
+        "claude-sonnet-4-6-20250320",
+    )
+
+    /** The model to send: the saved one, or [DEFAULT] when it's blank or retired. */
+    fun effective(saved: String): String =
+        saved.trim().takeUnless { it.isEmpty() || it in RETIRED } ?: DEFAULT
+}
 
 /**
  * AI chat provider for Anthropic's Claude API.
@@ -67,10 +93,10 @@ class ClaudeProvider(
         val apiKey = config.apiKey.ifBlank {
             throw Exception("Claude API key not configured")
         }
-        val model = config.model.ifBlank { DEFAULT_MODEL }
+        val model = ClaudeModels.effective(config.model)
         val endpoint = config.endpoint.ifBlank { DEFAULT_ENDPOINT }
 
-        val requestBody = buildRequestBody(messages, tools, model)
+        val requestBody = claudeRequestBody(messages, tools, model)
         val requestJson = json.encodeToString(JsonObject.serializer(), requestBody)
 
         val response = httpClient.post(endpoint) {
@@ -93,95 +119,6 @@ class ClaudeProvider(
         }
 
         return parseResponse(responseBody)
-    }
-
-    private fun buildRequestBody(
-        messages: List<ChatMessage>,
-        tools: List<DjToolDefinition>,
-        model: String,
-    ): JsonObject {
-        // Extract system prompt from messages (Claude uses a top-level system field)
-        var systemPrompt: String? = null
-        val apiMessages = mutableListOf<JsonObject>()
-
-        for (msg in messages) {
-            when (msg.role) {
-                ChatRole.SYSTEM -> {
-                    systemPrompt = msg.content
-                }
-                ChatRole.USER -> {
-                    apiMessages.add(buildJsonObject {
-                        put("role", "user")
-                        put("content", msg.content)
-                    })
-                }
-                ChatRole.ASSISTANT -> {
-                    val toolCalls = msg.toolCalls
-                    if (toolCalls.isNullOrEmpty()) {
-                        // Plain text response
-                        apiMessages.add(buildJsonObject {
-                            put("role", "assistant")
-                            put("content", msg.content)
-                        })
-                    } else {
-                        // Assistant message with tool_use blocks
-                        val contentBlocks = buildJsonArray {
-                            if (msg.content.isNotBlank()) {
-                                add(buildJsonObject {
-                                    put("type", "text")
-                                    put("text", msg.content)
-                                })
-                            }
-                            for (tc in toolCalls) {
-                                add(buildJsonObject {
-                                    put("type", "tool_use")
-                                    put("id", tc.id)
-                                    put("name", tc.name)
-                                    put("input", mapToJsonElement(tc.arguments))
-                                })
-                            }
-                        }
-                        apiMessages.add(buildJsonObject {
-                            put("role", "assistant")
-                            put("content", contentBlocks)
-                        })
-                    }
-                }
-                ChatRole.TOOL -> {
-                    // Tool results go as user messages with tool_result content blocks
-                    apiMessages.add(buildJsonObject {
-                        put("role", "user")
-                        put("content", buildJsonArray {
-                            add(buildJsonObject {
-                                put("type", "tool_result")
-                                put("tool_use_id", msg.toolCallId ?: "")
-                                put("content", msg.content)
-                            })
-                        })
-                    })
-                }
-            }
-        }
-
-        return buildJsonObject {
-            put("model", model)
-            put("max_tokens", MAX_TOKENS)
-            if (systemPrompt != null) {
-                put("system", systemPrompt)
-            }
-            put("messages", JsonArray(apiMessages))
-            if (tools.isNotEmpty()) {
-                put("tools", buildJsonArray {
-                    for (tool in tools) {
-                        add(buildJsonObject {
-                            put("name", tool.name)
-                            put("description", tool.description)
-                            tool.parameters?.let { put("input_schema", it) }
-                        })
-                    }
-                })
-            }
-        }
     }
 
     private fun parseResponse(responseBody: String): AiChatResponse {
@@ -237,6 +174,99 @@ class ClaudeProvider(
             }
         } catch (_: Exception) {
             "Claude API error ($statusCode)"
+        }
+    }
+}
+
+/**
+ * The Messages API body: the system prompt as the top-level `system`, an
+ * assistant turn's calls as `tool_use` blocks, and the results that follow as
+ * ONE user message of `tool_result` blocks, as desktop sends them (#962).
+ */
+internal fun claudeRequestBody(
+    messages: List<ChatMessage>,
+    tools: List<DjToolDefinition>,
+    model: String,
+): JsonObject {
+    var systemPrompt: String? = null
+    val apiMessages = mutableListOf<JsonObject>()
+    // The open user message of tool results, appended to until another role comes.
+    var toolResults: MutableList<JsonElement>? = null
+
+    fun closeToolResults() {
+        toolResults?.let { blocks ->
+            apiMessages.add(buildJsonObject {
+                put("role", "user")
+                put("content", JsonArray(blocks))
+            })
+        }
+        toolResults = null
+    }
+
+    for (msg in messages) {
+        if (msg.role != ChatRole.TOOL) closeToolResults()
+        when (msg.role) {
+            ChatRole.SYSTEM -> systemPrompt = msg.content
+            ChatRole.USER -> apiMessages.add(buildJsonObject {
+                put("role", "user")
+                put("content", msg.content)
+            })
+            ChatRole.ASSISTANT -> {
+                val toolCalls = msg.toolCalls
+                if (toolCalls.isNullOrEmpty()) {
+                    apiMessages.add(buildJsonObject {
+                        put("role", "assistant")
+                        put("content", msg.content)
+                    })
+                } else {
+                    apiMessages.add(buildJsonObject {
+                        put("role", "assistant")
+                        put("content", buildJsonArray {
+                            if (msg.content.isNotBlank()) {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", msg.content)
+                                })
+                            }
+                            for (tc in toolCalls) {
+                                add(buildJsonObject {
+                                    put("type", "tool_use")
+                                    put("id", tc.id)
+                                    put("name", tc.name)
+                                    put("input", mapToJsonElement(tc.arguments))
+                                })
+                            }
+                        })
+                    })
+                }
+            }
+            ChatRole.TOOL -> {
+                val blocks = toolResults ?: mutableListOf<JsonElement>().also { toolResults = it }
+                blocks.add(buildJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", msg.toolCallId ?: "")
+                    put("content", msg.content)
+                })
+            }
+        }
+    }
+    closeToolResults()
+
+    return buildJsonObject {
+        put("model", model)
+        put("max_tokens", CLAUDE_MAX_TOKENS)
+        systemPrompt?.let { put("system", it) }
+        put("messages", JsonArray(apiMessages))
+        if (tools.isNotEmpty()) {
+            put("tools", buildJsonArray {
+                for (tool in tools) {
+                    add(buildJsonObject {
+                        put("name", tool.name)
+                        put("description", tool.description)
+                        tool.parameters?.let { put("input_schema", it) }
+                    })
+                }
+            })
         }
     }
 }

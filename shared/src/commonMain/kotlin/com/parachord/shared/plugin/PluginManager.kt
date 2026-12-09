@@ -1377,7 +1377,7 @@ class PluginManager constructor(
     /**
      * The models a plug-in's `model` field offers (#398): a `dynamic-select`
      * asks its `listModels(config)` and falls back to the manifest's own
-     * choices; a static `select` (Claude's) shows those choices as they are.
+     * choices; a static `select` shows those choices as they are.
      * Empty for a plug-in with no model field.
      */
     suspend fun modelChoices(pluginId: String, configJson: String): List<PluginConfigOption> {
@@ -1395,7 +1395,7 @@ class PluginManager constructor(
     /**
      * The model id a plug-in's manifest seeds its picker with (desktop:
      * `config.model || setting.default`), whether its `model` field is a static
-     * `select` (Claude's) or a `dynamic-select`.
+     * `select` or a `dynamic-select`.
      */
     fun modelDefault(pluginId: String): String =
         plugins.value.firstOrNull { it.id == pluginId }

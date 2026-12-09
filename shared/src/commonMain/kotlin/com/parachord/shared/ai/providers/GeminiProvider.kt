@@ -21,7 +21,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -34,10 +36,11 @@ import kotlinx.serialization.json.put
  * Mirrors desktop's gemini.axe chat implementation.
  *
  * Key differences:
- * - API key in URL query parameter, not header
+ * - API key in the `x-goog-api-key` header
  * - System prompt as `system_instruction`
- * - Roles: `user`/`model` (not `assistant`)
- * - Tool calls as `functionCall` parts, results as `functionResponse`
+ * - Roles: `user`/`model` only (not `assistant`, never `function`)
+ * - Tool calls as `functionCall` parts, results as `functionResponse` parts of
+ *   one `user` turn ([geminiContents])
  *
  * Migrated from OkHttp to the shared Ktor HttpClient. The shared client
  * already runs with a 60s `requestTimeoutMillis` (see HttpClientFactory)
@@ -61,68 +64,7 @@ class GeminiProvider(
 
         val model = config.model.ifBlank { "gemini-2.5-flash" }
 
-        // Convert messages to Gemini format
-        var systemInstruction: JsonElement? = null
-        val contents = buildJsonArray {
-            for (msg in messages) {
-                when (msg.role) {
-                    ChatRole.SYSTEM -> {
-                        systemInstruction = buildJsonObject {
-                            put("parts", buildJsonArray {
-                                add(buildJsonObject { put("text", msg.content) })
-                            })
-                        }
-                    }
-                    ChatRole.USER -> add(buildJsonObject {
-                        put("role", "user")
-                        put("parts", buildJsonArray {
-                            add(buildJsonObject { put("text", msg.content) })
-                        })
-                    })
-                    ChatRole.ASSISTANT -> add(buildJsonObject {
-                        put("role", "model")
-                        put("parts", buildJsonArray {
-                            // Include text part only if there's actual text content
-                            if (msg.content.isNotBlank()) {
-                                add(buildJsonObject { put("text", msg.content) })
-                            }
-                            // Echo back functionCall parts so Gemini sees its own tool calls
-                            msg.toolCalls?.forEach { toolCall ->
-                                add(buildJsonObject {
-                                    put("functionCall", buildJsonObject {
-                                        put("name", toolCall.name)
-                                        put("args", mapToJsonElement(toolCall.arguments))
-                                    })
-                                })
-                            }
-                            // If no text and no tool calls, send empty text to avoid empty parts array
-                            if (msg.content.isBlank() && msg.toolCalls.isNullOrEmpty()) {
-                                add(buildJsonObject { put("text", "") })
-                            }
-                        })
-                    })
-                    ChatRole.TOOL -> add(buildJsonObject {
-                        put("role", "function")
-                        put("parts", buildJsonArray {
-                            add(buildJsonObject {
-                                put("functionResponse", buildJsonObject {
-                                    put("name", msg.toolName ?: msg.toolCallId ?: "")
-                                    put("response", buildJsonObject {
-                                        // Parse result as JSON object; fall back to wrapping as string
-                                        val parsed = try {
-                                            json.parseToJsonElement(msg.content)
-                                        } catch (_: Exception) {
-                                            buildJsonObject { put("result", msg.content) }
-                                        }
-                                        put("content", parsed)
-                                    })
-                                })
-                            })
-                        })
-                    })
-                }
-            }
-        }
+        val (systemInstruction, contents) = geminiContents(messages, json)
 
         // Convert tools to Gemini format
         val geminiTools = buildJsonArray {
@@ -198,21 +140,121 @@ class GeminiProvider(
 
         val parts = candidate["content"]?.jsonObject?.get("parts")?.jsonArray ?: buildJsonArray {}
 
-        var content = ""
-        val toolCalls = mutableListOf<ToolCall>()
+        return geminiResponse(parts)
+    }
+}
 
-        for (part in parts) {
-            val partObj = part.jsonObject
-            partObj["text"]?.jsonPrimitive?.content?.let { content += it }
-            partObj["functionCall"]?.jsonObject?.let { fc ->
-                toolCalls.add(ToolCall(
-                    id = "call_${currentTimeMillis()}_${toolCalls.size}",
-                    name = fc["name"]?.jsonPrimitive?.content ?: "",
-                    arguments = jsonElementToMap(fc["args"] ?: buildJsonObject {}),
-                ))
+/**
+ * The conversation as Gemini's `contents` (and the system prompt as its
+ * `system_instruction`), desktop's `gemini.axe` 2.3.6 shape (parachord#1764):
+ *
+ * - Only the `user` and `model` roles. Gemini refuses `function` ("Role
+ *   'function' is not supported"), which broke every message after the first
+ *   tool call (#962).
+ * - An assistant turn is one `model` turn: its text part (only if non-blank),
+ *   then one `functionCall` part per call, carrying the call's
+ *   `thoughtSignature` when Gemini gave one. An assistant turn with neither
+ *   text nor calls is skipped, never sent as an empty text part.
+ * - The tool results that follow it are ONE `user` turn, one
+ *   `functionResponse` part per result, in order.
+ */
+internal fun geminiContents(messages: List<ChatMessage>, json: Json): Pair<JsonElement?, JsonArray> {
+    var systemInstruction: JsonElement? = null
+    val contents = mutableListOf<JsonObject>()
+    // The open user turn of tool results, appended to until another role comes.
+    var toolResults: MutableList<JsonElement>? = null
+
+    fun closeToolResults() {
+        toolResults?.let { parts ->
+            contents.add(buildJsonObject {
+                put("role", "user")
+                put("parts", JsonArray(parts))
+            })
+        }
+        toolResults = null
+    }
+
+    for (msg in messages) {
+        if (msg.role != ChatRole.TOOL) closeToolResults()
+        when (msg.role) {
+            ChatRole.SYSTEM -> {
+                systemInstruction = buildJsonObject {
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", msg.content) })
+                    })
+                }
+            }
+            ChatRole.USER -> contents.add(buildJsonObject {
+                put("role", "user")
+                put("parts", buildJsonArray {
+                    add(buildJsonObject { put("text", msg.content) })
+                })
+            })
+            ChatRole.ASSISTANT -> {
+                val calls = msg.toolCalls.orEmpty()
+                if (msg.content.isBlank() && calls.isEmpty()) continue
+                contents.add(buildJsonObject {
+                    put("role", "model")
+                    put("parts", buildJsonArray {
+                        if (msg.content.isNotBlank()) {
+                            add(buildJsonObject { put("text", msg.content) })
+                        }
+                        // Echo the calls back in order: for parallel calls Gemini
+                        // puts the signature on the first one only.
+                        for (call in calls) {
+                            add(buildJsonObject {
+                                put("functionCall", buildJsonObject {
+                                    put("name", call.name)
+                                    put("args", mapToJsonElement(call.arguments))
+                                })
+                                call.thoughtSignature?.let { put("thoughtSignature", it) }
+                            })
+                        }
+                    })
+                })
+            }
+            ChatRole.TOOL -> {
+                val parts = toolResults ?: mutableListOf<JsonElement>().also { toolResults = it }
+                parts.add(buildJsonObject {
+                    put("functionResponse", buildJsonObject {
+                        put("name", msg.toolName ?: msg.toolCallId ?: "")
+                        put("response", buildJsonObject {
+                            // The result as JSON when it is; else wrapped as a string.
+                            val parsed = try {
+                                json.parseToJsonElement(msg.content)
+                            } catch (_: Exception) {
+                                buildJsonObject { put("result", msg.content) }
+                            }
+                            put("content", parsed)
+                        })
+                    })
+                })
             }
         }
-
-        return AiChatResponse(content = content, toolCalls = toolCalls.takeIf { it.isNotEmpty() })
     }
+    closeToolResults()
+    return systemInstruction to JsonArray(contents)
+}
+
+/**
+ * A candidate's parts as the reply: its text, and a [ToolCall] per
+ * `functionCall` part, keeping the part's `thoughtSignature` so it goes back
+ * on the same call next time (Gemini 3 refuses a history without it).
+ */
+internal fun geminiResponse(parts: JsonArray): AiChatResponse {
+    var content = ""
+    val toolCalls = mutableListOf<ToolCall>()
+    for (part in parts) {
+        val partObj = part.jsonObject
+        partObj["text"]?.jsonPrimitive?.content?.let { content += it }
+        partObj["functionCall"]?.jsonObject?.let { fc ->
+            toolCalls.add(ToolCall(
+                id = "call_${currentTimeMillis()}_${toolCalls.size}",
+                name = fc["name"]?.jsonPrimitive?.content ?: "",
+                arguments = jsonElementToMap(fc["args"] ?: buildJsonObject {}),
+                thoughtSignature = partObj["thoughtSignature"]?.jsonPrimitive?.content,
+            ))
+        }
+    }
+    return AiChatResponse(content = content, toolCalls = toolCalls.takeIf { it.isNotEmpty() })
 }
