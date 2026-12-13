@@ -52,4 +52,19 @@ class CarLauncherRestoreTest {
             verify(exactly = 0) { pm.setComponentEnabledSetting(any(), any(), any()) }
         }
     }
+
+    @Test
+    fun `an absent alias in automotiveRelease does not throw`() {
+        val pm = mockk<PackageManager>(relaxed = true)
+        every { pm.getComponentEnabledSetting(alias) } returns PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        every {
+            pm.setComponentEnabledSetting(
+                alias,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        } throws IllegalArgumentException("Component class com.parachord.android.ui.MainActivity does not exist")
+
+        CarLauncherRestore.restore(pm, alias)
+    }
 }

@@ -1,46 +1,115 @@
 package com.parachord.android.car
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Document
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Google Play refuses a bundle that declares the `android.hardware.type.automotive`
- * feature (even as optional) beside Android Auto's
- * `com.google.android.gms.car.application` metadata. The v0.9.14 phone upload
- * failed with a 403 for exactly that. Only the car bundle's overlay
- * (`src/automotiveRelease`) may declare the feature, and it drops Android
- * Auto's metadata.
+ * Guards the Google Play manifest rules that split the phone and Android
+ * Automotive OS (`automotiveRelease`) bundles:
+ * - Phone bundle must never declare `android.hardware.type.automotive` beside
+ *   Android Auto's `com.google.android.gms.car.application` (Play 403 on v0.9.14).
+ * - Car overlay requires `android.hardware.type.automotive`, declares
+ *   `com.android.automotive`, removes Android Auto's metadata, and strips the
+ *   `.ui.MainActivity` `LAUNCHER` alias so the car bundle has zero `LAUNCHER`
+ *   activities (AAOS launches media apps via `MediaLibraryService`).
+ * - `<application>` declares `android:appCategory="audio"`.
  */
 class CarManifestTest {
 
     private val main = File("src/main/AndroidManifest.xml")
     private val automotive = File("src/automotiveRelease/AndroidManifest.xml")
 
-    /** The manifest without its XML comments, which mention both names. */
-    private fun declarations(file: File): String =
-        file.readText().replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+    private fun parse(file: File): Document =
+        DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(file)
+
+    private fun Document.elements(tag: String): List<Element> {
+        val nodes = getElementsByTagName(tag)
+        return (0 until nodes.length).map { nodes.item(it) as Element }
+    }
+
+    private fun Element.androidAttr(name: String): String =
+        getAttributeNS(ANDROID_NS, name)
+
+    private fun Element.toolsAttr(name: String): String =
+        getAttributeNS(TOOLS_NS, name)
 
     @Test
     fun `the phone manifest never declares the automotive feature`() {
-        val text = declarations(main)
-        assertTrue(text.contains("com.google.android.gms.car.application"))
-        assertFalse(text.contains("android.hardware.type.automotive"))
+        val doc = parse(main)
+        assertTrue(
+            doc.elements("meta-data").any {
+                it.androidAttr("name") == "com.google.android.gms.car.application"
+            },
+        )
+        assertFalse(
+            doc.elements("uses-feature").any {
+                it.androidAttr("name") == "android.hardware.type.automotive"
+            },
+        )
     }
 
     @Test
     fun `the car overlay requires the feature and removes Android Auto's metadata`() {
-        val text = declarations(automotive)
+        val doc = parse(automotive)
         assertTrue(
-            Regex(
-                """android:name="android\.hardware\.type\.automotive"\s+android:required="true"""",
-            ).containsMatchIn(text),
+            doc.elements("uses-feature").any {
+                it.androidAttr("name") == "android.hardware.type.automotive" &&
+                    it.androidAttr("required") == "true"
+            },
         )
         assertTrue(
-            Regex(
-                """android:name="com\.google\.android\.gms\.car\.application"\s+tools:node="remove"""",
-            ).containsMatchIn(text),
+            doc.elements("meta-data").any {
+                it.androidAttr("name") == "com.google.android.gms.car.application" &&
+                    it.toolsAttr("node") == "remove"
+            },
         )
+    }
+
+    @Test
+    fun `the app declares appCategory audio and the car overlay removes the only LAUNCHER entry`() {
+        val mainDoc = parse(main)
+        val carDoc = parse(automotive)
+
+        val application = mainDoc.elements("application").single()
+        assertEquals(
+            "Android Automotive media apps must declare android:appCategory=\"audio\"",
+            "audio",
+            application.androidAttr("appCategory"),
+        )
+
+        // Every LAUNCHER category in src/main must live exclusively inside .ui.MainActivity's alias.
+        val launcherCategories = mainDoc.elements("category").filter {
+            it.androidAttr("name") == "android.intent.category.LAUNCHER"
+        }
+        assertEquals(
+            "Expected exactly one LAUNCHER entry in src/main so removing .ui.MainActivity leaves zero in automotiveRelease",
+            1,
+            launcherCategories.size,
+        )
+        val launcherOwner = launcherCategories.single().parentNode?.parentNode as? Element
+        assertEquals("activity-alias", launcherOwner?.tagName)
+        assertEquals(".ui.MainActivity", launcherOwner?.androidAttr("name"))
+
+        // automotiveRelease strips .ui.MainActivity so the car bundle has zero LAUNCHER activities.
+        assertTrue(
+            "automotiveRelease must remove the .ui.MainActivity launcher alias",
+            carDoc.elements("activity-alias").any {
+                it.androidAttr("name") == ".ui.MainActivity" &&
+                    it.toolsAttr("node") == "remove"
+            },
+        )
+    }
+
+    private companion object {
+        const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+        const val TOOLS_NS = "http://schemas.android.com/tools"
     }
 }
