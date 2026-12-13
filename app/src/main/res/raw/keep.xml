@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Drawables referenced by android.resource://<pkg>/drawable/<name> URI strings
+    in MediaMetadata extras / browse items (Android Auto & AAOS Media Center).
+    Keep them explicitly so isShrinkResources = true in release/automotiveRelease
+    builds cannot strip them.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_car_spatial_audio_large,@drawable/ic_car_spatial_audio_small" />

@@ -609,6 +609,65 @@ class PluginDrmEngineTest {
         )
     }
 
+    @Test
+    fun `telemetry updates audioFormat and qualityLabel on AnalyticsListener onAudioInputFormatChanged`() {
+        val js = FakeJs()
+        val s = sessions(js)
+        s.register(session("drm_1_a"))
+        val drmItem = MediaItem.fromUri(PluginDrmUris.uriFor("drm_1_a"))
+
+        val player = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        val formats = mutableListOf<com.parachord.shared.car.CarAudioFormat>()
+        val labels = mutableListOf<String?>()
+        val telemetry = PluginDrmTelemetry(
+            player = player,
+            sessions = s,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            onQualityLabel = { labels.add(it) },
+            onAudioFormat = { formats.add(it) },
+        )
+
+        io.mockk.every { player.currentMediaItem } returns drmItem
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
+
+        val eventTime = mockk<androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime>(relaxed = true)
+        val jocFormat = androidx.media3.common.Format.Builder()
+            .setCodecs("ec+3")
+            .setSampleMimeType("audio/eac3-joc")
+            .build()
+        val flacFormat = androidx.media3.common.Format.Builder()
+            .setCodecs("flac")
+            .setSampleMimeType("audio/flac")
+            .build()
+
+        // ExoPlayer notifies only AnalyticsListener (not Player.Listener) when the
+        // audio decoder input format changes after STATE_READY or on adaptive switches.
+        telemetry.onAudioInputFormatChanged(eventTime, jocFormat, null)
+        telemetry.onAudioInputFormatChanged(eventTime, flacFormat, null)
+
+        assertEquals(
+            listOf(
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+                com.parachord.shared.car.CarAudioFormat.NONE,
+            ),
+            formats,
+        )
+        assertEquals(listOf("Dolby Atmos", "Lossless"), labels)
+
+        // During STATE_BUFFERING immediately after a media item transition,
+        // onAudioInputFormatChanged must stay gated at NONE until STATE_READY.
+        val nextItem = MediaItem.fromUri(PluginDrmUris.uriFor("drm_1_a"))
+        telemetry.onMediaItemTransition(nextItem, androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_BUFFERING
+        io.mockk.every { player.audioFormat } returns jocFormat
+        telemetry.onAudioInputFormatChanged(eventTime, jocFormat, null)
+        assertEquals(com.parachord.shared.car.CarAudioFormat.NONE, formats.last())
+
+        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
+        telemetry.onEvents(player, mockk<androidx.media3.common.Player.Events>(relaxed = true))
+        assertEquals(com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS, formats.last())
+    }
+
     companion object {
         private val MPD = """
             <?xml version="1.0" encoding="UTF-8"?>

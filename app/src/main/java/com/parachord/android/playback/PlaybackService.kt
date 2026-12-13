@@ -409,19 +409,22 @@ class PlaybackService : MediaLibraryService() {
         player = exoPlayer
         // Which plugin DRM session the player is on, the plugin's player events,
         // and the active audio format for Now Playing quality chip and car attribution.
-        exoPlayer.addListener(
-            com.parachord.android.playback.drm.PluginDrmTelemetry(
-                player = exoPlayer,
-                sessions = pluginDrmSessions,
-                scope = serviceScope,
-                onQualityLabel = { label ->
-                    stateHolder.update { copy(playingQualityLabel = label) }
-                },
-                onAudioFormat = { format ->
-                    stateHolder.update { copy(playingAudioFormat = format) }
-                },
-            ),
+        // Registered as BOTH Player.Listener and AnalyticsListener because ExoPlayer
+        // reports decoder input format changes (onAudioInputFormatChanged) only to
+        // AnalyticsListener.
+        val drmTelemetry = com.parachord.android.playback.drm.PluginDrmTelemetry(
+            player = exoPlayer,
+            sessions = pluginDrmSessions,
+            scope = serviceScope,
+            onQualityLabel = { label ->
+                stateHolder.update { copy(playingQualityLabel = label) }
+            },
+            onAudioFormat = { format ->
+                stateHolder.update { copy(playingAudioFormat = format) }
+            },
         )
+        exoPlayer.addListener(drmTelemetry)
+        exoPlayer.addAnalyticsListener(drmTelemetry)
         // Registered before the session, so it runs ahead of the session's
         // own listener and PlaybackController's: at a local track's end the
         // service is still in the foreground here.
@@ -2866,6 +2869,45 @@ class PlaybackService : MediaLibraryService() {
                 val previousMetadata = queueSnapshot.items.firstOrNull()?.mediaMetadata
                 val previousAudioFormat = queueSnapshot.currentAudioFormat
                 val newCurrentId = currentTrack?.id
+
+                // Media3 1.5.1's MediaMetadata.equals() compares only whether `extras`
+                // is null or non-null — never Bundle contents — and
+                // MediaSessionLegacyStub.ControllerLegacyCbForBroadcast.updateMetadataIfChanged()
+                // returns early when Objects.equals(lastMediaMetadata, newMediaMetadata)
+                // is true. Because `artistLink` already puts a non-null Bundle in `extras`
+                // on the initial publish (while audioFormat is still NONE), adding or
+                // clearing KEY_IMMERSIVE_AUDIO / content-format icon URIs leaves
+                // MediaMetadata.equals() true and the legacy platform session (AAOS /
+                // Android Auto) silently drops the update.
+                //
+                // Emit one synchronous notification with `extras = null` (keeping title,
+                // artist, album, and artwork identical) so MediaSessionLegacyStub resets
+                // its cached `lastMediaMetadata` before the real snapshot below publishes
+                // the updated extras. Modern Media3 controllers coalesce via
+                // PlayerInfoChangedHandler and only receive the final metadata.
+                val extrasOnlyAttributionChange =
+                    newCurrentId == previousMediaId &&
+                        items.isNotEmpty() &&
+                        !audioFormat.hasSameAttributionAs(previousAudioFormat) &&
+                        items[0].mediaMetadata == previousMetadata &&
+                        items[0].mediaMetadata.extras != null
+                if (extrasOnlyAttributionChange) {
+                    val flushedMetadata = items[0].mediaMetadata.buildUpon().setExtras(null).build()
+                    val flushedItems = items.toMutableList().apply {
+                        this[0] = this[0].buildUpon().setMediaMetadata(flushedMetadata).build()
+                    }
+                    queueSnapshot = QueueSnapshotState(
+                        items = flushedItems,
+                        durationsUs = durationsUs,
+                        timeline = QueueTimeline(flushedItems, durationsUs),
+                        currentMediaId = newCurrentId,
+                        currentAudioFormat = previousAudioFormat,
+                    )
+                    for (listener in externalListeners) {
+                        listener.onMediaMetadataChanged(flushedMetadata)
+                    }
+                }
+
                 queueSnapshot = QueueSnapshotState(
                     items = items,
                     durationsUs = durationsUs,

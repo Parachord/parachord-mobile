@@ -66,11 +66,11 @@ class MediaItemMappingTest {
         val extras = item.mediaMetadata.extras!!
         assertEquals(1L, extras.getLong(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}",
+            "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
             extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
-            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_small}",
+            "android.resource://$pkg/drawable/ic_car_spatial_audio_small",
             extras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
         )
     }
@@ -95,11 +95,11 @@ class MediaItemMappingTest {
         val extras = item.mediaMetadata.extras!!
         assertEquals(1L, extras.getLong(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}",
+            "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
             extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
-            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_small}",
+            "android.resource://$pkg/drawable/ic_car_spatial_audio_small",
             extras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
         )
     }
