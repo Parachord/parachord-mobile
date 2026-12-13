@@ -68,6 +68,16 @@
         android:networkSecurityConfig="@xml/network_security_config">
 
         <!--
+            Optional Android Automotive OS system library (`CarUxRestrictionsManager`),
+            so parked-only settings/sign-in activities exit cleanly when driving
+            begins. `required="false"` keeps phones unaffected and never implies
+            `android.hardware.type.automotive`.
+        -->
+        <uses-library
+            android:name="android.car"
+            android:required="false" />
+
+        <!--
             Android Auto media app descriptor. Declares Parachord as a media
             app so it appears in Android Auto's app list. See
             res/xml/automotive_app_desc.xml.

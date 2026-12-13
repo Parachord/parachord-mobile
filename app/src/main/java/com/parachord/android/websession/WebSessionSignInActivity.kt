@@ -65,6 +65,7 @@ class WebSessionSignInActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.parachord.android.car.CarDrivingExitGuard.attach(this)
         val token = intent.getStringExtra(EXTRA_TOKEN)
         val handle = token?.let { handles[it] }
         val startUrl = intent.getStringExtra(EXTRA_URL)
