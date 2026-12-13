@@ -8,6 +8,11 @@
       as optional) beside Android Auto's car metadata;
     - an Android Automotive media app declares `com.android.automotive`, and
       not Android Auto's `com.google.android.gms.car.application`;
+    - a car media app must declare `android:appCategory="audio"` (inherited
+      from src/main) and must NOT declare a `MAIN`/`LAUNCHER` activity (AAOS
+      launches the app into Media Center via PlaybackService's
+      MediaLibraryService, and opens ParachordActivity only via
+      ACTION_APPLICATION_PREFERENCES while parked);
     - no hardware a car may lack may be required (screen orientation, Wi-Fi,
       camera).
     See developer.android.com/training/cars/distribute and
@@ -32,6 +37,12 @@
 
         <meta-data
             android:name="com.google.android.gms.car.application"
+            tools:node="remove" />
+
+        <!-- AAOS media apps must not declare a LAUNCHER activity; the system
+             launches them via MediaLibraryService (PlaybackService). -->
+        <activity-alias
+            android:name=".ui.MainActivity"
             tools:node="remove" />
     </application>
 </manifest>

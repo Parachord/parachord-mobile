@@ -58,6 +58,7 @@
     <application
         android:name=".app.ParachordApplication"
         android:allowBackup="false"
+        android:appCategory="audio"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -262,16 +263,15 @@
         </activity>
 
         <!--
-            The launcher entry: kept under the original `.ui.MainActivity`
-            component name as an alias targeting `.ui.ParachordActivity` (declared
-            above per Android's activity-alias contract) so existing phone
-            home-screen shortcuts survive updates. It targets the trampoline
-            (CarLaunchActivity): a phone lands on ParachordActivity as before, a
-            car lands on its own Media Center, where the car UI lives. Parachord's
-            setup/settings/sign-in stay reachable from Media Center's gear
-            (ACTION_APPLICATION_PREFERENCES on ParachordActivity), which is the one
-            thing a driving-time media app may do with its own activities, and only
-            while parked (PE-1; no distractionOptimized).
+            The phone launcher entry: kept under the original `.ui.MainActivity`
+            component name as an alias targeting `.car.CarLaunchActivity` so
+            existing phone home-screen shortcuts survive updates. On phones it
+            forwards to ParachordActivity as before; on cars running a sideloaded
+            phone/debug APK it lands on the car's Media Center. Play's AAOS
+            bundle (`src/automotiveRelease/AndroidManifest.xml`) strips this
+            alias via `tools:node="remove"` so the car bundle ships zero
+            LAUNCHER activities and AAOS launches Parachord directly via
+            PlaybackService's MediaLibraryService.
         -->
         <activity-alias
             android:name=".ui.MainActivity"

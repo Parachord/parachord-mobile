@@ -42,7 +42,17 @@ object CarLauncherRestore {
     }
 
     internal fun restore(pm: PackageManager, alias: ComponentName) {
-        if (pm.getComponentEnabledSetting(alias) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) return
-        pm.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        try {
+            if (pm.getComponentEnabledSetting(alias) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) return
+            pm.setComponentEnabledSetting(
+                alias,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        } catch (_: IllegalArgumentException) {
+            // automotiveRelease removes the .ui.MainActivity alias so Play's AAOS
+            // bundle ships zero LAUNCHER entries; upgrading from a pre-#922 build
+            // where the alias was disabled throws when toggling an absent component.
+        }
     }
 }
