@@ -265,11 +265,11 @@ class ForwardingPlayerSnapshotTest {
         )
         assertEquals(1L, wrapper.mediaMetadata.extras?.getLong(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}",
+            "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
-            "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_small}",
+            "android.resource://$pkg/drawable/ic_car_spatial_audio_small",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
         )
         assertNull("only the playing item is labelled", wrapper.getMediaItemAt(1).mediaMetadata.extras)
@@ -278,7 +278,7 @@ class ForwardingPlayerSnapshotTest {
                 match {
                     it.extras?.getLong(KEY_IMMERSIVE_AUDIO) == 1L &&
                         it.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI) ==
-                        "android.resource://$pkg/${com.parachord.android.R.drawable.ic_car_spatial_audio_large}"
+                        "android.resource://$pkg/drawable/ic_car_spatial_audio_large"
                 },
             )
         }
@@ -310,8 +310,111 @@ class ForwardingPlayerSnapshotTest {
         )
         assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
         assertNull(wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
-        // The first track, Atmos arriving, clearing on Dolby Audio (NONE after DOLBY_AUDIO is a no-op).
-        verify(exactly = 3) { listener.onMediaMetadataChanged(any()) }
+        // 1 (initial track) + 2 (null-extras flush + Atmos) + 2 (null-extras flush + Dolby Audio clear).
+        // NONE after DOLBY_AUDIO has identical attribution and emits no callback.
+        verify(exactly = 5) { listener.onMediaMetadataChanged(any()) }
+    }
+
+    @Test fun `extras-only audio format transition propagates through real Media3 MediaSessionLegacyStub`() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val pkg = ctx.packageName
+        val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        every { delegate.canAdvertiseSession() } returns true
+        every { delegate.applicationLooper } returns android.os.Looper.getMainLooper()
+        every { delegate.playbackState } returns Player.STATE_IDLE
+        every { delegate.currentAdGroupIndex } returns C.INDEX_UNSET
+        every { delegate.currentAdIndexInAdGroup } returns C.INDEX_UNSET
+        every { delegate.duration } returns C.TIME_UNSET
+        every { delegate.contentDuration } returns C.TIME_UNSET
+        every { delegate.currentLiveOffset } returns C.TIME_UNSET
+        every { delegate.currentTimeline } returns Timeline.EMPTY
+        every { delegate.availableCommands } returns Player.Commands.Builder().addAllCommands().build()
+        every { delegate.isCommandAvailable(any()) } returns true
+        every { delegate.playbackParameters } returns androidx.media3.common.PlaybackParameters.DEFAULT
+        every { delegate.audioAttributes } returns androidx.media3.common.AudioAttributes.DEFAULT
+        every { delegate.deviceInfo } returns androidx.media3.common.DeviceInfo.UNKNOWN
+        every { delegate.videoSize } returns androidx.media3.common.VideoSize.UNKNOWN
+        every { delegate.currentCues } returns androidx.media3.common.text.CueGroup.EMPTY_TIME_ZERO
+        every { delegate.currentTracks } returns androidx.media3.common.Tracks.EMPTY
+        every { delegate.mediaMetadata } returns androidx.media3.common.MediaMetadata.EMPTY
+        every { delegate.playlistMetadata } returns androidx.media3.common.MediaMetadata.EMPTY
+        every { delegate.trackSelectionParameters } returns androidx.media3.common.TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT
+
+        val controller = mockk<PlaybackController>(relaxed = true)
+        val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(
+            delegate,
+            controller,
+            PlaybackStateHolder(),
+            packageName = pkg,
+        )
+        val session = androidx.media3.session.MediaSession.Builder(ctx, wrapper)
+            .setId("test-atmos-legacy-stub")
+            .build()
+        // Robolectric's ShadowMediaSession does not bridge android.media.session.MediaSession
+        // metadata back to MediaController.getMetadata() (which MediaControllerCompat delegates
+        // to on API 21+), so inspect the MediaMetadataCompat stored by MediaSessionLegacyStub
+        // directly on MediaSessionCompat's MediaSessionImplApi21.mMetadata.
+        fun publishedLegacyMetadata(): android.media.MediaMetadata? {
+            val getCompat = androidx.media3.session.MediaSession::class.java
+                .getDeclaredMethod("getSessionCompat")
+                .apply { isAccessible = true }
+            val compat = getCompat.invoke(session)
+            val mImplField = compat.javaClass.getDeclaredField("mImpl").apply { isAccessible = true }
+            val impl = mImplField.get(compat)!!
+            // mMetadata lives on MediaSessionImplApi21 (superclass of Api28/Api29 impls).
+            var cls: Class<*>? = impl.javaClass
+            while (cls != null) {
+                try {
+                    val field = cls.getDeclaredField("mMetadata").apply { isAccessible = true }
+                    val compatMeta = field.get(impl) ?: return null
+                    val getFwk = compatMeta.javaClass.getMethod("getMediaMetadata")
+                    return getFwk.invoke(compatMeta) as? android.media.MediaMetadata
+                } catch (_: NoSuchFieldException) {
+                    cls = cls.superclass
+                }
+            }
+            return null
+        }
+        try {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val t = Track(id = "t1", title = "Spatial Song", artist = "Björk", album = "Vespertine", duration = 240_000L)
+
+            // 1. Initial publish while audioFormat is NONE: `artistLink` already makes `extras` non-null.
+            wrapper.updateQueueSnapshot(t, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.NONE)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val initialMeta = publishedLegacyMetadata()!!
+            assertEquals("artist-named:Björk", initialMeta.getString(KEY_SUBTITLE_LINK_MEDIA_ID))
+            assertEquals(0L, initialMeta.getLong(KEY_IMMERSIVE_AUDIO))
+            assertNull(initialMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
+
+            // 2. ExoPlayer selects E-AC-3 JOC: only `extras` changes (non-null -> non-null).
+            // Media3's MediaSessionLegacyStub must still publish the updated platform MediaMetadata.
+            wrapper.updateQueueSnapshot(t, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val atmosMeta = publishedLegacyMetadata()!!
+            assertEquals(1L, atmosMeta.getLong(KEY_IMMERSIVE_AUDIO))
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
+                atmosMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+            )
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_spatial_audio_small",
+                atmosMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+            )
+            assertEquals("artist-named:Björk", atmosMeta.getString(KEY_SUBTITLE_LINK_MEDIA_ID))
+
+            // 3. Clearing attribution back to NONE (still same track, non-null extras with artistLink)
+            // must also propagate and remove KEY_IMMERSIVE_AUDIO and icon URIs.
+            wrapper.updateQueueSnapshot(t, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.NONE)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val clearedMeta = publishedLegacyMetadata()!!
+            assertEquals(0L, clearedMeta.getLong(KEY_IMMERSIVE_AUDIO))
+            assertNull(clearedMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
+            assertNull(clearedMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
+            assertEquals("artist-named:Björk", clearedMeta.getString(KEY_SUBTITLE_LINK_MEDIA_ID))
+        } finally {
+            session.release()
+        }
     }
 
     /**

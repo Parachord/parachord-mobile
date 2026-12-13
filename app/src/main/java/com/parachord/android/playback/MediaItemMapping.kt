@@ -43,9 +43,9 @@ internal const val DEFAULT_CAR_PACKAGE_NAME = "com.parachord.android"
 const val KEY_SUBTITLE_LINK_MEDIA_ID = "androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID"
 
 /**
- * Map a shared [CarAudioFormat] icon name to its compiled Android vector drawable id.
- * Referencing `R.drawable.*` directly keeps the Spatial Audio drawables reachable under
- * `isShrinkResources = true` in release and `automotiveRelease` builds.
+ * Map a shared [CarAudioFormat] icon name to its compiled Android vector drawable id,
+ * validating known icon names at compile time (`res/raw/keep.xml` protects the
+ * drawables from `isShrinkResources = true` in release and `automotiveRelease` builds).
  */
 @DrawableRes
 internal fun carAudioFormatDrawableRes(iconName: String): Int? = when (iconName) {
@@ -56,12 +56,15 @@ internal fun carAudioFormatDrawableRes(iconName: String): Int? = when (iconName)
 
 /**
  * Local `android.resource://` URI string for a [CarAudioFormat] vector drawable
- * (`android.resource://<packageName>/<resId>`, matching AOSP `car-apps-common`
- * `UriUtils.getAndroidResourceUri`).
+ * (`android.resource://<packageName>/drawable/<iconName>`, matching the
+ * `android.resource://<pkg>/drawable/<name>` format used by car tab icons and
+ * recommended by Android for Cars). Validates [iconName] against
+ * [carAudioFormatDrawableRes]; `res/raw/keep.xml` protects the drawables under
+ * `isShrinkResources = true`.
  */
 internal fun carAudioFormatIconUri(packageName: String, iconName: String): String? {
-    val resId = carAudioFormatDrawableRes(iconName) ?: return null
-    return "android.resource://$packageName/$resId"
+    if (carAudioFormatDrawableRes(iconName) == null) return null
+    return "android.resource://$packageName/drawable/$iconName"
 }
 
 /**
