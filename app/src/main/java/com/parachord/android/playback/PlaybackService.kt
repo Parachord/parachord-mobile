@@ -111,6 +111,7 @@ class PlaybackService : MediaLibraryService() {
     private val listenAlongManager: ListenAlongManager by inject()
     private val pluginDrmSessions: com.parachord.android.playback.drm.PluginDrmSessions by inject()
     private val pluginDrmJs: com.parachord.android.playback.drm.PluginDrmJs by inject()
+    private val exoPlayerStreamCache: com.parachord.android.playback.cache.ExoPlayerStreamCache by inject()
 
     private var mediaSession: MediaLibrarySession? = null
     private var player: ExoPlayer? = null
@@ -402,6 +403,7 @@ class PlaybackService : MediaLibraryService() {
                 com.parachord.android.playback.drm.PluginDrmMediaSourceFactory.create(
                     this, pluginDrmSessions, pluginDrmJs,
                     com.parachord.android.net.parachordUserAgent(com.parachord.android.BuildConfig.VERSION_NAME),
+                    streamCache = exoPlayerStreamCache,
                 ),
             )
             .setTrackSelector(com.parachord.android.playback.drm.PluginDrmTrackSelector(this, pluginDrmSessions))

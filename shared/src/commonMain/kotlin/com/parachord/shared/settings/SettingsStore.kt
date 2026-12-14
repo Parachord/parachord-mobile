@@ -88,6 +88,10 @@ class SettingsStore(
         const val PLAYBACK_ABR = "playback_abr"
         /** Prefer Dolby Atmos (E-AC-3 JOC) mixes, desktop's key. */
         const val PLAYBACK_SPATIAL = "playback_spatial"
+        /** Opt-in disk cache for ExoPlayer streams (Subsonic & Amazon Music only). */
+        const val EXOPLAYER_CACHE_ENABLED = "exoplayer_cache_enabled"
+        /** Maximum ExoPlayer stream cache size in bytes. */
+        const val EXOPLAYER_CACHE_MAX_BYTES = "exoplayer_cache_max_bytes"
         const val PERSISTED_QUEUE_STATE = "persisted_queue_state"
         const val PERSISTED_QUEUE_POSITION = "persisted_queue_position"
         const val LASTFM_USERNAME = "lastfm_username"
@@ -331,6 +335,42 @@ class SettingsStore(
     @Throws(Throwable::class)
     suspend fun setPlaybackSpatial(enabled: Boolean) {
         ensureMigrated(); kv.setBoolean(PLAYBACK_SPATIAL, enabled)
+    }
+
+    // ── ExoPlayer stream cache (Android; Subsonic & Amazon Music) ────
+
+    val exoPlayerCacheEnabled: Flow<Boolean> = migratedFlow().flatMapConcat {
+        kv.observeBoolean(EXOPLAYER_CACHE_ENABLED, default = com.parachord.shared.playback.DEFAULT_EXOPLAYER_CACHE_ENABLED)
+    }
+
+    val exoPlayerCacheMaxBytes: Flow<Long> = migratedFlow().flatMapConcat {
+        kv.observeLong(EXOPLAYER_CACHE_MAX_BYTES, default = com.parachord.shared.playback.PlaybackCacheLimitPreset.DEFAULT.bytes)
+    }.map { com.parachord.shared.playback.PlaybackCacheLimitPreset.normalizeBytes(it) }
+
+    @Throws(Throwable::class)
+    suspend fun getExoPlayerCacheSettings(): com.parachord.shared.playback.PlaybackCacheSettings {
+        ensureMigrated()
+        return com.parachord.shared.playback.PlaybackCacheSettings(
+            enabled = kv.getBoolean(EXOPLAYER_CACHE_ENABLED, default = com.parachord.shared.playback.DEFAULT_EXOPLAYER_CACHE_ENABLED),
+            maxBytes = com.parachord.shared.playback.PlaybackCacheLimitPreset.normalizeBytes(
+                kv.getLong(EXOPLAYER_CACHE_MAX_BYTES, default = com.parachord.shared.playback.PlaybackCacheLimitPreset.DEFAULT.bytes),
+            ),
+        )
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setExoPlayerCacheEnabled(enabled: Boolean) {
+        ensureMigrated()
+        kv.setBoolean(EXOPLAYER_CACHE_ENABLED, enabled)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setExoPlayerCacheMaxBytes(maxBytes: Long) {
+        ensureMigrated()
+        kv.setLong(
+            EXOPLAYER_CACHE_MAX_BYTES,
+            com.parachord.shared.playback.PlaybackCacheLimitPreset.normalizeBytes(maxBytes),
+        )
     }
 
     // ── Sort preferences ─────────────────────────────────────────────

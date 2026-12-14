@@ -4,6 +4,7 @@ import androidx.media3.common.MediaItem
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.android.resolver.trackKey
+import com.parachord.shared.playback.PlaybackCacheRules
 import com.parachord.shared.playback.PluginStreamUrl
 import com.parachord.shared.playback.checkPluginSettingsMessage
 import com.parachord.shared.plugin.PluginManager
@@ -84,10 +85,13 @@ class PluginStreamHandler(
         // The credentialed URL, logged redacted only. It lives on the
         // MediaItem, in memory, for this play.
         Log.d(TAG, "Playing '${track.title}' from $resolver (${plugin.version}): ${PluginStreamUrl.redact(url)}")
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(url)
-            .build()
+        PlaybackCacheRules.buildStreamCacheKey(resolver, url, trackId)?.let {
+            builder.setCustomCacheKey(it)
+        }
+        return builder.build()
     }
 
     /**
@@ -128,7 +132,11 @@ class PluginStreamHandler(
             return null
         }
         Log.d(TAG, "Plain stream for '${track.title}' from $resolverId: ${PluginStreamUrl.redact(url)}")
-        return MediaItem.Builder().setMediaId(track.id).setUri(url).build()
+        val builder = MediaItem.Builder().setMediaId(track.id).setUri(url)
+        PlaybackCacheRules.buildStreamCacheKey(resolverId, url)?.let {
+            builder.setCustomCacheKey(it)
+        }
+        return builder.build()
     }
 
     /**
