@@ -282,4 +282,55 @@ class PluginFieldsTest {
         assertEquals("""{"endpoint":"http://localhost:11434"}""", aiCallConfig(apiKey = "", model = "", endpoint = "http://localhost:11434"))
         assertEquals("{}", aiCallConfig(apiKey = "", model = ""))
     }
+
+    // ── AI provider model selection & save rules ───────────────────
+
+    @Test
+    fun `effectiveAiModel keeps a saved model even before dynamic options load`() {
+        val opts = listOf(
+            PluginManager.PluginConfigOption("gemini-2.0-flash", "Gemini 2.0 Flash"),
+            PluginManager.PluginConfigOption("gemini-2.5-flash", "Gemini 2.5 Flash"),
+        )
+        // Saved model wins over manifest default and first option, even when not in options.
+        assertEquals("gemini-2.5-pro", PluginFields.effectiveAiModel("gemini-2.5-pro", "gemini-2.5-flash", opts))
+        // Unset saved model uses manifest default rather than the alphabetically first option.
+        assertEquals("gemini-2.5-flash", PluginFields.effectiveAiModel("", "gemini-2.5-flash", opts))
+        // When both saved model and default are blank, falls back to first option.
+        assertEquals("gemini-2.0-flash", PluginFields.effectiveAiModel("", "", opts))
+        assertEquals("", PluginFields.effectiveAiModel("", "", emptyList()))
+    }
+
+    @Test
+    fun `aiModelOptions prefers plugin options and falls back to shared defaults`() {
+        val live = listOf(PluginManager.PluginConfigOption("gemini-2.5-pro", "Gemini 2.5 Pro"))
+        assertEquals(live, PluginFields.aiModelOptions("gemini", live))
+        assertEquals(
+            listOf(
+                PluginManager.PluginConfigOption("gemini-2.5-flash", "Gemini 2.5 Flash"),
+                PluginManager.PluginConfigOption("gemini-2.5-pro", "Gemini 2.5 Pro"),
+            ),
+            PluginFields.aiModelOptions("gemini", emptyList()),
+        )
+        assertTrue(PluginFields.aiModelOptions("unknown", emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `canSaveAiProvider enables Save for key or model changes`() {
+        assertTrue(PluginFields.canSaveAiProvider(apiKeyInput = "", selectedModel = "gemini-2.5-pro"))
+        assertTrue(PluginFields.canSaveAiProvider(apiKeyInput = "AIza123", selectedModel = ""))
+        assertFalse(PluginFields.canSaveAiProvider(apiKeyInput = "", selectedModel = ""))
+    }
+
+    @Test
+    fun `hasDynamicModel follows manifest dynamic-select field and falls back before load`() {
+        val gemini = customLlm(fields = listOf(apiKey, model.copy(allowCustom = false))).copy(id = "gemini")
+        val claude = customLlm(fields = listOf(apiKey, field("model", "select", options = listOf("a" to "A")))).copy(id = "claude")
+        assertTrue(PluginFields.hasDynamicModel(listOf(gemini, claude), "gemini"))
+        assertFalse(PluginFields.hasDynamicModel(listOf(gemini, claude), "claude"))
+        // Before plugins load, known dynamic AI providers return true.
+        assertTrue(PluginFields.hasDynamicModel(emptyList(), "gemini"))
+        assertTrue(PluginFields.hasDynamicModel(emptyList(), "chatgpt"))
+        assertTrue(PluginFields.hasDynamicModel(emptyList(), "claude"))
+        assertFalse(PluginFields.hasDynamicModel(emptyList(), "unknown"))
+    }
 }

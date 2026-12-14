@@ -3673,17 +3673,6 @@ private fun AiProviderConfig(
         else -> "" to ""
     }
 
-    // The last resort, for when the plug-in isn't loaded: the list normally
-    // comes from the plug-in (`PluginManager.modelChoices`: its live
-    // `listModels`, else its manifest's `fallbackOptions` / `options`).
-    val models = when (providerId) {
-        "chatgpt" -> listOf("gpt-4o-mini", "gpt-4o", "gpt-4-turbo", "gpt-3.5-turbo")
-        "claude" -> listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
-        "gemini" -> listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash")
-        "ollama" -> listOf("llama3", "mistral", "codellama", "phi3")
-        else -> emptyList()
-    }
-
     Spacer(modifier = Modifier.height(16.dp))
     HorizontalDivider()
     Spacer(modifier = Modifier.height(16.dp))
@@ -3729,34 +3718,47 @@ private fun AiProviderConfig(
 
     Spacer(modifier = Modifier.height(12.dp))
 
-    var apiKey by remember { mutableStateOf("") }
-    var showSavedConfirmation by remember { mutableStateOf(false) }
+    var apiKey by remember(providerId) { mutableStateOf("") }
+    var savedMessage by remember(providerId) { mutableStateOf<String?>(null) }
 
-    // Dynamic model lists from .axe plugins — fetch when connected
+    // Dynamic model lists from .axe plugins — keyed per provider so one
+    // provider's models never bleed into another, and loaded even before an
+    // API key is saved so manifest fallbackOptions appear immediately.
     val settingsViewModel: SettingsViewModel = koinViewModel()
-    val dynamicModels by settingsViewModel.dynamicModels.collectAsStateWithLifecycle()
-    val modelsLoading by settingsViewModel.modelsLoading.collectAsStateWithLifecycle()
-
-    // Use dynamic models if available, fall back to hardcoded
-    val effectiveModels = if (dynamicModels.isNotEmpty()) {
-        dynamicModels.map { it.value }
-    } else {
-        models
+    val aiProviderModels by settingsViewModel.aiProviderModels.collectAsStateWithLifecycle()
+    val loadedPlugins by settingsViewModel.loadedPlugins.collectAsStateWithLifecycle()
+    val providerModelsState = aiProviderModels[providerId]
+    val modelsLoading = providerModelsState?.loading == true
+    val hasDynamicModels = remember(loadedPlugins, providerId) {
+        com.parachord.shared.plugin.PluginFields.hasDynamicModel(loadedPlugins, providerId)
     }
 
-    // Fetch dynamic models when this provider is connected
+    val options = com.parachord.shared.plugin.PluginFields.aiModelOptions(
+        providerId = providerId,
+        fetched = providerModelsState?.options.orEmpty(),
+    )
+    val pluginDefault = remember(loadedPlugins, providerId) {
+        settingsViewModel.aiModelDefault(providerId)
+    }
+
+    // Fetch dynamic models when this provider opens or its connection changes.
     LaunchedEffect(providerId, isConnected) {
-        if (isConnected) settingsViewModel.loadModelsForProvider(providerId)
+        settingsViewModel.loadModelsForProvider(providerId)
     }
 
-    // Initialize to the currently saved model, falling back to the first available
-    var selectedModel by remember(effectiveModels) {
-        mutableStateOf(
-            if (currentModel.isNotBlank() && currentModel in effectiveModels) currentModel
-            else effectiveModels.firstOrNull() ?: currentModel
-        )
+    // Keep the user's in-progress choice until the store catches up, and never
+    // reset a saved or selected model when the live model list finishes loading.
+    var pendingModel by remember(providerId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentModel) {
+        if (pendingModel == currentModel) pendingModel = null
     }
-    var modelDropdownExpanded by remember { mutableStateOf(false) }
+    val selectedModel = com.parachord.shared.plugin.PluginFields.effectiveAiModel(
+        savedModel = pendingModel ?: currentModel,
+        pluginDefault = pluginDefault,
+        options = options,
+    )
+    val selectedLabel = com.parachord.shared.plugin.PluginFields.labelOf(options, selectedModel)
+    var modelDropdownExpanded by remember(providerId) { mutableStateOf(false) }
 
     val sendListeningHistory by settingsViewModel.sendListeningHistory.collectAsStateWithLifecycle()
 
@@ -3794,7 +3796,7 @@ private fun AiProviderConfig(
         value = apiKey,
         onValueChange = {
             apiKey = it
-            showSavedConfirmation = false
+            savedMessage = null
         },
         label = { Text("API Key") },
         placeholder = {
@@ -3802,8 +3804,8 @@ private fun AiProviderConfig(
                 Text("••••••••••••••••", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
             }
         },
-        supportingText = if (showSavedConfirmation) {
-            { Text("API key saved", color = MaterialTheme.colorScheme.primary) }
+        supportingText = if (savedMessage != null) {
+            { Text(savedMessage!!, color = com.parachord.android.ui.theme.TextSuccess) }
         } else if (isConnected && apiKey.isEmpty()) {
             { Text("Key saved — enter a new key to replace it", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else null,
@@ -3817,12 +3819,13 @@ private fun AiProviderConfig(
     // Model dropdown
     ExposedDropdownMenuBox(
         expanded = modelDropdownExpanded,
-        onExpandedChange = { modelDropdownExpanded = it },
+        onExpandedChange = { if (options.isNotEmpty()) modelDropdownExpanded = it },
     ) {
         OutlinedTextField(
-            value = selectedModel,
+            value = selectedLabel,
             onValueChange = {},
             readOnly = true,
+            enabled = options.isNotEmpty() || modelsLoading,
             label = { Text("Model") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelDropdownExpanded) },
             modifier = Modifier
@@ -3834,37 +3837,73 @@ private fun AiProviderConfig(
             expanded = modelDropdownExpanded,
             onDismissRequest = { modelDropdownExpanded = false },
         ) {
-            effectiveModels.forEach { model ->
+            options.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(model, style = MaterialTheme.typography.bodyMedium) },
+                    text = { Text(option.label, style = MaterialTheme.typography.bodyMedium) },
                     onClick = {
-                        selectedModel = model
+                        pendingModel = option.value
                         modelDropdownExpanded = false
-                        // Auto-save model change (no need to re-enter API key)
-                        if (isConnected) onSaveModel(providerId, model)
+                        // Always save model choice immediately (even before an API key is saved)
+                        // so closing the sheet preserves the selected model.
+                        onSaveModel(providerId, option.value)
+                        savedMessage = "Model saved"
                     },
                 )
             }
         }
     }
 
+    if (hasDynamicModels) {
+        PluginRefreshModelsRow(
+            loading = modelsLoading,
+            found = providerModelsState?.options?.isNotEmpty() == true,
+            onRefresh = {
+                settingsViewModel.loadModelsForProvider(
+                    providerId,
+                    apiKeyOverride = apiKey.trim().ifBlank { null },
+                )
+            },
+        )
+    }
+
     Spacer(modifier = Modifier.height(12.dp))
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
             onClick = {
                 if (apiKey.isNotBlank()) {
                     onSaveConfig(providerId, apiKey.trim(), selectedModel)
                     apiKey = ""
-                    showSavedConfirmation = true
+                    savedMessage = "Settings saved"
+                } else if (selectedModel.isNotBlank()) {
+                    onSaveModel(providerId, selectedModel)
+                    savedMessage = "Model saved"
                 }
             },
-            enabled = apiKey.isNotBlank(),
+            enabled = com.parachord.shared.plugin.PluginFields.canSaveAiProvider(
+                apiKeyInput = apiKey,
+                selectedModel = selectedModel,
+            ),
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = FillAccent,
+                contentColor = Color.White,
+            ),
+            modifier = Modifier.weight(1f),
         ) {
-            Text("Save", color = MaterialTheme.colorScheme.primary)
+            Text("Save")
         }
         if (isConnected) {
-            TextButton(onClick = { onClear(providerId) }) {
+            TextButton(onClick = {
+                apiKey = ""
+                savedMessage = null
+                pendingModel = null
+                onClear(providerId)
+            }) {
                 Text("Clear", color = MaterialTheme.colorScheme.error)
             }
         }

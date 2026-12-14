@@ -396,11 +396,6 @@ final class SettingsViewModel {
     var syncState: SyncState = .idle
 
     static let aiProviders = ["chatgpt", "claude", "gemini"]
-    static let aiModelOptions: [String: [String]] = [
-        "chatgpt": ["gpt-4o-mini", "gpt-4o", "gpt-4-turbo"],
-        "claude": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-        "gemini": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"],
-    ]
 
     func start() {
         guard subs.isEmpty else { return }
@@ -648,6 +643,7 @@ final class SettingsViewModel {
         keyErrors[id] = nil
         // A ListenBrainz token counts as set only once ListenBrainz accepts it.
         if !(id == "listenbrainz" && !value.isEmpty) { values[id] = value }
+        if value.isEmpty && Self.aiProviders.contains(id) { dynamicModels[id] = nil }
         if requiresConnection(id) { recomputeResolvers() }   // soundcloud: clearing creds disables it
         Task {
             switch id {
@@ -699,33 +695,42 @@ final class SettingsViewModel {
     }
 
     // Dynamic model lists fetched live from each provider's API (the static
-    // `aiModelOptions` below is only a fallback when there's no key / fetch fails).
-    var dynamicModels: [String: [String]] = [:]
+    // shared fallback options are used when there's no key / fetch fails).
+    var dynamicModels: [String: [IosPluginOption]] = [:]
     var pluginDefault: [String: String] = [:]
     var loadingModels: Set<String> = []
-    func loadModels(_ id: String) {
-        guard ["chatgpt", "claude", "gemini"].contains(id), !loadingModels.contains(id) else { return }
+    private var modelLoadTasks: [String: Task<Void, Never>] = [:]
+    func hasDynamicModels(_ id: String) -> Bool {
+        container.hasDynamicModel(pluginId: id)
+    }
+    func loadModels(_ id: String, apiKeyOverride: String? = nil) {
+        guard Self.aiProviders.contains(id) else { return }
+        modelLoadTasks[id]?.cancel()
         // No key gate: static `select` plugins (e.g. claude) expose their curated
-        // options without one; dynamic-select plugins return [] when the key's blank.
-        let key = values[id] ?? ""
+        // options without one; dynamic-select plugins return fallbackOptions when the key's blank.
+        let overrideKey = apiKeyOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let key = overrideKey.isEmpty ? (values[id] ?? "") : overrideKey
         loadingModels.insert(id)
-        Task { @MainActor in
+        modelLoadTasks[id] = Task { @MainActor in
             if let def = try? await container.chatModelDefault(providerId: id), !def.isEmpty { pluginDefault[id] = def }
-            let models = (try? await container.chatListModels(providerId: id, apiKey: key)) ?? []
-            if !models.isEmpty { dynamicModels[id] = models }
+            let models = (try? await container.chatModelOptions(providerId: id, apiKey: key)) ?? []
+            guard !Task.isCancelled else { return }
+            dynamicModels[id] = models.isEmpty ? nil : models
             loadingModels.remove(id)
         }
     }
-    /// Live model list if fetched, else the static fallback.
-    func modelOptions(_ id: String) -> [String] {
-        if let dyn = dynamicModels[id], !dyn.isEmpty { return dyn }
-        return Self.aiModelOptions[id] ?? []
+    /// Live model list if fetched, else the shared fallback options.
+    func modelOptions(_ id: String) -> [IosPluginOption] {
+        container.aiModelOptions(providerId: id, fetched: dynamicModels[id] ?? [])
     }
     /// Picker selection: the user's stored choice, else the plugin's `default`
     /// (desktop: `metaServiceConfigs[id].model || modelSetting.default`).
     func selectedModel(_ id: String) -> String {
-        let v = aiModels[id] ?? ""
-        return v.isEmpty ? (pluginDefault[id] ?? "") : v
+        container.effectiveAiModel(
+            savedModel: aiModels[id] ?? "",
+            pluginDefault: pluginDefault[id] ?? "",
+            options: modelOptions(id)
+        )
     }
     func setTheme(_ m: String) { themeMode = m; Task { try? await store.setThemeMode(mode: m) } }
     func setScrobbling(_ b: Bool) { scrobblingEnabled = b; Task { try? await store.setScrobblingEnabled(enabled: b) } }
@@ -1671,15 +1676,28 @@ private struct PluginConfigSheet: View {
 
         if isAi {
             Section("Model") {
-                Picker("Model", selection: Binding(get: { model.selectedModel(service.id) }, set: { model.setAiModel(service.id, $0) })) {
-                    Text("Default").tag("")
-                    ForEach(model.modelOptions(service.id), id: \.self) { Text($0).tag($0) }
+                let choices = model.modelOptions(service.id)
+                let currentSelection = model.selectedModel(service.id)
+                Picker("Model", selection: Binding(get: { currentSelection }, set: { model.setAiModel(service.id, $0) })) {
+                    if !currentSelection.isEmpty && !choices.contains(where: { $0.value == currentSelection }) {
+                        Text(currentSelection).tag(currentSelection)
+                    }
+                    ForEach(choices, id: \.value) { option in
+                        Text(option.label).tag(option.value)
+                    }
                 }
                 .task(id: model.values[service.id] ?? "") { model.loadModels(service.id) }
-                if model.loadingModels.contains(service.id) {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading models…").font(.caption).foregroundStyle(.secondary)
+                if model.hasDynamicModels(service.id) {
+                    HStack {
+                        Text(model.loadingModels.contains(service.id) ? "Reading the model list…"
+                             : (model.dynamicModels[service.id]?.isEmpty == false ? "Models from the plugin" : "No model list from the plugin"))
+                            .font(.system(size: 12)).foregroundStyle(PC.fg3)
+                        Spacer()
+                        Button("Refresh models") {
+                            model.loadModels(service.id, apiKeyOverride: draft)
+                        }
+                        .font(.system(size: 13)).buttonStyle(.plain)
+                        .foregroundStyle(PC.accent).disabled(model.loadingModels.contains(service.id))
                     }
                 }
                 Toggle("Use as DJ provider", isOn: Binding(
