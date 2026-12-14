@@ -84,6 +84,10 @@ val AUTOMOTIVE_PLAY_TRACK = "automotive:Parachord AAOS (closed testing)"
 android {
     namespace = "com.parachord.android"
     compileSdk = 36
+    // Optional AAOS system library (CarUxRestrictionsManager) so parked-only
+    // settings/sign-in activities exit cleanly when driving begins. Not bundled
+    // in the APK and never loaded on phones (gated behind FEATURE_AUTOMOTIVE).
+    useLibrary("android.car", false)
 
     defaultConfig {
         applicationId = "com.parachord.android"

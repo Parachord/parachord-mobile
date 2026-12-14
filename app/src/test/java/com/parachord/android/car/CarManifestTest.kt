@@ -57,6 +57,18 @@ class CarManifestTest {
     }
 
     @Test
+    fun `the main manifest declares android car as an optional uses-library`() {
+        val doc = parse(main)
+        assertTrue(
+            "android.car must be declared with android:required=\"false\" so phones can still install the app",
+            doc.elements("uses-library").any {
+                it.androidAttr("name") == "android.car" &&
+                    it.androidAttr("required") == "false"
+            },
+        )
+    }
+
+    @Test
     fun `the car overlay requires the feature and removes Android Auto's metadata`() {
         val doc = parse(automotive)
         assertTrue(

@@ -128,6 +128,7 @@ class ParachordActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.parachord.android.car.CarDrivingExitGuard.attach(this)
         enableEdgeToEdge()
         // Handle the launch link once. A recreate (rotation) or a relaunch
         // from Recents hands back the same intent; replaying a play link

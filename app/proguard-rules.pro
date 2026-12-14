@@ -47,3 +47,8 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# Keep optional android.car.* adapter isolated so R8 cannot merge or inline
+# android.car references into phone Activity or CarDrivingExitGuard classes.
+-keep class com.parachord.android.car.AndroidCarUxRestrictionsObserver { *; }
+-keep class com.parachord.android.car.AndroidCarUxRestrictionsObserver$** { *; }
