@@ -182,9 +182,16 @@ class ExoPlayerStreamCache(
                         .setCache(cache)
                         .setUpstreamDataSourceFactory(upstream)
                         .setCacheKeyFactory(CacheKeyFactory { dataSpec ->
-                            dataSpec.key ?: PlaybackCacheRules.buildAmazonDashSegmentCacheKey(
-                                dataSpec.uri.toString(),
-                            )
+                            // DashUtil.buildDataSpec pre-populates dataSpec.key with the raw
+                            // segment URL, so normalize unless it is already prefixed.
+                            val existingKey = dataSpec.key
+                            if (existingKey != null && existingKey.startsWith(PlaybackCacheRules.AMAZON_DASH_KEY_PREFIX)) {
+                                existingKey
+                            } else {
+                                PlaybackCacheRules.buildAmazonDashSegmentCacheKey(
+                                    dataSpec.uri.toString(),
+                                )
+                            }
                         })
                         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                         .createDataSource()

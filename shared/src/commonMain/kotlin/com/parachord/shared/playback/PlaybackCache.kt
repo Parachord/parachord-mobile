@@ -67,6 +67,7 @@ object PlaybackCacheRules {
     private val AMAZON_EPHEMERAL_PARAMS: Set<String> = setOf(
         "expires", "signature", "key-pair-id", "policy", "token", "sig",
         "hdnts", "auth", "st", "e", "ts", "awsaccesskeyid", "access_token",
+        "r",
     )
 
     fun isResolverSupported(resolverId: String?): Boolean =

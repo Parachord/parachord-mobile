@@ -112,10 +112,17 @@ class ExoPlayerStreamCacheTest {
         assertTrue(dashDs is CacheDataSource)
 
         val cacheDataSource = dashDs as CacheDataSource
+        val rawUrl = "https://d123.cloudfront.net/track.mp4?r=31a82e17-45f4-424b-9256-8d3e7069e40c&ql=UHD_48&Expires=123&Signature=abc&Key-Pair-Id=K1"
         val key = cacheDataSource.cacheKeyFactory.buildCacheKey(
-            DataSpec(Uri.parse("https://d123.cloudfront.net/track.mp4?Expires=123&Signature=abc&Key-Pair-Id=K1")),
+            DataSpec(Uri.parse(rawUrl)),
         )
-        assertEquals("pcache:amazonmusic:dash:https://d123.cloudfront.net/track.mp4", key)
+        assertEquals("pcache:amazonmusic:dash:https://d123.cloudfront.net/track.mp4?ql=UHD_48", key)
+
+        // DashUtil.buildDataSpec pre-populates dataSpec.key with the raw URL; verify it is still normalized.
+        val keyFromDashUtil = cacheDataSource.cacheKeyFactory.buildCacheKey(
+            DataSpec.Builder().setUri(Uri.parse(rawUrl)).setKey(rawUrl).build(),
+        )
+        assertEquals(key, keyFromDashUtil)
     }
 
     @Test

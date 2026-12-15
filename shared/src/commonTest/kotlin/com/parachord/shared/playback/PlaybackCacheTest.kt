@@ -74,9 +74,9 @@ class PlaybackCacheTest {
 
     @Test
     fun amazonDashAndStreamKeysStripEphemeralSignatures() {
-        val dash1 = "https://d123.cloudfront.net/audio/track1_flac.mp4?Expires=1700000000&Signature=abc&Key-Pair-Id=APK1"
-        val dash2 = "https://d123.cloudfront.net/audio/track1_flac.mp4?Expires=1700009999&Signature=xyz&Key-Pair-Id=APK2"
-        val dashOtherVariant = "https://d123.cloudfront.net/audio/track1_opus.mp4?Expires=1700009999&Signature=xyz&Key-Pair-Id=APK2"
+        val dash1 = "https://d123.cloudfront.net/audio/track1_flac.mp4?r=31a82e17-45f4-424b-9256-8d3e7069e40c&rs=NA&mt=US&ql=UHD_48&Expires=1700000000&Signature=abc&Key-Pair-Id=APK1"
+        val dash2 = "https://d123.cloudfront.net/audio/track1_flac.mp4?r=98d1b557-f02d-4465-8d69-39c6a3a4360d&rs=NA&mt=US&ql=UHD_48&Expires=1700009999&Signature=xyz&Key-Pair-Id=APK2"
+        val dashOtherVariant = "https://d123.cloudfront.net/audio/track1_opus.mp4?r=98d1b557-f02d-4465-8d69-39c6a3a4360d&rs=NA&mt=US&ql=SD_HIGH&Expires=1700009999&Signature=xyz&Key-Pair-Id=APK2"
 
         val k1 = PlaybackCacheRules.buildAmazonDashSegmentCacheKey(dash1)
         val k2 = PlaybackCacheRules.buildAmazonDashSegmentCacheKey(dash2)
@@ -87,6 +87,8 @@ class PlaybackCacheTest {
         assertTrue(PlaybackCacheRules.isSupportedCacheKey(k1))
         assertFalse(k1.contains("Signature="))
         assertFalse(k1.contains("Expires="))
+        assertFalse(k1.contains("31a82e17"))
+        assertTrue(k1.contains("ql=UHD_48"))
 
         val stream1 = "https://s3.amazonaws.com/bucket/song.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef"
         val stream2 = "https://s3.amazonaws.com/bucket/song.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=cafebabe"
