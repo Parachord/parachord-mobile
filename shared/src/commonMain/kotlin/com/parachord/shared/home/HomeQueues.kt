@@ -5,6 +5,7 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.playback.CatalogQueues
 import com.parachord.shared.platform.Log
 import com.parachord.shared.playback.PlaybackContext
+import com.parachord.shared.playback.SERVICE_PLAYLIST_CONTEXT
 import kotlinx.coroutines.CancellationException
 
 /** What a Home tap plays, or why it plays nothing. */
@@ -41,14 +42,37 @@ class HomeQueues(
     private val mixTracks: suspend (url: String) -> List<Track>,
     private val catalogQueues: CatalogQueues,
     private val collectionRadio: suspend () -> CarPlayRequest?,
+    /** A ListenBrainz weekly playlist's tracks by its id (Jump back in's unsaved weekly tile). */
+    private val weeklyTracks: suspend (listenBrainzId: String) -> List<Track> = { emptyList() },
+    /** The queue's shuffle setting now: a resumed play with shuffle on keeps only the unplayed tracks. */
+    private val shuffleOn: () -> Boolean = { false },
 ) {
     suspend fun tile(tile: JumpTile): HomeQueue = when (tile) {
-        is JumpTile.Playlist -> playlist(tile.playlist.id, tile.playlist.name)
+        is JumpTile.Playlist -> resumed(playlist(tile.playlist.id, tile.playlist.name), tile.resume)
         is JumpTile.Loves -> loves()
-        is JumpTile.Album -> album(tile.album.album, tile.album.artist)
-        is JumpTile.Mix -> mix(tile.mix)
-        // Placeholder until Task 6 plays an unsaved weekly or service playlist.
-        is JumpTile.UnsavedPlaylist -> HomeQueue.Empty
+        is JumpTile.Album -> resumed(album(tile.album.album, tile.album.artist), tile.resume)
+        is JumpTile.Mix -> resumed(mix(tile.mix), tile.resume)
+        is JumpTile.UnsavedPlaylist -> unsaved(tile)
+    }
+
+    /** A Jump back in play of [queue] starts where [entry] stopped; the context is unchanged. */
+    private fun resumed(queue: HomeQueue, entry: RecentContext?): HomeQueue =
+        if (queue is HomeQueue.Play && entry != null) {
+            queue.copy(tracks = RecentContexts.resumeTracks(queue.tracks, entry, shuffleOn()))
+        } else queue
+
+    /** An unsaved weekly or service playlist, loaded by its id or link and played under the context it was started with. */
+    private suspend fun unsaved(tile: JumpTile.UnsavedPlaylist): HomeQueue {
+        val context = tile.context
+        return loading(context.name) {
+            val id = context.id.orEmpty()
+            val tracks = when (context.type) {
+                SERVICE_PLAYLIST_CONTEXT -> mixTracks(id)
+                else -> weeklyTracks(id)
+            }
+            if (tracks.isEmpty()) HomeQueue.Failed(HomeCopy.couldNotLoad(context.name))
+            else HomeQueue.Play(RecentContexts.resumeTracks(tracks, tile.resume, shuffleOn()), context)
+        }
     }
 
     /**

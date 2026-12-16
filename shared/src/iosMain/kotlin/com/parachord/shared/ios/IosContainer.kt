@@ -2881,8 +2881,19 @@ class IosContainer private constructor() {
             },
             catalogQueues = catalogQueues,
             collectionRadio = { carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO) },
+            weeklyTracks = { id ->
+                com.parachord.shared.recommendations.weeklyTracks(
+                    com.parachord.shared.recommendations.WeeklyInfo(id, contextType = "", label = "", weekLabel = ""),
+                    weeklyPlaylistsRepository.loadPlaylistTracks(id),
+                )
+            },
+            // Swift owns the QueueManager; it arrives with startRecentContexts. Off until then.
+            shuffleOn = { homeQueueManager?.shuffleEnabled ?: false },
         )
     }
+
+    /** The queue Swift passed to [startRecentContexts]; Home's resumed plays read its shuffle setting. */
+    private var homeQueueManager: com.parachord.shared.playback.QueueManager? = null
 
     /**
      * Home's one session for the whole app, so coming back to Home keeps the
@@ -3833,6 +3844,7 @@ class IosContainer private constructor() {
      * [QueueManager], so it passes it in; call once at app start, beside [startScrobbling].
      */
     fun startRecentContexts(queueManager: com.parachord.shared.playback.QueueManager) {
+        homeQueueManager = queueManager
         recentContextsTracker?.start() ?: run {
             val tracker = com.parachord.shared.home.RecentContextsTracker(
                 playbackState = scrobbleState,

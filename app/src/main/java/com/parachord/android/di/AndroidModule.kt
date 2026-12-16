@@ -1163,6 +1163,13 @@ val androidModule = module {
                         catalogQueues = get<com.parachord.shared.playback.CatalogQueues>(),
                         // Collection Radio is the car tree's own tile; this queue never asks for it.
                         collectionRadio = { null },
+                        weeklyTracks = { id ->
+                            com.parachord.shared.recommendations.weeklyTracks(
+                                com.parachord.shared.recommendations.WeeklyInfo(id, contextType = "", label = "", weekLabel = ""),
+                                get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(id),
+                            )
+                        },
+                        shuffleOn = { get<com.parachord.shared.playback.QueueManager>().shuffleEnabled },
                     ),
                 )
             },
