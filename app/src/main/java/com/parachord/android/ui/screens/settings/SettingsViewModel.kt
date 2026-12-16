@@ -563,7 +563,7 @@ class SettingsViewModel constructor(
         viewModelScope.launch { settingsStore.setPlaybackSpatial(enabled) }
     }
 
-    // ── Stream Cache (ExoPlayer; Subsonic & Amazon Music only) ───────
+    // ── Stream Cache (Subsonic & Amazon Music only; ExoPlayer SimpleCache) ───
 
     val streamCacheEnabled: StateFlow<Boolean> = settingsStore.streamCacheEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.DEFAULT_STREAM_CACHE_ENABLED)

@@ -2118,3 +2118,13 @@ NSHTTPURLResponse`.
 ## Volume Normalization (Settings → General)
 
 The per-plug-in loudness trim sits on the General tab after the Playback section, with desktop's title and words. A row is enabled by `IosContainer.isResolverVolumeControllable` (shared `ResolverVolume.controllability` over the plug-in's capabilities, `embedVolumeApplies = false`): embedded pages (SoundCloud's widget, Bandcamp's embed) are off as "System vol" because WebKit ignores a media element's `volume` on iOS, Apple Music is off as "System vol" (`ApplicationMusicPlayer` has no volume), and Spotify is off as "Phone volume" (`ResolverVolume.playsAtPhoneVolume`: Spotify plays in its own app on the phone, which refuses a Connect volume), with `resolverVolumeDeviceTip`'s line under it. A slider move posts `IosVolumeOffsets.changed`; `QueuePlaybackCoordinator` applies it live (AVPlayer gain) after 250 ms of quiet. No Spotify Connect volume is sent.
+
+## Stream cache (#974)
+
+Opt-in (Settings → General → Stream Cache, off by default) disk cache for plug-in streams that `PlaybackRouter.playPluginStream` plays, for Subsonic and Amazon Music's plain purchase streams. Files: `iosApp/Parachord/StreamCacheLoader.swift` (an `AVAssetResourceLoaderDelegate` that writes the bytes under `Library/Caches/StreamCache`), `shared/src/iosMain/.../ios/IosStreamCache.kt` (`IosContainer.streamCache`, the Swift-facing bridge; `sweepOrphans()` at launch), and the shared `StreamCacheStore` / `StreamCacheIndex` and `PlaybackCacheRules` / `PlaybackCacheCopy` in `shared/src/commonMain/.../playback/`. The Settings section is `GeneralTab.streamCacheSection` with state in `SettingsViewModel`.
+
+- **Off, no key, or any cache error: pass through.** With the cache off or no key (`PlaybackCacheRules.buildStreamCacheKey` returns null), the item is today's `AVPlayerItem(url:)`. An error mid-play passes the network through for the rest of the play; the cache never stops a track.
+- **Three modes:** a server with byte ranges is cached piece by piece as it plays; one without ranges but with a known length is cached whole as it plays from the start and kept only if played to the end; a stream of unknown length (typically a server-side transcode) is played directly and not cached (Android caches those).
+- **Never cached:** Amazon FairPlay HLS (`load(fairPlayURL:)`).
+- **No secrets on disk or in logs.** File names are `sha256Hex(key) + ".bin"`; log lines carry the first 8 characters of that and byte counts, no URL or key. A 401 or 403 fails the item with its status so the plug-in sign-in message still shows.
+- **Saves data, not offline play:** every play still asks the plug-in for a stream URL.

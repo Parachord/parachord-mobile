@@ -112,7 +112,7 @@ One queue across all sources. Tap any track and Parachord figures out where to p
 
 **Playback quality (Android).** Settings → General → Playback Quality sets the tier, adaptive streaming and "Prefer Dolby Atmos mixes" for the services that follow it (Amazon Music, and Apple Music's bitrate). The Atmos preference can be set on any phone; a track plays in Atmos only when the phone, or the output it's connected to, can play it. Now Playing shows a Lossless or Dolby Atmos badge, and the car is told when a track is in Atmos. Each plug-in's settings say who sets its quality (for example "Set in the Spotify app").
 
-**Stream cache (Android).** Settings → General → Stream Cache (disabled by default) caches streamed audio in temporary app storage with configurable size presets (100 MB to 2 GB), live usage display, and a Clear button. Currently supported for Subsonic and Amazon Music only; other services aren’t cached.
+**Stream cache (Android and iOS).** Settings → General → Stream Cache (disabled by default) caches streamed audio in temporary app storage with configurable size presets (100 MB to 2 GB), live usage display, and a Clear button. Currently supported for Subsonic and Amazon Music only; other services aren’t cached. It saves data on replays and seeks; it isn’t offline play. On iOS a stream of unknown length (a server-side transcode) is played directly and not cached, and Amazon’s FairPlay HLS is never cached.
 
 ### Resolver pipeline
 Sources are scored priority first, confidence second. A Spotify result at 70% confidence beats SoundCloud at 95% when Spotify is ranked higher. Matches below 60% confidence are dropped, so a wrong song never plays. An exact ISRC or MusicBrainz recording match scores 100%, even when the names differ.
