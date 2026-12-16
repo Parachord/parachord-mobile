@@ -295,13 +295,14 @@ object PluginFields {
 
     /**
      * Last-resort model choices for the native AI providers before their `.axe`
-     * plugins finish loading (mirroring the `.axe` manifests' `fallbackOptions`).
+     * plugins finish loading: a copy of each bundled manifest's model
+     * `fallbackOptions`, value and label alike. `AiFallbackModelsTest` (`:app`)
+     * fails when a bundled plugin's list changes and this one doesn't.
      */
     fun fallbackAiModelOptions(providerId: String): List<PluginManager.PluginConfigOption> = when (providerId) {
         "chatgpt" -> listOf(
             PluginManager.PluginConfigOption("gpt-4o-mini", "GPT-4o Mini"),
             PluginManager.PluginConfigOption("gpt-4o", "GPT-4o"),
-            PluginManager.PluginConfigOption("gpt-4-turbo", "gpt-4-turbo"),
         )
         "claude" -> listOf(
             PluginManager.PluginConfigOption("claude-opus-5-5", "Claude Opus 5.5"),
@@ -312,9 +313,11 @@ object PluginFields {
             PluginManager.PluginConfigOption("gemini-2.5-flash", "Gemini 2.5 Flash"),
             PluginManager.PluginConfigOption("gemini-2.5-pro", "Gemini 2.5 Pro"),
         )
-        "ollama" -> listOf("llama3", "mistral", "codellama", "phi3").map {
-            PluginManager.PluginConfigOption(it, it)
-        }
+        "ollama" -> listOf(
+            PluginManager.PluginConfigOption("llama3.1", "Llama 3.1 (8B)"),
+            PluginManager.PluginConfigOption("qwen3", "Qwen 3"),
+            PluginManager.PluginConfigOption("gemma3", "Gemma 3"),
+        )
         else -> emptyList()
     }
 

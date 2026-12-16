@@ -43,7 +43,7 @@
 
 ### Claude's Model and Token Cap
 
-- **The model list is the plug-in's** (`claude.axe` 1.1.0: `listModels` over `GET /v1/models`, falling back to `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`), read through `PluginManager.modelChoices` on both apps. Android's Settings and iOS's keep a last-resort copy of those three ids for when the plug-in isn't loaded.
+- **The model list is the plug-in's** (`claude.axe` 1.1.0: `listModels` over `GET /v1/models`, falling back to `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`), read through `PluginManager.modelChoices` on both apps. For when a plug-in isn't loaded yet, both apps' Settings show the shared `PluginFields.fallbackAiModelOptions`, a copy of each bundled AI plug-in's model `fallbackOptions` (ChatGPT, Claude, Gemini, Ollama) that `AiFallbackModelsTest` keeps identical to the `.axe` files.
 - **A saved model that no longer exists is sent as the default** (`ClaudeModels.effective`: Sonnet 4, Sonnet 3.5, Haiku 3.5, and `claude-sonnet-4-6-20250320`, an id that never existed and was the apps' old default), so nobody has to open Settings to get chat working again. `ClaudeModels.DEFAULT` (`claude-opus-5-5`) is also the AI suggestions' default on both apps.
 - **`max_tokens` is 16000** (`CLAUDE_MAX_TOKENS`), desktop's value: current models think before answering, and the thinking counts against the cap.
 
