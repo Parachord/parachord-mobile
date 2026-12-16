@@ -415,7 +415,7 @@ struct HomeScreen: View {
         case IosHomePageKt.JUMP_KIND_UNSAVED_WEEKLY:
             // A ListenBrainz weekly playlist not yet saved: its page, as Now Playing opens it.
             guard !tile.targetId.isEmpty else { return }
-            push(.playlist(id: tile.targetId, title: tile.targetName, contextType: tile.targetArtist))
+            push(.playlist(id: tile.targetId, title: tile.targetName, contextType: tile.targetContextType))
         case IosHomePageKt.JUMP_KIND_SERVICE_PLAYLIST:
             // An unsaved service playlist: the view Now Playing's ServicePlaylist opens (no source label).
             guard let url = tile.targetUrl, !url.isEmpty else { return }

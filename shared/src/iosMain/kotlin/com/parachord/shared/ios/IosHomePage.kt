@@ -181,7 +181,8 @@ data class IosHomeBanner(
  * ([targetId] "loves"); an album's [targetName] (title) and [targetArtist]; a
  * mix's [targetUrl], [targetName] (title) and [targetArtist] (its source's name). An
  * unsaved weekly playlist's [targetId] is its ListenBrainz id, [targetName] its name and
- * [targetArtist] its context type; an unsaved service playlist's [targetUrl] is its link.
+ * [targetContextType] its context type (`weekly-jam` / `weekly-exploration`); an unsaved
+ * service playlist's [targetUrl] is its link.
  */
 data class IosJumpTile(
     val key: String,
@@ -194,6 +195,7 @@ data class IosJumpTile(
     val targetName: String,
     val targetArtist: String?,
     val targetUrl: String?,
+    val targetContextType: String? = null,
 )
 
 /** A "Made from your listening" card; a mix's [url] and [source] (its service's name) open its view. */
@@ -420,7 +422,7 @@ internal fun tile(tile: JumpTile, art: JumpTileArt, playlistArt: (String) -> Str
             val id = ctx.id.orEmpty()
             when (ctx.type) {
                 WEEKLY_JAM_CONTEXT, WEEKLY_EXPLORATION_CONTEXT -> base.copy(
-                    kind = JUMP_KIND_UNSAVED_WEEKLY, targetId = id, targetName = ctx.name, targetArtist = ctx.type,
+                    kind = JUMP_KIND_UNSAVED_WEEKLY, targetId = id, targetName = ctx.name, targetContextType = ctx.type,
                 )
                 SERVICE_PLAYLIST_CONTEXT -> base.copy(
                     kind = JUMP_KIND_SERVICE_PLAYLIST, targetId = id, targetName = ctx.name, targetUrl = id,

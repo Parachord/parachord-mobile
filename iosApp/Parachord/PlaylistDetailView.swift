@@ -46,6 +46,9 @@ final class PlaylistDetailViewModel {
     var headline: String { header?.headline ?? title }
     /// The playlist's name: the header's label once it arrives (a link passes no title).
     var displayTitle: String { header?.title ?? title }
+    /// `weekly-jam` / `weekly-exploration`: the route's, else the header's (a link
+    /// passes only the id), else nil (not a weekly playlist, or not known yet).
+    var weeklyType: String? { contextType ?? header?.contextType }
 
     func load() async {
         // Start watching saved-state regardless of the early-return below, so a
@@ -98,7 +101,7 @@ final class PlaylistDetailViewModel {
             _ = try? await container.saveWeeklyPlaylist(
                 playlistId: playlistId,
                 // A per-week name: sync merges playlists by name (shared weeklySavedName).
-                title: container.weeklySavedName(playlistId: playlistId, contextType: contextType),
+                title: container.weeklySavedName(playlistId: playlistId, contextType: weeklyType),
                 description: header?.blurb,
                 artworkUrl: artwork, tracks: trackEntities)
             saving = false
@@ -151,9 +154,10 @@ struct PlaylistDetailView: View {
         // A weekly playlist plays under its own context type and ListenBrainz id, named as
         // Android names it ("This Week's Weekly Jams", the shared weeklyContext), so Jump
         // back in can offer it unsaved (#977); anything else is a saved playlist.
-        let weekly = model.contextType == RecentContextsKt.WEEKLY_JAM_CONTEXT
-            || model.contextType == RecentContextsKt.WEEKLY_EXPLORATION_CONTEXT
-        guard weekly, let type = model.contextType else {
+        // A link passes only the id: the type then comes from the header.
+        let weekly = model.weeklyType == RecentContextsKt.WEEKLY_JAM_CONTEXT
+            || model.weeklyType == RecentContextsKt.WEEKLY_EXPLORATION_CONTEXT
+        guard weekly, let type = model.weeklyType else {
             return PlaybackContext(type: "playlist", name: model.displayTitle, id: model.playlistId)
         }
         // Before the header arrives (or once the sections no longer carry the playlist) there is
@@ -161,7 +165,7 @@ struct PlaylistDetailView: View {
         let header = model.header
         return RecommendationQueuesKt.weeklyContext(weekly: WeeklyInfo(
             id: model.playlistId, contextType: type,
-            label: header?.title ?? RecommendationQueuesKt.weeklyQueueLabel(contextType: type),
+            label: RecommendationQueuesKt.weeklyQueueLabel(contextType: type),
             weekLabel: header?.weekLabel ?? "", date: nil))
     }
 

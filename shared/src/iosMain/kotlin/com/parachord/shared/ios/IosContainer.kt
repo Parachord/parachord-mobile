@@ -5238,17 +5238,6 @@ class IosContainer private constructor() {
         null
     }
 
-    private fun com.parachord.shared.recommendations.WeeklyHeader.toIos(): IosWeeklyHeader {
-        val kind = com.parachord.shared.recommendations.weeklyKindLabel(contextType)
-        return IosWeeklyHeader(
-            id = id,
-            title = title,
-            weekLabel = weekLabel,
-            kind = kind,
-            headline = com.parachord.shared.recommendations.weeklyHeadline(kind, dateLabel),
-            blurb = blurb,
-        )
-    }
 
     /**
      * The weekly playlist [playlistId]'s header from the recommendation
@@ -6291,6 +6280,20 @@ data class IosPlaylistTrack(
     val durationMs: Long?,
 )
 
+/** The shared weekly header as Swift's [IosWeeklyHeader]. */
+internal fun com.parachord.shared.recommendations.WeeklyHeader.toIos(): IosWeeklyHeader {
+    val kind = com.parachord.shared.recommendations.weeklyKindLabel(contextType)
+    return IosWeeklyHeader(
+        id = id,
+        title = title,
+        weekLabel = weekLabel,
+        kind = kind,
+        contextType = contextType,
+        headline = com.parachord.shared.recommendations.weeklyHeadline(kind, dateLabel),
+        blurb = blurb,
+    )
+}
+
 /**
  * A weekly playlist's header for Swift. The blurb is `blurb`, not
  * `description`: a Kotlin `description` reads back as ObjC's
@@ -6302,6 +6305,11 @@ data class IosWeeklyHeader(
     val weekLabel: String,
     /** "Weekly Jam" | "Weekly Exploration". */
     val kind: String,
+    /**
+     * `weekly-jam` | `weekly-exploration`: what the playlist plays under when the route
+     * didn't say (a link opens it by id alone), so Jump back in can offer it (#977).
+     */
+    val contextType: String,
     /** "Weekly Jam · Jun 15, 2026", or the kind alone with no date. */
     val headline: String,
     val blurb: String,

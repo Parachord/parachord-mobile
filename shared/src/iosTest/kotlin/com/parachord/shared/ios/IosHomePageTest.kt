@@ -189,7 +189,8 @@ class IosHomePageTest {
         assertEquals(JUMP_KIND_UNSAVED_WEEKLY, t.kind)
         assertEquals("lb-1", t.targetId)
         assertEquals("Weekly Jams", t.targetName)
-        assertEquals(WEEKLY_JAM_CONTEXT, t.targetArtist)
+        assertEquals(WEEKLY_JAM_CONTEXT, t.targetContextType)
+        assertEquals(null, t.targetArtist)
     }
 
     @Test
