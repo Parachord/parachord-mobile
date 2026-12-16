@@ -20,6 +20,9 @@ interface StreamCacheIo {
     suspend fun writeIndex(json: String)
     suspend fun deleteFile(name: String)
     suspend fun clearFiles()
+
+    /** Names of the cache's `.bin` files on disk. */
+    suspend fun listFiles(): List<String>
 }
 
 data class StreamCacheStart(
@@ -71,6 +74,7 @@ class StreamCacheStore(
         return PlaybackCacheRules.buildStreamCacheKey(resolver, url, trackId)
     }
 
+    /** A null `mode` in the result means new or unknown: probe the server, or pass through. */
     suspend fun begin(key: String): StreamCacheStart = mutex.withLock {
         val idx = loaded()
         beginGenerations[key] = generation
@@ -148,9 +152,22 @@ class StreamCacheStore(
         saveNow(idx)
     }
 
-    /** File names of every indexed entry — the platform deletes any other cache file as an orphan. */
-    suspend fun indexedFileNames(): Set<String> = mutex.withLock {
-        loaded().keys().map { fileName(it) }.toSet()
+    /**
+     * Deletes every cache file that is neither indexed nor held by an active play. Runs under
+     * the index mutex, so no [begin] can interleave. Call once at app start, before the first play.
+     */
+    suspend fun sweepOrphans() = mutex.withLock {
+        val keep = (loaded().keys() + activeCounts.keys).map { fileName(it) }.toSet()
+        val names = try {
+            io.listFiles()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@withLock
+        }
+        for (name in names) {
+            if (name.endsWith(".bin") && name !in keep) safely { io.deleteFile(name) }
+        }
     }
 
     suspend fun setEnabled(on: Boolean) {

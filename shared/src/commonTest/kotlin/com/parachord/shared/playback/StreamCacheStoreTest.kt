@@ -38,6 +38,8 @@ class StreamCacheStoreTest {
         override suspend fun writeIndex(json: String) { saved = json; writes++ }
         override suspend fun deleteFile(name: String) { deleted += name }
         override suspend fun clearFiles() { cleared++ }
+        var files = listOf<String>()
+        override suspend fun listFiles(): List<String> = files
     }
 
     private val mib = 1024L * 1024L
@@ -192,10 +194,12 @@ class StreamCacheStoreTest {
     }
 
     @Test
-    fun indexedFileNamesListsEveryEntryFile() = runTest {
-        val (store, _) = make()
-        assertTrue(store.indexedFileNames().isEmpty())
-        fill(store, "k", 10)
-        assertEquals(setOf(store.fileName("k")), store.indexedFileNames())
+    fun sweepKeepsIndexedAndActiveFilesAndDeletesOrphans() = runTest {
+        val (store, io) = make()
+        fill(store, "indexed", 10)
+        store.begin("active")
+        io.files = listOf(store.fileName("indexed"), store.fileName("active"), "orphan.bin", "index.json")
+        store.sweepOrphans()
+        assertEquals(listOf("orphan.bin"), io.deleted)
     }
 }

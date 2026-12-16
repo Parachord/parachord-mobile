@@ -45,18 +45,9 @@ class IosStreamCache internal constructor(
     /** Library/Caches/StreamCache, created on first use. */
     val directoryPath: String get() { ensureDirectory(); return directory }
 
+    /** Call once at app start, before the first play: deletes cache files nothing refers to. */
     @Throws(Throwable::class)
-    suspend fun sweepOrphans() = guarded("sweep", Unit) {
-        ensureDirectory()
-        val keep = store.indexedFileNames()
-        val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, null)
-            ?.mapNotNull { it as? String } ?: return@guarded
-        for (name in names) {
-            if (name.endsWith(".bin") && name !in keep) {
-                NSFileManager.defaultManager.removeItemAtPath("$directory/$name", null)
-            }
-        }
-    }
+    suspend fun sweepOrphans() = guarded("sweep", Unit) { ensureDirectory(); store.sweepOrphans() }
 
     @Throws(Throwable::class)
     suspend fun keyFor(resolver: String, url: String, trackId: String): String? =
@@ -119,17 +110,7 @@ class IosStreamCache internal constructor(
             combine(store.enabled, store.maxBytes, store.usageBytes) { a, b, c -> listOf(a, b, c) },
         ) { onChange() }
 
-    private fun ensureDirectory() {
-        val fm = NSFileManager.defaultManager
-        if (fm.fileExistsAtPath(directory)) return
-        @Suppress("UNCHECKED_CAST")
-        fm.createDirectoryAtPath(
-            directory,
-            withIntermediateDirectories = true,
-            attributes = mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
-            error = null,
-        )
-    }
+    private fun ensureDirectory() = ensureCacheDirectory(directory)
 
     private suspend fun <T> guarded(op: String, fallback: T, block: suspend () -> T): T = try {
         block()
@@ -165,7 +146,7 @@ class IosStreamCache internal constructor(
         }
 
         override suspend fun writeIndex(json: String) {
-            ensure()
+            ensureCacheDirectory(dir)
             @Suppress("CAST_NEVER_SUCCEEDS")
             val data = (json as NSString).dataUsingEncoding(NSUTF8StringEncoding)
             data?.writeToFile(indexPath, atomically = true)
@@ -175,20 +156,26 @@ class IosStreamCache internal constructor(
             NSFileManager.defaultManager.removeItemAtPath("$dir/$name", null)
         }
 
+        override suspend fun listFiles(): List<String> =
+            NSFileManager.defaultManager.contentsOfDirectoryAtPath(dir, null)
+                ?.mapNotNull { it as? String } ?: emptyList()
+
         override suspend fun clearFiles() {
             NSFileManager.defaultManager.removeItemAtPath(dir, null)
-            ensure()
-        }
-
-        private fun ensure() {
-            val fm = NSFileManager.defaultManager
-            if (fm.fileExistsAtPath(dir)) return
-            fm.createDirectoryAtPath(
-                dir,
-                withIntermediateDirectories = true,
-                attributes = mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
-                error = null,
-            )
+            ensureCacheDirectory(dir)
         }
     }
+}
+
+/** Creates the cache folder with file protection that lets background playback read it while locked. */
+@OptIn(ExperimentalForeignApi::class)
+private fun ensureCacheDirectory(path: String) {
+    val fm = NSFileManager.defaultManager
+    if (fm.fileExistsAtPath(path)) return
+    fm.createDirectoryAtPath(
+        path,
+        withIntermediateDirectories = true,
+        attributes = mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
+        error = null,
+    )
 }
