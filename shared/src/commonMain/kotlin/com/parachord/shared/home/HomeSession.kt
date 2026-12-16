@@ -160,6 +160,7 @@ class HomeSession(
         val hasCollection: Boolean,
         val playing: PlaybackContext?,
         val announcements: List<Announcement>,
+        val recent: List<RecentContext>,
     )
 
     private data class RecsIn(
@@ -189,8 +190,9 @@ class HomeSession(
     )
 
     private val library = combine(
-        sources.playlists, sources.collectionTracks, sources.hasCollection, sources.playingContext, sources.announcements,
-    ) { p, t, c, ctx, a -> LibraryIn(p, t, c, ctx, a) }
+        sources.playlists, sources.collectionTracks, sources.hasCollection,
+        combine(sources.playingContext, sources.recentContexts) { ctx, r -> ctx to r }, sources.announcements,
+    ) { p, t, c, (ctx, r), a -> LibraryIn(p, t, c, ctx, a, r) }
 
     private val recs = combine(
         sources.historyMixes, sources.recommendationSections, sources.aiAlbums, recsInFlight, recsAttempted,
@@ -466,7 +468,7 @@ class HomeSession(
 
         // Jump back in.
         val active = ActiveContexts(playing = lib.playing, queued = null)
-        val tiles = jumpBackInTiles(lib.playlists, loves, mixes, active, now)
+        val tiles = jumpBackInTiles(lib.playlists, loves, mixes, active, now, lib.recent)
 
         // Made from your listening.
         val mixSources = chips(mixes.map { Triple(it.resolverId, it.resolverName, emptyList<String>()) })

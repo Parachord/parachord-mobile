@@ -16,6 +16,20 @@ class PlaybackContextDestinationTest {
     }
 
     @Test
+    fun `a weekly playlist opens its page by id and context type`() {
+        assertEquals(
+            ContextDestination.Weekly("lb-1", "weekly-jam"),
+            playbackContextDestination(PlaybackContext("weekly-jam", "This Week's Weekly Jams", "lb-1")),
+        )
+        assertEquals(
+            ContextDestination.Weekly("lb-2", "weekly-exploration"),
+            playbackContextDestination(PlaybackContext("weekly-exploration", "Last Week's Weekly Exploration", "lb-2")),
+        )
+        assertNull(playbackContextDestination(PlaybackContext("weekly-jam", "Weekly Jams", " ")))
+        assertNull(playbackContextDestination(PlaybackContext("weekly-jam", "Weekly Jams", null)))
+    }
+
+    @Test
     fun `a mix opens its service playlist`() {
         assertEquals(
             ContextDestination.ServicePlaylist("https://music.apple.com/pl", "Daily"),

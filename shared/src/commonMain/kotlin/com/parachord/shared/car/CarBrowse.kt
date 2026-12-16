@@ -1122,6 +1122,7 @@ class CarBrowse(
                 is com.parachord.shared.home.JumpTile.Album ->
                     albums.keyOf(tile.album.album, tile.album.artist)?.let { CarIds.album(it) } ?: id.takeIf { home != null }
                 is com.parachord.shared.home.JumpTile.Mix -> null
+                is com.parachord.shared.home.JumpTile.UnsavedPlaylist -> null
             }
         }
         return null

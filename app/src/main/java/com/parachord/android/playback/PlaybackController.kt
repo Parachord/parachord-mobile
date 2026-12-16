@@ -90,6 +90,7 @@ class PlaybackController constructor(
     private val queueManager: QueueManager,
     private val queuePersistence: QueuePersistence,
     private val scrobbleManager: ScrobbleManager,
+    private val recentContextsTracker: com.parachord.shared.home.RecentContextsTracker,
     private val imageEnrichment: ImageEnrichmentService,
     private val mbidEnrichment: MbidEnrichmentService,
     private val lastFmClient: LastFmClient,
@@ -512,8 +513,8 @@ class PlaybackController constructor(
      * to Auto.
      */
     init {
-        // A saved position records whether its listen was scrobbled (#657): the
-        // playing track's scrobble, or, for a restored track not played yet,
+        // A saved position records whether its listen was counted (#657): the
+        // playing track's scrobble (or, with scrobbling off, its listen, #977), or, for a restored track not played yet,
         // the flag it was saved with.
         queuePersistence.isScrobbled = { trackId ->
             scrobbleManager.hasScrobbled(trackId) ||
@@ -607,6 +608,8 @@ class PlaybackController constructor(
                 restoredSignal.complete(Unit)
                 queuePersistence.startObserving()
                 scrobbleManager.startObserving()
+                // Unfinished playlists, albums and mixes for Jump back in (#977).
+                recentContextsTracker.start()
                 widgetUpdater.startObserving()
                 // Eagerly warm the MusicKit WebView + JS bridge so the first
                 // Apple Music play doesn't pay the ~500ms initialization cost.

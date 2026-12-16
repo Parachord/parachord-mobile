@@ -41,6 +41,8 @@ import org.junit.Test
  */
 class DeepLinkViewModelSourceSelectionTest {
 
+    private val playlistDao = mockk<com.parachord.android.data.db.dao.PlaylistDao>(relaxed = true)
+
     private val testDispatcher = StandardTestDispatcher()
 
     private val deepLinkHandler = mockk<DeepLinkHandler>()
@@ -100,6 +102,7 @@ class DeepLinkViewModelSourceSelectionTest {
         pluginManager = mockk(relaxed = true),
         trackResolverCache = mockk(relaxed = true),
         lockedLinkNotifier = lockedLinkNotifier,
+        playlistDao = playlistDao,
     )
 
     /** Runs [action] through the entry point the app uses, returning the toasts it emitted. */

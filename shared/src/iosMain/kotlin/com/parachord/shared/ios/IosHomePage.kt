@@ -17,6 +17,9 @@ import com.parachord.shared.home.HomeSession
 import com.parachord.shared.home.HomeSources
 import com.parachord.shared.home.HomeState
 import com.parachord.shared.home.JumpTile
+import com.parachord.shared.home.WEEKLY_EXPLORATION_CONTEXT
+import com.parachord.shared.home.WEEKLY_JAM_CONTEXT
+import com.parachord.shared.playback.SERVICE_PLAYLIST_CONTEXT
 import com.parachord.shared.home.JumpTileArt
 import com.parachord.shared.home.JumpTileArtLookup
 import com.parachord.shared.home.ShownAlbumArtLookup
@@ -145,6 +148,8 @@ const val JUMP_KIND_PLAYLIST = "playlist"
 const val JUMP_KIND_LOVES = "loves"
 const val JUMP_KIND_ALBUM = "album"
 const val JUMP_KIND_MIX = "mix"
+const val JUMP_KIND_UNSAVED_WEEKLY = "unsaved-weekly"
+const val JUMP_KIND_SERVICE_PLAYLIST = "service-playlist"
 
 /** [IosHomeHalf.kind] values. */
 const val HALF_KIND_FRESH = "fresh"
@@ -174,7 +179,10 @@ data class IosHomeBanner(
  * A Jump back in tile. [kind] is a `JUMP_KIND_*`. What a
  * tap opens: a playlist's [targetId] (its id) and [targetName]; Recent Loves
  * ([targetId] "loves"); an album's [targetName] (title) and [targetArtist]; a
- * mix's [targetUrl], [targetName] (title) and [targetArtist] (its source's name).
+ * mix's [targetUrl], [targetName] (title) and [targetArtist] (its source's name). An
+ * unsaved weekly playlist's [targetId] is its ListenBrainz id, [targetName] its name and
+ * [targetContextType] its context type (`weekly-jam` / `weekly-exploration`); an unsaved
+ * service playlist's [targetUrl] is its link.
  */
 data class IosJumpTile(
     val key: String,
@@ -187,6 +195,7 @@ data class IosJumpTile(
     val targetName: String,
     val targetArtist: String?,
     val targetUrl: String?,
+    val targetContextType: String? = null,
 )
 
 /** A "Made from your listening" card; a mix's [url] and [source] (its service's name) open its view. */
@@ -392,7 +401,7 @@ fun iosHomePage(
 private fun chips(sources: List<FilterChipSource>): List<IosHomeChip> =
     homeSourceChips(sources).map { IosHomeChip(it.id, it.label, it.colorRgb ?: DesignTokens.Page.HOME.fill) }
 
-private fun tile(tile: JumpTile, art: JumpTileArt, playlistArt: (String) -> String): IosJumpTile {
+internal fun tile(tile: JumpTile, art: JumpTileArt, playlistArt: (String) -> String): IosJumpTile {
     val key = jumpTileKey(tile)
     val title = jumpTileTitle(tile)
     val image = if (tile is JumpTile.Playlist) art.imageUrl?.let(playlistArt) else art.imageUrl
@@ -408,6 +417,19 @@ private fun tile(tile: JumpTile, art: JumpTileArt, playlistArt: (String) -> Stri
             kind = JUMP_KIND_MIX, targetId = tile.mix.id, targetName = tile.mix.title,
             targetArtist = tile.mix.resolverName.orEmpty(), targetUrl = tile.mix.url,
         )
+        is JumpTile.UnsavedPlaylist -> {
+            val ctx = tile.context
+            val id = ctx.id.orEmpty()
+            when (ctx.type) {
+                WEEKLY_JAM_CONTEXT, WEEKLY_EXPLORATION_CONTEXT -> base.copy(
+                    kind = JUMP_KIND_UNSAVED_WEEKLY, targetId = id, targetName = ctx.name, targetContextType = ctx.type,
+                )
+                SERVICE_PLAYLIST_CONTEXT -> base.copy(
+                    kind = JUMP_KIND_SERVICE_PLAYLIST, targetId = id, targetName = ctx.name, targetUrl = id,
+                )
+                else -> base
+            }
+        }
     }
 }
 

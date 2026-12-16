@@ -60,6 +60,24 @@ class RecommendationQueuesTest {
         )
     }
 
+    @Test
+    fun `weeklyContext with no week label is named by the label alone`() {
+        assertEquals(
+            PlaybackContext("weekly-jam", "Weekly Jams", "abc"),
+            weeklyContext(WeeklyInfo("abc", "weekly-jam", "Weekly Jams", "")),
+        )
+    }
+
+    @Test
+    fun `weeklyTracksById loads by the id and ids tracks as weeklyTracks does`() = runTest {
+        val lb = listOf(LbPlaylistTrack(id = "t1", title = "Song", artist = "Artist"))
+        var asked: String? = null
+        val got = weeklyTracksById("pl9") { id -> asked = id; lb }
+        assertEquals("pl9", asked)
+        assertEquals(weeklyTracks(WeeklyInfo("pl9", "", "", ""), lb), got)
+        assertEquals("weekly-pl9-t1", got.single().id)
+    }
+
     private val playlist = RecommendationItem(
         type = RecommendationType.PLAYLIST, id = "p", name = "Mix", url = "https://x/p",
     )

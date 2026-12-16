@@ -6,6 +6,11 @@ import com.parachord.shared.car.CarPlayRequest
 import com.parachord.shared.home.ConcertArtistImages
 import com.parachord.shared.home.HistoryMix
 import com.parachord.shared.home.HomeCopy
+import com.parachord.shared.home.JumpTile
+import com.parachord.shared.home.JumpTileArt
+import com.parachord.shared.home.RecentContext
+import com.parachord.shared.home.WEEKLY_JAM_CONTEXT
+import com.parachord.shared.playback.SERVICE_PLAYLIST_CONTEXT
 import com.parachord.shared.home.HomeFeed
 import com.parachord.shared.home.HomeQueues
 import com.parachord.shared.home.HomeRecsLoad
@@ -170,6 +175,30 @@ class IosHomePageTest {
         assertEquals("POP_OF_THE_TOPS", charts.pageColorId)
         assertEquals(listOf("p1"), page.playlists.map { it.id })
         assertTrue(page.showPlaylists)
+    }
+
+    private fun unsaved(ctx: PlaybackContext) = JumpTile.UnsavedPlaylist(
+        context = ctx,
+        resume = RecentContext(key = "k", context = ctx, lastPlayedAt = 1L, total = 3, played = emptyList()),
+        subtitle = "Resume",
+    )
+
+    @Test
+    fun `an unsaved weekly tile flattens to its kind id name and context type`() {
+        val t = tile(unsaved(PlaybackContext(WEEKLY_JAM_CONTEXT, "Weekly Jams", "lb-1")), JumpTileArt()) { it }
+        assertEquals(JUMP_KIND_UNSAVED_WEEKLY, t.kind)
+        assertEquals("lb-1", t.targetId)
+        assertEquals("Weekly Jams", t.targetName)
+        assertEquals(WEEKLY_JAM_CONTEXT, t.targetContextType)
+        assertEquals(null, t.targetArtist)
+    }
+
+    @Test
+    fun `an unsaved service playlist tile flattens to its kind link and name`() {
+        val t = tile(unsaved(PlaybackContext(SERVICE_PLAYLIST_CONTEXT, "Road Trip", "https://example.com/pl")), JumpTileArt()) { it }
+        assertEquals(JUMP_KIND_SERVICE_PLAYLIST, t.kind)
+        assertEquals("https://example.com/pl", t.targetUrl)
+        assertEquals("Road Trip", t.targetName)
     }
 
     @Test

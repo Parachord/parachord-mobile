@@ -53,6 +53,8 @@ func pcRouteForContext(_ ctx: PlaybackContext) -> PCRoute? {
             return .artist(artist.name)
         case let playlist as ContextDestination.Playlist:
             return .playlist(id: playlist.id, title: ctx.name, contextType: ctx.type)
+        case let weekly as ContextDestination.Weekly:
+            return .playlist(id: weekly.id, title: ctx.name, contextType: weekly.contextType)
         case let sp as ContextDestination.ServicePlaylist:
             return .servicePlaylist(url: sp.url, name: ctx.name, source: "", image: nil)
         // Collection is a tab, not a pushed page: see pcCollectionDestination.
@@ -410,6 +412,14 @@ struct HomeScreen: View {
             push(.servicePlaylist(url: url, name: tile.targetName, source: tile.targetArtist ?? "", image: tile.imageUrl))
         case IosHomePageKt.JUMP_KIND_LOVES:
             onOpenRecentLoves()
+        case IosHomePageKt.JUMP_KIND_UNSAVED_WEEKLY:
+            // A ListenBrainz weekly playlist not yet saved: its page, as Now Playing opens it.
+            guard !tile.targetId.isEmpty else { return }
+            push(.playlist(id: tile.targetId, title: tile.targetName, contextType: tile.targetContextType))
+        case IosHomePageKt.JUMP_KIND_SERVICE_PLAYLIST:
+            // An unsaved service playlist: the view Now Playing's ServicePlaylist opens (no source label).
+            guard let url = tile.targetUrl, !url.isEmpty else { return }
+            push(.servicePlaylist(url: url, name: tile.targetName, source: "", image: nil))
         default:
             break
         }

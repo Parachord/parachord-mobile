@@ -38,8 +38,12 @@ data class QueueSnapshot(
  */
 class QueueManager {
 
-    /** A track and whether it belongs to the current queue (the repeat-all lap). */
-    private class Entry(val track: Track, val inLap: Boolean)
+    /**
+     * A track, whether it belongs to the current queue (the repeat-all lap), and
+     * whether it came from the play itself ([fromContext]: the playlist, album
+     * or mix that was played, not a track added or played next, #977).
+     */
+    private class Entry(val track: Track, val inLap: Boolean, val fromContext: Boolean)
 
     private val upNext = mutableListOf<Entry>()
     private val playHistory = mutableListOf<Entry>()
@@ -48,6 +52,7 @@ class QueueManager {
     private var _shuffleEnabled = false
     private var _currentIsPoolTrack = false
     private var _currentInLap = true
+    private var _currentFromContext = true
 
     /**
      * The current track was pulled from the spinoff pool (see [poolTrackStarted]).
@@ -58,12 +63,16 @@ class QueueManager {
     /** The current track belongs to the lap. Read for persistence. */
     val currentInLap: Boolean get() = _currentInLap
 
+    /** The current track came from the play, not from Add to queue or Play next. Read for persistence. */
+    val currentFromContext: Boolean get() = _currentFromContext
+
     private val _snapshot = MutableStateFlow(QueueSnapshot())
     val snapshot: StateFlow<QueueSnapshot> = _snapshot.asStateFlow()
 
     /** The track that's about to play came from [entry] (or from outside, in the lap). */
     private fun becomeCurrent(entry: Entry?) {
         _currentInLap = entry?.inLap ?: true
+        _currentFromContext = entry?.fromContext ?: true
         _currentIsPoolTrack = false
     }
 
@@ -97,7 +106,7 @@ class QueueManager {
 
     /** Push the outgoing current track to history with its flag. */
     private fun pushCurrent(currentTrack: Track?) {
-        currentTrack?.let { playHistory.add(Entry(it, _currentInLap)) }
+        currentTrack?.let { playHistory.add(Entry(it, _currentInLap, _currentFromContext)) }
         trimHistory()
     }
 
@@ -109,14 +118,14 @@ class QueueManager {
      */
     private fun leaveForNewPlay(outgoing: Track?, next: Track?) {
         if (outgoing == null || outgoing.id == next?.id) return
-        playHistory.add(Entry(outgoing, inLap = false))
+        playHistory.add(Entry(outgoing, inLap = false, fromContext = false))
         trimHistory()
     }
 
     /** History is no longer this queue's: Previous still reaches it, repeat all doesn't wrap it. */
     private fun leaveLap() {
         for (i in playHistory.indices) {
-            if (playHistory[i].inLap) playHistory[i] = Entry(playHistory[i].track, inLap = false)
+            if (playHistory[i].inLap) playHistory[i] = Entry(playHistory[i].track, inLap = false, fromContext = false)
         }
     }
 
@@ -193,20 +202,20 @@ class QueueManager {
         }
 
         upNext.clear()
-        remaining.forEach { upNext.add(Entry(it, inLap = true)) }
+        remaining.forEach { upNext.add(Entry(it, inLap = true, fromContext = true)) }
         emitSnapshot()
         return trackToPlay
     }
 
     /** Append tracks to the end of the queue. */
     fun addToQueue(tracks: List<Track>) {
-        tracks.forEach { upNext.add(Entry(it, inLap = true)) }
+        tracks.forEach { upNext.add(Entry(it, inLap = true, fromContext = false)) }
         emitSnapshot()
     }
 
     /** Insert tracks at the front of the queue (play next). */
     fun insertNext(tracks: List<Track>) {
-        upNext.addAll(0, tracks.map { Entry(it, inLap = true) })
+        upNext.addAll(0, tracks.map { Entry(it, inLap = true, fromContext = false) })
         emitSnapshot()
     }
 
@@ -241,6 +250,7 @@ class QueueManager {
         handOut(null, null)
         _currentIsPoolTrack = true
         _currentInLap = false
+        _currentFromContext = false
         emitSnapshot()
     }
 
@@ -254,7 +264,7 @@ class QueueManager {
     fun skipPrevious(currentTrack: Track?): Track? {
         if (playHistory.isEmpty()) return null
         val leaving = outgoingFor(currentTrack)
-        leaving?.let { upNext.add(0, Entry(it, _currentInLap)) }
+        leaving?.let { upNext.add(0, Entry(it, _currentInLap, _currentFromContext)) }
         val previous = playHistory.removeAt(playHistory.lastIndex)
         becomeCurrent(previous)
         handOut(previous.track, leaving)
@@ -292,9 +302,9 @@ class QueueManager {
     fun wrapToStart(currentTrack: Track?): Track? {
         val leaving = outgoingFor(currentTrack)
         val all = buildList {
-            playHistory.forEach { if (it.inLap) add(it.track) }
-            if (_currentInLap) leaving?.let { add(it) }
-            upNext.forEach { if (it.inLap) add(it.track) }
+            playHistory.forEach { if (it.inLap) add(it) }
+            if (_currentInLap) leaving?.let { add(Entry(it, inLap = true, fromContext = _currentFromContext)) }
+            upNext.forEach { if (it.inLap) add(it) }
         }
         if (all.isEmpty()) return null
 
@@ -303,13 +313,13 @@ class QueueManager {
         val rest = ordered.drop(1)
 
         playHistory.clear()
-        becomeCurrent(null)
-        handOut(first, leaving)
+        becomeCurrent(first)
+        handOut(first.track, leaving)
         upNext.clear()
-        rest.forEach { upNext.add(Entry(it, inLap = true)) }
-        originalOrder = if (_shuffleEnabled && rest.size > 1) all.filter { it !== first }.toList() else null
+        rest.forEach { upNext.add(Entry(it.track, inLap = true, fromContext = it.fromContext)) }
+        originalOrder = if (_shuffleEnabled && rest.size > 1) all.filter { it !== first }.map { it.track } else null
         emitSnapshot()
-        return first
+        return first.track
     }
 
     /**
@@ -416,6 +426,15 @@ class QueueManager {
     /** Whether each Up Next entry belongs to the lap, for persistence. */
     val upNextInLap: List<Boolean> get() = upNext.map { it.inLap }
 
+    /** Whether each [history] entry came from the play, for persistence. */
+    val historyFromContext: List<Boolean> get() = playHistory.map { it.fromContext }
+
+    /** Whether each Up Next entry came from the play, for persistence. */
+    val upNextFromContext: List<Boolean> get() = upNext.map { it.fromContext }
+
+    /** The Up Next tracks that came from the play, in order (not Add to queue or Play next). */
+    fun upcomingFromContext(): List<Track> = upNext.filter { it.fromContext }.map { it.track }
+
     /** Read-only access to original order for persistence. */
     val savedOriginalOrder: List<Track>? get() = originalOrder?.toList()
 
@@ -424,7 +443,9 @@ class QueueManager {
      * Called once on startup when persist-queue setting is enabled.
      * [restoredHistoryInQueue] and [restoredUpNextInLap] pair with
      * [restoredHistory] and [restoredUpNext]; a missing list or entry (an older
-     * saved queue) counts as in the lap. [restoredCurrentInLap] and
+     * saved queue) counts as in the lap. [restoredHistoryFromContext],
+     * [restoredUpNextFromContext] and [restoredCurrentFromContext] say the same of
+     * whether each track came from the play; missing counts as from it. [restoredCurrentInLap] and
      * [restoredCurrentIsPoolTrack] describe the restored current track. A Listen Along
      * [context] isn't restored (no session runs after a restart).
      */
@@ -438,17 +459,33 @@ class QueueManager {
         restoredCurrentIsPoolTrack: Boolean = false,
         restoredUpNextInLap: List<Boolean>? = null,
         restoredCurrentInLap: Boolean = !restoredCurrentIsPoolTrack,
+        restoredHistoryFromContext: List<Boolean>? = null,
+        restoredUpNextFromContext: List<Boolean>? = null,
+        restoredCurrentFromContext: Boolean = true,
     ) {
+        _currentFromContext = restoredCurrentFromContext
         _currentIsPoolTrack = restoredCurrentIsPoolTrack
         _currentInLap = restoredCurrentInLap && !restoredCurrentIsPoolTrack
         handOut(null, null)
         upNext.clear()
         restoredUpNext.forEachIndexed { i, track ->
-            upNext.add(Entry(track, restoredUpNextInLap?.getOrNull(i) ?: true))
+            upNext.add(
+                Entry(
+                    track,
+                    restoredUpNextInLap?.getOrNull(i) ?: true,
+                    restoredUpNextFromContext?.getOrNull(i) ?: true,
+                ),
+            )
         }
         playHistory.clear()
         restoredHistory.forEachIndexed { i, track ->
-            playHistory.add(Entry(track, restoredHistoryInQueue?.getOrNull(i) ?: true))
+            playHistory.add(
+                Entry(
+                    track,
+                    restoredHistoryInQueue?.getOrNull(i) ?: true,
+                    restoredHistoryFromContext?.getOrNull(i) ?: true,
+                ),
+            )
         }
         originalOrder = restoredOriginalOrder
         // No Listen Along session survives a restart, so its context doesn't either:

@@ -19,8 +19,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Home's top rows as the car's For You shows them: Jump back in (Home's own
- * [jumpBackInTiles]: a playlist, Recent Loves, the album behind the latest love,
- * a mix, never the one already playing) and Made from your listening (Recent
+ * [jumpBackInTiles]: the playlist, album or mix you started and didn't finish,
+ * else a playlist, Recent Loves, the album behind the latest love, a mix, never
+ * the one already playing) and Made from your listening (Recent
  * Loves, then the history mixes). The pools are whole: the car's categories
  * sample what they show and their See all tile lists the rest ([CarSection]).
  */
@@ -77,6 +78,8 @@ class RepositoryCarHome(
     private val freshDrops: suspend () -> com.parachord.shared.home.HomeFeed<com.parachord.shared.repository.FreshDrop> = { com.parachord.shared.home.HomeFeed() },
     private val criticalDarlings: suspend () -> com.parachord.shared.home.HomeFeed<com.parachord.shared.repository.CriticsPickAlbum> = { com.parachord.shared.home.HomeFeed() },
     private val loadFeeds: suspend () -> Unit = {},
+    /** The started, unfinished contexts as they stand now ([com.parachord.shared.home.RecentContextsStore.entries]). */
+    private val recentContexts: () -> List<com.parachord.shared.home.RecentContext> = { emptyList() },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) : CarHomeSource {
@@ -122,7 +125,7 @@ class RepositoryCarHome(
             }
         }
         val loves = recentLoves(collectionTracks(), HOME_RECENT_LOVES)
-        val jump = jumpBackInTiles(playlists(), loves, mixes.flat, ActiveContexts(playing = playing()), nowMs())
+        val jump = jumpBackInTiles(playlists(), loves, mixes.flat, ActiveContexts(playing = playing()), nowMs(), recentContexts())
         return CarHomeRows(
             jump, loves, mixes.flat,
             // The whole feed: the car's category samples CAR_SECTION_TILES of it and

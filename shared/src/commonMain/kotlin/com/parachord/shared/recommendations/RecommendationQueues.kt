@@ -58,8 +58,17 @@ fun songQueue(rowItems: List<RecommendationItem>, index: Int, row: Recommendatio
     )
 }
 
+/** "This Week's Weekly Jams"; the label alone when the week label is unknown (a playlist the sections no longer carry). */
 fun weeklyContext(weekly: WeeklyInfo): PlaybackContext =
-    PlaybackContext(weekly.contextType, "${weekly.weekLabel}'s ${weekly.label}", weekly.id)
+    PlaybackContext(
+        weekly.contextType,
+        if (weekly.weekLabel.isBlank()) weekly.label else "${weekly.weekLabel}'s ${weekly.label}",
+        weekly.id,
+    )
+
+/** The label a weekly playlist's queue is named with: "Weekly Jams" or "Weekly Exploration". */
+fun weeklyQueueLabel(contextType: String): String =
+    if (contextType == "weekly-jam") "Weekly Jams" else "Weekly Exploration"
 
 /** A weekly playlist's tracks as metadata-only tracks, in order; ids are `weekly-<playlist>-<track>`. */
 fun weeklyTracks(weekly: WeeklyInfo, tracks: List<LbPlaylistTrack>): List<Track> = tracks.map {
@@ -73,6 +82,10 @@ fun weeklyTracks(weekly: WeeklyInfo, tracks: List<LbPlaylistTrack>): List<Track>
         recordingMbid = it.mbid,
     )
 }
+
+/** A weekly playlist's tracks by id alone (Jump back in, the car), loaded by [load] (the weekly repository); same tracks and ids as [weeklyTracks]. */
+suspend fun weeklyTracksById(id: String, load: suspend (String) -> List<LbPlaylistTrack>): List<Track> =
+    weeklyTracks(WeeklyInfo(id, contextType = "", label = "", weekLabel = ""), load(id))
 
 /** A playlist's mosaic: its first 4 distinct covers, blanks skipped (the saved mosaic's rule, [PlaylistMosaicPaths.covers]). */
 fun playlistCovers(artworks: List<String?>): List<String> = PlaylistMosaicPaths.covers(artworks)

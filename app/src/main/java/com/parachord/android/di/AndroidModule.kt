@@ -521,6 +521,32 @@ val androidModule = module {
     singleOf(::PlaybackRouter)
     singleOf(::PlaybackController)
     singleOf(::JsScrobblePluginDispatcher)
+    // Unfinished playlists, albums and mixes for Jump back in (#977). The store
+    // shares SettingsStore's KvStore, the one a backup reads (RECENT_PLAY_CONTEXTS
+    // is in BackupRules.notBackedUpKeys). The tracker runs on Main: QueueManager
+    // is touched from the main thread.
+    single { com.parachord.shared.home.RecentContextsStore(get<com.parachord.shared.store.KvStore>()) }
+    single {
+        com.parachord.shared.home.RecentContextsTracker(
+            playbackState = get<PlaybackStateHolder>().state.map {
+                com.parachord.shared.playback.scrobbler.ScrobbleState(
+                    currentTrack = it.currentTrack,
+                    isPlaying = it.isPlaying,
+                    position = it.position,
+                    duration = it.duration,
+                )
+            },
+            queueManager = get(),
+            listened = get<ScrobbleManager>().listened,
+            store = get(),
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        android.util.Log.e("RecentContexts", "Uncaught: ${e.message}", e)
+                    },
+            ),
+        )
+    }
     // ScrobbleManager moved to shared/commonMain (#193). Forward the two
     // platform-coupled concerns: the playback-state flow (mapped from
     // PlaybackStateHolder) and the JS-plugin dispatch (achordion telemetry).
@@ -1109,6 +1135,7 @@ val androidModule = module {
                 val libraryRepository: com.parachord.shared.repository.LibraryRepository = get()
                 val mixes: com.parachord.shared.repository.HistoryMixesRepository = get()
                 val stateHolder: com.parachord.android.playback.PlaybackStateHolder = get()
+                val recentContexts: com.parachord.shared.home.RecentContextsStore = get()
                 com.parachord.shared.car.RepositoryCarHome(
                     playlists = { playlistDao.getAllSync() },
                     collectionTracks = { trackDao.getAll().first() },
@@ -1118,6 +1145,7 @@ val androidModule = module {
                     freshDrops = { get<com.parachord.shared.home.HomeSources>().freshDrops.first() },
                     criticalDarlings = { get<com.parachord.shared.home.HomeSources>().criticalDarlings.first() },
                     loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
+                    recentContexts = { recentContexts.entries.value },
                     queues = com.parachord.shared.home.HomeQueues(
                         lovedTracks = {
                             com.parachord.shared.repository.recentLoves(
@@ -1135,6 +1163,10 @@ val androidModule = module {
                         catalogQueues = get<com.parachord.shared.playback.CatalogQueues>(),
                         // Collection Radio is the car tree's own tile; this queue never asks for it.
                         collectionRadio = { null },
+                        weeklyTracks = { id ->
+                            com.parachord.shared.recommendations.weeklyTracksById(id) { get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(it) }
+                        },
+                        shuffleOn = { get<com.parachord.shared.playback.QueueManager>().shuffleEnabled },
                     ),
                 )
             },
@@ -1312,6 +1344,7 @@ val androidModule = module {
             pluginIsOn = { id, isMeta, needsAccount -> androidPluginIsOn(settings, id, isMeta, needsAccount) },
             notPlaying = get<com.parachord.shared.plugin.PluginStatusStore>().notPlaying,
             limits = get<com.parachord.shared.plugin.PluginStatusStore>().limits,
+            recentContexts = get<com.parachord.shared.home.RecentContextsStore>().entries,
         )
     }
     // Listeners' people (similar_users_cache.json). Explicit `single {}`

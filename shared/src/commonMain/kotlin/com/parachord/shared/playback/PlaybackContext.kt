@@ -1,5 +1,7 @@
 package com.parachord.shared.playback
 
+import com.parachord.shared.home.WEEKLY_EXPLORATION_CONTEXT
+import com.parachord.shared.home.WEEKLY_JAM_CONTEXT
 import com.parachord.shared.home.COLLECTION_CONTEXT
 import com.parachord.shared.home.LOVES_CONTEXT
 import com.parachord.shared.home.MIX_CONTEXT
@@ -34,6 +36,8 @@ sealed class ContextDestination {
      * Recent Loves, desktop's queue drawer); otherwise in the user's own sort.
      */
     data class Collection(val recentLoves: Boolean) : ContextDestination()
+    /** A ListenBrainz weekly playlist's page, by its id; [contextType] is `weekly-jam` or `weekly-exploration`. */
+    data class Weekly(val id: String, val contextType: String) : ContextDestination()
 }
 
 /**
@@ -54,6 +58,7 @@ fun playbackContextDestination(ctx: PlaybackContext): ContextDestination? {
         // Desktop's queue drawer opens Collection's songs newest-loved-first (queue-drawer.js).
         LOVES_CONTEXT -> ContextDestination.Collection(recentLoves = true)
         COLLECTION_CONTEXT -> ContextDestination.Collection(recentLoves = false)
+        WEEKLY_JAM_CONTEXT, WEEKLY_EXPLORATION_CONTEXT -> id?.let { ContextDestination.Weekly(it, ctx.type) }
         MIX_CONTEXT -> id?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
             ?.let { ContextDestination.ServicePlaylist(it, ctx.name) }
         else -> null

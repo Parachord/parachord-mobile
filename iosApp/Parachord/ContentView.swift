@@ -2832,6 +2832,7 @@ final class QueuePlaybackCoordinator {
         // the scrobbling-enabled gate, exactly like Android.
         let scrobbleContainer = IosContainer.companion.shared
         scrobbleContainer.startScrobbling()
+        scrobbleContainer.startRecentContexts(queueManager: queueManager)
         scrobblePublishTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 if let self {
@@ -4053,6 +4054,8 @@ final class QueuePlaybackCoordinator {
 
     /// Saves the current track's position on a pause and every 15 s while it
     /// plays, apart from the queue (shared `PlaybackResumePosition`, #567).
+    /// `scrobbled` records that the listen was counted: scrobbled, or, with
+    /// scrobbling off, reported as a listen (#977).
     /// Called from the 1 s tick.
     @MainActor
     private func savePositionIfDue() {

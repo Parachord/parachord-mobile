@@ -2186,6 +2186,7 @@ class IosContainer private constructor() {
                 freshDrops = { homeSources.freshDrops.first() },
                 criticalDarlings = { homeSources.criticalDarlings.first() },
                 loadFeeds = { homeSources.loadFeeds(force = false) },
+                recentContexts = { recentContextsStore.entries.value },
                 queues = homeQueues,
             ),
             // For You, on the car: the same cached page and the same shared
@@ -2856,6 +2857,7 @@ class IosContainer private constructor() {
             playingContext = homePlayingContext,
             isPlaying = homeIsPlaying,
             pluginIsOn = ::iosPluginIsOn,
+            recentContexts = recentContextsStore.entries,
             scope = appScope,
         )
     }
@@ -2879,8 +2881,16 @@ class IosContainer private constructor() {
             },
             catalogQueues = catalogQueues,
             collectionRadio = { carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO) },
+            weeklyTracks = { id ->
+                com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
+            },
+            // Swift owns the QueueManager; it arrives with startRecentContexts. Off until then.
+            shuffleOn = { homeQueueManager?.shuffleEnabled ?: false },
         )
     }
+
+    /** The queue Swift passed to [startRecentContexts]; Home's resumed plays read its shuffle setting. */
+    private var homeQueueManager: com.parachord.shared.playback.QueueManager? = null
 
     /**
      * Home's one session for the whole app, so coming back to Home keeps the
@@ -3820,6 +3830,32 @@ class IosContainer private constructor() {
 
     /** Begin observing playback state for scrobbling. Call once at app start. */
     fun startScrobbling() { scrobbleManager.startObserving() }
+
+    /** What Home's Jump back in offers to resume (#977); shared with Android. */
+    val recentContextsStore: com.parachord.shared.home.RecentContextsStore by lazy {
+        com.parachord.shared.home.RecentContextsStore(kvStore)
+    }
+
+    /**
+     * Record started, unfinished playlists, albums and mixes (#977). Swift owns the
+     * [QueueManager], so it passes it in; call once at app start, beside [startScrobbling].
+     */
+    fun startRecentContexts(queueManager: com.parachord.shared.playback.QueueManager) {
+        homeQueueManager = queueManager
+        recentContextsTracker?.start() ?: run {
+            val tracker = com.parachord.shared.home.RecentContextsTracker(
+                playbackState = scrobbleState,
+                queueManager = queueManager,
+                listened = scrobbleManager.listened,
+                store = recentContextsStore,
+                scope = appScope,
+            )
+            recentContextsTracker = tracker
+            tracker.start()
+        }
+    }
+
+    private var recentContextsTracker: com.parachord.shared.home.RecentContextsTracker? = null
 
     /**
      * Push the current playback snapshot from Swift (positions in ms). Drives
@@ -5202,17 +5238,6 @@ class IosContainer private constructor() {
         null
     }
 
-    private fun com.parachord.shared.recommendations.WeeklyHeader.toIos(): IosWeeklyHeader {
-        val kind = com.parachord.shared.recommendations.weeklyKindLabel(contextType)
-        return IosWeeklyHeader(
-            id = id,
-            title = title,
-            weekLabel = weekLabel,
-            kind = kind,
-            headline = com.parachord.shared.recommendations.weeklyHeadline(kind, dateLabel),
-            blurb = blurb,
-        )
-    }
 
     /**
      * The weekly playlist [playlistId]'s header from the recommendation
@@ -6255,6 +6280,20 @@ data class IosPlaylistTrack(
     val durationMs: Long?,
 )
 
+/** The shared weekly header as Swift's [IosWeeklyHeader]. */
+internal fun com.parachord.shared.recommendations.WeeklyHeader.toIos(): IosWeeklyHeader {
+    val kind = com.parachord.shared.recommendations.weeklyKindLabel(contextType)
+    return IosWeeklyHeader(
+        id = id,
+        title = title,
+        weekLabel = weekLabel,
+        kind = kind,
+        contextType = contextType,
+        headline = com.parachord.shared.recommendations.weeklyHeadline(kind, dateLabel),
+        blurb = blurb,
+    )
+}
+
 /**
  * A weekly playlist's header for Swift. The blurb is `blurb`, not
  * `description`: a Kotlin `description` reads back as ObjC's
@@ -6266,6 +6305,11 @@ data class IosWeeklyHeader(
     val weekLabel: String,
     /** "Weekly Jam" | "Weekly Exploration". */
     val kind: String,
+    /**
+     * `weekly-jam` | `weekly-exploration`: what the playlist plays under when the route
+     * didn't say (a link opens it by id alone), so Jump back in can offer it (#977).
+     */
+    val contextType: String,
     /** "Weekly Jam · Jun 15, 2026", or the kind alone with no date. */
     val headline: String,
     val blurb: String,

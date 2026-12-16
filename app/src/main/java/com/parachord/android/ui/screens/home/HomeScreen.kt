@@ -71,6 +71,9 @@ import com.parachord.shared.api.Announcement
 import com.parachord.shared.home.HomeBannerItem
 import com.parachord.shared.home.HomeCopy
 import com.parachord.shared.home.JumpTile
+import com.parachord.shared.home.WEEKLY_EXPLORATION_CONTEXT
+import com.parachord.shared.home.WEEKLY_JAM_CONTEXT
+import com.parachord.shared.playback.SERVICE_PLAYLIST_CONTEXT
 import com.parachord.shared.ui.DesignTokens
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -109,6 +112,8 @@ fun HomeScreen(
     onOpenSettingsTab: (tab: String) -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenServicePlaylist: (url: String, name: String, source: String, imageUrl: String?) -> Unit = { _, _, _, _ -> },
+    /** A weekly ListenBrainz playlist's page, by playlist id and context type. */
+    onOpenWeeklyPlaylist: (playlistId: String, contextType: String) -> Unit = { _, _ -> },
     onOpenConcerts: () -> Unit = {},
     /** An artist's page on its On Tour tab: a concert card's tap. */
     onOpenArtistTour: (artistName: String) -> Unit = {},
@@ -141,6 +146,18 @@ fun HomeScreen(
             is JumpTile.Mix -> onOpenServicePlaylist(
                 tile.mix.url, tile.mix.title, tile.mix.resolverName.orEmpty(), tile.mix.imageUrl,
             )
+            // A weekly playlist or an unsaved service playlist: its page, as Now Playing
+            // opens it (which passes no source label either).
+            is JumpTile.UnsavedPlaylist -> {
+                val ctx = tile.context
+                val id = ctx.id.orEmpty()
+                when (ctx.type) {
+                    WEEKLY_JAM_CONTEXT, WEEKLY_EXPLORATION_CONTEXT ->
+                        if (id.isNotEmpty()) onOpenWeeklyPlaylist(id, ctx.type)
+                    SERVICE_PLAYLIST_CONTEXT ->
+                        if (id.isNotEmpty()) onOpenServicePlaylist(id, ctx.name, "", null)
+                }
+            }
         }
     }
 

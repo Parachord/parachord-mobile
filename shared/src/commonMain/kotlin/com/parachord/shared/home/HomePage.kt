@@ -244,6 +244,11 @@ object HomeCopy {
     const val LOVES_TILE_SUBTITLE = "Your recent loves"
     /** Jump back in's album tile: the loved track, then why the album is there. */
     fun albumBehindLove(trackTitle: String): String = "$trackTitle · the album behind your latest love"
+    /** Jump back in's playlist and album tiles' first word (the mix tile's is [MIXES_TITLE]). */
+    const val PLAYLIST_PREFIX = "Playlist"
+    const val ALBUM_PREFIX = "Album"
+    /** An unfinished tile's line (desktop's `progressLine`): "Playlist · 12 of 40 played". */
+    fun playedOf(prefix: String, played: Int, total: Int): String = "$prefix · $played of $total played"
 
     /** The header's drawer button. */
     const val MENU = "Menu"

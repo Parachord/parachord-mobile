@@ -35,6 +35,8 @@ sealed class DeepLinkNavEvent {
     data class Artist(val name: String) : DeepLinkNavEvent()
     data class Album(val title: String, val artist: String) : DeepLinkNavEvent()
     data class Playlist(val id: String) : DeepLinkNavEvent()
+    /** A playlist link whose id isn't a saved playlist: a ListenBrainz weekly playlist (#977). */
+    data class WeeklyPlaylist(val id: String) : DeepLinkNavEvent()
     /**
      * Import a playlist from a link, asking first how it updates (#689). The
      * activity hands it to `MainViewModel.importPlaylistLink`, which asks and
@@ -110,6 +112,7 @@ class DeepLinkViewModel constructor(
     private val pluginManager: com.parachord.android.plugin.PluginManager,
     private val trackResolverCache: com.parachord.android.resolver.TrackResolverCache,
     private val lockedLinkNotifier: LockedLinkNotifier,
+    private val playlistDao: com.parachord.android.data.db.dao.PlaylistDao,
 ) : ViewModel() {
 
     // Buffered Channel so cold-start navigation events (e.g. ACTION_APPLICATION_PREFERENCES
@@ -355,7 +358,12 @@ class DeepLinkViewModel constructor(
 
                 is DeepLinkAction.NavigatePlaylists -> _navEvents.send(DeepLinkNavEvent.Playlists)
 
-                is DeepLinkAction.NavigatePlaylist -> _navEvents.send(DeepLinkNavEvent.Playlist(action.id))
+                // A saved playlist opens its page; any other id is a weekly playlist (as iOS's
+                // navPlaylist, #977).
+                is DeepLinkAction.NavigatePlaylist -> _navEvents.send(
+                    if (playlistDao.getById(action.id) != null) DeepLinkNavEvent.Playlist(action.id)
+                    else DeepLinkNavEvent.WeeklyPlaylist(action.id),
+                )
 
                 is DeepLinkAction.NavigateSettings -> _navEvents.send(DeepLinkNavEvent.Settings)
 

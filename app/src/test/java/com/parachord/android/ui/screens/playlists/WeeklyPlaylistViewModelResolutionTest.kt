@@ -193,4 +193,25 @@ class WeeklyPlaylistViewModelResolutionTest {
         advanceUntilIdle()
         coVerify { libraryRepo.createPlaylistWithTracks(match { it.name == "Weekly Jams · Nov 17, 2026" }, any()) }
     }
+
+    @Test
+    fun `play all carries the ListenBrainz playlist id in its context`() = runTest(testDispatcher) {
+        val vm = buildViewModel(RecommendationPageState(weeklySections = weeklySections()))
+        advanceUntilIdle()
+        // playQueue's default shuffle argument reads the (private) queue manager,
+        // which a mock leaves null.
+        PlaybackController::class.java.getDeclaredField("queueManager").apply {
+            isAccessible = true
+            set(playbackController, mockk<com.parachord.shared.playback.QueueManager>(relaxed = true))
+        }
+        vm.playAll()
+        advanceUntilIdle()
+
+        verify {
+            playbackController.playQueue(
+                any(), any(),
+                context = com.parachord.shared.playback.PlaybackContext("weekly-jam", "This Week's Weekly Jams", id = "pl1"),
+            )
+        }
+    }
 }

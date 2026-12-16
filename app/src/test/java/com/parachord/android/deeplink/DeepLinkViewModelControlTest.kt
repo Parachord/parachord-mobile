@@ -23,6 +23,8 @@ import org.junit.Test
  */
 class DeepLinkViewModelControlTest {
 
+    private val playlistDao = mockk<com.parachord.android.data.db.dao.PlaylistDao>(relaxed = true)
+
     private val testDispatcher = StandardTestDispatcher()
 
     private val deepLinkHandler = mockk<DeepLinkHandler>()
@@ -60,6 +62,7 @@ class DeepLinkViewModelControlTest {
         pluginManager = mockk(relaxed = true),
         trackResolverCache = mockk(relaxed = true),
         lockedLinkNotifier = lockedLinkNotifier,
+        playlistDao = playlistDao,
     )
 
     private fun kotlinx.coroutines.test.TestScope.openControlLink(action: String, isPlaying: Boolean) {
