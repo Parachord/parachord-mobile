@@ -148,11 +148,20 @@ struct PlaylistDetailView: View {
     /// Queue-source context (#209) so the queue panel shows a "Playing from: …"
     /// link back to this playlist.
     private var playlistContext: PlaybackContext {
-        // A weekly playlist plays under its own context type with its ListenBrainz id, so
-        // Jump back in can offer it unsaved (#977); anything else is a saved playlist.
+        // A weekly playlist plays under its own context type and ListenBrainz id, named as
+        // Android names it ("This Week's Weekly Jams", the shared weeklyContext), so Jump
+        // back in can offer it unsaved (#977); anything else is a saved playlist.
         let weekly = model.contextType == RecentContextsKt.WEEKLY_JAM_CONTEXT
             || model.contextType == RecentContextsKt.WEEKLY_EXPLORATION_CONTEXT
-        return PlaybackContext(type: weekly ? (model.contextType ?? "playlist") : "playlist", name: model.displayTitle, id: model.playlistId)
+        guard weekly, let type = model.contextType else {
+            return PlaybackContext(type: "playlist", name: model.displayTitle, id: model.playlistId)
+        }
+        // Before the header arrives there is no week label: keep the weekly type, plain name.
+        guard let header = model.header else {
+            return PlaybackContext(type: type, name: model.displayTitle, id: model.playlistId)
+        }
+        return RecommendationQueuesKt.weeklyContext(weekly: WeeklyInfo(
+            id: model.playlistId, contextType: type, label: header.title, weekLabel: header.weekLabel, date: nil))
     }
 
     /// First 4 distinct track covers for the header mosaic.

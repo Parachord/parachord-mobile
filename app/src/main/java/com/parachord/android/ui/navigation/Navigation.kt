@@ -398,6 +398,9 @@ fun ParachordNavHost(
                 onNavigateToServicePlaylist = { url, name ->
                     navController.navigate(Routes.servicePlaylist(url, name, sourceName = "", imageUrl = null))
                 },
+                onNavigateToWeeklyPlaylist = { id, contextType ->
+                    navController.navigate(Routes.weeklyPlaylist(id, contextType))
+                },
                 // A Recent Loves queue opens Collection's songs Recently Added, as Home's tile does.
                 onNavigateToCollection = { recentLoves ->
                     navController.navigate(

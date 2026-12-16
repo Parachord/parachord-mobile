@@ -53,6 +53,8 @@ func pcRouteForContext(_ ctx: PlaybackContext) -> PCRoute? {
             return .artist(artist.name)
         case let playlist as ContextDestination.Playlist:
             return .playlist(id: playlist.id, title: ctx.name, contextType: ctx.type)
+        case let weekly as ContextDestination.Weekly:
+            return .playlist(id: weekly.id, title: ctx.name, contextType: weekly.contextType)
         case let sp as ContextDestination.ServicePlaylist:
             return .servicePlaylist(url: sp.url, name: ctx.name, source: "", image: nil)
         // Collection is a tab, not a pushed page: see pcCollectionDestination.
@@ -61,10 +63,6 @@ func pcRouteForContext(_ ctx: PlaybackContext) -> PCRoute? {
         }
     }
     switch ctx.type {
-    case RecentContextsKt.WEEKLY_JAM_CONTEXT, RecentContextsKt.WEEKLY_EXPLORATION_CONTEXT:
-        // A weekly playlist queue carries its ListenBrainz id (#977).
-        guard let id = ctx.id, !id.isEmpty else { return nil }
-        return .playlist(id: id, title: ctx.name, contextType: ctx.type)
     case "album", "artist", "playlist", PlaybackContextKt.SERVICE_PLAYLIST_CONTEXT:
         // The shared rule found nothing to open (a playlist or service playlist with no id).
         return nil

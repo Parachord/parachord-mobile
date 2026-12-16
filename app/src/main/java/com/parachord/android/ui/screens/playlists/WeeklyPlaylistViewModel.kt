@@ -168,11 +168,13 @@ class WeeklyPlaylistViewModel constructor(
     fun playAll(startIndex: Int = com.parachord.shared.playback.PLAY_ALL_START) {
         val trackList = tracks.value
         if (trackList.isEmpty()) return
-        val label = if (contextType == "weekly-jam") "Weekly Jams" else "Weekly Exploration"
-        val context = PlaybackContext(
-            type = contextType,
-            name = "${_weekLabel.value}'s $label",
-            id = playlistId,
+        val context = com.parachord.shared.recommendations.weeklyContext(
+            com.parachord.shared.recommendations.WeeklyInfo(
+                id = playlistId,
+                contextType = contextType,
+                label = com.parachord.shared.recommendations.weeklyQueueLabel(contextType),
+                weekLabel = _weekLabel.value,
+            ),
         )
         playbackController.playQueue(trackList, startIndex, context = context)
     }

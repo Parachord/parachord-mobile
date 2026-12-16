@@ -61,6 +61,10 @@ fun songQueue(rowItems: List<RecommendationItem>, index: Int, row: Recommendatio
 fun weeklyContext(weekly: WeeklyInfo): PlaybackContext =
     PlaybackContext(weekly.contextType, "${weekly.weekLabel}'s ${weekly.label}", weekly.id)
 
+/** The label a weekly playlist's queue is named with: "Weekly Jams" or "Weekly Exploration". */
+fun weeklyQueueLabel(contextType: String): String =
+    if (contextType == "weekly-jam") "Weekly Jams" else "Weekly Exploration"
+
 /** A weekly playlist's tracks as metadata-only tracks, in order; ids are `weekly-<playlist>-<track>`. */
 fun weeklyTracks(weekly: WeeklyInfo, tracks: List<LbPlaylistTrack>): List<Track> = tracks.map {
     Track(
