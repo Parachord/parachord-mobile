@@ -90,6 +90,7 @@ class PlaybackController constructor(
     private val queueManager: QueueManager,
     private val queuePersistence: QueuePersistence,
     private val scrobbleManager: ScrobbleManager,
+    private val recentContextsTracker: com.parachord.shared.home.RecentContextsTracker,
     private val imageEnrichment: ImageEnrichmentService,
     private val mbidEnrichment: MbidEnrichmentService,
     private val lastFmClient: LastFmClient,
@@ -607,6 +608,8 @@ class PlaybackController constructor(
                 restoredSignal.complete(Unit)
                 queuePersistence.startObserving()
                 scrobbleManager.startObserving()
+                // Unfinished playlists, albums and mixes for Jump back in (#977).
+                recentContextsTracker.start()
                 widgetUpdater.startObserving()
                 // Eagerly warm the MusicKit WebView + JS bridge so the first
                 // Apple Music play doesn't pay the ~500ms initialization cost.

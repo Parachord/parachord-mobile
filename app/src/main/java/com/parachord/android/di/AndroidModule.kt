@@ -521,6 +521,32 @@ val androidModule = module {
     singleOf(::PlaybackRouter)
     singleOf(::PlaybackController)
     singleOf(::JsScrobblePluginDispatcher)
+    // Unfinished playlists, albums and mixes for Jump back in (#977). The store
+    // shares SettingsStore's KvStore, the one a backup reads (RECENT_PLAY_CONTEXTS
+    // is in BackupRules.notBackedUpKeys). The tracker runs on Main: QueueManager
+    // is touched from the main thread.
+    single { com.parachord.shared.home.RecentContextsStore(get<com.parachord.shared.store.KvStore>()) }
+    single {
+        com.parachord.shared.home.RecentContextsTracker(
+            playbackState = get<PlaybackStateHolder>().state.map {
+                com.parachord.shared.playback.scrobbler.ScrobbleState(
+                    currentTrack = it.currentTrack,
+                    isPlaying = it.isPlaying,
+                    position = it.position,
+                    duration = it.duration,
+                )
+            },
+            queueManager = get(),
+            listened = get<ScrobbleManager>().listened,
+            store = get(),
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        android.util.Log.e("RecentContexts", "Uncaught: ${e.message}", e)
+                    },
+            ),
+        )
+    }
     // ScrobbleManager moved to shared/commonMain (#193). Forward the two
     // platform-coupled concerns: the playback-state flow (mapped from
     // PlaybackStateHolder) and the JS-plugin dispatch (achordion telemetry).

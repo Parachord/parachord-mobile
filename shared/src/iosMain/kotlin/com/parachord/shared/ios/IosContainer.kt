@@ -3821,6 +3821,31 @@ class IosContainer private constructor() {
     /** Begin observing playback state for scrobbling. Call once at app start. */
     fun startScrobbling() { scrobbleManager.startObserving() }
 
+    /** What Home's Jump back in offers to resume (#977); shared with Android. */
+    val recentContextsStore: com.parachord.shared.home.RecentContextsStore by lazy {
+        com.parachord.shared.home.RecentContextsStore(kvStore)
+    }
+
+    /**
+     * Record started, unfinished playlists, albums and mixes (#977). Swift owns the
+     * [QueueManager], so it passes it in; call once at app start, beside [startScrobbling].
+     */
+    fun startRecentContexts(queueManager: com.parachord.shared.playback.QueueManager) {
+        recentContextsTracker?.start() ?: run {
+            val tracker = com.parachord.shared.home.RecentContextsTracker(
+                playbackState = scrobbleState,
+                queueManager = queueManager,
+                listened = scrobbleManager.listened,
+                store = recentContextsStore,
+                scope = appScope,
+            )
+            recentContextsTracker = tracker
+            tracker.start()
+        }
+    }
+
+    private var recentContextsTracker: com.parachord.shared.home.RecentContextsTracker? = null
+
     /**
      * Push the current playback snapshot from Swift (positions in ms). Drives
      * the now-playing + scrobble-threshold logic in the shared [ScrobbleManager].

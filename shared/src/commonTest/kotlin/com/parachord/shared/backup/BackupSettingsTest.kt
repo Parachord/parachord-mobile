@@ -116,6 +116,7 @@ class BackupSettingsTest {
         assertTrue(BackupRules.isBackedUp("scrobbler_love_push_enabled"))
         assertTrue(BackupRules.isBackedUp("sync_playlist_channels_spotify-123"))
         assertEquals(false, BackupRules.isBackedUp("persisted_queue_state"))
+        assertEquals(false, BackupRules.isBackedUp(com.parachord.shared.settings.SettingsStore.RECENT_PLAY_CONTEXTS))
         assertEquals(false, BackupRules.isBackedUp("persisted_queue_position"))
         assertEquals(false, BackupRules.isBackedUp("sync_engine_mode"))
     }

@@ -50,6 +50,7 @@ internal class PlaybackControllerFixture(
         queueManager = queueManager,
         queuePersistence = queuePersistence,
         scrobbleManager = mockk(relaxed = true),
+        recentContextsTracker = mockk(relaxed = true),
         imageEnrichment = mockk(relaxed = true),
         mbidEnrichment = mockk(relaxed = true),
         lastFmClient = lastFmClient,

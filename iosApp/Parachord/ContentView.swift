@@ -2832,6 +2832,7 @@ final class QueuePlaybackCoordinator {
         // the scrobbling-enabled gate, exactly like Android.
         let scrobbleContainer = IosContainer.companion.shared
         scrobbleContainer.startScrobbling()
+        scrobbleContainer.startRecentContexts(queueManager: queueManager)
         scrobblePublishTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 if let self {

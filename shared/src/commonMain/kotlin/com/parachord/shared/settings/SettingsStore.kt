@@ -96,6 +96,8 @@ class SettingsStore(
         const val STREAM_CACHE_MAX_BYTES = "exoplayer_cache_max_bytes"
         const val PERSISTED_QUEUE_STATE = "persisted_queue_state"
         const val PERSISTED_QUEUE_POSITION = "persisted_queue_position"
+        /** Playlists, albums and mixes started and not finished, for Home's Jump back in (#977). */
+        const val RECENT_PLAY_CONTEXTS = "recent_play_contexts"
         const val LASTFM_USERNAME = "lastfm_username"
         const val LISTENBRAINZ_USERNAME = "listenbrainz_username"
         const val RESOLVER_ORDER = "resolver_order"
