@@ -463,6 +463,8 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
                     navController.openPage(Routes.album(event.title, event.artist))
                 is DeepLinkNavEvent.Playlist ->
                     navController.openPage(Routes.playlistDetail(event.id))
+                is DeepLinkNavEvent.WeeklyPlaylist ->
+                    navController.openPage(Routes.weeklyPlaylist(event.id, Routes.WEEKLY_LINK_TYPE))
                 is DeepLinkNavEvent.ImportPlaylistLink ->
                     mainViewModel.importPlaylistLink(event.url, event.confirmsExternalLink) { playlistId ->
                         navController.openPage(Routes.playlistDetail(playlistId))

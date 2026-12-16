@@ -47,8 +47,11 @@ final class PlaylistDetailViewModel {
     /// The playlist's name: the header's label once it arrives (a link passes no title).
     var displayTitle: String { header?.title ?? title }
     /// `weekly-jam` / `weekly-exploration`: the route's, else the header's (a link
-    /// passes only the id), else nil (not a weekly playlist, or not known yet).
-    var weeklyType: String? { contextType ?? header?.contextType }
+    /// passes only the id), else nil (not a weekly playlist, or not known yet). The
+    /// shared `weeklyPlayType`, Android's rule too.
+    var weeklyType: String? {
+        WeeklyPlaylistHeaderKt.weeklyPlayType(routeType: contextType, headerType: header?.contextType)
+    }
 
     func load() async {
         // Start watching saved-state regardless of the early-return below, so a
@@ -155,9 +158,7 @@ struct PlaylistDetailView: View {
         // Android names it ("This Week's Weekly Jams", the shared weeklyContext), so Jump
         // back in can offer it unsaved (#977); anything else is a saved playlist.
         // A link passes only the id: the type then comes from the header.
-        let weekly = model.weeklyType == RecentContextsKt.WEEKLY_JAM_CONTEXT
-            || model.weeklyType == RecentContextsKt.WEEKLY_EXPLORATION_CONTEXT
-        guard weekly, let type = model.weeklyType else {
+        guard let type = model.weeklyType else {
             return PlaybackContext(type: "playlist", name: model.displayTitle, id: model.playlistId)
         }
         // Before the header arrives (or once the sections no longer carry the playlist) there is

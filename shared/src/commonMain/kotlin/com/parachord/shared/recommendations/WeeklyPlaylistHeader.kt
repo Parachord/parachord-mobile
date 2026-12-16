@@ -72,6 +72,14 @@ fun weeklyPlaylistHeaders(sections: List<RecommendationPageSection>): List<Weekl
 fun weeklyPlaylistHeader(sections: List<RecommendationPageSection>, id: String): WeeklyHeader? =
     weeklyPlaylistHeaders(sections).firstOrNull { it.id == id }
 
+/**
+ * The context type a weekly playlist's page plays under (#977): the route's when it named a
+ * weekly kind, else the header's (a `parachord://playlist/<id>` link passes only the id), else
+ * null: not known yet, so a play is a plain playlist and isn't offered back in Jump back in.
+ */
+fun weeklyPlayType(routeType: String?, headerType: String?): String? =
+    routeType?.takeIf { it in WEEKLY_DESCRIPTIONS } ?: headerType?.takeIf { it in WEEKLY_DESCRIPTIONS }
+
 /** The header's kind label: "Weekly Jam" (singular, to parallel the other) or "Weekly Exploration". */
 fun weeklyKindLabel(contextType: String): String =
     if (contextType == "weekly-jam") "Weekly Jam" else "Weekly Exploration"

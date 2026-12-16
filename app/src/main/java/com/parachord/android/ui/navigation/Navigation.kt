@@ -75,6 +75,12 @@ object Routes {
     fun servicePlaylist(url: String, name: String, sourceName: String, imageUrl: String?): String =
         "service_playlist?url=${Uri.encode(url)}&name=${Uri.encode(name)}&source=${Uri.encode(sourceName)}&image=${Uri.encode(imageUrl ?: "")}"
 
+    /**
+     * The route type for a weekly playlist opened from a `parachord://playlist/<id>` link,
+     * which doesn't say its kind; the page takes it from the header (shared `weeklyPlayType`).
+     */
+    const val WEEKLY_LINK_TYPE = "link"
+
     fun weeklyPlaylist(playlistId: String, contextType: String): String =
         "weekly_playlist/${Uri.encode(playlistId)}/${Uri.encode(contextType)}"
 

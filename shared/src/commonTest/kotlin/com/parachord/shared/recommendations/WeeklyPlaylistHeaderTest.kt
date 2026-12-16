@@ -195,4 +195,12 @@ class WeeklyPlaylistHeaderTest {
     fun `todayIsoDate is an ISO date`() {
         assertTrue(Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(todayIsoDate()), todayIsoDate())
     }
+
+    @Test fun `a weekly page plays under the route's type — else the header's — else none`() {
+        assertEquals("weekly-exploration", weeklyPlayType("weekly-exploration", "weekly-jam"))
+        assertEquals("weekly-jam", weeklyPlayType("link", "weekly-jam"))
+        assertEquals("weekly-exploration", weeklyPlayType(null, "weekly-exploration"))
+        assertNull(weeklyPlayType("link", null))
+        assertNull(weeklyPlayType(null, "playlist"))
+    }
 }

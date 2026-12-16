@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.parachord.android.data.db.dao.PlaylistDao
+import com.parachord.shared.recommendations.weeklyPlayType
 import com.parachord.android.data.db.entity.PlaylistEntity
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.data.repository.LibraryRepository
@@ -39,7 +40,14 @@ class WeeklyPlaylistViewModel constructor(
 ) : ViewModel() {
 
     private val playlistId: String = savedStateHandle["playlistId"] ?: ""
-    val contextType: String = savedStateHandle["contextType"] ?: "weekly-jam"
+    /** The route's type; a playlist link passes none (Routes.WEEKLY_LINK_TYPE). */
+    private val routeType: String? = savedStateHandle["contextType"]
+
+    /** What this page plays under (shared [weeklyPlayType]); null until a link's header arrives. */
+    private val playType: String? get() = weeklyPlayType(routeType, header?.contextType)
+
+    /** The kind shown in the header: the play type, else Weekly Jams until the header says. */
+    val contextType: String get() = playType ?: "weekly-jam"
 
     private val _title = MutableStateFlow("")
     val title: StateFlow<String> = _title
@@ -168,14 +176,21 @@ class WeeklyPlaylistViewModel constructor(
     fun playAll(startIndex: Int = com.parachord.shared.playback.PLAY_ALL_START) {
         val trackList = tracks.value
         if (trackList.isEmpty()) return
-        val context = com.parachord.shared.recommendations.weeklyContext(
-            com.parachord.shared.recommendations.WeeklyInfo(
-                id = playlistId,
-                contextType = contextType,
-                label = com.parachord.shared.recommendations.weeklyQueueLabel(contextType),
-                weekLabel = _weekLabel.value,
-            ),
-        )
+        // A link opened before the header arrived doesn't know its kind yet: it plays as a
+        // plain playlist, as iOS does (#977).
+        val type = playType
+        val context = if (type == null) {
+            PlaybackContext(type = "playlist", name = _title.value, id = playlistId)
+        } else {
+            com.parachord.shared.recommendations.weeklyContext(
+                com.parachord.shared.recommendations.WeeklyInfo(
+                    id = playlistId,
+                    contextType = type,
+                    label = com.parachord.shared.recommendations.weeklyQueueLabel(type),
+                    weekLabel = _weekLabel.value,
+                ),
+            )
+        }
         playbackController.playQueue(trackList, startIndex, context = context)
     }
 
@@ -229,7 +244,7 @@ class WeeklyPlaylistViewModel constructor(
             val playlist = PlaylistEntity(
                 id = savedPlaylistId,
                 // A per-week name: sync merges playlists by name (weeklySavedName).
-                name = weeklySavedName(header, contextType),
+                name = weeklySavedName(header, playType),
                 description = _description.value,
                 trackCount = trackList.size,
                 artworkUrl = _coverUrls.value.firstOrNull(),

@@ -44,6 +44,10 @@ Album and artist shares call entity-link only — **no submit** (matches desktop
 
 ## Deep Link Handling
 
+### `parachord://playlist/<id>`
+
+Opens the saved playlist with that id when there is one, else the id is taken as a ListenBrainz weekly playlist and opens the weekly page, on both apps (Android `DeepLinkViewModel` → `DeepLinkNavEvent.WeeklyPlaylist`, route type `Routes.WEEKLY_LINK_TYPE`; iOS `RootView.navPlaylist`). The weekly page then learns its kind from its header (`weeklyPlayType`, see `library-home-and-discover.md` → "Unfinished contexts").
+
 ### Spotify Branch.io Referrer Format
 
 Spotify's link sharing wraps real URLs in a Branch.io referrer: `spotify://open?_branch_referrer=<gzip+base64 data>`. The compressed payload contains `$full_url=https://open.spotify.com/artist/xxx`. `DeepLinkHandler.parseSpotifyUri()` detects this format, decompresses via `GZIPInputStream(Base64.decode(...))`, extracts the `$full_url` parameter, and routes it through `parseSpotifyUrl()`.
