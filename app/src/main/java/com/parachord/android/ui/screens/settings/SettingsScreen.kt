@@ -285,6 +285,7 @@ fun SettingsScreen(
     val listenBrainzSyncEnabled by viewModel.listenBrainzSyncEnabled.collectAsStateWithLifecycle()
     val appleMusicConnecting by viewModel.appleMusicConnecting.collectAsStateWithLifecycle()
     val persistQueue by viewModel.persistQueue.collectAsStateWithLifecycle()
+    val carHomeTileTap by viewModel.carHomeTileTap.collectAsStateWithLifecycle()
     val playbackQuality by viewModel.playbackQuality.collectAsStateWithLifecycle()
     val playbackAbr by viewModel.playbackAbr.collectAsStateWithLifecycle()
     val playbackSpatial by viewModel.playbackSpatial.collectAsStateWithLifecycle()
@@ -451,6 +452,8 @@ fun SettingsScreen(
                     volumeRows = volumeRows,
                     resolverVolumeOffsets = resolverVolumeOffsets,
                     onResolverVolumeOffsetChanged = viewModel::setResolverVolumeOffset,
+                    carHomeTileTap = carHomeTileTap,
+                    onCarHomeTileTapChanged = { viewModel.setCarHomeTileTap(it) },
                 )
                 3 -> AboutTab()
                 4 -> BackupTab()
@@ -3890,6 +3893,8 @@ private fun GeneralTab(
     volumeRows: List<VolumeRow>,
     resolverVolumeOffsets: Map<String, Int>,
     onResolverVolumeOffsetChanged: (String, Int) -> Unit,
+    carHomeTileTap: com.parachord.shared.car.CarHomeTileTap,
+    onCarHomeTileTapChanged: (com.parachord.shared.car.CarHomeTileTap) -> Unit,
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { SettingsGroupLabel("Appearance") }
@@ -4046,6 +4051,37 @@ private fun GeneralTab(
                     )
                 }
             }
+        }
+        // Android Auto and Android Automotive: what a tile on the car's Home does.
+        item { SettingsGroupLabel(com.parachord.shared.car.CarSettingsCopy.SECTION_ANDROID) }
+        item {
+            Text(
+                com.parachord.shared.car.CarSettingsCopy.HOME_TILES_TITLE,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        items(com.parachord.shared.car.CarHomeTileTap.entries.size) { i ->
+            val tap = com.parachord.shared.car.CarHomeTileTap.entries[i]
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.car.CarSettingsCopy.label(tap)) },
+                supportingContent = { Text(com.parachord.shared.car.CarSettingsCopy.detail(tap)) },
+                trailingContent = {
+                    androidx.compose.material3.RadioButton(
+                        selected = carHomeTileTap == tap,
+                        onClick = { onCarHomeTileTapChanged(tap) },
+                    )
+                },
+                modifier = Modifier.clickable { onCarHomeTileTapChanged(tap) },
+            )
+        }
+        item {
+            Text(
+                com.parachord.shared.car.CarSettingsCopy.HOME_TILES_HINT,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
     }
 }
