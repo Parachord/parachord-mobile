@@ -17,6 +17,9 @@ import kotlinx.coroutines.Job
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -44,6 +47,7 @@ data class ScrobbleState(
  * - Send "now playing" when a track starts.
  * - Send "scrobble" after max(30s, min(duration/2, 240s)).
  * - Only scrobble once per track play.
+ * - Passing the threshold also emits [listened], with scrobbling on or off (#977).
  *
  * Two platform-coupled concerns are forwarded as constructor params:
  *  - [playbackStateFlow] — the platform's playback state mapped to [ScrobbleState].
@@ -128,6 +132,16 @@ class ScrobbleManager(
     @Volatile private var scrobbleSubmitted = false
     @Volatile private var trackStartTimestamp: Long = 0
 
+    private val _listened = MutableSharedFlow<Track>(extraBufferCapacity = 16)
+
+    /**
+     * A track passed the scrobble threshold, whether or not scrobbling is on
+     * (desktop's `addListenedListener`, #977). Fires once per play, before the
+     * scrobble goes out. A continued scrobbled listen ([continueScrobbledListen])
+     * does not fire it again.
+     */
+    val listened: SharedFlow<Track> = _listened.asSharedFlow()
+
     /**
      * Start observing playback state and scrobbling when enabled. Idempotent —
      * cancels any prior observation. Called once after wiring (Android:
@@ -140,8 +154,7 @@ class ScrobbleManager(
             combine(playbackStateFlow, settingsStore.scrobblingEnabled) { state, enabled ->
                 Pair(state, enabled)
             }.collectLatest { (state, enabled) ->
-                if (!enabled) return@collectLatest
-                processPlaybackState(state)
+                processPlaybackState(state, enabled)
             }
         }
     }
@@ -174,7 +187,11 @@ class ScrobbleManager(
         trackStartTimestamp = currentTimeMillis() / 1000
     }
 
-    private suspend fun processPlaybackState(state: ScrobbleState) {
+    /**
+     * Track changes and the threshold run whether or not [scrobblingEnabled];
+     * only Now Playing and the scrobble itself need it on.
+     */
+    private suspend fun processPlaybackState(state: ScrobbleState, scrobblingEnabled: Boolean) {
         val track = state.currentTrack ?: return
 
         // The actual playing-source (engine) duration in ms, or null when the
@@ -190,7 +207,7 @@ class ScrobbleManager(
             scrobbleSubmitted = false
             trackStartTimestamp = currentTimeMillis() / 1000
 
-            if (state.isPlaying) dispatchNowPlaying(track, engineDurationMs)
+            if (scrobblingEnabled && state.isPlaying) dispatchNowPlaying(track, engineDurationMs)
             return
         }
 
@@ -198,9 +215,9 @@ class ScrobbleManager(
         // when the engine duration first becomes known (it can lag the track
         // change) so LB gets a correct playing-now TTL instead of a duration-less
         // (or default-TTL) entry.
-        if (state.isPlaying && !nowPlayingSent) {
+        if (scrobblingEnabled && state.isPlaying && !nowPlayingSent) {
             dispatchNowPlaying(track, engineDurationMs)
-        } else if (state.isPlaying && !nowPlayingDurationSent && engineDurationMs != null) {
+        } else if (scrobblingEnabled && state.isPlaying && !nowPlayingDurationSent && engineDurationMs != null) {
             dispatchNowPlaying(track, engineDurationMs)
         }
 
@@ -209,8 +226,10 @@ class ScrobbleManager(
             val positionSeconds = state.position / 1000
             val durationSeconds = state.duration / 1000
             if (positionSeconds >= scrobbleThreshold(durationSeconds)) {
+                scrobbleSubmitted = true
+                _listened.tryEmit(track)
                 // state.duration > 0 here, so this is the reliable engine duration.
-                dispatchScrobble(track, trackStartTimestamp, state.duration)
+                if (scrobblingEnabled) dispatchScrobble(track, trackStartTimestamp, state.duration)
             }
         }
     }
@@ -304,7 +323,6 @@ class ScrobbleManager(
     /** Dispatch scrobble to all enabled scrobblers and JS plugins.
      *  [durationMs] is the engine duration in ms. */
     private suspend fun dispatchScrobble(track: Track, timestamp: Long, durationMs: Long?) {
-        scrobbleSubmitted = true
         val enrichedTrack = refreshTrackMbids(track)
         for (scrobbler in scrobblers) {
             scope.launch {
