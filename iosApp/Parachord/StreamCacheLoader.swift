@@ -27,12 +27,21 @@ import UniformTypeIdentifiers
 //   would delay the start. Each later play of such a track probes again.
 // - ranged: each request is split by `plan` into on-disk pieces (read from the
 //   file) and missing pieces (fetched with `Range: bytes=a-(b-1)`, written,
-//   then `recordWritten`).
+//   then `recordWritten`). A 206 that starts before the asked offset is skipped
+//   to it and not written; one that starts after it is fetched again with no
+//   Range header (`StreamCacheRules.checkRange`).
 // - sequentialFirst: one body from 0, appended to the file; requests are
 //   answered from the file as bytes arrive. Content information says no byte
-//   ranges, with the server's Content-Length. At the end `recordComplete`, and
-//   the play becomes `complete`.
+//   ranges, with the server's Content-Length. At the end, only if exactly that
+//   length arrived (`StreamCacheRules.isComplete`), `recordComplete`, and the
+//   play becomes `complete`; a short body is discarded and passed through.
 // - complete: a finished SEQUENTIAL entry, served like ranged without writing.
+//
+// A transient network error (connection lost, timed out, offline, host
+// unreachable) is retried with the shared backoff (`StreamCacheRules.retryDelayMs`,
+// 3 tries over ~10 s) before the request fails: a piece resumes at its job's
+// offset; a whole-file body starts again from 0 and skips the bytes on disk.
+// Errors handed to AVFoundation keep only their domain and code (no URL).
 //
 // Any file error (a failed write, a short read, a purged file) discards the
 // entry and the loader passes the network through for the rest of the play
@@ -66,6 +75,8 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         var fetchId: Int?
         var infoFilled = false
         var serving = false
+        /// Retries of the current piece after transient network errors; reset when bytes arrive.
+        var retries = 0
 
         init(_ request: AVAssetResourceLoadingRequest) {
             self.request = request
@@ -100,6 +111,8 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         var skip: Int64 = 0
         var pieceEnd: Int64?
         var write: Bool
+        /// Sent without a Range header (a range answer started past the request).
+        var plain = false
         var progressed = false
         var spanStart: Int64 = 0
         var spanEnd: Int64 = 0
@@ -130,6 +143,8 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
     private var file: FileHandle?
     private var logTag = "--------"
     private var totalLength: Int64?
+    /// The whole-file body's Content-Length from the probe; the body is complete only at exactly this.
+    private var declaredLength: Int64?
     private var contentType: String?
     private var jobs: [Job] = []
     private var fetches: [Int: Fetch] = [:]
@@ -139,6 +154,9 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
     private var diskBytes: Int64 = 0
     private var netBytes: Int64 = 0
     private var chain: Task<Void, Never>?
+    private var probeRetries = 0
+    private var bodyRetries = 0
+    private var retryItems: [DispatchWorkItem] = []
 
     private let statusLock = NSLock()
     private var status = 0
@@ -174,6 +192,8 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         queue.async {
             guard !self.finished else { return }
             self.finished = true
+            for item in self.retryItems { item.cancel() }
+            self.retryItems.removeAll()
             for fetch in self.fetches.values {
                 self.flushSpan(fetch)
                 fetch.task.cancel()
@@ -331,19 +351,22 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         finishJob(job)
     }
 
-    private func startFetch(_ job: Job, to end: Int64?) {
-        guard let task = makeTask(from: job.offset, to: end) else { return }
+    private func startFetch(_ job: Job, to end: Int64?, plain: Bool = false) {
+        guard let task = makeTask(from: job.offset, to: end, ranged: !plain) else { return }
         let write = writable && mode == .ranged && file != nil
-        fetches[task.taskIdentifier] = Fetch(kind: .piece, task: task, job: job, position: job.offset,
-                                             pieceEnd: end, write: write)
+        let fetch = Fetch(kind: .piece, task: task, job: job, position: job.offset, pieceEnd: end, write: write)
+        fetch.plain = plain
+        fetches[task.taskIdentifier] = fetch
         job.fetchId = task.taskIdentifier
         task.resume()
     }
 
-    private func makeTask(from start: Int64, to end: Int64?) -> URLSessionDataTask? {
+    private func makeTask(from start: Int64, to end: Int64?, ranged: Bool = true) -> URLSessionDataTask? {
         guard let session else { return nil }
         var request = URLRequest(url: realURL)
-        request.setValue(end.map { "bytes=\(start)-\($0 - 1)" } ?? "bytes=\(start)-", forHTTPHeaderField: "Range")
+        if ranged {
+            request.setValue(end.map { "bytes=\(start)-\($0 - 1)" } ?? "bytes=\(start)-", forHTTPHeaderField: "Range")
+        }
         return session.dataTask(with: request)
     }
 
@@ -384,13 +407,28 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
 
     private func bodyEnded(_ error: Error?) {
         if let error {
+            // The server has no ranges, so the body can't resume mid-way: a transient
+            // drop starts it again from 0, dropping the bytes already on disk.
+            if Self.isTransient(error), writable,
+               scheduleRetry(attempt: bodyRetries, { [weak self] in self?.restartBody() }) {
+                bodyRetries += 1
+                NSLog("STREAMCACHE %@ body interrupted after %lld bytes, retry %d", logTag, seqArrived, bodyRetries)
+                return
+            }
             NSLog("STREAMCACHE %@ body failed after %lld bytes", logTag, seqArrived)
-            for job in jobs { finishJob(job, error: error) }
+            for job in jobs { finishJob(job, error: Self.plain(error)) }
             return
         }
         seqDone = true
         guard seqArrived > 0 else {
             for job in jobs { finishJob(job, error: NSError(domain: "StreamCache", code: -1)) }
+            return
+        }
+        guard StreamCacheRules.shared.isComplete(arrived: seqArrived, declared: declaredLength ?? -1) else {
+            // Ended cleanly but not at the declared length (a proxy, a decoded body): never
+            // save it as complete. Drop the entry; the rest of this play comes from the network.
+            NSLog("STREAMCACHE %@ short body %lld of %lld", logTag, seqArrived, declaredLength ?? -1)
+            passThrough("short body")
             return
         }
         totalLength = seqArrived
@@ -403,6 +441,17 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         // complete entry (`plan` runs after `recordComplete` in the chain).
         mode = writable ? .complete : .ranged
         for job in jobs { serve(job) }
+    }
+
+    /// A new whole-file request after a transient drop: the bytes already on disk are skipped.
+    private func restartBody() {
+        guard !finished, mode == .sequentialFirst, writable,
+              !fetches.values.contains(where: { $0.kind == .body }),
+              let task = makeTask(from: 0, to: nil) else { return }
+        let fetch = Fetch(kind: .body, task: task, job: nil, position: 0, pieceEnd: nil, write: true)
+        fetch.skip = seqArrived
+        fetches[task.taskIdentifier] = fetch
+        task.resume()
     }
 
     // MARK: URLSessionDataDelegate
@@ -421,20 +470,55 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
             if let job = fetch.job { finishJob(job, error: error) } else { for job in jobs { finishJob(job, error: error) } }
             return
         }
+        let contentRange = http?.value(forHTTPHeaderField: "Content-Range")
         if fetch.kind == .probe {
             completionHandler(probeAnswered(fetch, http: http, code: code) ? .allow : .cancel)
             return
         }
-        if code != 206 && fetch.position > 0 { fetch.skip = fetch.position }
+        if fetch.kind == .body {
+            // A restarted whole-file body must be the same file again.
+            let p = StreamCacheRules.shared.probe(status: Int32(code), contentRange: contentRange,
+                                                  contentLength: http?.expectedContentLength ?? -1)
+            if p.kind != StreamCacheProbeKind.direct && p.length == (declaredLength ?? -1) {
+                completionHandler(.allow)
+            } else {
+                fetches.removeValue(forKey: dataTask.taskIdentifier)
+                completionHandler(.cancel)
+                passThrough("body changed on retry")
+            }
+            return
+        }
+        let check = StreamCacheRules.shared.checkRange(status: Int32(code), contentRange: contentRange,
+                                                       requested: fetch.position)
+        if check.refetchWhole {
+            // The answer starts past the request: its bytes can't serve it.
+            fetches.removeValue(forKey: dataTask.taskIdentifier)
+            completionHandler(.cancel)
+            guard let job = fetch.job, jobs.contains(where: { $0 === job }) else { return }
+            job.fetchId = nil
+            if fetch.plain {
+                finishJob(job, error: NSError(domain: "StreamCache", code: -1))
+                return
+            }
+            NSLog("STREAMCACHE %@ range answer past the request, fetching without a range", logTag)
+            startFetch(job, to: fetch.pieceEnd, plain: true)
+            return
+        }
+        fetch.skip = check.skip
+        if !check.write {
+            fetch.write = false
+            fetch.spanEnd = fetch.spanStart
+        }
         completionHandler(.allow)
     }
 
     /// Decides the mode from the probe. True when its body is still wanted.
     private func probeAnswered(_ fetch: Fetch, http: HTTPURLResponse?, code: Int) -> Bool {
         contentType = http?.mimeType
-        let rangeTotal = code == 206 ? Self.total(fromContentRange: http?.value(forHTTPHeaderField: "Content-Range")) : nil
-        let bodyLength = (http?.expectedContentLength ?? -1) > 0 ? http?.expectedContentLength : nil
-        if rangeTotal == nil && bodyLength == nil {
+        let probe = StreamCacheRules.shared.probe(status: Int32(code),
+                                                  contentRange: http?.value(forHTTPHeaderField: "Content-Range"),
+                                                  contentLength: http?.expectedContentLength ?? -1)
+        if probe.kind == StreamCacheProbeKind.direct {
             // No length (a server-side transcode): don't cache this play. The
             // player swaps in the real URL; finish() cancels the waiting requests.
             mode = .direct
@@ -443,23 +527,20 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
             DispatchQueue.main.async { self.onNeedsDirectPlayback?() }
             return false
         }
-        if rangeTotal == nil && writable {
+        let total = probe.length
+        if probe.kind == StreamCacheProbeKind.sequential && writable {
             mode = .sequentialFirst
-            totalLength = bodyLength
+            totalLength = total
+            declaredLength = total
             fetch.kind = .body
             fetch.write = true
-            let cache = self.cache, key = self.key, total = bodyLength ?? -1, type = contentType
+            let cache = self.cache, key = self.key, type = contentType
             kotlin { _ = try? await cache.setInfo(key: key, totalLength: total, contentType: type, sequential: true) }
-            NSLog("STREAMCACHE %@ sequential, length %lld", logTag, bodyLength ?? -1)
+            NSLog("STREAMCACHE %@ sequential, length %lld", logTag, total)
             pumpSequential()
             return true
         }
-        guard let total = rangeTotal ?? bodyLength else {
-            // Pass-through with no length: AVPlayer can't take it.
-            fetches.removeValue(forKey: fetch.task.taskIdentifier)
-            for job in jobs { finishJob(job, error: NSError(domain: "StreamCache", code: -1)) }
-            return false
-        }
+        // Ranged, or a whole body passed through (not writable): each request fetches its own range.
         mode = .ranged
         totalLength = total
         if writable {
@@ -522,6 +603,7 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         if let job = fetch.job, stop > job.offset, start <= job.offset {
             job.request.dataRequest?.respond(with: bytes.subdata(in: Int(job.offset - start)..<bytes.count))
             job.offset = stop
+            job.retries = 0
         }
         if let end = fetch.pieceEnd, stop >= end {
             fetches.removeValue(forKey: dataTask.taskIdentifier)
@@ -542,11 +624,27 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         case .body:
             bodyEnded(error)
         case .probe:
-            for job in jobs { finishJob(job, error: error ?? NSError(domain: "StreamCache", code: -1)) }
+            if let error, Self.isTransient(error),
+               scheduleRetry(attempt: probeRetries, { [weak self] in self?.retryProbe() }) {
+                probeRetries += 1
+                NSLog("STREAMCACHE %@ probe interrupted, retry %d", logTag, probeRetries)
+                return
+            }
+            for job in jobs { finishJob(job, error: error.map(Self.plain) ?? NSError(domain: "StreamCache", code: -1)) }
         case .piece:
             guard let job = fetch.job, jobs.contains(where: { $0 === job }) else { return }
             job.fetchId = nil
-            if let error { finishJob(job, error: error); return }
+            if let error {
+                // Resume from where the bytes stopped; what was written stays recorded.
+                if Self.isTransient(error),
+                   scheduleRetry(attempt: job.retries, { [weak self] in self?.retryPiece(job) }) {
+                    job.retries += 1
+                    NSLog("STREAMCACHE %@ fetch interrupted at %lld, retry %d", logTag, job.offset, job.retries)
+                    return
+                }
+                finishJob(job, error: Self.plain(error))
+                return
+            }
             if fetch.pieceEnd == nil {
                 job.pieces.removeAll()   // read to the end of the resource
             } else if !fetch.progressed {
@@ -590,10 +688,13 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
     }
 
     /// A file error: drop the entry and pass the network through from here on.
-    private func fileFailed() {
+    private func fileFailed() { passThrough("file error") }
+
+    /// Drops the entry and passes the network through for the rest of the play.
+    private func passThrough(_ reason: String) {
         guard writable else { return }
         writable = false
-        NSLog("STREAMCACHE %@ file error, passing through", logTag)
+        NSLog("STREAMCACHE %@ %@, passing through", logTag, reason)
         try? file?.close()
         file = nil
         for fetch in fetches.values {
@@ -670,9 +771,42 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         }
     }
 
-    private static func total(fromContentRange header: String?) -> Int64? {
-        guard let header, let last = header.split(separator: "/").last else { return nil }
-        return Int64(last.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
+    /// Runs [block] on the queue after the shared retry delay for [attempt]; false when out of retries.
+    /// `finish()` cancels a pending retry.
+    private func scheduleRetry(attempt: Int, _ block: @escaping () -> Void) -> Bool {
+        let delay = StreamCacheRules.shared.retryDelayMs(attempt: Int32(attempt))
+        guard delay >= 0, !finished else { return false }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.finished else { return }
+            block()
+        }
+        retryItems.append(item)
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(delay)), execute: item)
+        return true
+    }
+
+    private func retryProbe() {
+        guard mode == .probing, !fetches.values.contains(where: { $0.kind == .probe }) else { return }
+        startProbe()
+    }
+
+    private func retryPiece(_ job: Job) {
+        guard isActive(job), job.fetchId == nil else { return }
+        advance(job)
+    }
+
+    /// The network drops that a retry can ride out.
+    private static func isTransient(_ error: Error) -> Bool {
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        return [NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut,
+                NSURLErrorNotConnectedToInternet, NSURLErrorCannotConnectToHost].contains(ns.code)
+    }
+
+    /// The error without its userInfo: URLSession's carries the real URL (with credentials).
+    private static func plain(_ error: Error) -> NSError {
+        let ns = error as NSError
+        return NSError(domain: ns.domain, code: ns.code)
     }
 
     private static func uti(_ mime: String?) -> String {
