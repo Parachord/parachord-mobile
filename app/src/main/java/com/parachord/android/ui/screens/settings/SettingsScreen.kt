@@ -4039,7 +4039,7 @@ private fun GeneralTab(
                 trailingContent = { Switch(checked = playbackSpatial, onCheckedChange = onPlaybackSpatialChanged) },
             )
         }
-        // ExoPlayer stream cache (Android; Subsonic and Amazon Music only).
+        // Stream cache (shared settings and copy; Subsonic and Amazon Music only).
         item { SettingsGroupLabel(com.parachord.shared.playback.PlaybackCacheCopy.SECTION_TITLE) }
         item {
             Text(
