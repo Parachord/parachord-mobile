@@ -4,6 +4,7 @@ import android.app.Application
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.android.resolver.trackKey
+import com.parachord.shared.playback.PlaybackCacheRules
 import com.parachord.shared.playback.StaleSourceAttempts
 import com.parachord.shared.playback.StaleStreamRecovery
 import com.parachord.shared.playback.StreamUrlProbe
@@ -21,6 +22,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -115,6 +117,39 @@ class PluginStreamHandlerPreflightTest {
         assertEquals("t1", item.mediaId)
         assertTrue(askedJson.last().contains(""""subsonicId":"new""""))
         assertEquals(1, saved.size)
+    }
+
+    @Test
+    fun `after a recovery the cache key names the fresh id`() = runTest {
+        // URLs with no `id` parameter, so the key carries the id it is given.
+        val deadUrl = "https://nav.example/rest/stream.view?t=tok&s=salt&n=1"
+        val freshUrl = "https://nav.example/rest/stream.view?t=tok&s=salt&n=2"
+        coEvery { pluginManager.getStreamUrl("subsonic", any()) } answers {
+            val json: String = secondArg()
+            if (json.contains(""""subsonicId":"new"""")) freshUrl else deadUrl
+        }
+        verdicts[deadUrl] = HttpStatusCode.NotFound
+        answer = subsonic("new")
+        val item = handler().createMediaItem(track)
+        val key = item.localConfiguration!!.customCacheKey
+        assertEquals(PlaybackCacheRules.buildStreamCacheKey("subsonic", freshUrl, "new"), key)
+        assertNotEquals(PlaybackCacheRules.buildStreamCacheKey("subsonic", freshUrl, "old"), key)
+    }
+
+    @Test
+    fun `a fresh source with no stream URL is a settings failure`() = runTest {
+        verdicts[oldUrl] = HttpStatusCode.NotFound
+        answer = subsonic("new")
+        coEvery { pluginManager.getStreamUrl("subsonic", any()) } answers {
+            val json: String = secondArg()
+            if (json.contains(""""subsonicId":"new"""")) null else oldUrl
+        }
+        try {
+            handler().createMediaItem(track)
+            fail("expected PluginStreamStartException")
+        } catch (e: PluginStreamStartException) {
+            // the settings message, as a null URL gives
+        }
     }
 
     @Test

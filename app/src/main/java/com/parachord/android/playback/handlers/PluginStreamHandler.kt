@@ -102,7 +102,7 @@ class PluginStreamHandler(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "getStreamUrl($resolver) failed for the fresh source of '${track.title}': ${e.message}")
+                Log.w(TAG, "getStreamUrl($resolver) failed for the fresh source of '${track.title}': ${e::class.simpleName}")
                 null
             }
         }

@@ -1891,7 +1891,11 @@ class PlaybackController constructor(
                 activeSwitch != null -> { { router.route(routedTrack, stopActive = false) } }
                 else -> { { router.route(routedTrack) } }
             }
-            if (router.getPluginDrmHandler().canHandle(routedTrack)) {
+            // An html5Stream play's check before play (a HEAD, a re-ask of the
+            // plug-in, #980) gives way to a newer play the same way.
+            if (router.getPluginDrmHandler().canHandle(routedTrack) ||
+                router.getPluginStreamHandler().canHandle(routedTrack)
+            ) {
                 supersession.untilSuperseded(activePlayGeneration) { routeIt() }
             } else {
                 routeIt()
@@ -1906,6 +1910,11 @@ class PlaybackController constructor(
             return
         } catch (e: com.parachord.android.playback.handlers.StaleStreamSourceException) {
             // The plug-in's stream is gone and it had nothing new (#980).
+            // A play the person already left starts no other source.
+            if (supersession.isSuperseded(activePlayGeneration)) {
+                Log.d(TAG, "Play of '${routedTrack.title}' superseded during its stream check")
+                return
+            }
             if (activeSwitch == null) {
                 stateHolder.update { copy(currentTrack = routedTrack, isPlaying = false, isBuffering = false) }
             }
