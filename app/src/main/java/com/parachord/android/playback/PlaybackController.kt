@@ -513,8 +513,8 @@ class PlaybackController constructor(
      * to Auto.
      */
     init {
-        // A saved position records whether its listen was scrobbled (#657): the
-        // playing track's scrobble, or, for a restored track not played yet,
+        // A saved position records whether its listen was counted (#657): the
+        // playing track's scrobble (or, with scrobbling off, its listen, #977), or, for a restored track not played yet,
         // the flag it was saved with.
         queuePersistence.isScrobbled = { trackId ->
             scrobbleManager.hasScrobbled(trackId) ||

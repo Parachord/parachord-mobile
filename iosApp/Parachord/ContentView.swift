@@ -4054,6 +4054,8 @@ final class QueuePlaybackCoordinator {
 
     /// Saves the current track's position on a pause and every 15 s while it
     /// plays, apart from the queue (shared `PlaybackResumePosition`, #567).
+    /// `scrobbled` records that the listen was counted: scrobbled, or, with
+    /// scrobbling off, reported as a listen (#977).
     /// Called from the 1 s tick.
     @MainActor
     private func savePositionIfDue() {

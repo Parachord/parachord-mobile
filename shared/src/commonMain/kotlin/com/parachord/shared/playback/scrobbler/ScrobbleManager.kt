@@ -170,7 +170,11 @@ class ScrobbleManager(
         scope.launch { queue.retry(scrobblersById, only = scrobblerId) }
     }
 
-    /** Whether [trackId] is the track playing and its scrobble was submitted (#657). */
+    /**
+     * Whether [trackId] is the track playing and its listen was counted (#657): its
+     * scrobble was submitted, or, with scrobbling off, the listen was reported
+     * and marked as submitted (#977).
+     */
     fun hasScrobbled(trackId: String): Boolean = currentTrackId == trackId && scrobbleSubmitted
 
     /**
