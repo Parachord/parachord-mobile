@@ -190,4 +190,12 @@ class StreamCacheStoreTest {
         assertEquals(2, io.writes)
         assertNotNull(io.saved)
     }
+
+    @Test
+    fun indexedFileNamesListsEveryEntryFile() = runTest {
+        val (store, _) = make()
+        assertTrue(store.indexedFileNames().isEmpty())
+        fill(store, "k", 10)
+        assertEquals(setOf(store.fileName("k")), store.indexedFileNames())
+    }
 }

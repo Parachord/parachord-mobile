@@ -148,6 +148,11 @@ class StreamCacheStore(
         saveNow(idx)
     }
 
+    /** File names of every indexed entry — the platform deletes any other cache file as an orphan. */
+    suspend fun indexedFileNames(): Set<String> = mutex.withLock {
+        loaded().keys().map { fileName(it) }.toSet()
+    }
+
     suspend fun setEnabled(on: Boolean) {
         settings.setStreamCacheEnabled(on)
         _enabled.value = on
