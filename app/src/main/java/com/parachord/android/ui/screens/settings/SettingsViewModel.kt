@@ -52,6 +52,7 @@ class SettingsViewModel constructor(
     private val scrobblerSignInNotices: com.parachord.shared.playback.scrobbler.ScrobblerSignInNotices,
     private val pluginLibraries: com.parachord.shared.library.PluginLibraries,
     private val playlistUrlImporter: com.parachord.shared.playlist.PlaylistUrlImporter,
+    private val exoPlayerStreamCache: com.parachord.android.playback.cache.ExoPlayerStreamCache,
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
@@ -560,6 +561,35 @@ class SettingsViewModel constructor(
 
     fun setPlaybackSpatial(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setPlaybackSpatial(enabled) }
+    }
+
+    // ── Stream Cache (ExoPlayer; Subsonic & Amazon Music only) ───────
+
+    val streamCacheEnabled: StateFlow<Boolean> = settingsStore.exoPlayerCacheEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.DEFAULT_EXOPLAYER_CACHE_ENABLED)
+
+    val streamCacheMaxBytes: StateFlow<Long> = settingsStore.exoPlayerCacheMaxBytes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.PlaybackCacheLimitPreset.DEFAULT.bytes)
+
+    val streamCacheUsageBytes: StateFlow<Long> = exoPlayerStreamCache.cacheUsageBytes
+
+    fun setStreamCacheEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setExoPlayerCacheEnabled(enabled) }
+    }
+
+    fun setStreamCacheMaxBytes(maxBytes: Long) {
+        viewModelScope.launch { settingsStore.setExoPlayerCacheMaxBytes(maxBytes) }
+    }
+
+    fun refreshStreamCacheUsage() {
+        exoPlayerStreamCache.refreshUsage()
+    }
+
+    fun clearStreamCache() {
+        viewModelScope.launch {
+            exoPlayerStreamCache.clearCache()
+            _toastEvents.emit(com.parachord.shared.playback.PlaybackCacheCopy.CLEARED_TOAST)
+        }
     }
 
     /** Set of disabled metadata provider names (e.g. "discogs", "wikipedia"). */

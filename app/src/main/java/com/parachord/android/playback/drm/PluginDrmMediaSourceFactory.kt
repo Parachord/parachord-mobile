@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
@@ -18,7 +19,9 @@ import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.parachord.android.playback.cache.ExoPlayerStreamCache
 import com.parachord.shared.platform.Log
+import com.parachord.shared.playback.PlaybackCacheRules
 import com.parachord.shared.playback.drm.CodecFamilies
 
 /**
@@ -34,17 +37,22 @@ class PluginDrmMediaSourceFactory(
     private val sessions: PluginDrmSessions,
     private val dataSourceFactory: DataSource.Factory,
     private val drmSessionManagerFor: (PluginDrmSessions.Session) -> DrmSessionManager,
+    private val cachedFallback: MediaSource.Factory? = null,
+    private val dashCacheDataSourceFactory: DataSource.Factory? = null,
+    private val isCacheEnabled: () -> Boolean = { false },
 ) : MediaSource.Factory {
 
     private var loadErrorPolicy: LoadErrorHandlingPolicy? = null
 
     override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
         fallback.setDrmSessionManagerProvider(drmSessionManagerProvider)
+        cachedFallback?.setDrmSessionManagerProvider(drmSessionManagerProvider)
         return this
     }
 
     override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: LoadErrorHandlingPolicy): MediaSource.Factory {
         fallback.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+        cachedFallback?.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
         loadErrorPolicy = loadErrorHandlingPolicy
         return this
     }
@@ -52,9 +60,24 @@ class PluginDrmMediaSourceFactory(
     override fun getSupportedTypes(): IntArray =
         (fallback.supportedTypes.toSet() + C.CONTENT_TYPE_DASH).toIntArray()
 
+    private fun fallbackFor(mediaItem: MediaItem): MediaSource.Factory {
+        val useCache = cachedFallback != null &&
+            isCacheEnabled() &&
+            PlaybackCacheRules.isSupportedCacheKey(mediaItem.localConfiguration?.customCacheKey)
+        return if (useCache) cachedFallback!! else fallback
+    }
+
+    internal fun dashDataSourceFactoryFor(resolverId: String?): DataSource.Factory {
+        val useDashCache = dashCacheDataSourceFactory != null &&
+            isCacheEnabled() &&
+            PlaybackCacheRules.isResolverSupported(resolverId)
+        return if (useDashCache) dashCacheDataSourceFactory!! else dataSourceFactory
+    }
+
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val uri = mediaItem.localConfiguration?.uri
-        val sessionId = PluginDrmUris.sessionIdOf(uri?.toString()) ?: return fallback.createMediaSource(mediaItem)
+        val sessionId = PluginDrmUris.sessionIdOf(uri?.toString())
+            ?: return fallbackFor(mediaItem).createMediaSource(mediaItem)
         val session = sessions.get(sessionId)
         if (session == null || uri == null) {
             // Closed already (a stale item): the fallback can't load the scheme,
@@ -70,7 +93,7 @@ class PluginDrmMediaSourceFactory(
         }
         logRoster(session, manifest)
         val drm = drmSessionManagerFor(session)
-        val factory = DashMediaSource.Factory(dataSourceFactory)
+        val factory = DashMediaSource.Factory(dashDataSourceFactoryFor(session.resolverId))
             .setDrmSessionManagerProvider { drm }
         loadErrorPolicy?.let { factory.setLoadErrorHandlingPolicy(it) }
         return factory.createMediaSource(manifest, mediaItem)
@@ -101,11 +124,27 @@ class PluginDrmMediaSourceFactory(
          * plugin DRM items a Widevine session manager per session, provisioning
          * through the standard Widevine POST. [userAgent] is the app's.
          */
-        fun create(context: Context, sessions: PluginDrmSessions, js: PluginDrmJs, userAgent: String): PluginDrmMediaSourceFactory {
-            val http = DefaultHttpDataSource.Factory().setUserAgent(userAgent)
+        fun create(
+            context: Context,
+            sessions: PluginDrmSessions,
+            js: PluginDrmJs,
+            userAgent: String,
+            streamCache: ExoPlayerStreamCache? = null,
+        ): PluginDrmMediaSourceFactory {
+            val http = DefaultHttpDataSource.Factory()
+                .setUserAgent(userAgent)
+                .setAllowCrossProtocolRedirects(true)
             val provisioning: MediaDrmCallback = HttpMediaDrmCallback(null, http)
+            val plainFallback = DefaultMediaSourceFactory(context)
+            val cachedFallback = streamCache?.let { cache ->
+                val cachedHttp = cache.wrapStreamDataSourceFactory(http)
+                DefaultMediaSourceFactory(context).setDataSourceFactory(
+                    DefaultDataSource.Factory(context, cachedHttp),
+                )
+            }
+            val dashCacheDataSource = streamCache?.wrapAmazonDashDataSourceFactory(http)
             return PluginDrmMediaSourceFactory(
-                fallback = DefaultMediaSourceFactory(context),
+                fallback = plainFallback,
                 sessions = sessions,
                 dataSourceFactory = http,
                 drmSessionManagerFor = { session ->
@@ -117,6 +156,9 @@ class PluginDrmMediaSourceFactory(
                         .build(PluginDrmLicenseCallback(session.id, sessions, js, provisioning))
                     FamilyRecordingDrmSessionManager(manager) { family -> session.requestedFamily = family }
                 },
+                cachedFallback = cachedFallback,
+                dashCacheDataSourceFactory = dashCacheDataSource,
+                isCacheEnabled = { streamCache?.isEnabledOrInitializing() == true },
             )
         }
     }

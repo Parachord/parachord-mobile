@@ -118,6 +118,91 @@ class PluginDrmEngineTest {
     }
 
     @Test
+    fun `cache-enabled factory caches only subsonic and amazon items and bypasses local or direct items`() {
+        val plainFallback = RecordingFactory()
+        val cachedFallback = RecordingFactory()
+        val dashCacheDataSource = androidx.media3.datasource.DataSource.Factory {
+            mockk<androidx.media3.datasource.DataSource>(relaxed = true)
+        }
+        var cacheEnabled = false
+        val s = sessions(FakeJs())
+        s.register(session("drm_1_a"))
+
+        val f = PluginDrmMediaSourceFactory(
+            fallback = plainFallback,
+            sessions = s,
+            dataSourceFactory = DefaultDataSource.Factory(RuntimeEnvironment.getApplication()),
+            drmSessionManagerFor = { DrmSessionManager.DRM_UNSUPPORTED },
+            cachedFallback = cachedFallback,
+            dashCacheDataSourceFactory = dashCacheDataSource,
+            isCacheEnabled = { cacheEnabled },
+        )
+
+        val subsonicItem = MediaItem.Builder()
+            .setUri("https://nav.example/rest/stream.view?id=1")
+            .setCustomCacheKey("pcache:subsonic:https://nav.example/rest/stream.view?id=1")
+            .build()
+        val directItem = MediaItem.fromUri("https://example.com/direct.mp3")
+        val localItem = MediaItem.fromUri("content://media/external/audio/media/99")
+
+        // When cache is disabled, even Subsonic goes to plainFallback.
+        f.createMediaSource(subsonicItem)
+        assertEquals(1, plainFallback.built.size)
+        assertEquals(0, cachedFallback.built.size)
+
+        // When cache is enabled, Subsonic goes to cachedFallback while direct and local stay on plainFallback.
+        cacheEnabled = true
+        f.createMediaSource(subsonicItem)
+        f.createMediaSource(directItem)
+        f.createMediaSource(localItem)
+        assertEquals(3, plainFallback.built.size)
+        assertEquals(1, cachedFallback.built.size)
+        assertSame(subsonicItem, cachedFallback.built.single())
+
+        // Verify customCacheKey survives MediaItem Bundle round-trip (MediaController -> MediaSession).
+        val unbundled = MediaItem.fromBundle(subsonicItem.toBundleIncludeLocalConfiguration())
+        assertEquals("pcache:subsonic:https://nav.example/rest/stream.view?id=1", unbundled.localConfiguration?.customCacheKey)
+    }
+
+    @Test
+    fun `cache-enabled factory uses dashCacheDataSourceFactory only for supported drm resolver`() {
+        val plainFallback = RecordingFactory()
+        val cachedFallback = RecordingFactory()
+        val plainHttp = mockk<androidx.media3.datasource.DataSource.Factory>(relaxed = true)
+        val cachedDash = mockk<androidx.media3.datasource.DataSource.Factory>(relaxed = true)
+        var cacheEnabled = true
+        val s = sessions(FakeJs())
+
+        val f = PluginDrmMediaSourceFactory(
+            fallback = plainFallback,
+            sessions = s,
+            dataSourceFactory = plainHttp,
+            drmSessionManagerFor = { DrmSessionManager.DRM_UNSUPPORTED },
+            cachedFallback = cachedFallback,
+            dashCacheDataSourceFactory = cachedDash,
+            isCacheEnabled = { cacheEnabled },
+        )
+
+        assertSame(cachedDash, f.dashDataSourceFactoryFor("amazonmusic"))
+        assertSame(plainHttp, f.dashDataSourceFactoryFor("otherwidevine"))
+        cacheEnabled = false
+        assertSame(plainHttp, f.dashDataSourceFactoryFor("amazonmusic"))
+
+        cacheEnabled = true
+        s.register(session("drm_amazon"))
+        assertTrue(f.createMediaSource(MediaItem.fromUri(PluginDrmUris.uriFor("drm_amazon"))) is DashMediaSource)
+
+        s.register(
+            PluginDrmSessions.Session(
+                id = "drm_other", resolverId = "otherwidevine", trackId = "t2", manifest = MPD,
+                extras = PluginDrmExtras(asin = "X1"), quality = PlaybackQualitySettings(),
+                albumAsin = null, durationMs = 200_000, openedAtMs = 0,
+            ),
+        )
+        assertTrue(f.createMediaSource(MediaItem.fromUri(PluginDrmUris.uriFor("drm_other"))) is DashMediaSource)
+    }
+
+    @Test
     fun `the licence callback round-trips base64 through the plugin`() {
         val challenge = byteArrayOf(8, 4, 0, -1, 127)
         val licence = byteArrayOf(1, 2, 3, -128)

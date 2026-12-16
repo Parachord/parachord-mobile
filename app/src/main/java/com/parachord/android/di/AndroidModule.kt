@@ -569,6 +569,7 @@ val androidModule = module {
         onConfigSaved = { pluginId -> get<com.parachord.shared.plugin.PluginManager>().refreshConfiguredCache(pluginId) },
     ) }
     singleOf(::PluginStreamHandler)
+    single { com.parachord.android.playback.cache.ExoPlayerStreamCache(androidContext(), get()) }
     // The plugin-supplied Widevine path (capabilities.widevine: Amazon Music).
     single<com.parachord.android.playback.drm.PluginDrmJs> { com.parachord.android.playback.drm.PluginManagerDrmJs(get()) }
     single { com.parachord.android.playback.drm.PluginDrmSessions(get()) }

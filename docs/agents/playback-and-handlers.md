@@ -25,6 +25,14 @@ Each resolver type routes to a specific playback mechanism:
 - **A plugin-supplied Widevine stream** (`capabilities.widevine` + `getPlaybackManifest` + `relayLicense`: Amazon Music) → ExoPlayer playing the plugin's DASH manifest with Widevine licences relayed through the plugin (Android only; see "Plugin-supplied Widevine playback"); if its DRM stream doesn't start and the plugin implements `getStreamUrl`, its plain stream through ExoPlayer instead
 - **A plugin's `getStreamUrl` stream** (`capabilities.html5Stream`: Subsonic; on iOS also a Widevine plugin's plain stream: Amazon Music's purchases) → ExoPlayer on Android, AVPlayer on iOS, with a URL the plugin builds at play time (see "Plugin settings + the html5Stream engine")
 
+## ExoPlayer Stream Cache (Android)
+
+Opt-in disk caching for ExoPlayer streams (`ExoPlayerStreamCache` in `app/.../playback/cache/ExoPlayerStreamCache.kt`, shared rules/presets/copy in `shared/.../playback/PlaybackCache.kt`), **disabled by default** (`SettingsStore.EXOPLAYER_CACHE_ENABLED` / `EXOPLAYER_CACHE_MAX_BYTES`).
+
+- **Supported services only (`subsonic`, `amazonmusic`):** `PlaybackCacheRules.isResolverSupported` gates caching exclusively to Subsonic (`PluginStreamHandler`) and Amazon Music (`PluginDrmHandler` Widevine DASH segments + `PluginStreamHandler.plainStreamItem` purchases). Local files, silence loops, direct streams, and other plugins bypass `SimpleCache` completely.
+- **Credential-free stable cache keys:** Subsonic URLs strip per-call `u`/`t`/`s`/`p`/`v`/`c` auth/salt parameters via `MediaItem.customCacheKey`; Amazon CDN/S3 URLs strip ephemeral signature params (`Expires`, `Signature`, `Key-Pair-Id`, `X-Amz-*`, etc.) so replays and seeks hit the cache without persisting credentials.
+- **Process singleton & live sizing:** One `SimpleCache` in `cacheDir/exo_stream_cache` stays open for the process (never released in `PlaybackService.onDestroy()`). `DynamicLruCacheEvictor` honors preset cap changes (`100 MB`, `250 MB` default, `500 MB`, `1 GB`, `2 GB`) at runtime and notifies Settings of live disk usage. `CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR` falls back to network on cache errors. Widevine encrypted DASH segments are cached as-is; licenses are never persisted offline.
+
 ## Queue advance and repeat (shared)
 
 One rule set moves the queue on both platforms: `QueueAdvancePolicy` (`shared/.../playback/QueueAdvancePolicy.kt`). Android's `PlaybackController.skipNextInternal(trigger)` and iOS's `QueuePlaybackCoordinator.advance(_:)` both ask `advanceAction(trigger, repeatMode, hasNext, hasCurrent, playedSinceWrap)` and do what it says; neither keeps its own repeat logic.

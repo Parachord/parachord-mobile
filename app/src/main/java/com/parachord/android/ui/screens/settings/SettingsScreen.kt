@@ -290,6 +290,9 @@ fun SettingsScreen(
     val playbackAbr by viewModel.playbackAbr.collectAsStateWithLifecycle()
     val playbackSpatial by viewModel.playbackSpatial.collectAsStateWithLifecycle()
     val playbackQualityCopy by viewModel.playbackQualityCopy.collectAsStateWithLifecycle()
+    val streamCacheEnabled by viewModel.streamCacheEnabled.collectAsStateWithLifecycle()
+    val streamCacheMaxBytes by viewModel.streamCacheMaxBytes.collectAsStateWithLifecycle()
+    val streamCacheUsageBytes by viewModel.streamCacheUsageBytes.collectAsStateWithLifecycle()
     val libreFmAuthError by viewModel.libreFmAuthError.collectAsStateWithLifecycle()
     val listenBrainzAuthError by viewModel.listenBrainzAuthError.collectAsStateWithLifecycle()
     val lastFmStatusLine by viewModel.lastFmStatusLine.collectAsStateWithLifecycle()
@@ -449,6 +452,13 @@ fun SettingsScreen(
                     onPlaybackSpatialChanged = { viewModel.setPlaybackSpatial(it) },
                     playbackQualityCopy = playbackQualityCopy,
                     audioCapabilities = viewModel.audioCapabilities,
+                    streamCacheEnabled = streamCacheEnabled,
+                    onStreamCacheEnabledChanged = { viewModel.setStreamCacheEnabled(it) },
+                    streamCacheMaxBytes = streamCacheMaxBytes,
+                    onStreamCacheMaxBytesChanged = { viewModel.setStreamCacheMaxBytes(it) },
+                    streamCacheUsageBytes = streamCacheUsageBytes,
+                    onClearStreamCache = { viewModel.clearStreamCache() },
+                    onRefreshStreamCacheUsage = { viewModel.refreshStreamCacheUsage() },
                     volumeRows = volumeRows,
                     resolverVolumeOffsets = resolverVolumeOffsets,
                     onResolverVolumeOffsetChanged = viewModel::setResolverVolumeOffset,
@@ -3929,12 +3939,22 @@ private fun GeneralTab(
     onPlaybackSpatialChanged: (Boolean) -> Unit,
     playbackQualityCopy: com.parachord.shared.playback.drm.PlaybackQualityCopy,
     audioCapabilities: com.parachord.shared.playback.drm.DeviceAudioCapabilities,
+    streamCacheEnabled: Boolean,
+    onStreamCacheEnabledChanged: (Boolean) -> Unit,
+    streamCacheMaxBytes: Long,
+    onStreamCacheMaxBytesChanged: (Long) -> Unit,
+    streamCacheUsageBytes: Long,
+    onClearStreamCache: () -> Unit,
+    onRefreshStreamCacheUsage: () -> Unit,
     volumeRows: List<VolumeRow>,
     resolverVolumeOffsets: Map<String, Int>,
     onResolverVolumeOffsetChanged: (String, Int) -> Unit,
     carHomeTileTap: com.parachord.shared.car.CarHomeTileTap,
     onCarHomeTileTapChanged: (com.parachord.shared.car.CarHomeTileTap) -> Unit,
 ) {
+    LaunchedEffect(Unit) {
+        onRefreshStreamCacheUsage()
+    }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { SettingsGroupLabel("Appearance") }
         item {
@@ -4017,6 +4037,89 @@ private fun GeneralTab(
                     )
                 },
                 trailingContent = { Switch(checked = playbackSpatial, onCheckedChange = onPlaybackSpatialChanged) },
+            )
+        }
+        // ExoPlayer stream cache (Android; Subsonic and Amazon Music only).
+        item { SettingsGroupLabel(com.parachord.shared.playback.PlaybackCacheCopy.SECTION_TITLE) }
+        item {
+            Text(
+                text = com.parachord.shared.playback.PlaybackCacheCopy.DESCRIPTION,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.playback.PlaybackCacheCopy.ENABLE_LABEL) },
+                supportingContent = { Text(com.parachord.shared.playback.PlaybackCacheCopy.ENABLE_HINT) },
+                trailingContent = {
+                    Switch(
+                        checked = streamCacheEnabled,
+                        onCheckedChange = onStreamCacheEnabledChanged,
+                    )
+                },
+            )
+        }
+        item {
+            Text(
+                text = com.parachord.shared.playback.PlaybackCacheCopy.SIZE_LIMIT_TITLE,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .alpha(if (streamCacheEnabled) 1f else 0.5f),
+            )
+        }
+        items(com.parachord.shared.playback.PlaybackCacheLimitPreset.ORDERED.size) { i ->
+            val preset = com.parachord.shared.playback.PlaybackCacheLimitPreset.ORDERED[i]
+            val selected = com.parachord.shared.playback.PlaybackCacheLimitPreset.fromBytes(streamCacheMaxBytes) == preset
+            ListItem(
+                headlineContent = { Text(preset.label) },
+                trailingContent = {
+                    androidx.compose.material3.RadioButton(
+                        selected = selected,
+                        onClick = { onStreamCacheMaxBytesChanged(preset.bytes) },
+                        enabled = streamCacheEnabled,
+                    )
+                },
+                modifier = Modifier
+                    .alpha(if (streamCacheEnabled) 1f else 0.5f)
+                    .then(
+                        if (streamCacheEnabled) {
+                            Modifier.clickable { onStreamCacheMaxBytesChanged(preset.bytes) }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.playback.PlaybackCacheCopy.USAGE_TITLE) },
+                supportingContent = {
+                    Text(
+                        com.parachord.shared.playback.PlaybackCacheCopy.usageSummary(
+                            usedBytes = streamCacheUsageBytes,
+                            maxBytes = streamCacheMaxBytes,
+                        ),
+                    )
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = onClearStreamCache,
+                        enabled = streamCacheUsageBytes > 0L,
+                    ) {
+                        Text(
+                            com.parachord.shared.playback.PlaybackCacheCopy.CLEAR_ACTION,
+                            color = if (streamCacheUsageBytes > 0L) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                        )
+                    }
+                },
             )
         }
         // Volume Normalization (desktop's General tab, after Playback Quality):
