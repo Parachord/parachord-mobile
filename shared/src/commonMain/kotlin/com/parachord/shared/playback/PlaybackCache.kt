@@ -1,8 +1,8 @@
 package com.parachord.shared.playback
 
 /**
- * Shared rules, presets, cache-key normalization, and UI copy for ExoPlayer
- * stream caching (Android).
+ * Shared rules, presets, cache-key normalization, and UI copy for
+ * stream caching (both apps).
  *
  * Stream caching is opt-in (disabled by default) and currently supported only
  * for Subsonic (`subsonic`) and Amazon Music (`amazonmusic`). Local files,
@@ -35,11 +35,11 @@ private const val BYTES_PER_MIB = 1024L * 1024L
 private const val BYTES_PER_GIB = 1024L * 1024L * 1024L
 
 data class PlaybackCacheSettings(
-    val enabled: Boolean = DEFAULT_EXOPLAYER_CACHE_ENABLED,
+    val enabled: Boolean = DEFAULT_STREAM_CACHE_ENABLED,
     val maxBytes: Long = PlaybackCacheLimitPreset.DEFAULT.bytes,
 )
 
-const val DEFAULT_EXOPLAYER_CACHE_ENABLED: Boolean = false
+const val DEFAULT_STREAM_CACHE_ENABLED: Boolean = false
 
 /**
  * Pure cacheability and stable cache-key rules for supported stream resolvers.

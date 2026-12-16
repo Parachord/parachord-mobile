@@ -15,7 +15,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalSettingsApi::class)
-class SettingsStoreExoPlayerCacheTest {
+class SettingsStoreStreamCacheTest {
 
     private class FakeSecureStore : SecureTokenStore {
         override fun get(key: String): String? = null
@@ -32,9 +32,9 @@ class SettingsStoreExoPlayerCacheTest {
     @Test
     fun defaultsAreDisabledAnd250Mb() = runTest {
         val s = store()
-        assertFalse(s.exoPlayerCacheEnabled.first())
-        assertEquals(PlaybackCacheLimitPreset.MB_250.bytes, s.exoPlayerCacheMaxBytes.first())
-        val snapshot = s.getExoPlayerCacheSettings()
+        assertFalse(s.streamCacheEnabled.first())
+        assertEquals(PlaybackCacheLimitPreset.MB_250.bytes, s.streamCacheMaxBytes.first())
+        val snapshot = s.getStreamCacheSettings()
         assertFalse(snapshot.enabled)
         assertEquals(PlaybackCacheLimitPreset.MB_250.bytes, snapshot.maxBytes)
     }
@@ -42,17 +42,28 @@ class SettingsStoreExoPlayerCacheTest {
     @Test
     fun setEnabledAndMaxBytesPersistAndNormalize() = runTest {
         val s = store()
-        s.setExoPlayerCacheEnabled(true)
-        s.setExoPlayerCacheMaxBytes(PlaybackCacheLimitPreset.GB_1.bytes)
+        s.setStreamCacheEnabled(true)
+        s.setStreamCacheMaxBytes(PlaybackCacheLimitPreset.GB_1.bytes)
 
-        assertTrue(s.exoPlayerCacheEnabled.first())
-        assertEquals(PlaybackCacheLimitPreset.GB_1.bytes, s.exoPlayerCacheMaxBytes.first())
-        val snapshot = s.getExoPlayerCacheSettings()
+        assertTrue(s.streamCacheEnabled.first())
+        assertEquals(PlaybackCacheLimitPreset.GB_1.bytes, s.streamCacheMaxBytes.first())
+        val snapshot = s.getStreamCacheSettings()
         assertTrue(snapshot.enabled)
         assertEquals(PlaybackCacheLimitPreset.GB_1.bytes, snapshot.maxBytes)
 
         // Invalid or non-positive values normalize to default 250 MB.
-        s.setExoPlayerCacheMaxBytes(-5L)
-        assertEquals(PlaybackCacheLimitPreset.MB_250.bytes, s.exoPlayerCacheMaxBytes.first())
+        s.setStreamCacheMaxBytes(-5L)
+        assertEquals(PlaybackCacheLimitPreset.MB_250.bytes, s.streamCacheMaxBytes.first())
+    }
+
+    @Test
+    fun storedKeysAreUnchanged() = runTest {
+        val kv = KvStore(MapSettings())
+        val s = SettingsStore(FakeSecureStore(), kv)
+        s.setStreamCacheEnabled(true)
+        s.setStreamCacheMaxBytes(PlaybackCacheLimitPreset.GB_1.bytes)
+
+        assertEquals(true, kv.getBoolean("exoplayer_cache_enabled", default = false))
+        assertEquals(1073741824L, kv.getLong("exoplayer_cache_max_bytes", default = 0L))
     }
 }
