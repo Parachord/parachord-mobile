@@ -76,10 +76,26 @@ class RecentContextsTest {
         assertNull(rc.contextKey(null))
     }
 
-    @Test fun `keyLink reads a link key only`() {
-        assertEquals("https://x/jams", rc.keyLink("playlist-url:https://x/jams"))
-        assertNull(rc.keyLink("playlist:p1"))
-        assertNull(rc.keyLink(null))
+    @Test fun `a ListenBrainz playlist link keys as its id in any spelling`() {
+        val id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        for (link in listOf(
+            "https://listenbrainz.org/playlist/$id/",
+            "https://listenbrainz.org/playlist/$id",
+            "https://www.listenbrainz.org/playlist/$id/",
+            "HTTPS://ListenBrainz.org/playlist/${id.uppercase()}/",
+        )) {
+            assertEquals("playlist-lb:$id", rc.linkKey(link), link)
+            assertEquals("playlist-lb:$id", rc.contextKey(PlaybackContext(MIX_CONTEXT, "Weekly Jams", link)), link)
+            assertEquals("playlist-lb:$id", rc.contextKey(PlaybackContext(SERVICE_PLAYLIST_CONTEXT, "Weekly Jams", link)), link)
+        }
+        assertEquals("playlist-lb:$id", rc.contextKey(PlaybackContext(WEEKLY_JAM_CONTEXT, "Weekly Jams", id.uppercase())))
+    }
+
+    @Test fun `any other link keys as the link`() {
+        assertEquals("playlist-url:https://open.spotify.com/playlist/xyz", rc.linkKey("https://open.spotify.com/playlist/xyz"))
+        assertEquals("playlist-url:https://listenbrainz.org/user/x", rc.linkKey("https://listenbrainz.org/user/x"))
+        assertNull(rc.linkKey("not a link"))
+        assertNull(rc.linkKey(null))
     }
 
     // trackKey

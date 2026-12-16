@@ -129,6 +129,20 @@ class JumpBackInUnfinishedTest {
     }
 
     @Test
+    fun `Weekly Jams played from its own page is its mix card's entry`() {
+        val id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        val lbMix = HistoryMix("jams", "Weekly Jams", "Weekly Jams", url = "https://listenbrainz.org/playlist/$id/", resolverId = "listenbrainz", resolverName = "ListenBrainz")
+        val page = entry(PlaybackContext(WEEKLY_JAM_CONTEXT, "Last Week's Weekly Jams", id), 4, 50)
+        val card = entry(PlaybackContext(MIX_CONTEXT, "Weekly Jams", lbMix.url), 4, 50)
+        assertEquals(card.key, page.key)
+        val t = tiles(listOf(page), mixes = listOf(lbMix))
+        val mix = t.filterIsInstance<JumpTile.Mix>().single()
+        assertEquals("jams", mix.mix.id)
+        assertSame(page, mix.resume)
+        assertTrue(t.none { it is JumpTile.UnsavedPlaylist })
+    }
+
+    @Test
     fun `a service playlist that is one of Home's mixes goes to the mix tile`() {
         val recent = listOf(entry(PlaybackContext(SERVICE_PLAYLIST_CONTEXT, "Exploration", "https://lb/m2"), 4, 50))
         val t = tiles(recent)

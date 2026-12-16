@@ -1,5 +1,6 @@
 package com.parachord.shared.home
 
+import com.parachord.shared.sync.ListenBrainzSyncProvider
 import com.parachord.shared.metadata.AlbumCatalog
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.PlaybackContext
@@ -45,9 +46,9 @@ data class RecentContext(
  * |---|---|
  * | `playlist`, with an id | `playlist:<id>` |
  * | `playlist`, no id | `playlist-name:<name, trimmed, spaces collapsed, lowercase>` |
- * | `weekly-jam` / `weekly-exploration`, id = ListenBrainz id | `playlist-lb:<id>` (no id: none) |
- * | `service-playlist`, id = link | `playlist-url:<id>` |
- * | `mix`, id a link | `playlist-url:<id>` |
+ * | `weekly-jam` / `weekly-exploration`, id = ListenBrainz id | `playlist-lb:<id, lowercase>` (no id: none) |
+ * | `service-playlist`, id = link | the link's key ([linkKey]) |
+ * | `mix`, id a link | the link's key ([linkKey]) |
  * | `mix`, id not a link | `mix:<id>` |
  * | `album`, id = artist (else the track's) | `album:<normalized artist>\|<normalized title>` |
  * | anything else | none |
@@ -58,6 +59,7 @@ object RecentContexts {
     const val FINISHED_SHARE = 0.9
 
     private const val URL_PREFIX = "playlist-url:"
+    private const val LB_PREFIX = "playlist-lb:"
     private val WHITESPACE = Regex("\\s+")
 
     private fun clean(s: String?): String = s.orEmpty().trim().replace(WHITESPACE, " ").lowercase()
@@ -92,15 +94,15 @@ object RecentContexts {
                 id != null -> "playlist:$id"
                 else -> clean(context.name).takeIf { it.isNotEmpty() }?.let { "playlist-name:$it" }
             }
-            WEEKLY_JAM_CONTEXT, WEEKLY_EXPLORATION_CONTEXT -> id?.let { "playlist-lb:$it" }
-            SERVICE_PLAYLIST_CONTEXT -> id?.takeIf { isWebLink(it) }?.let { "$URL_PREFIX$it" }
+            WEEKLY_JAM_CONTEXT, WEEKLY_EXPLORATION_CONTEXT -> id?.let { "$LB_PREFIX${it.lowercase()}" }
+            SERVICE_PLAYLIST_CONTEXT -> linkKey(id)
             ALBUM_CONTEXT -> {
                 val album = AlbumCatalog.normalizeAlbumTitle(context.name)
                 val artist = AlbumCatalog.normalizeArtistName(id ?: track?.artist)
                 if (album.isNotEmpty() && artist.isNotEmpty()) "album:$artist|$album" else null
             }
             MIX_CONTEXT -> when {
-                isWebLink(id) -> "$URL_PREFIX$id"
+                isWebLink(id) -> linkKey(id)
                 id != null -> "mix:$id"
                 else -> null
             }
@@ -108,9 +110,17 @@ object RecentContexts {
         }
     }
 
-    /** The link a `playlist-url:` key names, else null. */
-    fun keyLink(key: String?): String? =
-        if (key != null && key.startsWith(URL_PREFIX)) key.substring(URL_PREFIX.length) else null
+    /**
+     * The key of a playlist played by its link: a ListenBrainz playlist link keys as its MBID,
+     * `playlist-lb:<mbid>` lowercased, the same key as the playlist's own page (Weekly Jams from
+     * Home's mix card and from its page are one entry, desktop parachord#1771 / #1772); any other
+     * link is `playlist-url:<link>`. Null for no link.
+     */
+    fun linkKey(url: String?): String? {
+        if (url == null || !isWebLink(url)) return null
+        val lb = ListenBrainzSyncProvider.playlistIdIn(url)
+        return if (lb != null) "$LB_PREFIX$lb" else "$URL_PREFIX$url"
+    }
 
     private fun finished(e: RecentContext): Boolean =
         e.resumeKey == null || (e.total > 0 && e.played.size >= kotlin.math.ceil(e.total * FINISHED_SHARE).toInt())

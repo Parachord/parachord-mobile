@@ -164,12 +164,13 @@ private fun savedPlaylistForEntry(playlists: List<PlaylistModel>, entry: RecentC
 }
 
 /**
- * The Home mix an unfinished entry is: by its key's link, else, for a `mix:<id>`
- * key, by link or by the mix's own id (desktop's `mixFor` / `mixForContext`).
+ * The Home mix an unfinished entry is: the mix whose play context has the entry's key, so
+ * a mix card and the same playlist's own page find one mix (desktop's `mixFor`, #1772);
+ * else, for a `mix:<id>` key, by link or by the mix's own id (`mixForContext`).
  */
 private fun mixForEntry(mixes: List<HistoryMix>, entry: RecentContext): HistoryMix? {
-    val link = RecentContexts.keyLink(entry.key)
-    if (link != null) return mixes.firstOrNull { it.url == link }
+    mixes.firstOrNull { RecentContexts.contextKey(PlaybackContext(MIX_CONTEXT, it.title, it.url)) == entry.key }
+        ?.let { return it }
     if (entry.context.type != MIX_CONTEXT) return null
     val id = entry.context.id ?: return null
     return mixes.firstOrNull { it.url == id } ?: mixes.firstOrNull { it.id == id }
