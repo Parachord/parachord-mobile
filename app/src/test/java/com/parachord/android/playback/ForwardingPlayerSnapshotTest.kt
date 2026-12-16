@@ -412,9 +412,119 @@ class ForwardingPlayerSnapshotTest {
             assertNull(clearedMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
             assertNull(clearedMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
             assertEquals("artist-named:Björk", clearedMeta.getString(KEY_SUBTITLE_LINK_MEDIA_ID))
+
+            // 4. Known ExoPlayer source (amazonmusic): transitions from NONE -> HD -> DOLBY_ATMOS
+            // keep subtitle trimmed to just the artist and update ContentFormatView icon URIs
+            // through MediaSessionLegacyStub even though extras remain non-null throughout.
+            val amazonTrack = Track(
+                id = "t-amz",
+                title = "Lossless Song",
+                artist = "Björk",
+                album = "Vespertine",
+                duration = 240_000L,
+                resolver = "amazonmusic",
+            )
+            wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.NONE)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val amzInitial = publishedLegacyMetadata()!!
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic",
+                amzInitial.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+            )
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_auto_source_amazonmusic",
+                amzInitial.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+            )
+
+            wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.HD)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val amzHd = publishedLegacyMetadata()!!
+            assertEquals(0L, amzHd.getLong(KEY_IMMERSIVE_AUDIO))
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_hd",
+                amzHd.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+            )
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_auto_source_amazonmusic",
+                amzHd.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+            )
+
+            wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val amzAtmos = publishedLegacyMetadata()!!
+            assertEquals(1L, amzAtmos.getLong(KEY_IMMERSIVE_AUDIO))
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_atmos",
+                amzAtmos.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+            )
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_spatial_audio_small",
+                amzAtmos.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+            )
         } finally {
             session.release()
         }
+    }
+
+    @Test fun `source-backed and fallback tracks set ContentFormatView icons and trim subtitle accordingly`() {
+        val pkg = "com.parachord.android.debug"
+        val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        every { delegate.currentTimeline } returns Timeline.EMPTY
+        val controller = mockk<PlaybackController>(relaxed = true)
+        val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(
+            delegate,
+            controller,
+            PlaybackStateHolder(),
+            packageName = pkg,
+        )
+
+        // External source (Spotify): source lockup + trimmed subtitle ("Artist", no "Playing from Spotify").
+        wrapper.updateQueueSnapshot(
+            track("s").copy(artist = "The Strokes", resolver = "spotify"),
+            emptyList(),
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.NONE,
+        )
+        assertEquals("The Strokes", wrapper.mediaMetadata.subtitle)
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_fmt_spotify",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_auto_source_spotify",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
+
+        // ExoPlayer source (Subsonic): composite quality lockups + trimmed subtitle.
+        wrapper.updateQueueSnapshot(
+            track("sub").copy(artist = "Boards of Canada", resolver = "subsonic"),
+            emptyList(),
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.LD,
+        )
+        assertEquals("Boards of Canada", wrapper.mediaMetadata.subtitle)
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_fmt_subsonic_ld",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_auto_source_subsonic",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
+
+        // Unknown custom resolver: keeps "Playing from <Source>" subtitle and uses quality-only fallback icon.
+        wrapper.updateQueueSnapshot(
+            track("cust").copy(artist = "Autechre", resolver = "CustomRadio"),
+            emptyList(),
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.HD,
+        )
+        assertEquals("Autechre · Playing from CustomRadio", wrapper.mediaMetadata.subtitle)
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_fmt_quality_hd",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_fmt_small_hd",
+            wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
     }
 
     /**

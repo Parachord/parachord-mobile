@@ -7,6 +7,8 @@ import androidx.media3.common.MediaMetadata
 import com.parachord.android.R
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.shared.car.CarAudioFormat
+import com.parachord.shared.car.CarNowPlayingFormat
+import com.parachord.shared.car.carNowPlayingFormatFor
 
 /**
  * The Car App Library's immersive-audio extra (`androidx.car.app.mediaextensions.
@@ -43,20 +45,73 @@ internal const val DEFAULT_CAR_PACKAGE_NAME = "com.parachord.android"
 const val KEY_SUBTITLE_LINK_MEDIA_ID = "androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID"
 
 /**
- * Map a shared [CarAudioFormat] icon name to its compiled Android vector drawable id,
- * validating known icon names at compile time (`res/raw/keep.xml` protects the
- * drawables from `isShrinkResources = true` in release and `automotiveRelease` builds).
+ * Map a shared [CarNowPlayingFormat] / [CarAudioFormat] icon name to its
+ * compiled Android vector drawable id, validating known icon names at compile
+ * time (`res/raw/keep.xml` protects every drawable from `isShrinkResources = true`
+ * in release and `automotiveRelease` builds).
  */
 @DrawableRes
 internal fun carAudioFormatDrawableRes(iconName: String): Int? = when (iconName) {
     CarAudioFormat.ICON_SPATIAL_AUDIO_LARGE -> R.drawable.ic_car_spatial_audio_large
     CarAudioFormat.ICON_SPATIAL_AUDIO_SMALL -> R.drawable.ic_car_spatial_audio_small
+    CarAudioFormat.ICON_QUALITY_HD_LARGE -> R.drawable.ic_car_fmt_quality_hd
+    CarAudioFormat.ICON_QUALITY_HD_SMALL -> R.drawable.ic_car_fmt_small_hd
+    CarAudioFormat.ICON_QUALITY_SD_LARGE -> R.drawable.ic_car_fmt_quality_sd
+    CarAudioFormat.ICON_QUALITY_SD_SMALL -> R.drawable.ic_car_fmt_small_sd
+    CarAudioFormat.ICON_QUALITY_LD_LARGE -> R.drawable.ic_car_fmt_quality_ld
+    CarAudioFormat.ICON_QUALITY_LD_SMALL -> R.drawable.ic_car_fmt_small_ld
+
+    "ic_auto_source_amazonmusic" -> R.drawable.ic_auto_source_amazonmusic
+    "ic_auto_source_applemusic" -> R.drawable.ic_auto_source_applemusic
+    "ic_auto_source_bandcamp" -> R.drawable.ic_auto_source_bandcamp
+    "ic_auto_source_localfiles" -> R.drawable.ic_auto_source_localfiles
+    "ic_auto_source_plex" -> R.drawable.ic_auto_source_plex
+    "ic_auto_source_soundcloud" -> R.drawable.ic_auto_source_soundcloud
+    "ic_auto_source_spotify" -> R.drawable.ic_auto_source_spotify
+    "ic_auto_source_subsonic" -> R.drawable.ic_auto_source_subsonic
+    "ic_auto_source_youtube" -> R.drawable.ic_auto_source_youtube
+
+    "ic_car_fmt_amazonmusic" -> R.drawable.ic_car_fmt_amazonmusic
+    "ic_car_fmt_amazonmusic_atmos" -> R.drawable.ic_car_fmt_amazonmusic_atmos
+    "ic_car_fmt_amazonmusic_spatial" -> R.drawable.ic_car_fmt_amazonmusic_spatial
+    "ic_car_fmt_amazonmusic_hd" -> R.drawable.ic_car_fmt_amazonmusic_hd
+    "ic_car_fmt_amazonmusic_sd" -> R.drawable.ic_car_fmt_amazonmusic_sd
+    "ic_car_fmt_amazonmusic_ld" -> R.drawable.ic_car_fmt_amazonmusic_ld
+
+    "ic_car_fmt_applemusic" -> R.drawable.ic_car_fmt_applemusic
+    "ic_car_fmt_bandcamp" -> R.drawable.ic_car_fmt_bandcamp
+
+    "ic_car_fmt_localfiles" -> R.drawable.ic_car_fmt_localfiles
+    "ic_car_fmt_localfiles_atmos" -> R.drawable.ic_car_fmt_localfiles_atmos
+    "ic_car_fmt_localfiles_spatial" -> R.drawable.ic_car_fmt_localfiles_spatial
+    "ic_car_fmt_localfiles_hd" -> R.drawable.ic_car_fmt_localfiles_hd
+    "ic_car_fmt_localfiles_sd" -> R.drawable.ic_car_fmt_localfiles_sd
+    "ic_car_fmt_localfiles_ld" -> R.drawable.ic_car_fmt_localfiles_ld
+
+    "ic_car_fmt_plex" -> R.drawable.ic_car_fmt_plex
+    "ic_car_fmt_plex_atmos" -> R.drawable.ic_car_fmt_plex_atmos
+    "ic_car_fmt_plex_spatial" -> R.drawable.ic_car_fmt_plex_spatial
+    "ic_car_fmt_plex_hd" -> R.drawable.ic_car_fmt_plex_hd
+    "ic_car_fmt_plex_sd" -> R.drawable.ic_car_fmt_plex_sd
+    "ic_car_fmt_plex_ld" -> R.drawable.ic_car_fmt_plex_ld
+
+    "ic_car_fmt_soundcloud" -> R.drawable.ic_car_fmt_soundcloud
+    "ic_car_fmt_spotify" -> R.drawable.ic_car_fmt_spotify
+
+    "ic_car_fmt_subsonic" -> R.drawable.ic_car_fmt_subsonic
+    "ic_car_fmt_subsonic_atmos" -> R.drawable.ic_car_fmt_subsonic_atmos
+    "ic_car_fmt_subsonic_spatial" -> R.drawable.ic_car_fmt_subsonic_spatial
+    "ic_car_fmt_subsonic_hd" -> R.drawable.ic_car_fmt_subsonic_hd
+    "ic_car_fmt_subsonic_sd" -> R.drawable.ic_car_fmt_subsonic_sd
+    "ic_car_fmt_subsonic_ld" -> R.drawable.ic_car_fmt_subsonic_ld
+
+    "ic_car_fmt_youtube" -> R.drawable.ic_car_fmt_youtube
     else -> null
 }
 
 /**
- * Local `android.resource://` URI string for a [CarAudioFormat] vector drawable
- * (`android.resource://<packageName>/drawable/<iconName>`, matching the
+ * Local `android.resource://` URI string for a [CarNowPlayingFormat] vector
+ * drawable (`android.resource://<packageName>/drawable/<iconName>`, matching the
  * `android.resource://<pkg>/drawable/<name>` format used by car tab icons and
  * recommended by Android for Cars). Validates [iconName] against
  * [carAudioFormatDrawableRes]; `res/raw/keep.xml` protects the drawables under
@@ -69,15 +124,13 @@ internal fun carAudioFormatIconUri(packageName: String, iconName: String): Strin
 
 /**
  * Build the car Now Playing format-attribution extras for [format]:
- * - [KEY_IMMERSIVE_AUDIO] = `1L` only when [CarAudioFormat.isImmersive] is true
+ * - [KEY_IMMERSIVE_AUDIO] = `1L` only when [CarNowPlayingFormat.isImmersive] is true
  *   (Dolby Atmos E-AC-3 JOC / AC-4 and MPEG-H; omitted for Dolby Audio and stereo);
- * - [KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI] as a `String` URI when present
- *   (`ic_car_spatial_audio_large` for immersive/spatial formats);
- * - [KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI] as a `String` URI when present
- *   (`ic_car_spatial_audio_small` for immersive/spatial formats).
+ * - [KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI] as a `String` URI when present;
+ * - [KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI] as a `String` URI when present.
  */
 internal fun audioFormatExtras(
-    format: CarAudioFormat,
+    format: CarNowPlayingFormat,
     packageName: String = DEFAULT_CAR_PACKAGE_NAME,
 ): android.os.Bundle =
     android.os.Bundle().apply {
@@ -91,6 +144,11 @@ internal fun audioFormatExtras(
             putString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI, it)
         }
     }
+
+internal fun audioFormatExtras(
+    format: CarAudioFormat,
+    packageName: String = DEFAULT_CAR_PACKAGE_NAME,
+): android.os.Bundle = audioFormatExtras(carNowPlayingFormatFor(resolver = null, audioFormat = format), packageName)
 
 /**
  * The standard media-browse content-style hints (`MediaDescriptionCompat`'s
@@ -188,13 +246,14 @@ internal fun carLayoutExtras(
  */
 fun TrackEntity.toAutoMediaItem(
     audioFormat: CarAudioFormat = CarAudioFormat.NONE,
+    carFormat: CarNowPlayingFormat = carNowPlayingFormatFor(resolver = null, audioFormat = audioFormat),
     packageName: String = DEFAULT_CAR_PACKAGE_NAME,
     /** The browse id the artist line opens ([com.parachord.shared.car.carArtistLink]); the playing item only. */
     artistLink: String? = null,
     /**
-     * Now Playing's subtitle when it says more than the artist ("22-20s ·
-     * Playing from Spotify", [com.parachord.shared.car.carNowPlayingSubtitle]);
-     * the playing item only.
+     * Now Playing's subtitle ("22-20s", or "22-20s · Playing from CustomPlugin"
+     * when no source icon is shown in `ContentFormatView`,
+     * [com.parachord.shared.car.carNowPlayingSubtitle]); the playing item only.
      */
     subtitle: String? = null,
     artworkData: ByteArray? = null,
@@ -214,9 +273,9 @@ fun TrackEntity.toAutoMediaItem(
     // AAOS's car-media-common (Templates Host + CarLauncher) reads the local
     // content:// artworkUri supplied by MediaArtworkProvider instead.
     artworkData?.let { builder.setArtworkData(it) }
-    if (audioFormat.hasAttribution || artistLink != null) {
+    if (carFormat.hasAttribution || artistLink != null) {
         builder.setExtras(
-            (if (audioFormat.hasAttribution) audioFormatExtras(audioFormat, packageName) else android.os.Bundle()).apply {
+            (if (carFormat.hasAttribution) audioFormatExtras(carFormat, packageName) else android.os.Bundle()).apply {
                 artistLink?.let { putString(KEY_SUBTITLE_LINK_MEDIA_ID, it) }
             },
         )

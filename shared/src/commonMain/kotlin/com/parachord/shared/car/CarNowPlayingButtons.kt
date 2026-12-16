@@ -78,10 +78,16 @@ fun carSourceLabel(resolver: String?): String? =
 /**
  * Now Playing's subtitle in a car that draws only a title and a subtitle
  * (Android Auto): the artist, then where it plays from ("22-20s · Playing from
- * Spotify"). The artist alone when the source isn't known.
+ * Spotify") when no source icon is already shown in `ContentFormatView`. When
+ * [sourceIconShown] is true, the source label is omitted so only the artist is
+ * shown.
  */
-fun carNowPlayingSubtitle(artist: String?, resolver: String?): String? {
-    val source = carSourceLabel(resolver)
+fun carNowPlayingSubtitle(
+    artist: String?,
+    resolver: String?,
+    sourceIconShown: Boolean = false,
+): String? {
+    val source = if (sourceIconShown) null else carSourceLabel(resolver)
     val name = artist?.takeIf { it.isNotBlank() }
     return when {
         name != null && source != null -> "$name · $source"

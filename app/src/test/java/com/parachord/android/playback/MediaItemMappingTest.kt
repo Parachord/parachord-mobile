@@ -110,10 +110,111 @@ class MediaItemMappingTest {
         assertNull(item.mediaMetadata.extras)
     }
 
-    @Test fun `Spatial Audio format vector drawables inflate cleanly`() {
+    @Test fun `toAutoMediaItem sets quality icons without immersive flag for HD SD and LD`() {
+        val pkg = "com.parachord.android.debug"
+        val track = Track(id = "t", title = "T", artist = "A", album = "B")
+        for ((fmt, quality) in listOf(
+            com.parachord.shared.car.CarAudioFormat.HD to "hd",
+            com.parachord.shared.car.CarAudioFormat.SD to "sd",
+            com.parachord.shared.car.CarAudioFormat.LD to "ld",
+        )) {
+            val item = track.toAutoMediaItem(audioFormat = fmt, packageName = pkg)
+            val extras = item.mediaMetadata.extras!!
+            assertEquals(false, extras.containsKey(KEY_IMMERSIVE_AUDIO))
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_fmt_quality_$quality",
+                extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+            )
+            assertEquals(
+                "android.resource://$pkg/drawable/ic_car_fmt_small_$quality",
+                extras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+            )
+        }
+    }
+
+    @Test fun `toAutoMediaItem maps composite source and quality format extras`() {
+        val pkg = "com.parachord.android.debug"
+        val track = Track(id = "t", title = "T", artist = "A", album = "B")
+
+        val amazonHd = track.toAutoMediaItem(
+            carFormat = com.parachord.shared.car.carNowPlayingFormatFor(
+                "amazonmusic",
+                com.parachord.shared.car.CarAudioFormat.HD,
+            ),
+            packageName = pkg,
+        )
+        val hdExtras = amazonHd.mediaMetadata.extras!!
+        assertEquals(false, hdExtras.containsKey(KEY_IMMERSIVE_AUDIO))
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_hd",
+            hdExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_auto_source_amazonmusic",
+            hdExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
+
+        val amazonAtmos = track.toAutoMediaItem(
+            carFormat = com.parachord.shared.car.carNowPlayingFormatFor(
+                "amazonmusic",
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+            ),
+            packageName = pkg,
+        )
+        val atmosExtras = amazonAtmos.mediaMetadata.extras!!
+        assertEquals(1L, atmosExtras.getLong(KEY_IMMERSIVE_AUDIO))
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_atmos",
+            atmosExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_spatial_audio_small",
+            atmosExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
+
+        val spotify = track.toAutoMediaItem(
+            carFormat = com.parachord.shared.car.carNowPlayingFormatFor(
+                "spotify",
+                com.parachord.shared.car.CarAudioFormat.NONE,
+            ),
+            packageName = pkg,
+        )
+        val spotifyExtras = spotify.mediaMetadata.extras!!
+        assertEquals(false, spotifyExtras.containsKey(KEY_IMMERSIVE_AUDIO))
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_car_fmt_spotify",
+            spotifyExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+        )
+        assertEquals(
+            "android.resource://$pkg/drawable/ic_auto_source_spotify",
+            spotifyExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+        )
+    }
+
+    @Test fun `all car format and source vector drawables resolve and inflate cleanly`() {
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()
-        org.junit.Assert.assertNotNull(ctx.getDrawable(com.parachord.android.R.drawable.ic_car_spatial_audio_large))
-        org.junit.Assert.assertNotNull(ctx.getDrawable(com.parachord.android.R.drawable.ic_car_spatial_audio_small))
+        val expectedNames = buildList {
+            add("ic_car_spatial_audio_large")
+            add("ic_car_spatial_audio_small")
+            for (q in listOf("hd", "sd", "ld")) {
+                add("ic_car_fmt_quality_$q")
+                add("ic_car_fmt_small_$q")
+            }
+            for (src in com.parachord.shared.car.CarNowPlayingFormat.CAR_ICON_SOURCES) {
+                add("ic_auto_source_$src")
+                add("ic_car_fmt_$src")
+            }
+            for (src in com.parachord.shared.car.CarNowPlayingFormat.EXO_QUALITY_SOURCES) {
+                for (q in listOf("atmos", "spatial", "hd", "sd", "ld")) {
+                    add("ic_car_fmt_${src}_$q")
+                }
+            }
+        }
+        for (name in expectedNames) {
+            val resId = carAudioFormatDrawableRes(name)
+            org.junit.Assert.assertNotNull("Missing carAudioFormatDrawableRes mapping for $name", resId)
+            org.junit.Assert.assertNotNull("Failed to inflate drawable $name", ctx.getDrawable(resId!!))
+        }
     }
 
     @Test fun `browse rows carry no format attribution extras`() {

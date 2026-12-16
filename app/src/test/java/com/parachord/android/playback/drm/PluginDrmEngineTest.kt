@@ -612,7 +612,7 @@ class PluginDrmEngineTest {
         telemetry.onMediaItemTransition(localItem, androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
         telemetry.onEvents(player, events)
 
-        // New item becomes READY with MP3 audioFormat → stays NONE (never falsely emits DOLBY_ATMOS).
+        // New item becomes READY with MP3 audioFormat → classifies as SD (never falsely emits DOLBY_ATMOS).
         io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
         io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
             .setSampleMimeType("audio/mpeg")
@@ -632,6 +632,7 @@ class PluginDrmEngineTest {
             listOf(
                 com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
                 com.parachord.shared.car.CarAudioFormat.NONE,
+                com.parachord.shared.car.CarAudioFormat.SD,
                 com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
                 com.parachord.shared.car.CarAudioFormat.NONE,
             ),
@@ -733,11 +734,25 @@ class PluginDrmEngineTest {
         assertEquals(
             listOf(
                 com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
-                com.parachord.shared.car.CarAudioFormat.NONE,
+                com.parachord.shared.car.CarAudioFormat.HD,
             ),
             formats,
         )
         assertEquals(listOf("Dolby Atmos", "Lossless"), labels)
+
+        // Bitrate below 160 kbps classifies lossy streams as LD; 160+ kbps as SD.
+        val lowMp3 = androidx.media3.common.Format.Builder()
+            .setSampleMimeType("audio/mpeg")
+            .setAverageBitrate(96_000)
+            .build()
+        val highMp3 = androidx.media3.common.Format.Builder()
+            .setSampleMimeType("audio/mpeg")
+            .setAverageBitrate(320_000)
+            .build()
+        telemetry.onAudioInputFormatChanged(eventTime, lowMp3, null)
+        assertEquals(com.parachord.shared.car.CarAudioFormat.LD, formats.last())
+        telemetry.onAudioInputFormatChanged(eventTime, highMp3, null)
+        assertEquals(com.parachord.shared.car.CarAudioFormat.SD, formats.last())
 
         // During STATE_BUFFERING immediately after a media item transition,
         // onAudioInputFormatChanged must stay gated at NONE until STATE_READY.
