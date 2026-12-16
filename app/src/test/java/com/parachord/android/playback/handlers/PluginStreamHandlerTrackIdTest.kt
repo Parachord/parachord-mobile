@@ -29,7 +29,7 @@ class PluginStreamHandlerTrackIdTest {
         val cache = mockk<TrackResolverCache>(relaxed = true)
         every { cache.trackSources } returns MutableStateFlow(sources)
         coEvery { cache.awaitLoaded() } returns Unit
-        return PluginStreamHandler(mockk<PluginManager>(relaxed = true), cache)
+        return PluginStreamHandler(mockk<PluginManager>(relaxed = true), cache, audioOnlyRecovery())
     }
 
     private fun subsonic(id: String) = ResolvedSource(

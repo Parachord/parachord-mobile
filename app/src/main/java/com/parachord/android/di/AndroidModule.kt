@@ -594,7 +594,7 @@ val androidModule = module {
         secureStore = get<com.parachord.shared.store.SecureTokenStore>(),
         onConfigSaved = { pluginId -> get<com.parachord.shared.plugin.PluginManager>().refreshConfiguredCache(pluginId) },
     ) }
-    singleOf(::PluginStreamHandler)
+    single { PluginStreamHandler(get(), get(), get()) }
     // A dead plug-in stream source (a Subsonic id a rescan replaced, #980): the
     // shared probe and recovery; this wiring re-asks the plug-in and saves the
     // fresh source to the cache, the saved rows and the queue.

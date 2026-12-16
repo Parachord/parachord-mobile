@@ -15,6 +15,7 @@ import com.parachord.shared.platform.Log
 import com.parachord.shared.playback.AdvanceAction
 import com.parachord.shared.playback.AdvanceTrigger
 import com.parachord.shared.playback.PLAY_START_FAILED_MESSAGE
+import com.parachord.shared.playback.staleStreamSourceMessage
 import com.parachord.shared.playback.LISTEN_ALONG_CONTEXT
 import com.parachord.shared.playback.PlaybackMessages
 import com.parachord.shared.playback.PoolRefiller
@@ -1902,6 +1903,13 @@ class PlaybackController constructor(
                 stateHolder.update { copy(currentTrack = routedTrack, isPlaying = false, isBuffering = false) }
             }
             playAfterPluginDrmFailure(routedTrack, e.resolverId, e.error, advancing, sessionId = null)
+            return
+        } catch (e: com.parachord.android.playback.handlers.StaleStreamSourceException) {
+            // The plug-in's stream is gone and it had nothing new (#980).
+            if (activeSwitch == null) {
+                stateHolder.update { copy(currentTrack = routedTrack, isPlaying = false, isBuffering = false) }
+            }
+            playAfterStaleSource(routedTrack, e, advancing)
             return
         } catch (e: com.parachord.android.playback.handlers.PluginStreamStartException) {
             // An html5Stream plugin's stream couldn't be built for a settings
@@ -4399,6 +4407,38 @@ class PlaybackController constructor(
         stateHolder.update { copy(isPlaying = false, isBuffering = false, playbackError = outcome.message) }
         if (outcome.byCar) return
         failureNotice = PlaybackNotice(message = outcome.message)
+    }
+
+    /**
+     * [track]'s `html5Stream` plug-in stream is gone and the plug-in had no
+     * fresh source (#980, desktop parachord#1770). A plug-in that couldn't be
+     * asked is a start failure, as [PluginStreamStartException] is. Otherwise
+     * the next source plays, with no notice: the person never chose this one.
+     * With no other source it's skipped while the queue moves on, else it
+     * stops with the shared [staleStreamSourceMessage].
+     */
+    private suspend fun playAfterStaleSource(
+        track: TrackEntity,
+        e: com.parachord.android.playback.handlers.StaleStreamSourceException,
+        advancing: Boolean,
+    ) {
+        Log.w(TAG, "'${track.title}': ${e.pluginId}'s stream is gone (couldNotAsk=${e.couldNotAsk})")
+        // A manual switch to the plug-in: no other source, the old one comes back.
+        if (switchFailed(track, if (e.couldNotAsk) PlayFailure.START_FAILED else PlayFailure.EMBED_REFUSED)) return
+        if (e.couldNotAsk) {
+            playFailure = PlayFailure.START_FAILED
+            stateHolder.update {
+                copy(
+                    currentTrack = track,
+                    isPlaying = false,
+                    isBuffering = false,
+                    playbackError = PLAY_START_FAILED_MESSAGE,
+                )
+            }
+            return
+        }
+        if (playFromOtherSource(track, excluded = e.pluginId, advancing = advancing) != null) return
+        refusedSourceStopsOrSkips(track, staleStreamSourceMessage(e.serviceName), advancing)
     }
 
     /**

@@ -6,10 +6,13 @@ import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.android.resolver.trackKey
 import com.parachord.shared.playback.PlaybackCacheRules
 import com.parachord.shared.playback.PluginStreamUrl
+import com.parachord.shared.playback.PreflightResult
+import com.parachord.shared.playback.StaleStreamRecovery
 import com.parachord.shared.playback.checkPluginSettingsMessage
 import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.platform.Log
-import com.parachord.shared.resolver.pluginTrackIdKey
+import com.parachord.shared.resolver.ResolvedSource
+import com.parachord.shared.resolver.pluginTrackIdOf
 import com.parachord.shared.resolver.parsePluginTrackUrl
 
 /**
@@ -29,6 +32,7 @@ import com.parachord.shared.resolver.parsePluginTrackUrl
 class PluginStreamHandler(
     private val pluginManager: PluginManager,
     private val trackResolverCache: TrackResolverCache,
+    private val staleStreamRecovery: StaleStreamRecovery,
 ) : SourceHandler {
 
     companion object {
@@ -45,28 +49,23 @@ class PluginStreamHandler(
         val plugin = pluginManager.html5StreamPlugin(resolver)
             ?: throw PluginStreamStartException("The track has no plugin resolver")
         val settingsMessage = checkPluginSettingsMessage(resolver)
-        val trackId = trackIdFor(track, resolver)
-            ?: throw PluginStreamStartException(settingsMessage)
 
         // The `track` desktop hands the plugin: the plugin's own result
         // record (its fields, e.g. Plex's `plexPartKey`), with the id under
         // the `<resolverId>Id` convention (`subsonicId`). The source may be a
-        // library row's (#872), which `trackSources` lays over the resolved ones.
-        trackResolverCache.awaitLoaded()
-        val source = trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
-            ?.filter { it.resolver == resolver && !it.noMatch }
-            ?.maxByOrNull { if (it.pluginFields != null) 1 else 0 }
-        val trackJson = com.parachord.shared.playback.pluginStreamTrackJson(
-            trackId = trackId, title = track.title, artist = track.artist, album = track.album,
-            durationMs = track.duration, resolverId = resolver,
-            pluginTrackId = trackId, source = source,
-        ).toString()
+        // library row's (#872), which `trackSources` lays over the resolved
+        // ones. Its fields and its id come from the one cache entry; the row's
+        // placeholder only when the cache has none for this plug-in.
+        val source = cachedSourceFor(track, resolver)
+        val trackId = pluginTrackIdOf(source, resolver)
+            ?: rowTrackIdFor(track, resolver)
+            ?: throw PluginStreamStartException(settingsMessage)
 
         // A failed getStreamUrl (the plugin threw, timed out) is a resolver
         // that couldn't answer, not a settings problem: the generic
         // start-failed message covers it.
         val url = try {
-            pluginManager.getStreamUrl(resolver, trackJson)
+            pluginManager.getStreamUrl(resolver, streamTrackJson(track, resolver, trackId, source))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -82,17 +81,55 @@ class PluginStreamHandler(
             throw PluginStreamStartException(settingsMessage)
         }
 
+        // A dead id (a server rescan, #980): one HEAD before the player gets
+        // the URL; a gone answer re-asks the plug-in once for this track. The
+        // failed source names the dead id even with no cache entry (the row's
+        // placeholder), so a recovery rewrites the saved rows and the queue.
+        val failed = source ?: rowSourceFor(track, resolver, trackId)
+        val preflight = staleStreamRecovery.checkBeforePlay(
+            url = url,
+            trackKey = trackKey(track.title, track.artist),
+            failed = failed,
+            pluginId = resolver,
+            trackId = track.id,
+            artist = track.artist,
+            title = track.title,
+            album = track.album,
+        ) { fresh ->
+            val freshId = pluginTrackIdOf(fresh, resolver) ?: return@checkBeforePlay null
+            try {
+                pluginManager.getStreamUrl(resolver, streamTrackJson(track, resolver, freshId, fresh))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "getStreamUrl($resolver) failed for the fresh source of '${track.title}': ${e.message}")
+                null
+            }
+        }
+        val (playUrl, playId) = when (preflight) {
+            is PreflightResult.Play -> preflight.url to (pluginTrackIdOf(preflight.source, resolver) ?: trackId)
+            is PreflightResult.Gone -> throw StaleStreamSourceException(plugin.name, resolver, preflight.couldNotAsk)
+            is PreflightResult.NoUrlForFresh -> throw PluginStreamStartException(settingsMessage)
+        }
+
         // The credentialed URL, logged redacted only. It lives on the
         // MediaItem, in memory, for this play.
-        Log.d(TAG, "Playing '${track.title}' from $resolver (${plugin.version}): ${PluginStreamUrl.redact(url)}")
+        Log.d(TAG, "Playing '${track.title}' from $resolver (${plugin.version}): ${PluginStreamUrl.redact(playUrl)}")
         val builder = MediaItem.Builder()
             .setMediaId(track.id)
-            .setUri(url)
-        PlaybackCacheRules.buildStreamCacheKey(resolver, url, trackId)?.let {
+            .setUri(playUrl)
+        PlaybackCacheRules.buildStreamCacheKey(resolver, playUrl, playId)?.let {
             builder.setCustomCacheKey(it)
         }
         return builder.build()
     }
+
+    private fun streamTrackJson(track: TrackEntity, resolver: String, trackId: String, source: ResolvedSource?): String =
+        com.parachord.shared.playback.pluginStreamTrackJson(
+            trackId = trackId, title = track.title, artist = track.artist, album = track.album,
+            durationMs = track.duration, resolverId = resolver,
+            pluginTrackId = trackId, source = source,
+        ).toString()
 
     /**
      * A Widevine plugin's plain stream for [track] (desktop's `drmFallback`,
@@ -140,19 +177,44 @@ class PluginStreamHandler(
     }
 
     /**
-     * The plugin's track id: the cached source's `pluginTrackId` for
-     * [resolver] first, else the placeholder URL the row carries
-     * (`subsonic:track:<id>`). The cache comes first because a stale-source
-     * recovery updates it (#980); a row may still carry the dead id. iOS reads
-     * in the same order.
+     * The plugin's track id: the cached source's id for [resolver] first, else
+     * the placeholder URL the row carries (`subsonic:track:<id>`). The cache
+     * comes first because a stale-source recovery updates it (#980); a row may
+     * still carry the dead id. iOS reads in the same order.
      */
     @androidx.annotation.VisibleForTesting
-    internal suspend fun trackIdFor(track: TrackEntity, resolver: String): String? {
+    internal suspend fun trackIdFor(track: TrackEntity, resolver: String): String? =
+        pluginTrackIdOf(cachedSourceFor(track, resolver), resolver) ?: rowTrackIdFor(track, resolver)
+
+    /**
+     * The cache's one source for [resolver] that names a plug-in track id,
+     * preferring one carrying the plug-in's own fields; null when it has none.
+     */
+    private suspend fun cachedSourceFor(track: TrackEntity, resolver: String): ResolvedSource? {
         trackResolverCache.awaitLoaded()
-        trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
-            ?.firstOrNull { it.resolver == resolver && !it.noMatch && !it.pluginTrackId.isNullOrEmpty() }
-            ?.pluginTrackId
-            ?.let { return it }
-        return parsePluginTrackUrl(track.sourceUrl ?: "")?.let { (r, id) -> id.takeIf { r == resolver } }
+        return trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
+            ?.filter { it.resolver == resolver && !it.noMatch && pluginTrackIdOf(it, resolver) != null }
+            ?.maxByOrNull { if (it.pluginFields != null) 1 else 0 }
+    }
+
+    private fun rowTrackIdFor(track: TrackEntity, resolver: String): String? =
+        parsePluginTrackUrl(track.sourceUrl ?: "")?.let { (r, id) -> id.takeIf { r == resolver } }
+
+    /** The row's placeholder as a source, so a recovery knows which id died; null when the row names none. */
+    private fun rowSourceFor(track: TrackEntity, resolver: String, trackId: String): ResolvedSource? {
+        val url = track.sourceUrl ?: return null
+        if (rowTrackIdFor(track, resolver) != trackId) return null
+        return ResolvedSource(url = url, sourceType = resolver, resolver = resolver, pluginTrackId = trackId)
     }
 }
+
+/**
+ * An `html5Stream` plug-in's stream is gone (#980) and the plug-in had nothing
+ * new ([couldNotAsk] when it failed to answer). The controller plays the next
+ * source, or tells the person when there is none.
+ */
+class StaleStreamSourceException(
+    val serviceName: String,
+    val pluginId: String,
+    val couldNotAsk: Boolean,
+) : Exception("$serviceName's stream is gone")
