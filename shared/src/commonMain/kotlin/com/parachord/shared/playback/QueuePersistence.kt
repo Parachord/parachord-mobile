@@ -38,6 +38,15 @@ data class PersistedQueueState(
     val upNextInLap: List<Boolean>? = null,
     /** The current track belongs to the lap (`QueueManager.currentInLap`). */
     val currentInLap: Boolean = true,
+    /**
+     * Whether each [playHistory] entry came from the play (`QueueManager.historyFromContext`);
+     * null or short counts as from the play.
+     */
+    val playHistoryFromContext: List<Boolean>? = null,
+    /** Whether each [upNext] entry came from the play; null or short counts as from the play. */
+    val upNextFromContext: List<Boolean>? = null,
+    /** The current track came from the play (`QueueManager.currentFromContext`). */
+    val currentFromContext: Boolean = true,
 )
 
 /**
