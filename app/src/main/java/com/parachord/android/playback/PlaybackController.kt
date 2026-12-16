@@ -1641,6 +1641,112 @@ class PlaybackController constructor(
      */
     private var manualPickTrackId: String? = null
 
+    /**
+     * The track id of the play last started and whether it was the queue (or
+     * a spinoff) moving on, recorded as it starts: a player error after the
+     * start replays or falls through with the play's own flag (#980).
+     */
+    private var currentPlayAdvancing: Pair<String, Boolean>? = null
+
+    /** The track ExoPlayer has reported playing since its play started; null until it does. */
+    private var playingReachedTrackId: String? = null
+
+    /**
+     * ExoPlayer failed the current `html5Stream` track before it played
+     * (main thread). A server that answered without audio (or a 404 / 410),
+     * online, re-asks the plug-in once (the shared [StaleStreamRecovery]
+     * through [PluginStreamHandler.recoverAfterPlayerError], #980):
+     * - a fresh source replays the track (the cache, rows and queue already
+     *   hold it), with no history entry;
+     * - nothing new, or the attempt already used, plays the next source with
+     *   no notice ([playAfterStaleSource]);
+     * - a plug-in that couldn't be asked is a start failure.
+     * A play asked for meanwhile abandons it. False leaves the error to the
+     * existing handling ([onLocalPlayerFailed]).
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun onStreamPlayerError(
+        error: androidx.media3.common.PlaybackException,
+        positionMs: Long,
+        durationMs: Long,
+    ): Boolean {
+        val track = stateHolder.state.value.currentTrack ?: return false
+        val resolver = track.resolver ?: return false
+        if (!router.isHtml5StreamResolver(resolver) || playingReachedTrackId == track.id) return false
+        val kind = streamFailureKind(error)
+        val online = networkMonitor.isOnline.value
+        if (!com.parachord.shared.playback.recoversStaleSource(kind, online)) return false
+        val advancing = currentPlayAdvancing?.takeIf { it.first == track.id }?.second ?: false
+        val begun = playsBegun
+        val generation = supersession.current
+        val handler = router.getPluginStreamHandler()
+        Log.w(TAG, "ExoPlayer failed '${track.title}' before it played ($kind); asking $resolver again")
+        // Play during the re-ask loads the track again (and abandons this).
+        loadOnPlay = failedLoad(
+            track,
+            skipReselect = manualPickTrackId == track.id,
+            failedAtMs = positionMs,
+            durationMs = durationMs,
+        )
+        stateHolder.update { copy(isPlaying = false, isBuffering = false) }
+        scope.launch {
+            val outcome = try {
+                handler.recoverAfterPlayerError(track, kind, online)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w(TAG, "Recovering '${track.title}' failed: ${e::class.simpleName}")
+                null
+            }
+            if (playsBegun != begun || supersession.isSuperseded(generation) ||
+                stateHolder.state.value.currentTrack?.id != track.id
+            ) {
+                Log.d(TAG, "'${track.title}': something else was played during its recovery")
+                return@launch
+            }
+            when (outcome) {
+                null -> onLocalPlayerFailed(positionMs, durationMs)
+                is com.parachord.shared.playback.StaleFailure.Replay -> {
+                    // The healed copy (saveRecovered rewrote its placeholder).
+                    val healed = stateHolder.state.value.currentTrack ?: track
+                    val keepSource = manualPickTrackId == track.id
+                    launchPlay {
+                        playTrackInternal(
+                            healed,
+                            skipReselect = keepSource,
+                            advancing = advancing,
+                            userRequested = false,
+                        )
+                    }
+                }
+                com.parachord.shared.playback.StaleFailure.NextSource,
+                com.parachord.shared.playback.StaleFailure.StartFailed,
+                -> {
+                    val stale = com.parachord.android.playback.handlers.StaleStreamSourceException(
+                        handler.serviceName(resolver),
+                        resolver,
+                        couldNotAsk = outcome == com.parachord.shared.playback.StaleFailure.StartFailed,
+                    )
+                    launchPlay {
+                        playTrackInternal(track, skipReselect = true, advancing = advancing, userRequested = false, instead = {
+                            loadOnPlay = null
+                            playAfterStaleSource(track, stale, advancing)
+                        })
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    /** ExoPlayer is playing the current track: its stale-source attempt is free again (#980). */
+    @androidx.annotation.VisibleForTesting
+    internal fun onLocalTrackPlaying() {
+        val track = stateHolder.state.value.currentTrack ?: return
+        playingReachedTrackId = track.id
+        val handler = router.getPluginStreamHandler()
+        scope.launch { handler.trackPlayed(track.id) }
+    }
+
     /** The slot Play would load, for tests. */
     @androidx.annotation.VisibleForTesting
     internal val pendingLoad: LoadOnPlay?
@@ -1824,6 +1930,9 @@ class PlaybackController constructor(
         failureNotice = null
         heldForListener = false
         manualPickTrackId = if (skipReselect) track.id else null
+        // Read by a player error later ([onStreamPlayerError]), never the live flags.
+        currentPlayAdvancing = track.id to (advancing || stateHolder.state.value.spinoffMode)
+        playingReachedTrackId = null
         playsBegun++
         // Overtakes a skip waiting on the previous track (the skip's own play
         // comes through here too, after the skip has run).
@@ -2434,6 +2543,7 @@ class PlaybackController constructor(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) completeDrmStartIfAudible()
                 if (!isExternalPlayback) {
+                    if (isPlaying) onLocalTrackPlaying()
                     syncState()
                     if (isPlaying) startPositionUpdates() else stopPositionUpdates()
                 }
@@ -2479,6 +2589,8 @@ class PlaybackController constructor(
                             copy(playbackError = com.parachord.shared.playback.checkPluginSettingsMessage(failedResolver))
                         }
                     }
+                    // A dead source (a server rescan, #980): the plug-in is asked again.
+                    if (onStreamPlayerError(error, ctrl.currentPosition.coerceAtLeast(0L), ctrl.duration.coerceAtLeast(0L))) return
                 }
                 Log.w(TAG, "ExoPlayer failed (${error.errorCodeName}); Play will load the track")
                 onLocalPlayerFailed(ctrl.currentPosition.coerceAtLeast(0L), ctrl.duration.coerceAtLeast(0L))

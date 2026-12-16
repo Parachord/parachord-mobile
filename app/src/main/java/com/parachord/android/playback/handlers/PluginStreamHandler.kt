@@ -7,7 +7,9 @@ import com.parachord.android.resolver.trackKey
 import com.parachord.shared.playback.PlaybackCacheRules
 import com.parachord.shared.playback.PluginStreamUrl
 import com.parachord.shared.playback.PreflightResult
+import com.parachord.shared.playback.StaleFailure
 import com.parachord.shared.playback.StaleStreamRecovery
+import com.parachord.shared.playback.StreamFailureKind
 import com.parachord.shared.playback.checkPluginSettingsMessage
 import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.platform.Log
@@ -123,6 +125,38 @@ class PluginStreamHandler(
         }
         return builder.build()
     }
+
+    /**
+     * ExoPlayer failed [track]'s plug-in stream before it played (#980): the
+     * shared [StaleStreamRecovery.onFailure] decides, re-asking the plug-in
+     * once for a stale-kind failure. The failed source is the one the play
+     * used (the cache entry, else the row's placeholder), so a recovery
+     * rewrites the saved rows and the queue. Null leaves the failure to the
+     * player's existing handling.
+     */
+    suspend fun recoverAfterPlayerError(track: TrackEntity, kind: StreamFailureKind, online: Boolean): StaleFailure? {
+        val resolver = track.resolver ?: return null
+        if (pluginManager.html5StreamPlugin(resolver) == null) return null
+        val failed = cachedSourceFor(track, resolver)
+            ?: rowTrackIdFor(track, resolver)?.let { rowSourceFor(track, resolver, it) }
+        return staleStreamRecovery.onFailure(
+            kind = kind,
+            online = online,
+            trackKey = trackKey(track.title, track.artist),
+            failed = failed,
+            pluginId = resolver,
+            trackId = track.id,
+            artist = track.artist,
+            title = track.title,
+            album = track.album,
+        )
+    }
+
+    /** [trackId] played: its stale-source attempt is free again. */
+    suspend fun trackPlayed(trackId: String) = staleStreamRecovery.attempts.clearTrack(trackId)
+
+    /** The plug-in's name for messages; its id when it isn't an `html5Stream` plug-in. */
+    fun serviceName(resolver: String): String = pluginManager.html5StreamPlugin(resolver)?.name ?: resolver
 
     private fun streamTrackJson(track: TrackEntity, resolver: String, trackId: String, source: ResolvedSource?): String =
         com.parachord.shared.playback.pluginStreamTrackJson(

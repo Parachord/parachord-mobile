@@ -5,8 +5,10 @@ import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.android.resolver.trackKey
 import com.parachord.shared.playback.PlaybackCacheRules
+import com.parachord.shared.playback.StaleFailure
 import com.parachord.shared.playback.StaleSourceAttempts
 import com.parachord.shared.playback.StaleStreamRecovery
+import com.parachord.shared.playback.StreamFailureKind
 import com.parachord.shared.playback.StreamUrlProbe
 import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.resolver.ResolvedSource
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -221,5 +224,42 @@ class PluginStreamHandlerPreflightTest {
         val item = handler().plainStreamItem(track.copy(resolver = "amazon"), "amazon")
         assertEquals("https://amazon.example/stream.mp3", item!!.localConfiguration!!.uri.toString())
         assertEquals(0, probes)
+    }
+    @Test
+    fun `a player failure whose plug-in names nothing new plays the next source`() = runTest {
+        sources.value = mapOf(trackKey(track.title, track.artist) to listOf(subsonic("old")))
+        answer = subsonic("old")
+        val outcome = handler().recoverAfterPlayerError(track, StreamFailureKind.NOT_AUDIO, online = true)
+        assertEquals(StaleFailure.NextSource, outcome)
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test
+    fun `a player failure with a fresh source replays and saves over the cached one`() = runTest {
+        sources.value = mapOf(trackKey(track.title, track.artist) to listOf(subsonic("old")))
+        answer = subsonic("new")
+        val outcome = handler().recoverAfterPlayerError(track, StreamFailureKind.GONE, online = true)
+        assertEquals("new", (outcome as StaleFailure.Replay).source.pluginTrackId)
+        assertEquals(subsonic("old"), saved.single().first)
+    }
+
+    @Test
+    fun `a player failure is recovered once until the track plays`() = runTest {
+        answer = subsonic("new")
+        val h = handler()
+        assertTrue(h.recoverAfterPlayerError(track, StreamFailureKind.NOT_AUDIO, online = true) is StaleFailure.Replay)
+        assertEquals(StaleFailure.NextSource, h.recoverAfterPlayerError(track, StreamFailureKind.NOT_AUDIO, online = true))
+        assertEquals(1, saved.size)
+        h.trackPlayed(track.id)
+        assertTrue(h.recoverAfterPlayerError(track, StreamFailureKind.NOT_AUDIO, online = true) is StaleFailure.Replay)
+    }
+
+    @Test
+    fun `an offline or non-stale player failure is left to the existing handling`() = runTest {
+        answer = subsonic("new")
+        assertNull(handler().recoverAfterPlayerError(track, StreamFailureKind.NOT_AUDIO, online = false))
+        assertNull(handler().recoverAfterPlayerError(track, StreamFailureKind.NETWORK, online = true))
+        assertNull(handler().recoverAfterPlayerError(track, StreamFailureKind.AUTH, online = true))
+        assertTrue(saved.isEmpty())
     }
 }
