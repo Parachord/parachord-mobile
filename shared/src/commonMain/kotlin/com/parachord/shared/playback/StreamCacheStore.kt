@@ -137,6 +137,14 @@ class StreamCacheStore(
         if (n > 0) activeCounts[key] = n else {
             activeCounts.remove(key)
             beginGenerations.remove(key)
+            val e = idx.entry(key)
+            if (e != null && e.mode == StreamCacheMode.SEQUENTIAL && !e.complete) {
+                // A whole-file download that stopped short (skipped, failed) has no spans,
+                // so eviction can't see its file: drop it now and remember the mode, as begin does.
+                idx.remove(key)
+                safely { io.deleteFile(fileName(key)) }
+                idx.setInfo(key, null, e.contentType, StreamCacheMode.SEQUENTIAL)
+            }
         }
         evict(idx, settings.getStreamCacheSettings().maxBytes)
         _usageBytes.value = idx.totalBytes()

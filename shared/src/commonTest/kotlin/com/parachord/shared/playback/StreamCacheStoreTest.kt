@@ -171,6 +171,43 @@ class StreamCacheStoreTest {
     }
 
     @Test
+    fun endDropsPartialSequentialWhenLastSessionEnds() = runTest {
+        val (store, io) = make()
+        store.begin("k")
+        store.setInfo("k", 100, "audio/mpeg", StreamCacheMode.SEQUENTIAL)
+        store.end("k")
+        assertTrue(io.deleted.contains(store.fileName("k")))
+        assertEquals(0L, store.usageBytes.value)
+        // The mode is remembered for the next play.
+        val start = store.begin("k")
+        assertEquals(StreamCacheMode.SEQUENTIAL, start.mode)
+        assertNull(start.totalLength)
+    }
+
+    @Test
+    fun endKeepsPartialSequentialWhileAnotherSessionIsActive() = runTest {
+        val (store, io) = make()
+        store.begin("k")
+        store.setInfo("k", 100, null, StreamCacheMode.SEQUENTIAL)
+        store.begin("k")
+        store.end("k")
+        assertFalse(io.deleted.contains(store.fileName("k")))
+        store.end("k")
+        assertTrue(io.deleted.contains(store.fileName("k")))
+    }
+
+    @Test
+    fun endKeepsCompleteSequential() = runTest {
+        val (store, io) = make()
+        store.begin("k")
+        store.setInfo("k", 100, null, StreamCacheMode.SEQUENTIAL)
+        store.recordComplete("k", 100, null)
+        store.end("k")
+        assertFalse(io.deleted.contains(store.fileName("k")))
+        assertEquals(100L, store.usageBytes.value)
+    }
+
+    @Test
     fun indexIsRestoredFromIo() = runTest {
         val idx = StreamCacheIndex(
             mapOf("k" to StreamCacheEntry(1000, "audio/flac", StreamCacheMode.RANGED, spans = listOf(ByteSpan(0, 10)))),
