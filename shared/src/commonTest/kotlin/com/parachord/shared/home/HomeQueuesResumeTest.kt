@@ -1,6 +1,11 @@
 package com.parachord.shared.home
 
+import com.parachord.shared.metadata.AlbumDetail
+import com.parachord.shared.metadata.AlbumSearchResult
+import com.parachord.shared.metadata.ArtistInfo
+import com.parachord.shared.metadata.MetadataProvider
 import com.parachord.shared.metadata.MetadataService
+import com.parachord.shared.metadata.TrackSearchResult
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.CatalogQueues
@@ -94,5 +99,54 @@ class HomeQueuesResumeTest {
         val ctx = PlaybackContext(WEEKLY_JAM_CONTEXT, "Jams", "lb-1")
         val r = queues().tile(JumpTile.UnsavedPlaylist(ctx, entry(ctx), "x"))
         assertEquals(HomeQueue.Failed(HomeCopy.couldNotLoad("Jams")), r)
+    }
+
+    private class AlbumProvider(private val titles: List<String>) : MetadataProvider {
+        override val name = "fake"
+        override val priority = 0
+        override suspend fun isAvailable() = true
+        override suspend fun searchTracks(query: String, limit: Int) = emptyList<TrackSearchResult>()
+        override suspend fun searchAlbums(query: String, limit: Int) = emptyList<AlbumSearchResult>()
+        override suspend fun searchArtists(query: String, limit: Int) = emptyList<ArtistInfo>()
+        override suspend fun getArtistInfo(artistName: String) = null
+        override suspend fun getArtistTopTracks(artistName: String, limit: Int) = emptyList<TrackSearchResult>()
+        override suspend fun getArtistAlbums(artistName: String, limit: Int) = emptyList<AlbumSearchResult>()
+        override suspend fun getAlbumTracks(albumTitle: String, artistName: String) = AlbumDetail(
+            title = albumTitle,
+            artist = artistName,
+            tracks = titles.mapIndexed { i, t -> TrackSearchResult(t, artistName, album = albumTitle, provider = "fake") },
+        )
+    }
+
+    @Test
+    fun `a resumed album plays from the resume point under the album context`() = runTest {
+        val q = HomeQueues(
+            lovedTracks = { emptyList() },
+            playlistTracks = { emptyList() },
+            mixTracks = { emptyList() },
+            catalogQueues = CatalogQueues(MetadataService(listOf(AlbumProvider(listOf("a", "b", "c"))), { emptySet() })),
+            collectionRadio = { null },
+        )
+        val album = LoveAlbum("Alb", "A", "a", null)
+        val ctx = jumpTileContext(JumpTile.Album(album))
+        val r = q.tile(JumpTile.Album(album, entry(ctx, listOf(key("a")), key("b"))))
+        val play = r as HomeQueue.Play
+        assertEquals(listOf("b", "c"), play.tracks.map { it.title })
+        assertEquals(ctx, play.context)
+    }
+
+    @Test
+    fun `a resumed mix plays from the resume point under the mix context`() = runTest {
+        val mix = HistoryMix("m", "m", "Mix", url = "https://x/mix", resolverId = null, resolverName = null)
+        val ctx = jumpTileContext(JumpTile.Mix(mix))
+        val r = queues(mix = abc).tile(JumpTile.Mix(mix, resume = entry(ctx, listOf(key("a")), key("b"))))
+        assertEquals(HomeQueue.Play(listOf(track("b"), track("c")), ctx), r)
+    }
+
+    @Test
+    fun `a tile with no resume entry plays the whole queue unchanged`() = runTest {
+        val ctx = PlaybackContext(PLAYLIST_CONTEXT, "P", "p")
+        val r = queues().tile(JumpTile.Playlist(playlistTile, "x", null))
+        assertEquals(HomeQueue.Play(abc, ctx), r)
     }
 }

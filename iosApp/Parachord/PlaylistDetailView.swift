@@ -156,12 +156,13 @@ struct PlaylistDetailView: View {
         guard weekly, let type = model.contextType else {
             return PlaybackContext(type: "playlist", name: model.displayTitle, id: model.playlistId)
         }
-        // Before the header arrives there is no week label: keep the weekly type, plain name.
-        guard let header = model.header else {
-            return PlaybackContext(type: type, name: model.displayTitle, id: model.playlistId)
-        }
+        // Before the header arrives (or once the sections no longer carry the playlist) there is
+        // no week label: the shared weeklyContext names it by the queue label alone, as Android does.
+        let header = model.header
         return RecommendationQueuesKt.weeklyContext(weekly: WeeklyInfo(
-            id: model.playlistId, contextType: type, label: header.title, weekLabel: header.weekLabel, date: nil))
+            id: model.playlistId, contextType: type,
+            label: header?.title ?? RecommendationQueuesKt.weeklyQueueLabel(contextType: type),
+            weekLabel: header?.weekLabel ?? "", date: nil))
     }
 
     /// First 4 distinct track covers for the header mosaic.

@@ -50,7 +50,8 @@ class RecentContextsTracker(
         val id = "$ctxKey#$trackKey"
         if (lastStartId == id) return
         lastStartId = id
-        val upcoming = queueManager.upcomingFromContext()
+        // As desktop's hook: a repeat of the playing song later in the queue isn't "upcoming".
+        val upcoming = queueManager.upcomingFromContext().filter { RecentContexts.trackKey(it) != trackKey }
         val at = now()
         store.update { RecentContexts.noteTrackStart(it, context, track, upcoming, at) }
     }

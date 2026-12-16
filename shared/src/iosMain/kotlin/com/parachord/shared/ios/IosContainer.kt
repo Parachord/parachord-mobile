@@ -2882,10 +2882,7 @@ class IosContainer private constructor() {
             catalogQueues = catalogQueues,
             collectionRadio = { carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO) },
             weeklyTracks = { id ->
-                com.parachord.shared.recommendations.weeklyTracks(
-                    com.parachord.shared.recommendations.WeeklyInfo(id, contextType = "", label = "", weekLabel = ""),
-                    weeklyPlaylistsRepository.loadPlaylistTracks(id),
-                )
+                com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
             },
             // Swift owns the QueueManager; it arrives with startRecentContexts. Off until then.
             shuffleOn = { homeQueueManager?.shuffleEnabled ?: false },

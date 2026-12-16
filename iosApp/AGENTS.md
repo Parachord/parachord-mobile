@@ -1970,7 +1970,7 @@ lives in Swift: the screens draw what the page says.
   cards, halves, concerts and getting-started steps) that `HomeModel.swift`
   watches. A return to Home or a tab switch finds the session warm, so its
   loads run under their own throttles (`onVisible`, `enteredHome`).
-- **Unfinished contexts (#977).** `RecentContextsTracker` starts with the container and records what you play; the shared `jumpBackInTiles` turns it into resumable tiles (`resume`, `UnsavedPlaylist`), and a tile's Play goes through the shared `HomeQueues`. The tile's "n of m played" line is shared copy (`HomeCopy.playedOf`); Swift only draws it. Weekly contexts open through the shared `ContextDestination.Weekly`. The record is per device, not synced or backed up (`docs/agents/library-home-and-discover.md`).
+- **Unfinished contexts (#977).** `RecentContextsTracker` is started by `QueuePlaybackCoordinator`'s init (`IosContainer.startRecentContexts`, once the coordinator has the `QueueManager`) and records what you play; the shared `jumpBackInTiles` turns it into resumable tiles (`resume`, `UnsavedPlaylist`), and a tile's Play goes through the shared `HomeQueues`. The tile's "n of m played" line is shared copy (`HomeCopy.playedOf`); Swift only draws it. Weekly contexts open through the shared `ContextDestination.Weekly`. The record is per device, not synced or backed up (`docs/agents/library-home-and-discover.md`).
 - **The playback push.** Jump back in drops the tile that is playing, and
   getting started's step 3 needs to know a listen happened. The coordinator's 1 s
   tick calls `IosContainer.updateHomePlayback(context, isPlaying)` (`isPlaying`

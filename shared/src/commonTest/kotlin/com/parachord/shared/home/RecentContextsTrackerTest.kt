@@ -46,6 +46,15 @@ class RecentContextsTrackerTest {
         assertEquals(RecentContexts.trackKey(tracks[1]), entry.nextKey)
     }
 
+    @Test fun `a song repeated later in the queue doesn't count as upcoming`() = runTest(UnconfinedTestDispatcher()) {
+        val rig = Rig(KvStore(MapSettings()), backgroundScope)
+        val first = rig.queue.setQueue(listOf(track("one"), track("two"), track("one")), 0, context)!!
+        rig.playing(first)
+        val entry = rig.store.entries.value.single()
+        assertEquals(2, entry.total)
+        assertEquals(RecentContexts.trackKey(tracks[1]), entry.nextKey)
+    }
+
     @Test fun `a restored queue that is only shown records nothing`() = runTest(UnconfinedTestDispatcher()) {
         val rig = Rig(KvStore(MapSettings()), backgroundScope)
         val first = rig.queue.setQueue(tracks, 0, context)!!
