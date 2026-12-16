@@ -61,6 +61,10 @@ func pcRouteForContext(_ ctx: PlaybackContext) -> PCRoute? {
         }
     }
     switch ctx.type {
+    case RecentContextsKt.WEEKLY_JAM_CONTEXT, RecentContextsKt.WEEKLY_EXPLORATION_CONTEXT:
+        // A weekly playlist queue carries its ListenBrainz id (#977).
+        guard let id = ctx.id, !id.isEmpty else { return nil }
+        return .playlist(id: id, title: ctx.name, contextType: ctx.type)
     case "album", "artist", "playlist", PlaybackContextKt.SERVICE_PLAYLIST_CONTEXT:
         // The shared rule found nothing to open (a playlist or service playlist with no id).
         return nil
@@ -410,6 +414,14 @@ struct HomeScreen: View {
             push(.servicePlaylist(url: url, name: tile.targetName, source: tile.targetArtist ?? "", image: tile.imageUrl))
         case IosHomePageKt.JUMP_KIND_LOVES:
             onOpenRecentLoves()
+        case IosHomePageKt.JUMP_KIND_UNSAVED_WEEKLY:
+            // A ListenBrainz weekly playlist not yet saved: its page, as Now Playing opens it.
+            guard !tile.targetId.isEmpty else { return }
+            push(.playlist(id: tile.targetId, title: tile.targetName, contextType: tile.targetArtist))
+        case IosHomePageKt.JUMP_KIND_SERVICE_PLAYLIST:
+            // An unsaved service playlist: the view Now Playing's ServicePlaylist opens (no source label).
+            guard let url = tile.targetUrl, !url.isEmpty else { return }
+            push(.servicePlaylist(url: url, name: tile.targetName, source: "", image: nil))
         default:
             break
         }
