@@ -5829,14 +5829,37 @@ class IosContainer private constructor() {
      *  setting (curated `options` for static `select`, live `listModels` for
      *  `dynamic-select`) — desktop parity, nothing reimplemented natively. */
     @Throws(Throwable::class)
-    suspend fun chatListModels(providerId: String, apiKey: String): List<String> =
+    suspend fun chatModelOptions(providerId: String, apiKey: String): List<IosPluginOption> =
         try {
             // The plug-in's own settings where it has any (a base URL, a dialect),
             // else the key the app holds for it — one path for every AI plug-in.
-            pluginManager.modelChoices(providerId, pluginUserConfig.aiConfig(providerId, apiKey)).map { it.value }
+            pluginManager.modelChoices(providerId, pluginUserConfig.aiConfig(providerId, apiKey))
+                .map { IosPluginOption(it.value, it.label) }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
+
+    @Throws(Throwable::class)
+    suspend fun chatListModels(providerId: String, apiKey: String): List<String> =
+        chatModelOptions(providerId, apiKey).map { it.value }
+
+    fun aiModelOptions(providerId: String, fetched: List<IosPluginOption>): List<IosPluginOption> =
+        com.parachord.shared.plugin.PluginFields.aiModelOptions(
+            providerId = providerId,
+            fetched = fetched.map { com.parachord.shared.plugin.PluginManager.PluginConfigOption(it.value, it.label) },
+        ).map { IosPluginOption(it.value, it.label) }
+
+    fun effectiveAiModel(savedModel: String, pluginDefault: String, options: List<IosPluginOption>): String =
+        com.parachord.shared.plugin.PluginFields.effectiveAiModel(
+            savedModel = savedModel,
+            pluginDefault = pluginDefault,
+            options = options.map { com.parachord.shared.plugin.PluginManager.PluginConfigOption(it.value, it.label) },
+        )
+
+    fun hasDynamicModel(pluginId: String): Boolean =
+        com.parachord.shared.plugin.PluginFields.hasDynamicModel(pluginManager.plugins.value, pluginId)
     @Throws(Throwable::class)
     suspend fun chatTrackArtwork(title: String, artist: String, album: String): String? =
         chatCardEnricher.getTrackArtwork(title, artist, album)

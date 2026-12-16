@@ -278,6 +278,78 @@ object PluginFields {
         return (obj?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
     }
 
+    /**
+     * The model an AI provider's settings picker shows and uses (desktop:
+     * `metaServiceConfigs[id]?.model || modelSetting?.default || ""`): the
+     * user's saved choice (kept even if a live fetch omits it or hasn't
+     * completed yet), else the plugin manifest's `default`, else the first
+     * offered option.
+     */
+    fun effectiveAiModel(
+        savedModel: String,
+        pluginDefault: String,
+        options: List<PluginManager.PluginConfigOption> = emptyList(),
+    ): String = savedModel.takeIf { it.isNotBlank() }
+        ?: pluginDefault.takeIf { it.isNotBlank() }
+        ?: options.firstOrNull()?.value.orEmpty()
+
+    /**
+     * Last-resort model choices for the native AI providers before their `.axe`
+     * plugins finish loading (mirroring the `.axe` manifests' `fallbackOptions`).
+     */
+    fun fallbackAiModelOptions(providerId: String): List<PluginManager.PluginConfigOption> = when (providerId) {
+        "chatgpt" -> listOf(
+            PluginManager.PluginConfigOption("gpt-4o-mini", "GPT-4o Mini"),
+            PluginManager.PluginConfigOption("gpt-4o", "GPT-4o"),
+            PluginManager.PluginConfigOption("gpt-4-turbo", "gpt-4-turbo"),
+        )
+        "claude" -> listOf(
+            PluginManager.PluginConfigOption("claude-opus-5-5", "Claude Opus 5.5"),
+            PluginManager.PluginConfigOption("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            PluginManager.PluginConfigOption("claude-haiku-5-5", "Claude Haiku 5.5"),
+        )
+        "gemini" -> listOf(
+            PluginManager.PluginConfigOption("gemini-2.5-flash", "Gemini 2.5 Flash"),
+            PluginManager.PluginConfigOption("gemini-2.5-pro", "Gemini 2.5 Pro"),
+        )
+        "ollama" -> listOf("llama3", "mistral", "codellama", "phi3").map {
+            PluginManager.PluginConfigOption(it, it)
+        }
+        else -> emptyList()
+    }
+
+    /**
+     * The model choices to show in an AI provider's picker: the plugin's
+     * `modelChoices` answer (`listModels` falling back to manifest
+     * `fallbackOptions` / `options`), or [fallbackAiModelOptions] when the
+     * plugin hasn't loaded yet.
+     */
+    fun aiModelOptions(
+        providerId: String,
+        fetched: List<PluginManager.PluginConfigOption>,
+    ): List<PluginManager.PluginConfigOption> = fetched.ifEmpty { fallbackAiModelOptions(providerId) }
+
+    /**
+     * Whether Save in an AI provider's settings should be enabled: whenever
+     * a new API key is entered or a model is selected (so model-only changes
+     * save without re-entering the API key).
+     */
+    fun canSaveAiProvider(
+        apiKeyInput: String,
+        selectedModel: String,
+    ): Boolean = apiKeyInput.isNotBlank() || selectedModel.isNotBlank()
+
+    /**
+     * Whether a plugin's `model` field is `dynamic-select` (shows "Refresh models"),
+     * falling back to the known dynamic AI providers before plugins finish loading.
+     */
+    fun hasDynamicModel(
+        plugins: List<PluginManager.PluginInfo>,
+        pluginId: String,
+    ): Boolean = plugins.firstOrNull { it.id == pluginId }
+        ?.let { modelField(it.configFields) != null }
+        ?: (pluginId in setOf("chatgpt", "claude", "gemini"))
+
     private val json = Json { ignoreUnknownKeys = true }
 }
 

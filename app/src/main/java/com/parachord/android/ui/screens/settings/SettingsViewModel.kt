@@ -431,35 +431,41 @@ class SettingsViewModel constructor(
 
     // ── Dynamic AI Model Lists ───────────────────────────────────────
 
-    data class ModelOption(val value: String, val label: String)
+    private val _aiProviderModels = MutableStateFlow<Map<String, PluginModels>>(emptyMap())
+    val aiProviderModels: StateFlow<Map<String, PluginModels>> = _aiProviderModels.asStateFlow()
+    private val modelLoadJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
 
-    private val _dynamicModels = MutableStateFlow<List<ModelOption>>(emptyList())
-    val dynamicModels: StateFlow<List<ModelOption>> = _dynamicModels.asStateFlow()
-
-    private val _modelsLoading = MutableStateFlow(false)
-    val modelsLoading: StateFlow<Boolean> = _modelsLoading.asStateFlow()
+    fun aiModelDefault(providerId: String): String = pluginManager.modelDefault(providerId)
 
     /**
      * The models an AI provider's `.axe` plug-in offers, as iOS reads them
      * (`PluginManager.modelChoices`): its live `listModels`, else its
      * manifest's `fallbackOptions` (a static `select`'s `options`). Empty only
-     * when the plug-in isn't loaded; the screen then shows its last-resort list.
+     * when the plug-in isn't loaded; the screen then shows its shared fallback list.
      */
-    fun loadModelsForProvider(providerId: String) {
-        viewModelScope.launch {
-            _modelsLoading.value = true
+    fun loadModelsForProvider(providerId: String, apiKeyOverride: String? = null) {
+        modelLoadJobs[providerId]?.cancel()
+        modelLoadJobs[providerId] = viewModelScope.launch {
+            val previous = _aiProviderModels.value[providerId]?.options.orEmpty()
+            _aiProviderModels.value = _aiProviderModels.value + (
+                providerId to PluginModels(loading = true, options = previous)
+            )
             val models = try {
-                val apiKey = settingsStore.getAiProviderApiKey(providerId) ?: ""
+                val apiKey = when {
+                    apiKeyOverride == null -> settingsStore.getAiProviderApiKey(providerId) ?: ""
+                    apiKeyOverride.isNotBlank() -> apiKeyOverride
+                    else -> ""
+                }
                 pluginManager.modelChoices(providerId, pluginUserConfig.aiConfig(providerId, apiKey))
-                    .map { ModelOption(it.value, it.label) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w("SettingsVM", "Failed to load models for $providerId: ${e.message}")
                 emptyList()
             }
-            _dynamicModels.value = models
-            _modelsLoading.value = false
+            _aiProviderModels.value = _aiProviderModels.value + (
+                providerId to PluginModels(loading = false, options = models)
+            )
         }
     }
 
@@ -1120,10 +1126,13 @@ class SettingsViewModel constructor(
         viewModelScope.launch { settingsStore.setMetaProviderEnabled(providerName, enabled) }
     }
 
+    private val aiModelFlows = mutableMapOf<String, StateFlow<String>>()
+
     fun saveAiProviderConfig(providerId: String, apiKey: String, model: String) {
         viewModelScope.launch {
             settingsStore.setAiProviderApiKey(providerId, apiKey)
             if (model.isNotBlank()) settingsStore.setAiProviderModel(providerId, model)
+            loadModelsForProvider(providerId, apiKey)
         }
     }
 
@@ -1131,13 +1140,18 @@ class SettingsViewModel constructor(
         viewModelScope.launch { settingsStore.setAiProviderModel(providerId, model) }
     }
 
-    /** Get the currently saved model for a provider (for UI initialization). */
+    /** Get the currently saved model for a provider (cached per provider to avoid recomposition resets). */
     fun getAiModel(providerId: String): StateFlow<String> =
-        settingsStore.getAiProviderModelFlow(providerId)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+        aiModelFlows.getOrPut(providerId) {
+            settingsStore.getAiProviderModelFlow(providerId)
+                .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        }
 
     fun clearAiProvider(providerId: String) {
-        viewModelScope.launch { settingsStore.clearAiProviderApiKey(providerId) }
+        viewModelScope.launch {
+            settingsStore.clearAiProviderApiKey(providerId)
+            loadModelsForProvider(providerId, apiKeyOverride = "")
+        }
     }
 
     // --- Local Files Scanning ---
