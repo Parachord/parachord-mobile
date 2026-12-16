@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
-import Shared
+// Kotlin's types (StreamCacheStart, StreamCachePiece) aren't Sendable; they're
+// read once on the loader's queue after the Kotlin call returns.
+@preconcurrency import Shared
 import UniformTypeIdentifiers
 
 // MARK: - The stream cache's AVAssetResourceLoader (#974)
@@ -16,18 +18,20 @@ import UniformTypeIdentifiers
 // - starting: `begin` is running; requests wait.
 // - probing: new or unknown entry. One GET with `Range: bytes=0-`. A 206 with a
 //   total in Content-Range makes the play RANGED (the probe becomes the first
-//   request's fetch); anything else 2xx makes it SEQUENTIAL and the same body
-//   is the whole-file download.
+//   request's fetch). Anything else 2xx with a Content-Length makes it
+//   SEQUENTIAL and the same body is the whole-file download. With no length
+//   (typically a server-side transcode) the play isn't cached: the probe is
+//   cancelled, nothing is recorded, and `onNeedsDirectPlayback` tells the
+//   player to play the real URL directly (**direct**). AVPlayer can't play a
+//   resource-loader item without a length, and waiting for the whole body
+//   would delay the start. Each later play of such a track probes again.
 // - ranged: each request is split by `plan` into on-disk pieces (read from the
 //   file) and missing pieces (fetched with `Range: bytes=a-(b-1)`, written,
 //   then `recordWritten`).
 // - sequentialFirst: one body from 0, appended to the file; requests are
 //   answered from the file as bytes arrive. Content information says no byte
-//   ranges, with the length when the server sent Content-Length. With no length
-//   the content information waits for the whole body: AVPlayer can't play a
-//   resource-loader item without a length, and holding it is the only answer
-//   that still plays. At the end `recordComplete`, and the play becomes
-//   `complete`.
+//   ranges, with the server's Content-Length. At the end `recordComplete`, and
+//   the play becomes `complete`.
 // - complete: a finished SEQUENTIAL entry, served like ranged without writing.
 //
 // Any file error (a failed write, a short read, a purged file) discards the
@@ -41,11 +45,18 @@ import UniformTypeIdentifiers
 // one chain of tasks (`kotlin`), so `setInfo` always precedes `recordWritten`
 // and `end` comes last; their results hop back to `queue`. Logs carry only the
 // file name's first 8 characters and byte counts, never the URL or the key.
-final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate {
-    private enum Mode { case starting, probing, ranged, sequentialFirst, complete }
+// @unchecked Sendable: every mutable property is touched only on `queue` (the
+// resource loader's and the URLSession's delegate queue), except `status`,
+// which is behind `statusLock`, and `onNeedsDirectPlayback`, set and read on main.
+final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate, @unchecked Sendable {
+    private enum Mode { case starting, probing, ranged, sequentialFirst, complete, direct }
 
-    /// One AVPlayer loading request.
-    private final class Job {
+    /// Called on the main queue when this play can't be cached (no length,
+    /// not ranged): the player plays the real URL directly instead.
+    var onNeedsDirectPlayback: (() -> Void)?
+
+    /// One AVPlayer loading request. Confined to the loader's queue.
+    private final class Job: @unchecked Sendable {
         let request: AVAssetResourceLoadingRequest
         var offset: Int64
         /// Exclusive end asked for, nil for "to the end of the resource".
@@ -246,7 +257,7 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         let job = Job(loadingRequest)
         jobs.append(job)
         switch mode {
-        case .starting: break
+        case .starting, .direct: break
         case .probing:
             // A probe that failed (offline, an error status) is tried again for a new request.
             if !fetches.values.contains(where: { $0.kind == .probe }) { startProbe() }
@@ -397,6 +408,15 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         contentType = http?.mimeType
         let rangeTotal = code == 206 ? Self.total(fromContentRange: http?.value(forHTTPHeaderField: "Content-Range")) : nil
         let bodyLength = (http?.expectedContentLength ?? -1) > 0 ? http?.expectedContentLength : nil
+        if rangeTotal == nil && bodyLength == nil {
+            // No length (a server-side transcode): don't cache this play. The
+            // player swaps in the real URL; finish() cancels the waiting requests.
+            mode = .direct
+            fetches.removeValue(forKey: fetch.task.taskIdentifier)
+            NSLog("STREAMCACHE %@ no length, playing directly", logTag)
+            DispatchQueue.main.async { self.onNeedsDirectPlayback?() }
+            return false
+        }
         if rangeTotal == nil && writable {
             mode = .sequentialFirst
             totalLength = bodyLength
