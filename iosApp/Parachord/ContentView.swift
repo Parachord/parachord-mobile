@@ -1734,7 +1734,10 @@ final class IosAVPlayer {
         tag: Int = 0,
         /// Where the item starts (a resumed track, #657): sought before play,
         /// so the opening isn't heard first.
-        startAtSec: Double = 0
+        startAtSec: Double = 0,
+        /// The stream cache's key (#974): only a plug-in stream with the cache
+        /// on has one. Nil plays the URL directly, exactly as before.
+        cacheKey: String? = nil
     ) {
         guard let url = URL(string: Self.resolveLocalImportPath(urlString)) else {
             status = .failed
@@ -1743,9 +1746,19 @@ final class IosAVPlayer {
             onPlaybackFailed?(0, 0, false, tag)
             return
         }
+        if let cacheKey, url.scheme == "https" || url.scheme == "http" {
+            let loader = StreamCacheLoader(realURL: url, key: cacheKey, cache: IosContainer.companion.shared.streamCache)
+            begin(item: AVPlayerItem(asset: loader.makeAsset()), url: url, title: title, artist: artist,
+                  resolver: resolver, tag: tag, startAtSec: startAtSec)
+            streamCacheLoader = loader
+            return
+        }
         begin(item: AVPlayerItem(url: url), url: url, title: title, artist: artist, resolver: resolver,
               tag: tag, startAtSec: startAtSec)
     }
+
+    /// The stream cache's loader for the loaded item (#974); finished with it.
+    private var streamCacheLoader: StreamCacheLoader?
 
     /// The FairPlay key session for the loaded item (#794); dropped with it.
     private var fairPlayKeys: IosFairPlayKeys?
@@ -1874,7 +1887,9 @@ final class IosAVPlayer {
         guard player?.currentItem === item else { return }
         guard !failureReported else { return }
         failureReported = true
-        failedHttpStatus = item.errorLog()?.events.last?.errorStatusCode ?? 0
+        // A cached stream's requests are the loader's, so its status comes first.
+        let loaderStatus = streamCacheLoader?.lastHttpStatus ?? 0
+        failedHttpStatus = loaderStatus != 0 ? loaderStatus : (item.errorLog()?.events.last?.errorStatusCode ?? 0)
         let at = currentTime
         let length = duration
         isPlaying = false
@@ -1950,6 +1965,8 @@ final class IosAVPlayer {
         loadedTag = 0
         fairPlayKeys?.close()
         fairPlayKeys = nil
+        streamCacheLoader?.finish()
+        streamCacheLoader = nil
         player?.pause()
         player = nil
         isPlaying = false

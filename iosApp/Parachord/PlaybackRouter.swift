@@ -263,8 +263,10 @@ struct PlaybackRouter {
             return .next
         }
         if stream.kind == IosPluginStream.companion.PLAY, let url = stream.url {
+            // Nil (cache off, or a resolver it doesn't cover) plays the URL directly (#974).
+            let cacheKey = try? await container.streamCache.keyFor(resolver: source.resolver, url: url, trackId: trackId)
             avPlayer.load(url: url, title: title, artist: artist, resolver: source.resolver, tag: avLoadTag,
-                          startAtSec: startAtSec)
+                          startAtSec: startAtSec, cacheKey: cacheKey)
             return .played
         }
         if stream.kind == IosPluginStream.companion.SUPERSEDED { return .superseded }
