@@ -172,6 +172,7 @@ class WeeklyPlaylistViewModel constructor(
         val context = PlaybackContext(
             type = contextType,
             name = "${_weekLabel.value}'s $label",
+            id = playlistId,
         )
         playbackController.playQueue(trackList, startIndex, context = context)
     }

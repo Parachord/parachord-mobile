@@ -239,6 +239,9 @@ fun ParachordNavHost(
                 onOpenServicePlaylist = { url, name, source, imageUrl ->
                     navController.navigate(Routes.servicePlaylist(url, name, source, imageUrl))
                 },
+                onOpenWeeklyPlaylist = { id, contextType ->
+                    navController.navigate(Routes.weeklyPlaylist(id, contextType))
+                },
                 onOpenConcerts = { navController.navigate(Routes.CONCERTS) },
                 onOpenArtistTour = { name ->
                     navController.openArtist(name, tab = com.parachord.shared.home.ARTIST_ON_TOUR_TAB)
