@@ -31,6 +31,9 @@ insert:
 INSERT OR REPLACE INTO playlist_tracks (playlistId, position, trackTitle, trackArtist, trackAlbum, trackDuration, trackArtworkUrl, trackSourceUrl, trackResolver, trackSpotifyUri, trackSoundcloudId, trackSpotifyId, trackAppleMusicId, trackRecordingMbid, trackIsrc, addedAt)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+replacePluginTrackSourceUrl:
+UPDATE playlist_tracks SET trackSourceUrl = :newUrl WHERE trackResolver = :resolver AND trackSourceUrl = :oldUrl;
+
 deleteByPlaylistId:
 DELETE FROM playlist_tracks WHERE playlistId = ?;
 

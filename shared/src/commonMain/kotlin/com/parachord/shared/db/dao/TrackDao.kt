@@ -220,6 +220,12 @@ class TrackDao(private val db: ParachordDb, private val driver: SqlDriver) {
         0
     }
 
+    /** Swap a plug-in placeholder URL on saved tracks; touches only `sourceUrl`. */
+    suspend fun replacePluginSourceUrl(resolver: String, oldUrl: String, newUrl: String): Unit =
+        withContext(Dispatchers.Default) {
+            queries.replacePluginSourceUrl(newUrl = newUrl, resolver = resolver, oldUrl = oldUrl)
+        }
+
     suspend fun backfillResolverIds(
         trackId: String,
         spotifyId: String?,

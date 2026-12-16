@@ -92,6 +92,9 @@ DELETE FROM tracks WHERE id = ?;
 deleteAll:
 DELETE FROM tracks;
 
+replacePluginSourceUrl:
+UPDATE tracks SET sourceUrl = :newUrl WHERE resolver = :resolver AND sourceUrl = :oldUrl;
+
 backfillResolverIds:
 UPDATE tracks SET
     spotifyId = CASE WHEN (spotifyId IS NULL OR spotifyId = '') THEN ? ELSE spotifyId END,
