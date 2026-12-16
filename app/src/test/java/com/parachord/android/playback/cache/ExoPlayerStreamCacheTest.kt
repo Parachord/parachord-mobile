@@ -101,7 +101,7 @@ class ExoPlayerStreamCacheTest {
 
     @Test
     fun `enabling wraps upstream in CacheDataSource and uses normalized amazon dash keys`() = runBlocking {
-        settingsStore.setExoPlayerCacheEnabled(true)
+        settingsStore.setStreamCacheEnabled(true)
         assertTrue(streamCache.isEnabled())
 
         val upstreamFactory = DataSource.Factory { mockk<DataSource>(relaxed = true) }
@@ -127,8 +127,8 @@ class ExoPlayerStreamCacheTest {
 
     @Test
     fun `evictor shrinks cache when max bytes limit is lowered and tracks usage`() = runBlocking {
-        settingsStore.setExoPlayerCacheEnabled(true)
-        settingsStore.setExoPlayerCacheMaxBytes(PlaybackCacheLimitPreset.MB_250.bytes)
+        settingsStore.setStreamCacheEnabled(true)
+        settingsStore.setStreamCacheMaxBytes(PlaybackCacheLimitPreset.MB_250.bytes)
 
         val cache = streamCache.getOrCreateCache()
         assertNotNull(cache)
@@ -141,7 +141,7 @@ class ExoPlayerStreamCacheTest {
         assertEquals(2048L, streamCache.cacheUsageBytes.value)
 
         // Lowering SettingsStore limit to 100 MB updates live cap and preserves items under 100 MB.
-        settingsStore.setExoPlayerCacheMaxBytes(PlaybackCacheLimitPreset.MB_100.bytes)
+        settingsStore.setStreamCacheMaxBytes(PlaybackCacheLimitPreset.MB_100.bytes)
         assertEquals(PlaybackCacheLimitPreset.MB_100.bytes, streamCache.currentMaxBytes())
         assertEquals(2048L, streamCache.cacheUsageBytes.value)
 
@@ -174,7 +174,7 @@ class ExoPlayerStreamCacheTest {
 
     @Test
     fun `clearCache removes all entries and resets usage to zero`() = runBlocking {
-        settingsStore.setExoPlayerCacheEnabled(true)
+        settingsStore.setStreamCacheEnabled(true)
         val cache = streamCache.getOrCreateCache()!!
         writeSpan(cache, "pcache:subsonic:track1", ByteArray(2048) { 3 })
         writeSpan(cache, "pcache:amazonmusic:dash:seg1", ByteArray(1024) { 4 })
@@ -204,8 +204,8 @@ class ExoPlayerStreamCacheTest {
     fun `cold start with Dispatchers IO loads enabled and maxBytes before opening cache`() = runBlocking {
         val prePopulatedDir = kotlin.io.path.createTempDirectory("exo-cold-start").toFile()
         val prePopulatedSettings = SettingsStore(FakeSecureStore(), KvStore(MapSettings()))
-        prePopulatedSettings.setExoPlayerCacheEnabled(true)
-        prePopulatedSettings.setExoPlayerCacheMaxBytes(PlaybackCacheLimitPreset.GB_1.bytes)
+        prePopulatedSettings.setStreamCacheEnabled(true)
+        prePopulatedSettings.setStreamCacheMaxBytes(PlaybackCacheLimitPreset.GB_1.bytes)
 
         val coldCache = ExoPlayerStreamCache(
             context = RuntimeEnvironment.getApplication(),
@@ -227,7 +227,7 @@ class ExoPlayerStreamCacheTest {
 
     @Test
     fun `subsonic streams with different salts hit the same SimpleCache entry`() = runBlocking {
-        settingsStore.setExoPlayerCacheEnabled(true)
+        settingsStore.setStreamCacheEnabled(true)
         val payload = ByteArray(4096) { i -> (i % 97).toByte() }
         var upstreamOpens = 0
         val upstreamFactory = DataSource.Factory {

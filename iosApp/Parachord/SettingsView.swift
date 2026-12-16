@@ -109,6 +109,10 @@ final class SettingsViewModel {
     var themeMode = "system"
     var scrobblingEnabled = false
     var persistQueue = true   // "Remember queue" (#220) — default on, Android parity
+    /// Settings → General → Stream Cache (#974): the switch, the size limit and the usage line.
+    var streamCacheEnabled = false
+    var streamCacheMaxBytes: Int64 = PlaybackCacheLimitPreset.companion.DEFAULT.bytes
+    var streamCacheUsage = ""
     /// Settings → CarPlay: what a Home or Recommendations tile does (`play` / `open`, shared `CarHomeTileTap`).
     var carHomeTileTap = "play"
     /// Its choices and words, from the shared `CarSettingsCopy`.
@@ -406,6 +410,17 @@ final class SettingsViewModel {
         subs.append(watcher.watch(flow: store.themeMode) { [weak self] v in if let s = v as? String { self?.themeMode = s } })
         subs.append(watcher.watch(flow: store.scrobblingEnabled) { [weak self] v in if let b = v as? Bool { self?.scrobblingEnabled = b } })
         subs.append(watcher.watch(flow: store.persistQueue) { [weak self] v in if let b = v as? Bool { self?.persistQueue = b } })
+        subs.append(watcher.watch(flow: store.streamCacheEnabled) { [weak self] v in if let b = v as? Bool { self?.streamCacheEnabled = b } })
+        subs.append(watcher.watch(flow: store.streamCacheMaxBytes) { [weak self] v in
+            if let n = v as? NSNumber { self?.streamCacheMaxBytes = n.int64Value }
+        })
+        streamCacheUsage = container.streamCache.usageText()
+        subs.append(container.streamCache.watch { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.streamCacheUsage = self.container.streamCache.usageText()
+            }
+        })
         Task { [weak self] in
             if let key = try? await self?.container.carHomeTileTap() { self?.carHomeTileTap = key }
         }
@@ -758,6 +773,15 @@ final class SettingsViewModel {
         container.answerLoveImport(service: q.service, confirmed: confirmed)
     }
     func setPersistQueue(_ b: Bool) { persistQueue = b; Task { try? await store.setPersistQueue(enabled: b) } }
+    func setStreamCacheEnabled(_ on: Bool) {
+        streamCacheEnabled = on
+        Task { try? await container.streamCache.setEnabled(on: on) }
+    }
+    func setStreamCacheMaxBytes(_ bytes: Int64) {
+        streamCacheMaxBytes = bytes
+        Task { try? await container.streamCache.setMaxBytes(bytes: bytes) }
+    }
+    func clearStreamCache() { Task { try? await container.streamCache.clear() } }
     func setCarHomeTileTap(_ key: String) {
         carHomeTileTap = key
         Task { try? await container.setCarHomeTileTap(key: key) }
@@ -1842,6 +1866,8 @@ private struct GeneralTab: View {
 
             volumeNormalizationSection
 
+            streamCacheSection
+
             carPlaySection
         }
         .padding(.bottom, 130)
@@ -1862,6 +1888,48 @@ private struct GeneralTab: View {
         }
         Text(CarSettingsCopy.shared.HOME_TILES_HINT).font(.system(size: 12)).foregroundStyle(PC.fg3)
             .padding(.horizontal, 20).padding(.top, 4)
+    }
+
+    /// Stream Cache (#974): opt-in disk cache for plug-in streams. Words and presets are the
+    /// shared `PlaybackCacheCopy` / `PlaybackCacheLimitPreset`. Settings has no toast, so a
+    /// cleared cache shows as the usage line back at 0 MB.
+    @ViewBuilder private var streamCacheSection: some View {
+        label(PlaybackCacheCopy.shared.SECTION_TITLE)
+        Text(PlaybackCacheCopy.shared.DESCRIPTION)
+            .font(.system(size: 12)).foregroundStyle(PC.fg3)
+            .padding(.horizontal, 20).padding(.bottom, 6)
+        Toggle(isOn: Binding(get: { model.streamCacheEnabled }, set: { model.setStreamCacheEnabled($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(PlaybackCacheCopy.shared.ENABLE_LABEL).font(.system(size: 15)).foregroundStyle(PC.fg1)
+                Text(PlaybackCacheCopy.shared.ENABLE_HINT)
+                    .font(.system(size: 12)).foregroundStyle(PC.fg3)
+            }
+        }
+        .tint(PC.accent)
+        .padding(.horizontal, 20).padding(.top, 4)
+        HStack {
+            Text(PlaybackCacheCopy.shared.SIZE_LIMIT_TITLE).font(.system(size: 15)).foregroundStyle(PC.fg1)
+            Spacer()
+            Picker(PlaybackCacheCopy.shared.SIZE_LIMIT_TITLE, selection: Binding(
+                get: { PlaybackCacheLimitPreset.companion.fromBytes(bytes: KotlinLong(value: model.streamCacheMaxBytes)).bytes },
+                set: { model.setStreamCacheMaxBytes($0) }
+            )) {
+                ForEach(PlaybackCacheLimitPreset.companion.ORDERED, id: \.bytes) { Text($0.label).tag($0.bytes) }
+            }
+            .pickerStyle(.menu).tint(PC.accent)
+            .disabled(!model.streamCacheEnabled)
+        }
+        .opacity(model.streamCacheEnabled ? 1 : 0.5)
+        .padding(.horizontal, 20).padding(.top, 8)
+        HStack {
+            Text(PlaybackCacheCopy.shared.USAGE_TITLE).font(.system(size: 15)).foregroundStyle(PC.fg1)
+            Spacer()
+            Text(model.streamCacheUsage).font(.system(size: 13)).foregroundStyle(PC.fg3)
+            Button(PlaybackCacheCopy.shared.CLEAR_ACTION) { model.clearStreamCache() }
+                .buttonStyle(.bordered)
+                .disabled(model.streamCacheUsage.hasPrefix("0 MB "))
+        }
+        .padding(.horizontal, 20).padding(.top, 8)
     }
 
     /// Per-resolver loudness trim (desktop parity: -12…+6 dB sliders).

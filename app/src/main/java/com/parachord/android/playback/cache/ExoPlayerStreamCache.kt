@@ -14,7 +14,7 @@ import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.SimpleCache
 import com.parachord.shared.platform.Log
-import com.parachord.shared.playback.DEFAULT_EXOPLAYER_CACHE_ENABLED
+import com.parachord.shared.playback.DEFAULT_STREAM_CACHE_ENABLED
 import com.parachord.shared.playback.PlaybackCacheLimitPreset
 import com.parachord.shared.playback.PlaybackCacheRules
 import com.parachord.shared.settings.SettingsStore
@@ -62,7 +62,7 @@ class ExoPlayerStreamCache(
     private val cacheLock = Any()
 
     @Volatile
-    private var enabled: Boolean = DEFAULT_EXOPLAYER_CACHE_ENABLED
+    private var enabled: Boolean = DEFAULT_STREAM_CACHE_ENABLED
 
     @Volatile
     private var maxBytes: Long = PlaybackCacheLimitPreset.DEFAULT.bytes
@@ -82,7 +82,7 @@ class ExoPlayerStreamCache(
                 // Load initial settings together and apply maxBytes BEFORE enabled
                 // so SimpleCache never opens on cold start with the default 250 MB cap
                 // when the user configured a larger limit.
-                val initial = settingsStore.getExoPlayerCacheSettings()
+                val initial = settingsStore.getStreamCacheSettings()
                 applyMaxBytes(initial.maxBytes)
                 enabled = initial.enabled
             } catch (e: Exception) {
@@ -94,12 +94,12 @@ class ExoPlayerStreamCache(
             _cacheUsageBytes.value = measureDiskUsageBytes()
 
             launch {
-                settingsStore.exoPlayerCacheEnabled.collectLatest { isEnabled ->
+                settingsStore.streamCacheEnabled.collectLatest { isEnabled ->
                     enabled = isEnabled
                 }
             }
             launch {
-                settingsStore.exoPlayerCacheMaxBytes.collectLatest { limit ->
+                settingsStore.streamCacheMaxBytes.collectLatest { limit ->
                     applyMaxBytes(limit)
                 }
             }

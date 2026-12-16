@@ -40,6 +40,9 @@ final class AppBootstrap {
     private func perform() async {
         NSLog("APP_BOOTSTRAP started")
         let container = IosContainer.companion.shared
+        // The stream cache (#974): delete files nothing refers to, once, before
+        // playback starts. It runs under the store's lock and keeps active keys.
+        Task { _ = try? await container.streamCache.sweepOrphans() }
 
         // The installer must be set BEFORE the plugins load:
         // IosJsRuntime.initialize() only loads the resolvers when it's present.

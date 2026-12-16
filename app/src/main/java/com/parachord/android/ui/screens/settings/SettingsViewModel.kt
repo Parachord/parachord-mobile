@@ -563,22 +563,22 @@ class SettingsViewModel constructor(
         viewModelScope.launch { settingsStore.setPlaybackSpatial(enabled) }
     }
 
-    // ── Stream Cache (ExoPlayer; Subsonic & Amazon Music only) ───────
+    // ── Stream Cache (Subsonic & Amazon Music only; ExoPlayer SimpleCache) ───
 
-    val streamCacheEnabled: StateFlow<Boolean> = settingsStore.exoPlayerCacheEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.DEFAULT_EXOPLAYER_CACHE_ENABLED)
+    val streamCacheEnabled: StateFlow<Boolean> = settingsStore.streamCacheEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.DEFAULT_STREAM_CACHE_ENABLED)
 
-    val streamCacheMaxBytes: StateFlow<Long> = settingsStore.exoPlayerCacheMaxBytes
+    val streamCacheMaxBytes: StateFlow<Long> = settingsStore.streamCacheMaxBytes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.PlaybackCacheLimitPreset.DEFAULT.bytes)
 
     val streamCacheUsageBytes: StateFlow<Long> = exoPlayerStreamCache.cacheUsageBytes
 
     fun setStreamCacheEnabled(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.setExoPlayerCacheEnabled(enabled) }
+        viewModelScope.launch { settingsStore.setStreamCacheEnabled(enabled) }
     }
 
     fun setStreamCacheMaxBytes(maxBytes: Long) {
-        viewModelScope.launch { settingsStore.setExoPlayerCacheMaxBytes(maxBytes) }
+        viewModelScope.launch { settingsStore.setStreamCacheMaxBytes(maxBytes) }
     }
 
     fun refreshStreamCacheUsage() {

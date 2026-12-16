@@ -11,7 +11,7 @@ class PlaybackCacheTest {
 
     @Test
     fun defaultsAreDisabledAnd250Mb() {
-        assertFalse(DEFAULT_EXOPLAYER_CACHE_ENABLED)
+        assertFalse(DEFAULT_STREAM_CACHE_ENABLED)
         assertEquals(PlaybackCacheLimitPreset.MB_250, PlaybackCacheLimitPreset.DEFAULT)
         assertEquals(250L * 1024L * 1024L, PlaybackCacheLimitPreset.DEFAULT.bytes)
         val settings = PlaybackCacheSettings()

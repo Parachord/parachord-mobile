@@ -423,6 +423,9 @@ class IosContainer private constructor() {
         )
     }
 
+    /** The stream cache for plug-in streams (#974); Swift's resource loader writes the bytes. */
+    val streamCache: IosStreamCache by lazy { IosStreamCache.create(settingsStore, appScope) }
+
     val appConfig: AppConfig by lazy {
         // Built-in app keys come from Info.plist (same mechanism as Android's
         // BuildConfig). The Last.fm API key powers metadata — album art,
