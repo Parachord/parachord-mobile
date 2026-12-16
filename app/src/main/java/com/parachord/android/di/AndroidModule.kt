@@ -1135,6 +1135,7 @@ val androidModule = module {
                 val libraryRepository: com.parachord.shared.repository.LibraryRepository = get()
                 val mixes: com.parachord.shared.repository.HistoryMixesRepository = get()
                 val stateHolder: com.parachord.android.playback.PlaybackStateHolder = get()
+                val recentContexts: com.parachord.shared.home.RecentContextsStore = get()
                 com.parachord.shared.car.RepositoryCarHome(
                     playlists = { playlistDao.getAllSync() },
                     collectionTracks = { trackDao.getAll().first() },
@@ -1144,6 +1145,7 @@ val androidModule = module {
                     freshDrops = { get<com.parachord.shared.home.HomeSources>().freshDrops.first() },
                     criticalDarlings = { get<com.parachord.shared.home.HomeSources>().criticalDarlings.first() },
                     loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
+                    recentContexts = { recentContexts.entries.value },
                     queues = com.parachord.shared.home.HomeQueues(
                         lovedTracks = {
                             com.parachord.shared.repository.recentLoves(
@@ -1338,6 +1340,7 @@ val androidModule = module {
             pluginIsOn = { id, isMeta, needsAccount -> androidPluginIsOn(settings, id, isMeta, needsAccount) },
             notPlaying = get<com.parachord.shared.plugin.PluginStatusStore>().notPlaying,
             limits = get<com.parachord.shared.plugin.PluginStatusStore>().limits,
+            recentContexts = get<com.parachord.shared.home.RecentContextsStore>().entries,
         )
     }
     // Listeners' people (similar_users_cache.json). Explicit `single {}`

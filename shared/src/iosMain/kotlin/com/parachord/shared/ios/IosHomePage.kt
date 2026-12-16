@@ -408,6 +408,8 @@ private fun tile(tile: JumpTile, art: JumpTileArt, playlistArt: (String) -> Stri
             kind = JUMP_KIND_MIX, targetId = tile.mix.id, targetName = tile.mix.title,
             targetArtist = tile.mix.resolverName.orEmpty(), targetUrl = tile.mix.url,
         )
+        // Placeholder until Task 8: no kind, so a tap opens nothing.
+        is JumpTile.UnsavedPlaylist -> base
     }
 }
 

@@ -2186,6 +2186,7 @@ class IosContainer private constructor() {
                 freshDrops = { homeSources.freshDrops.first() },
                 criticalDarlings = { homeSources.criticalDarlings.first() },
                 loadFeeds = { homeSources.loadFeeds(force = false) },
+                recentContexts = { recentContextsStore.entries.value },
                 queues = homeQueues,
             ),
             // For You, on the car: the same cached page and the same shared
@@ -2856,6 +2857,7 @@ class IosContainer private constructor() {
             playingContext = homePlayingContext,
             isPlaying = homeIsPlaying,
             pluginIsOn = ::iosPluginIsOn,
+            recentContexts = recentContextsStore.entries,
             scope = appScope,
         )
     }

@@ -141,6 +141,8 @@ fun HomeScreen(
             is JumpTile.Mix -> onOpenServicePlaylist(
                 tile.mix.url, tile.mix.title, tile.mix.resolverName.orEmpty(), tile.mix.imageUrl,
             )
+            // Placeholder until Task 7 opens the weekly or service playlist page.
+            is JumpTile.UnsavedPlaylist -> {}
         }
     }
 

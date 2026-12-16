@@ -47,6 +47,8 @@ class HomeQueues(
         is JumpTile.Loves -> loves()
         is JumpTile.Album -> album(tile.album.album, tile.album.artist)
         is JumpTile.Mix -> mix(tile.mix)
+        // Placeholder until Task 6 plays an unsaved weekly or service playlist.
+        is JumpTile.UnsavedPlaylist -> HomeQueue.Empty
     }
 
     /**
