@@ -73,7 +73,14 @@ class StaleStreamRecovery(
             return ReaskResult.CouldNotAsk
         }
         val fresh = recoveredStreamSource(failed, answered) ?: return ReaskResult.NothingNew
-        saveRecovered(trackKey, failed, fresh)
+        try {
+            saveRecovered(trackKey, failed, fresh)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Best-effort: playing the fresh source comes first.
+            Log.w(TAG, "Saving $pluginId's fresh source for \"$title\" failed: ${e::class.simpleName}")
+        }
         Log.i(TAG, "$pluginId has a fresh source for \"$title\"")
         return ReaskResult.Recovered(fresh)
     }
@@ -96,7 +103,14 @@ class StaleStreamRecovery(
         if (!attempts.begin(key)) return PreflightResult.Gone(couldNotAsk = false)
         return when (val result = reask(trackKey, failed, pluginId, artist, title, album)) {
             is ReaskResult.Recovered -> {
-                val newUrl = streamUrlFor(result.source)
+                val newUrl = try {
+                    streamUrlFor(result.source)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "No stream URL from $pluginId for \"$title\": ${e::class.simpleName}")
+                    null
+                }
                 if (newUrl != null && PluginStreamUrl.isPlayable(newUrl)) {
                     PreflightResult.Play(newUrl, result.source)
                 } else {
@@ -104,7 +118,7 @@ class StaleStreamRecovery(
                 }
             }
             ReaskResult.NothingNew -> {
-                attempts.markAsked(key)
+                attempts.markAsked(key) // begin already took the key; kept to name the outcome
                 PreflightResult.Gone(couldNotAsk = false)
             }
             ReaskResult.CouldNotAsk -> PreflightResult.Gone(couldNotAsk = true)

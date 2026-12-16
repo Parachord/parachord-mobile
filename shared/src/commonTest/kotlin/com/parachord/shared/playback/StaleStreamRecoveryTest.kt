@@ -37,6 +37,7 @@ class StaleStreamRecoveryTest {
 
     private class Harness(
         probe: StreamUrlProbe,
+        saveThrows: Boolean = false,
         answer: suspend () -> ResolvedSource?,
     ) {
         var asked = 0
@@ -45,13 +46,18 @@ class StaleStreamRecoveryTest {
             probe = probe,
             attempts = StaleSourceAttempts(),
             resolveSingle = { _, _, _, _ -> asked++; answer() },
-            saveRecovered = { _, failed, fresh -> saved += failed to fresh },
+            saveRecovered = { _, failed, fresh ->
+                saved += failed to fresh
+                if (saveThrows) error("disk full")
+            },
         )
     }
 
-    private suspend fun Harness.check(streamUrl: String? = newUrl) = recovery.checkBeforePlay(
+    private suspend fun Harness.check(
+        streamUrlFor: suspend (ResolvedSource) -> String? = { newUrl },
+    ) = recovery.checkBeforePlay(
         url = oldUrl, trackKey = trackKey, failed = failed, pluginId = plugin, trackId = trackId,
-        artist = "Artist", title = "Title", album = null, streamUrlFor = { streamUrl },
+        artist = "Artist", title = "Title", album = null, streamUrlFor = streamUrlFor,
     )
 
     private suspend fun Harness.fail(kind: StreamFailureKind, online: Boolean = true) = recovery.onFailure(
@@ -96,9 +102,9 @@ class StaleStreamRecoveryTest {
     @Test fun `fresh source without a url`() = runTest {
         val fresh = source("new")
         val h = Harness(probe("application/xml")) { fresh }
-        assertEquals(PreflightResult.NoUrlForFresh(fresh), h.check(streamUrl = null))
+        assertEquals(PreflightResult.NoUrlForFresh(fresh), h.check { null })
         val h2 = Harness(probe("application/xml")) { fresh }
-        assertEquals(PreflightResult.NoUrlForFresh(fresh), h2.check(streamUrl = "http://h/insecure"))
+        assertEquals(PreflightResult.NoUrlForFresh(fresh), h2.check { "http://h/insecure" })
     }
 
     @Test fun `unknown verdict plays the original url`() = runTest {
@@ -142,5 +148,39 @@ class StaleStreamRecoveryTest {
     @Test fun `onFailure with a plug-in that throws fails the start`() = runTest {
         val h = Harness(probe("audio/mpeg")) { error("plug-in broke") }
         assertIs<StaleFailure.StartFailed>(h.fail(StreamFailureKind.GONE))
+    }
+
+    @Test fun `a save that throws still recovers`() = runTest {
+        val fresh = source("new")
+        val h = Harness(probe("application/xml"), saveThrows = true) { fresh }
+        assertEquals(
+            ReaskResult.Recovered(fresh),
+            h.recovery.reask(trackKey, failed, plugin, "Artist", "Title", null),
+        )
+        val h2 = Harness(probe("application/xml"), saveThrows = true) { fresh }
+        assertEquals(PreflightResult.Play(newUrl, fresh), h2.check())
+        assertEquals(1, h2.saved.size)
+    }
+
+    @Test fun `a stream url that throws is no url for the fresh source`() = runTest {
+        val fresh = source("new")
+        val h = Harness(probe("application/xml")) { fresh }
+        assertEquals(PreflightResult.NoUrlForFresh(fresh), h.check { error("plug-in broke") })
+    }
+
+    @Test fun `clearTrack leaves a track whose id only starts the same`() = runTest {
+        val attempts = StaleSourceAttempts()
+        attempts.begin("t1|subsonic")
+        attempts.begin("t10|subsonic")
+        attempts.clearTrack("t1")
+        assertEquals(true, attempts.begin("t1|subsonic"))
+        assertEquals(false, attempts.begin("t10|subsonic"))
+    }
+
+    @Test fun `a recovering check keeps the attempt taken`() = runTest {
+        val h = Harness(probe("application/xml")) { source("new") }
+        assertIs<PreflightResult.Play>(h.check())
+        assertEquals(PreflightResult.Gone(couldNotAsk = false), h.check())
+        assertEquals(1, h.asked)
     }
 }
