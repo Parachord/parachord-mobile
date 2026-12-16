@@ -110,7 +110,7 @@
 
 - [ ] **Step 2: Run them to confirm they fail**
 
-  Run: `cd <worktree> && ./gradlew :shared:testDebugUnitTest --tests '*RecentContextsTest*'` (use `:shared:testDebugUnitTest` if `jvmTest` isn't a task here).
+  Run: `cd <worktree> && ./gradlew :shared:testDebugUnitTest --tests '*RecentContextsTest*'`.
   Expected: compilation fails, because `RecentContexts` isn't defined.
 
 - [ ] **Step 3: Implement `RecentContexts.kt`**
