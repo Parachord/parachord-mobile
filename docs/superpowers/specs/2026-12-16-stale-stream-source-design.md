@@ -34,7 +34,7 @@ On desktop, a third of one user's cached sources and 19 of 25 sampled Collection
 1. A track whose saved plug-in id is dead plays the plug-in's current source, usually without the person seeing a failure.
 2. The new id replaces the dead one everywhere the app saved it, so the next play doesn't pay for the recovery again.
 3. Android and iOS behave the same, with the decisions in `shared/commonMain`.
-4. When there is no new source, the track plays from its next source; if there is none, the person is told what happened (the new message), not "couldn't decode".
+4. When there is no new source, the track plays from its next source, without a notice; if there is none, the person is told what happened (the new message), not "couldn't decode".
 
 ## Non-goals
 
@@ -201,8 +201,10 @@ They swap exactly the dead placeholder (`pluginTrackUrl(pluginId, oldId)` → `p
 - the error path sees a stale-kind failure (`recoversStaleSource` holds) whose attempt is already used.
 
 All three are handled the way each app already handles a refused embed:
-- **Android:** `playFromOtherSource(track, excluded = pluginId, advancing)`, with the "Playing via X instead" toast (`PlaybackMessages.playingViaInstead`). When nothing else can play it, the shared `unplayableTrackOutcome` with `PlayFailure.EMBED_REFUSED` and `refusedMessage = staleStreamSourceMessage(serviceName)`. That's skipped while advancing or in a spinoff, and stopped on otherwise. Same shape as `playAfterEmbedRefused`.
-- **iOS:** `playPluginStream` returns `.next`, so `PlaybackRouter.play(ranked:)` tries the next ranked source, with `onRefused` reporting it as the SoundCloud and Bandcamp embeds do. When no source is left, the existing no-playable-source outcome shows `staleStreamSourceMessage`.
+- **Android:** `playFromOtherSource(track, excluded = pluginId, advancing)`, with **no notice**. When nothing else can play it, the shared `unplayableTrackOutcome` with `PlayFailure.EMBED_REFUSED` and `refusedMessage = staleStreamSourceMessage(serviceName)`. That's skipped while advancing or in a spinoff, and stopped on otherwise. Same shape as `playAfterEmbedRefused`.
+- **iOS:** `playPluginStream` returns `.next`, so `PlaybackRouter.play(ranked:)` tries the next ranked source, with **no notice** (no `onRefused` call). When no source is left, the existing no-playable-source outcome shows `staleStreamSourceMessage`.
+
+The fall-through is silent on purpose (the person's call, 2026-12-16). Nobody picked the plug-in's source: the app plays the best available one by the person's priorities, and a source whose server no longer has the track simply isn't available. The embeds' "<Service> can't play this track here. Playing via X." notice (`PlaybackMessages.playingViaInstead`) is not used. The log line records that the server's copy was gone (redacted, no URL). The stale message appears only when nothing else plays.
 
 The rule that `NothingNew` and an already-used stale attempt both mean "refused, try the next source" is one shared function, so both apps call it rather than each deciding.
 
