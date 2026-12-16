@@ -135,6 +135,7 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
     private var fetches: [Int: Fetch] = [:]
     private var seqArrived: Int64 = 0
     private var seqDone = false
+    private var pumpScheduled = false
     private var diskBytes: Int64 = 0
     private var netBytes: Int64 = 0
     private var chain: Task<Void, Never>?
@@ -302,7 +303,10 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         }
     }
 
-    /// Works through the job's pieces: disk pieces now, the first missing piece by a fetch.
+    /// Works through the job's pieces: disk pieces one chunk per queue turn
+    /// (so a cancel or a seek's new request is handled between chunks, and
+    /// AVFoundation isn't handed a whole file at once), the first missing
+    /// piece by a fetch.
     private func advance(_ job: Job) {
         while let piece = job.pieces.first {
             if let end = piece.end, job.offset >= end {
@@ -310,10 +314,15 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
                 continue
             }
             if piece.onDisk, writable, file != nil, let end = piece.end {
-                if !respondFromFile(job, upTo: end) {
-                    fileFailed()
-                    job.pieces = [Piece(start: job.offset, end: job.pieces.last?.end, onDisk: false)]
+                if respondFromFile(job, upTo: end) {
+                    queue.async {
+                        guard self.isActive(job) else { return }
+                        self.advance(job)
+                    }
+                    return
                 }
+                fileFailed()
+                job.pieces = [Piece(start: job.offset, end: job.pieces.last?.end, onDisk: false)]
                 continue
             }
             startFetch(job, to: piece.end)
@@ -340,8 +349,11 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
 
     // MARK: Sequential first play
 
+    /// Answers each waiting request with at most one chunk from the file; when
+    /// one is still behind the bytes that arrived, another turn follows.
     private func pumpSequential() {
         guard mode == .sequentialFirst else { return }
+        var behind = false
         for job in jobs {
             if job.request.contentInformationRequest != nil && !job.infoFilled {
                 guard totalLength != nil || seqDone else { continue }
@@ -354,7 +366,19 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
                 fileFailed()
                 return
             }
-            if let end, job.offset >= end { finishJob(job) } else if seqDone { finishJob(job) }
+            if job.offset < available {
+                behind = true
+            } else if let end, job.offset >= end {
+                finishJob(job)
+            }
+        }
+        if behind && !pumpScheduled {
+            pumpScheduled = true
+            queue.async {
+                self.pumpScheduled = false
+                guard !self.finished else { return }
+                self.pumpSequential()
+            }
         }
     }
 
@@ -375,8 +399,10 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
             kotlin { _ = try? await cache.recordComplete(key: key, totalLength: total, contentType: type) }
         }
         NSLog("STREAMCACHE %@ sequential complete, %lld bytes", logTag, seqArrived)
-        pumpSequential()
+        // The rest is on disk: waiting requests are served from it like a
+        // complete entry (`plan` runs after `recordComplete` in the chain).
         mode = writable ? .complete : .ranged
+        for job in jobs { serve(job) }
     }
 
     // MARK: URLSessionDataDelegate
@@ -544,18 +570,23 @@ final class StreamCacheLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessi
         }
     }
 
-    /// Answers the job from the file up to [end]. False on a read error or a short read.
+    /// Answers the job with one chunk (at most 512 KB) from the file, below [end].
+    /// False on a read error or a short read.
     private func respondFromFile(_ job: Job, upTo end: Int64) -> Bool {
         guard let file else { return false }
-        while job.offset < end {
-            let count = Int(min(Self.chunk, end - job.offset))
-            guard (try? file.seek(toOffset: UInt64(job.offset))) != nil,
-                  let data = try? file.read(upToCount: count), data.count == count else { return false }
-            job.request.dataRequest?.respond(with: data)
-            job.offset += Int64(count)
-            diskBytes += Int64(count)
-        }
+        guard job.offset < end else { return true }
+        let count = Int(min(Self.chunk, end - job.offset))
+        guard (try? file.seek(toOffset: UInt64(job.offset))) != nil,
+              let data = try? file.read(upToCount: count), data.count == count else { return false }
+        job.request.dataRequest?.respond(with: data)
+        job.offset += Int64(count)
+        diskBytes += Int64(count)
         return true
+    }
+
+    /// Still waiting for bytes: not finished, cancelled or replaced.
+    private func isActive(_ job: Job) -> Bool {
+        !finished && !job.request.isCancelled && !job.request.isFinished && jobs.contains { $0 === job }
     }
 
     /// A file error: drop the entry and pass the network through from here on.
