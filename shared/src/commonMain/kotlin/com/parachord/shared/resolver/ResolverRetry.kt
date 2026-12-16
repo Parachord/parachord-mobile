@@ -92,8 +92,12 @@ object ResolverRetry {
 
     /**
      * [existing] sources plus what a retry of some resolvers found. A retried
-     * resolver's source joins the list; when the list already has one for that
-     * resolver (a stored-ID hint), the hint stays and only takes the retry's
+     * resolver's source joins the list. When the list already has one for that
+     * resolver, a plug-in's retried source that names a different track id
+     * takes its place ([replacesSavedSource], #980: a music server that
+     * rescanned gave the track a new id, and the old one no longer plays).
+     * Otherwise the existing source stays (a stored-id hint for Spotify, Apple
+     * Music or SoundCloud is the track's own id) and only takes the retry's
      * artwork if it had none. Nothing is removed: a retry that misses or fails
      * leaves the existing sources as they were.
      */
@@ -101,10 +105,11 @@ object ResolverRetry {
         val byResolver = retried.sources.associateBy { it.resolver }
         val kept = existing.map { source ->
             val fresh = byResolver[source.resolver]
-            if (fresh != null && source.artworkUrl == null && fresh.artworkUrl != null) {
-                source.copy(artworkUrl = fresh.artworkUrl)
-            } else {
-                source
+            when {
+                fresh == null -> source
+                source.resolver !in STORED_ID_RESOLVERS && replacesSavedSource(source, fresh) -> fresh
+                source.artworkUrl == null && fresh.artworkUrl != null -> source.copy(artworkUrl = fresh.artworkUrl)
+                else -> source
             }
         }
         val have = existing.map { it.resolver }.toSet()

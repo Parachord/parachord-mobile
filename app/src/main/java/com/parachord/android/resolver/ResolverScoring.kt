@@ -28,6 +28,12 @@ class ResolverScoring constructor(
         preferredResolver: String? = null,
     ): ResolvedSource? = shared.selectBest(sources, preferredResolver)
 
+    /** [sources] ranked as [selectBest] ranks them: the floor and active filters, then priority. */
+    suspend fun selectRanked(
+        sources: List<ResolvedSource>,
+        preferredResolver: String? = null,
+    ): List<ResolvedSource> = shared.selectRanked(sources, preferredResolver)
+
     fun insertInCanonicalOrder(order: List<String>, newId: String): List<String> =
         shared.insertInCanonicalOrder(order, newId)
 }

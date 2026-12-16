@@ -140,15 +140,19 @@ class PluginStreamHandler(
     }
 
     /**
-     * The plugin's track id: the placeholder URL the resolved source carries
-     * (`subsonic:track:<id>`), else the cached source's `pluginTrackId`
-     * (Bandcamp's `trackIdFor` pattern — the track row has no column for it).
+     * The plugin's track id: the cached source's `pluginTrackId` for
+     * [resolver] first, else the placeholder URL the row carries
+     * (`subsonic:track:<id>`). The cache comes first because a stale-source
+     * recovery updates it (#980); a row may still carry the dead id. iOS reads
+     * in the same order.
      */
-    private suspend fun trackIdFor(track: TrackEntity, resolver: String): String? {
-        parsePluginTrackUrl(track.sourceUrl ?: "")?.let { (r, id) -> if (r == resolver) return id }
+    @androidx.annotation.VisibleForTesting
+    internal suspend fun trackIdFor(track: TrackEntity, resolver: String): String? {
         trackResolverCache.awaitLoaded()
-        return trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
-            ?.firstOrNull { it.resolver == resolver && !it.pluginTrackId.isNullOrEmpty() }
+        trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
+            ?.firstOrNull { it.resolver == resolver && !it.noMatch && !it.pluginTrackId.isNullOrEmpty() }
             ?.pluginTrackId
+            ?.let { return it }
+        return parsePluginTrackUrl(track.sourceUrl ?: "")?.let { (r, id) -> id.takeIf { r == resolver } }
     }
 }

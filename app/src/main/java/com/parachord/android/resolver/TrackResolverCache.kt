@@ -401,6 +401,20 @@ class TrackResolverCache constructor(
         Unit
     }
 
+    /**
+     * A plug-in named a new source for [key] after its saved one stopped
+     * playing (#980, shared `StaleStreamRecovery`): [fresh] takes the place of
+     * that resolver's entry ([com.parachord.shared.resolver.withReplacedSource]),
+     * the list is re-ranked, and it's stored and saved like any resolve.
+     */
+    suspend fun replaceSource(key: String, fresh: ResolvedSource) {
+        awaitLoaded()
+        val current = _trackSources.value[key].orEmpty()
+        val replaced = com.parachord.shared.resolver.withReplacedSource(current, fresh)
+        if (replaced === current) return
+        store(key, resolverScoring.selectRanked(replaced))
+    }
+
     /** The resolvers to ask again for [key] now, or null when none are due. */
     private fun dueRetry(key: String): Set<String>? = synchronized(pendingRetries) {
         pendingRetries[key]?.takeIf { nowMs() >= it.retryAtMs }?.failed
