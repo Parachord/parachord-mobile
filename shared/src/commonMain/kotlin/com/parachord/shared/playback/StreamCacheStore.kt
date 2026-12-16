@@ -74,11 +74,13 @@ class StreamCacheStore(
     suspend fun begin(key: String): StreamCacheStart = mutex.withLock {
         val idx = loaded()
         beginGenerations[key] = generation
+        val alreadyActive = (activeCounts[key] ?: 0) > 0
         activeCounts[key] = (activeCounts[key] ?: 0) + 1
         val file = fileName(key)
         val e = idx.entry(key)
-        if (e != null && e.mode == StreamCacheMode.SEQUENTIAL && !e.complete) {
+        if (!alreadyActive && e != null && e.mode == StreamCacheMode.SEQUENTIAL && !e.complete) {
             // A partial whole-file download can't be resumed: drop it, remember the mode.
+            // Not while another session on this key is still writing the file.
             idx.remove(key)
             safely { io.deleteFile(file) }
             idx.setInfo(key, null, e.contentType, StreamCacheMode.SEQUENTIAL)

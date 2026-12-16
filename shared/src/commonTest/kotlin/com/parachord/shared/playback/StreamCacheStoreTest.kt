@@ -158,6 +158,17 @@ class StreamCacheStoreTest {
     }
 
     @Test
+    fun beginKeepsPartialSequentialWhileAnotherSessionIsActive() = runTest {
+        val (store, io) = make()
+        store.begin("k")
+        store.setInfo("k", 100, null, StreamCacheMode.SEQUENTIAL)
+        store.recordWritten("k", 0, 50)
+        store.begin("k")
+        assertFalse(io.deleted.contains(store.fileName("k")))
+        assertEquals(50L, store.usageBytes.value)
+    }
+
+    @Test
     fun indexIsRestoredFromIo() = runTest {
         val idx = StreamCacheIndex(
             mapOf("k" to StreamCacheEntry(1000, "audio/flac", StreamCacheMode.RANGED, spans = listOf(ByteSpan(0, 10)))),
