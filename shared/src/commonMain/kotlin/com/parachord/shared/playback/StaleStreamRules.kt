@@ -1,0 +1,41 @@
+package com.parachord.shared.playback
+
+import com.parachord.shared.resolver.ResolvedSource
+
+/**
+ * The key a track's one stale-source recovery is remembered under: per track
+ * and plug-in, for the session. Null when there is nothing to ask about.
+ */
+fun staleSourceAttemptKey(trackId: String?, artist: String?, title: String?, pluginId: String?): String? {
+    if (trackId.isNullOrBlank() || artist.isNullOrBlank() || title.isNullOrBlank() || pluginId.isNullOrBlank()) return null
+    return "$trackId|$pluginId"
+}
+
+/** Why a stream URL could not be played. */
+enum class StreamFailureKind { NOT_AUDIO, GONE, AUTH, NETWORK, OTHER }
+
+/** Only a server that answered without audio is a stale id; offline never is. */
+fun recoversStaleSource(kind: StreamFailureKind, online: Boolean): Boolean =
+    online && (kind == StreamFailureKind.NOT_AUDIO || kind == StreamFailureKind.GONE)
+
+/** What re-asking the plug-in for a track produced. */
+sealed interface ReaskResult {
+    data class Recovered(val source: ResolvedSource) : ReaskResult
+    data object NothingNew : ReaskResult
+    data object CouldNotAsk : ReaskResult
+}
+
+/** What a stale-source failure does next. */
+sealed interface StaleFailure {
+    data class Replay(val source: ResolvedSource) : StaleFailure
+    data object NextSource : StaleFailure
+    data object StartFailed : StaleFailure
+}
+
+/** [reask] is null when this track's one attempt was already used. */
+fun staleFailureFor(reask: ReaskResult?): StaleFailure = when (reask) {
+    null -> StaleFailure.NextSource
+    is ReaskResult.Recovered -> StaleFailure.Replay(reask.source)
+    ReaskResult.NothingNew -> StaleFailure.NextSource
+    ReaskResult.CouldNotAsk -> StaleFailure.StartFailed
+}
