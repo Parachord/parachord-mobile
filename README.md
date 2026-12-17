@@ -231,7 +231,7 @@ Release builds require a keystore; the CI workflow handles signing and publishin
 
 #### Keeping your data between builds
 
-- **The debug build is its own app.** It installs as `com.parachord.android.debug`, next to the release `com.parachord.android`, with its own data. Development never touches a release install.
+- **The debug build is its own app.** It installs as `com.parachord.android.debug` ("Parachord Debug"), next to the release `com.parachord.android` ("Parachord"), with its own data. Development never touches a release install.
 - **`installDebug` keeps the app's data** (collection, playlists, settings, sign-ins). You lose it only in two cases:
   - you uninstall the app;
   - the signing key changes. Debug builds are signed with your machine's `~/.android/debug.keystore`, and Android refuses an update signed with another key, so you'd have to uninstall. If you build on more than one machine, copy the same `debug.keystore` to each.
