@@ -4,7 +4,7 @@ import com.parachord.shared.resolver.ResolvedSource
 
 /**
  * The key a track's one stale-source recovery is remembered under: per track
- * and plug-in, for the session. Null when there is nothing to ask about.
+ * and plug-in, while the app runs. Null when there is nothing to ask about.
  */
 fun staleSourceAttemptKey(trackId: String?, artist: String?, title: String?, pluginId: String?): String? {
     if (trackId.isNullOrBlank() || artist.isNullOrBlank() || title.isNullOrBlank() || pluginId.isNullOrBlank()) return null
