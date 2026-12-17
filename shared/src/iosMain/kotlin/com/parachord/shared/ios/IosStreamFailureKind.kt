@@ -9,6 +9,14 @@ const val AV_ERROR_FILE_FORMAT_NOT_RECOGNIZED = -11828L
 const val AV_ERROR_FAILED_TO_PARSE = -11829L
 
 /**
+ * AVFoundation's "server not correctly configured" (`AVErrorServerIncorrectlyConfigured`):
+ * what AVPlayer reports for a 200 error page from a server that doesn't serve
+ * byte ranges. Such a server can't play on AVPlayer anyway, so it's read as not
+ * audio (one re-ask per track and plug-in at most), but only with no HTTP status.
+ */
+const val AV_ERROR_SERVER_INCORRECTLY_CONFIGURED = -11850L
+
+/**
  * How AVPlayer reports a 404 for a plain URL: `NSURLErrorFileDoesNotExist`
  * over CoreMedia's `-12938`, with no status in the item's error log (seen on
  * AVFoundation against a local server, Dec 2026).
@@ -47,6 +55,8 @@ fun iosStreamFailureKind(
             (underlyingDomain == NS_OS_STATUS_ERROR_DOMAIN && underlyingCode == CORE_MEDIA_HTTP_404) ->
             StreamFailureKind.GONE
         isNotAudio(domain, code) || isNotAudio(underlyingDomain, underlyingCode) -> StreamFailureKind.NOT_AUDIO
+        httpStatus == 0 && domain == AV_FOUNDATION_ERROR_DOMAIN && code == AV_ERROR_SERVER_INCORRECTLY_CONFIGURED ->
+            StreamFailureKind.NOT_AUDIO
         domain == NS_URL_ERROR_DOMAIN || underlyingDomain == NS_URL_ERROR_DOMAIN -> StreamFailureKind.NETWORK
         else -> StreamFailureKind.OTHER
     }

@@ -50,6 +50,12 @@ class IosStreamFailureKindTest {
     }
 
     @Test
+    fun `a server that can't serve byte ranges is not audio only with no status`() {
+        assertEquals("NOT_AUDIO", kind(domain = "AVFoundationErrorDomain", code = -11850, underlyingDomain = "NSOSStatusErrorDomain", underlyingCode = -12939))
+        assertEquals("OTHER", kind(status = 500, domain = "AVFoundationErrorDomain", code = -11850))
+    }
+
+    @Test
     fun `a URL loading error is the network`() {
         assertEquals("NETWORK", kind(domain = "NSURLErrorDomain", code = -1009))
         assertEquals("NETWORK", kind(domain = "AVFoundationErrorDomain", code = -11800, underlyingDomain = "NSURLErrorDomain", underlyingCode = -1001))
