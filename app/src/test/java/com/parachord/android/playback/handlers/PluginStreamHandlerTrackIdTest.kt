@@ -11,12 +11,14 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * [PluginStreamHandler.trackIdFor] reads the source cache's `pluginTrackId`
- * first, then the row's placeholder (#980): a recovery updates the cache, so a
- * row still saved with a dead id plays the fresh one. iOS reads in this order.
+ * [PluginStreamHandler.playSourceFor] reads the row's placeholder first, the
+ * source cache only when the row has none (#980). The cache is keyed by title
+ * and artist, so cache-first could play another album's recording; a recovery
+ * heals the row, so the fresh id still plays next time.
  */
 class PluginStreamHandlerTrackIdTest {
 
@@ -32,26 +34,62 @@ class PluginStreamHandlerTrackIdTest {
         return PluginStreamHandler(mockk<PluginManager>(relaxed = true), cache, audioOnlyRecovery())
     }
 
-    private fun subsonic(id: String) = ResolvedSource(
+    private fun subsonic(id: String, fields: Map<String, String>? = null) = ResolvedSource(
         url = "subsonic:track:$id", sourceType = "subsonic", resolver = "subsonic",
-        pluginTrackId = id, confidence = 0.95,
+        pluginTrackId = id, confidence = 0.95, pluginFields = fields,
     )
 
+    private val key = trackKey(track.title, track.artist)
+
     @Test
-    fun `trackIdFor prefers the cache`() = runTest {
-        val h = handler(mapOf(trackKey(track.title, track.artist) to listOf(subsonic("new"))))
-        assertEquals("new", h.trackIdFor(track, "subsonic"))
+    fun `the row's id wins over a different cached id`() = runTest {
+        val play = handler(mapOf(key to listOf(subsonic("new", mapOf("suffix" to "flac")))))
+            .playSourceFor(track, "subsonic")!!
+        assertEquals("old", play.trackId)
+        assertNull("another id's fields don't ride along", play.fields)
+        assertEquals("the failed source names the id that played", "old", play.played.pluginTrackId)
+        assertEquals("subsonic:track:old", play.played.url)
     }
 
     @Test
-    fun `trackIdFor uses the row id with no cache entry`() = runTest {
-        assertEquals("old", handler(emptyMap()).trackIdFor(track, "subsonic"))
+    fun `the cache entry's fields ride along when its id is the row's`() = runTest {
+        val cached = subsonic("old", mapOf("suffix" to "flac"))
+        val play = handler(mapOf(key to listOf(cached))).playSourceFor(track, "subsonic")!!
+        assertEquals("old", play.trackId)
+        assertEquals(cached, play.fields)
+        assertEquals(cached, play.played)
     }
 
     @Test
-    fun `trackIdFor ignores another plug-in's cached id`() = runTest {
+    fun `the cache is used when the row has no placeholder`() = runTest {
+        val cached = subsonic("new")
+        val play = handler(mapOf(key to listOf(cached))).playSourceFor(track.copy(sourceUrl = null), "subsonic")!!
+        assertEquals("new", play.trackId)
+        assertEquals(cached, play.played)
+    }
+
+    @Test
+    fun `the row id plays with no cache entry`() = runTest {
+        assertEquals("old", handler(emptyMap()).playSourceFor(track, "subsonic")?.trackId)
+    }
+
+    @Test
+    fun `nothing names an id`() = runTest {
+        assertNull(handler(emptyMap()).playSourceFor(track.copy(sourceUrl = null), "subsonic"))
+    }
+
+    @Test
+    fun `another plug-in's cached id is ignored`() = runTest {
         val other = subsonic("x").copy(resolver = "plex", sourceType = "plex", url = "plex:track:x")
-        val h = handler(mapOf(trackKey(track.title, track.artist) to listOf(other)))
-        assertEquals("old", h.trackIdFor(track, "subsonic"))
+        assertEquals("old", handler(mapOf(key to listOf(other))).playSourceFor(track, "subsonic")?.trackId)
+    }
+
+    @Test
+    fun `two rows with the same title and artist each play their own id`() = runTest {
+        val h = handler(mapOf(key to listOf(subsonic("album-a"))))
+        val a = track.copy(id = "a", album = "Amnesiac", sourceUrl = "subsonic:track:album-a")
+        val b = track.copy(id = "b", album = "I Might Be Wrong", sourceUrl = "subsonic:track:album-b")
+        assertEquals("album-a", h.playSourceFor(a, "subsonic")?.trackId)
+        assertEquals("album-b", h.playSourceFor(b, "subsonic")?.trackId)
     }
 }

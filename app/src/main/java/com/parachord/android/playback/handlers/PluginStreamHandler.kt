@@ -54,14 +54,13 @@ class PluginStreamHandler(
 
         // The `track` desktop hands the plugin: the plugin's own result
         // record (its fields, e.g. Plex's `plexPartKey`), with the id under
-        // the `<resolverId>Id` convention (`subsonicId`). The source may be a
-        // library row's (#872), which `trackSources` lays over the resolved
-        // ones. Its fields and its id come from the one cache entry; the row's
-        // placeholder only when the cache has none for this plug-in.
-        val source = cachedSourceFor(track, resolver)
-        val trackId = pluginTrackIdOf(source, resolver)
-            ?: rowTrackIdFor(track, resolver)
+        // the `<resolverId>Id` convention (`subsonicId`). The row's id first;
+        // the cache (keyed by title and artist only) when the row has none
+        // ([playSourceFor]).
+        val play = playSourceFor(track, resolver)
             ?: throw PluginStreamStartException(settingsMessage)
+        val trackId = play.trackId
+        val source = play.fields
 
         // A failed getStreamUrl (the plugin threw, timed out) is a resolver
         // that couldn't answer, not a settings problem: the generic
@@ -85,9 +84,9 @@ class PluginStreamHandler(
 
         // A dead id (a server rescan, #980): one HEAD before the player gets
         // the URL; a gone answer re-asks the plug-in once for this track. The
-        // failed source names the dead id even with no cache entry (the row's
-        // placeholder), so a recovery rewrites the saved rows and the queue.
-        val failed = source ?: rowSourceFor(track, resolver, trackId)
+        // failed source names the id that played, so a recovery rewrites the
+        // saved rows and the queue.
+        val failed = play.played
         val preflight = staleStreamRecovery.checkBeforePlay(
             url = url,
             trackKey = trackKey(track.title, track.artist),
@@ -129,16 +128,14 @@ class PluginStreamHandler(
     /**
      * ExoPlayer failed [track]'s plug-in stream before it played (#980): the
      * shared [StaleStreamRecovery.onFailure] decides, re-asking the plug-in
-     * once for a stale-kind failure. The failed source is the one the play
-     * used (the cache entry, else the row's placeholder), so a recovery
-     * rewrites the saved rows and the queue. Null leaves the failure to the
-     * player's existing handling.
+     * once for a stale-kind failure. The failed source names the id the play
+     * used ([playSourceFor]), so a recovery rewrites the saved rows and the
+     * queue. Null leaves the failure to the player's existing handling.
      */
     suspend fun recoverAfterPlayerError(track: TrackEntity, kind: StreamFailureKind, online: Boolean): StaleFailure? {
         val resolver = track.resolver ?: return null
         if (pluginManager.html5StreamPlugin(resolver) == null) return null
-        val failed = cachedSourceFor(track, resolver)
-            ?: rowTrackIdFor(track, resolver)?.let { rowSourceFor(track, resolver, it) }
+        val failed = playSourceFor(track, resolver)?.played
         return staleStreamRecovery.onFailure(
             kind = kind,
             online = online,
@@ -211,14 +208,26 @@ class PluginStreamHandler(
     }
 
     /**
-     * The plugin's track id: the cached source's id for [resolver] first, else
-     * the placeholder URL the row carries (`subsonic:track:<id>`). The cache
-     * comes first because a stale-source recovery updates it (#980); a row may
-     * still carry the dead id. iOS reads in the same order.
+     * What a play of [track] on [resolver] uses (#980). The row's placeholder
+     * (`subsonic:track:<id>`) first: the cache is keyed by title and artist
+     * only, so its id may be another album's recording of the same track. The
+     * cache entry's fields ride along only when its id is the row's. With no
+     * placeholder for this plug-in, the cache entry. A recovery heals the row,
+     * the queue and the current track, so the row names the fresh id next time.
+     * Null when neither names an id.
      */
     @androidx.annotation.VisibleForTesting
-    internal suspend fun trackIdFor(track: TrackEntity, resolver: String): String? =
-        pluginTrackIdOf(cachedSourceFor(track, resolver), resolver) ?: rowTrackIdFor(track, resolver)
+    internal suspend fun playSourceFor(track: TrackEntity, resolver: String): PluginPlaySource? {
+        val cached = cachedSourceFor(track, resolver)
+        val rowId = rowTrackIdFor(track, resolver)
+        if (rowId != null) {
+            val fields = cached?.takeIf { pluginTrackIdOf(it, resolver) == rowId }
+            return PluginPlaySource(rowId, fields, fields ?: rowSourceFor(track, resolver, rowId))
+        }
+        if (cached == null) return null
+        val cachedId = pluginTrackIdOf(cached, resolver) ?: return null
+        return PluginPlaySource(cachedId, cached, cached)
+    }
 
     /**
      * The cache's one source for [resolver] that names a plug-in track id,
@@ -234,13 +243,21 @@ class PluginStreamHandler(
     private fun rowTrackIdFor(track: TrackEntity, resolver: String): String? =
         parsePluginTrackUrl(track.sourceUrl ?: "")?.let { (r, id) -> id.takeIf { r == resolver } }
 
-    /** The row's placeholder as a source, so a recovery knows which id died; null when the row names none. */
-    private fun rowSourceFor(track: TrackEntity, resolver: String, trackId: String): ResolvedSource? {
-        val url = track.sourceUrl ?: return null
-        if (rowTrackIdFor(track, resolver) != trackId) return null
-        return ResolvedSource(url = url, sourceType = resolver, resolver = resolver, pluginTrackId = trackId)
-    }
+    /** The row's placeholder as a source, so a recovery knows which id died. */
+    private fun rowSourceFor(track: TrackEntity, resolver: String, trackId: String): ResolvedSource =
+        ResolvedSource(url = track.sourceUrl.orEmpty(), sourceType = resolver, resolver = resolver, pluginTrackId = trackId)
 }
+
+/**
+ * A plug-in play's source ([PluginStreamHandler.playSourceFor]): the plug-in
+ * [trackId] to play, the cache entry whose plug-in [fields] go with it (null =
+ * built from the row), and the source [played] names that id for a recovery.
+ */
+internal data class PluginPlaySource(
+    val trackId: String,
+    val fields: ResolvedSource?,
+    val played: ResolvedSource,
+)
 
 /**
  * An `html5Stream` plug-in's stream is gone (#980) and the plug-in had nothing

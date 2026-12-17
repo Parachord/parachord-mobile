@@ -204,15 +204,36 @@ class PluginStreamHandlerPreflightTest {
     }
 
     @Test
-    fun `the track id and plug-in fields come from the same cache entry`() = runTest {
+    fun `the cache entry's plug-in fields go with the row's id`() = runTest {
         sources.value = mapOf(
-            trackKey(track.title, track.artist) to listOf(subsonic("new", mapOf("suffix" to "flac"))),
+            trackKey(track.title, track.artist) to listOf(subsonic("old", mapOf("suffix" to "flac"))),
         )
         handler().createMediaItem(track)
         val json = askedJson.single()
-        assertTrue(json, json.contains(""""subsonicId":"new""""))
-        assertTrue(json, json.contains(""""id":"new""""))
+        assertTrue(json, json.contains(""""subsonicId":"old""""))
+        assertTrue(json, json.contains(""""id":"old""""))
         assertTrue(json, json.contains(""""suffix":"flac""""))
+    }
+
+    @Test
+    fun `a cached id other than the row's is not played — nor are its fields sent`() = runTest {
+        sources.value = mapOf(
+            trackKey(track.title, track.artist) to listOf(subsonic("other", mapOf("suffix" to "flac"))),
+        )
+        handler().createMediaItem(track)
+        val json = askedJson.single()
+        assertTrue(json, json.contains(""""subsonicId":"old""""))
+        assertTrue(json, !json.contains("other"))
+        assertTrue(json, !json.contains("flac"))
+    }
+
+    @Test
+    fun `a recovery after a row-first play names the row's id as failed`() = runTest {
+        sources.value = mapOf(trackKey(track.title, track.artist) to listOf(subsonic("other")))
+        verdicts[oldUrl] = HttpStatusCode.NotFound
+        answer = subsonic("new")
+        handler().createMediaItem(track)
+        assertEquals("old", saved.single().first?.pluginTrackId)
     }
 
     @Test
