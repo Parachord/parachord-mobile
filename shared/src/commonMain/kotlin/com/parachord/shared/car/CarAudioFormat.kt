@@ -1,15 +1,30 @@
 package com.parachord.shared.car
 
+import com.parachord.shared.playback.drm.PlaybackQualityTier
+import com.parachord.shared.playback.drm.forStream
+import com.parachord.shared.playback.drm.isDolbyAtmosStream
+import com.parachord.shared.playback.drm.isDolbyAudioStream
+import com.parachord.shared.playback.drm.isImmersiveOtherStream
+
 private const val SPATIAL_AUDIO_LARGE_ICON = "ic_car_spatial_audio_large"
 private const val SPATIAL_AUDIO_SMALL_ICON = "ic_car_spatial_audio_small"
+private const val QUALITY_HD_LARGE_ICON = "ic_car_fmt_quality_hd"
+private const val QUALITY_HD_SMALL_ICON = "ic_car_fmt_small_hd"
+private const val QUALITY_HIGH_LARGE_ICON = "ic_car_fmt_quality_high"
+private const val QUALITY_STANDARD_LARGE_ICON = "ic_car_fmt_quality_standard"
+private const val QUALITY_SAVER_LARGE_ICON = "ic_car_fmt_quality_saver"
 
 /**
  * Audio-format attribution for Now Playing on Android Auto and Android
  * Automotive OS ("Indicate audio format", Android for Cars).
  *
- * Pure and shared: Android maps this onto the currently playing `MediaItem`'s
- * `MediaMetadata.extras` (`KEY_IMMERSIVE_AUDIO`,
- * `KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI`,
+ * Pure and shared: classification delegates to Settings' [PlaybackQualityTier]
+ * scale ([PlaybackQualityTier.forStream]) plus separate spatial/surround
+ * detection (`isDolbyAtmosStream`, `isImmersiveOtherStream`, `isDolbyAudioStream`).
+ * Android combines this with the playing source's resolver via
+ * [carNowPlayingFormatFor] and maps the resulting [CarNowPlayingFormat] onto
+ * the currently playing `MediaItem`'s `MediaMetadata.extras`
+ * (`KEY_IMMERSIVE_AUDIO`, `KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI`,
  * `KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI`). iOS / CarPlay has no
  * equivalent `MPNowPlayingInfoCenter` format-attribution API.
  *
@@ -22,27 +37,31 @@ enum class CarAudioFormat(
      * (`METADATA_VALUE_ATTRIBUTE_PRESENT`) so OEM audio processing does not
      * interfere with spatial/immersive playback. True for Dolby Atmos (E-AC-3
      * JOC / AC-4) and other spatial formats (MPEG-H); false for channel-based
-     * Dolby Audio (AC-3 / plain E-AC-3) and stereo.
+     * Dolby Audio (AC-3 / plain E-AC-3), lossless stereo, and lossy stereo.
      */
     val isImmersive: Boolean,
-    /** Drawable name for `KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI`, or null when none applies. */
+    /** Drawable suffix for composite source+quality icons (null when none applies). */
+    val qualityKey: String?,
+    /** Quality-only drawable name for `KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI`, or null when none applies. */
     val largeIconName: String?,
-    /** Drawable name for `KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI`, or null when none applies. */
+    /** Quality-only drawable name for `KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI`, or null when none applies. */
     val smallIconName: String?,
 ) {
-    /** Standard stereo, lossless, or unknown format — no car format extras. */
+    /** Unknown format or unknown lossy bitrate — no car quality badge. */
     NONE(
         isImmersive = false,
+        qualityKey = null,
         largeIconName = null,
         smallIconName = null,
     ),
 
     /**
      * Dolby Atmos (E-AC-3 JOC / AC-4): sets `KEY_IMMERSIVE_AUDIO` and our
-     * tintable Spatial Audio horizontal lockup and glyph.
+     * tintable Spatial Audio / Atmos indicator.
      */
     DOLBY_ATMOS(
         isImmersive = true,
+        qualityKey = "atmos",
         largeIconName = SPATIAL_AUDIO_LARGE_ICON,
         smallIconName = SPATIAL_AUDIO_SMALL_ICON,
     ),
@@ -54,6 +73,7 @@ enum class CarAudioFormat(
      */
     DOLBY_AUDIO(
         isImmersive = false,
+        qualityKey = null,
         largeIconName = null,
         smallIconName = null,
     ),
@@ -64,8 +84,41 @@ enum class CarAudioFormat(
      */
     IMMERSIVE_OTHER(
         isImmersive = true,
+        qualityKey = "spatial",
         largeIconName = SPATIAL_AUDIO_LARGE_ICON,
         smallIconName = SPATIAL_AUDIO_SMALL_ICON,
+    ),
+
+    /** [PlaybackQualityTier.MAX] (`HD`): lossless audio (or > 500 kbps). */
+    TIER_HD(
+        isImmersive = false,
+        qualityKey = "hd",
+        largeIconName = QUALITY_HD_LARGE_ICON,
+        smallIconName = QUALITY_HD_SMALL_ICON,
+    ),
+
+    /** [PlaybackQualityTier.HIGH] (`High`): lossy audio ≤ 500 kbps. */
+    TIER_HIGH(
+        isImmersive = false,
+        qualityKey = "high",
+        largeIconName = QUALITY_HIGH_LARGE_ICON,
+        smallIconName = null,
+    ),
+
+    /** [PlaybackQualityTier.STANDARD] (`Standard`): lossy audio ≤ 200 kbps. */
+    TIER_STANDARD(
+        isImmersive = false,
+        qualityKey = "standard",
+        largeIconName = QUALITY_STANDARD_LARGE_ICON,
+        smallIconName = null,
+    ),
+
+    /** [PlaybackQualityTier.SAVER] (`Data saver`): lossy audio ≤ 100 kbps. */
+    TIER_SAVER(
+        isImmersive = false,
+        qualityKey = "saver",
+        largeIconName = QUALITY_SAVER_LARGE_ICON,
+        smallIconName = null,
     ),
     ;
 
@@ -82,48 +135,135 @@ enum class CarAudioFormat(
     companion object {
         const val ICON_SPATIAL_AUDIO_LARGE = SPATIAL_AUDIO_LARGE_ICON
         const val ICON_SPATIAL_AUDIO_SMALL = SPATIAL_AUDIO_SMALL_ICON
+        const val ICON_QUALITY_HD_LARGE = QUALITY_HD_LARGE_ICON
+        const val ICON_QUALITY_HD_SMALL = QUALITY_HD_SMALL_ICON
+        const val ICON_QUALITY_HIGH_LARGE = QUALITY_HIGH_LARGE_ICON
+        const val ICON_QUALITY_STANDARD_LARGE = QUALITY_STANDARD_LARGE_ICON
+        const val ICON_QUALITY_SAVER_LARGE = QUALITY_SAVER_LARGE_ICON
     }
 }
 
-private fun String.matchesCodecPrefix(prefix: String): Boolean =
-    this == prefix || startsWith("$prefix.")
+/**
+ * Combined Now Playing format attribution for the car: pairs the playing
+ * source's icon with the active ExoPlayer quality badge (when known) for
+ * `ContentFormatView` (`KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI` /
+ * `SMALL_ICON_URI`) plus `KEY_IMMERSIVE_AUDIO` for spatial audio.
+ */
+data class CarNowPlayingFormat(
+    val isImmersive: Boolean = false,
+    val largeIconName: String? = null,
+    val smallIconName: String? = null,
+    /**
+     * True when the icon already depicts the playing source, so
+     * [carNowPlayingSubtitle] trims `"Playing from <Source>"` back to just the
+     * artist name.
+     */
+    val showsSourceIcon: Boolean = false,
+) {
+    /** Whether any format-attribution extra should be added for this format. */
+    val hasAttribution: Boolean
+        get() = isImmersive || largeIconName != null || smallIconName != null
+
+    /** Whether this format produces the exact same car attribution extras as [other]. */
+    fun hasSameAttributionAs(other: CarNowPlayingFormat): Boolean =
+        isImmersive == other.isImmersive &&
+            largeIconName == other.largeIconName &&
+            smallIconName == other.smallIconName
+
+    companion object {
+        val NONE = CarNowPlayingFormat()
+    }
+}
 
 /**
- * Classify the active player audio track for car Now Playing format attribution.
+ * Resolve the car's Now Playing `ContentFormatView` icons and immersive flag
+ * from the playing [resolver], ExoPlayer [audioFormat], and [hasDrawable]
+ * (checking whether a generated `ic_car_fmt_*` / `ic_auto_source_*` vector
+ * exists in the host app, without hardcoding any service lists here).
  *
- * - Dolby Atmos (`audio/eac3-joc`, `ec+3`, `audio/ac4`, `ac-4`) → [CarAudioFormat.DOLBY_ATMOS].
- *   Only explicit E-AC-3 JOC and AC-4 streams count as immersive/Atmos — plain
- *   5.1 `audio/eac3` / `ec-3` without JOC is channel-based surround, not
- *   spatial audio, so it classifies as [CarAudioFormat.DOLBY_AUDIO] even
- *   during a DRM session.
- * - Dolby Audio (`audio/eac3`, `ec-3`, `audio/ac3`, `ac-3`) → [CarAudioFormat.DOLBY_AUDIO].
- * - MPEG-H (`audio/mha1`, `audio/mhm1`, `mha*`, `mhm*`) → [CarAudioFormat.IMMERSIVE_OTHER].
- * - Everything else (FLAC, Opus, AAC, MP3, PCM, null) → [CarAudioFormat.NONE].
+ * - When [audioFormat] has a badge/immersive key and `ic_car_fmt_<src>_<key>`
+ *   exists, returns that `[Source Icon] + [Badge]` composite icon in the large
+ *   slot (and `ic_car_spatial_audio_small` when immersive, else
+ *   `ic_auto_source_<src>`) with [CarNowPlayingFormat.showsSourceIcon] = true.
+ * - When [audioFormat] carries no badge (external playback, before format
+ *   detection, unknown bitrate, or plain non-JOC Dolby Audio) and
+ *   `ic_auto_source_<src>` exists, shows the monochrome source glyph in both
+ *   slots with [CarNowPlayingFormat.showsSourceIcon] = true.
+ * - When no icon exists for [resolver] (null, or a custom `.axe` / `html5Stream`
+ *   plug-in without a bundled icon), falls back to the quality-only badge
+ *   when [audioFormat] has one and sets [CarNowPlayingFormat.showsSourceIcon]
+ *   = false so [carNowPlayingSubtitle] keeps `"Playing from <Source>"`.
+ */
+fun carNowPlayingFormatFor(
+    resolver: String?,
+    audioFormat: CarAudioFormat,
+    hasDrawable: (String) -> Boolean = { false },
+): CarNowPlayingFormat {
+    val src = resolver
+        ?.trim()
+        ?.lowercase()
+        ?.takeIf { it.isNotEmpty() && it.all { c -> c.isLetterOrDigit() || c == '_' } }
+
+    if (src != null) {
+        val sourceIcon = "ic_auto_source_$src".takeIf(hasDrawable)
+        val key = audioFormat.qualityKey
+        if (key != null) {
+            val composite = "ic_car_fmt_${src}_$key"
+            if (hasDrawable(composite)) {
+                val small = when {
+                    audioFormat.isImmersive -> CarAudioFormat.ICON_SPATIAL_AUDIO_SMALL
+                    sourceIcon != null -> sourceIcon
+                    else -> audioFormat.smallIconName
+                }
+                return CarNowPlayingFormat(
+                    isImmersive = audioFormat.isImmersive,
+                    largeIconName = composite,
+                    smallIconName = small,
+                    showsSourceIcon = true,
+                )
+            }
+        } else if (sourceIcon != null) {
+            return CarNowPlayingFormat(
+                isImmersive = false,
+                largeIconName = sourceIcon,
+                smallIconName = sourceIcon,
+                showsSourceIcon = true,
+            )
+        }
+    }
+
+    return CarNowPlayingFormat(
+        isImmersive = audioFormat.isImmersive,
+        largeIconName = audioFormat.largeIconName,
+        smallIconName = audioFormat.smallIconName,
+        showsSourceIcon = false,
+    )
+}
+
+/**
+ * Classify the active player audio track for car Now Playing format attribution:
+ * - Dolby Atmos (`audio/eac3-joc`, `ec+3`, `audio/ac4`, `ac-4`) → [CarAudioFormat.DOLBY_ATMOS]
+ * - Dolby Audio (`audio/eac3`, `ec-3`, `audio/ac3`, `ac-3`) → [CarAudioFormat.DOLBY_AUDIO]
+ * - MPEG-H (`audio/mha1`, `audio/mhm1`, `mha*`, `mhm*`) → [CarAudioFormat.IMMERSIVE_OTHER]
+ * - Otherwise delegates to [PlaybackQualityTier.forStream] (`HD`, `HIGH`, `STANDARD`, `DATA SAVER`),
+ *   returning [CarAudioFormat.NONE] when the bitrate is unknown or format is unrecognized.
  */
 fun carAudioFormatFor(
     codecs: String?,
     sampleMimeType: String?,
+    bitrate: Int? = null,
 ): CarAudioFormat {
-    val mime = sampleMimeType?.trim()?.lowercase().orEmpty()
-    val tokens = codecs
-        ?.split(',')
-        ?.map { it.trim().lowercase() }
-        ?.filter { it.isNotEmpty() }
-        .orEmpty()
+    if (isDolbyAtmosStream(codecs, sampleMimeType)) return CarAudioFormat.DOLBY_ATMOS
+    if (isDolbyAudioStream(codecs, sampleMimeType)) return CarAudioFormat.DOLBY_AUDIO
+    if (isImmersiveOtherStream(codecs, sampleMimeType)) return CarAudioFormat.IMMERSIVE_OTHER
 
-    val isEac3Joc = mime == "audio/eac3-joc" || tokens.any { it.matchesCodecPrefix("ec+3") }
-    val isAc4 = mime == "audio/ac4" || tokens.any { it.matchesCodecPrefix("ac-4") }
-    if (isEac3Joc || isAc4) return CarAudioFormat.DOLBY_ATMOS
-
-    val isEac3 = mime == "audio/eac3" || tokens.any { it.matchesCodecPrefix("ec-3") }
-    val isAc3 = mime == "audio/ac3" || tokens.any { it.matchesCodecPrefix("ac-3") }
-    if (isEac3 || isAc3) return CarAudioFormat.DOLBY_AUDIO
-
-    val isMpegh = mime == "audio/mha1" || mime == "audio/mhm1" ||
-        tokens.any { it.startsWith("mha") || it.startsWith("mhm") }
-    if (isMpegh) return CarAudioFormat.IMMERSIVE_OTHER
-
-    return CarAudioFormat.NONE
+    return when (PlaybackQualityTier.forStream(codecs, sampleMimeType, bitrate)) {
+        PlaybackQualityTier.MAX -> CarAudioFormat.TIER_HD
+        PlaybackQualityTier.HIGH -> CarAudioFormat.TIER_HIGH
+        PlaybackQualityTier.STANDARD -> CarAudioFormat.TIER_STANDARD
+        PlaybackQualityTier.SAVER -> CarAudioFormat.TIER_SAVER
+        null -> CarAudioFormat.NONE
+    }
 }
 
 /**

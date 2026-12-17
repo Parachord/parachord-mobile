@@ -7,6 +7,8 @@ import androidx.media3.common.MediaMetadata
 import com.parachord.android.R
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.shared.car.CarAudioFormat
+import com.parachord.shared.car.CarNowPlayingFormat
+import com.parachord.shared.car.carNowPlayingFormatFor
 
 /**
  * The Car App Library's immersive-audio extra (`androidx.car.app.mediaextensions.
@@ -43,54 +45,80 @@ internal const val DEFAULT_CAR_PACKAGE_NAME = "com.parachord.android"
 const val KEY_SUBTITLE_LINK_MEDIA_ID = "androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID"
 
 /**
- * Map a shared [CarAudioFormat] icon name to its compiled Android vector drawable id,
- * validating known icon names at compile time (`res/raw/keep.xml` protects the
- * drawables from `isShrinkResources = true` in release and `automotiveRelease` builds).
+ * Built-in quality-only vector drawables referenced by [CarAudioFormat]. Source
+ * and composite `ic_car_fmt_<src>_<tier>` / `ic_auto_source_<src>` icons are
+ * resolved dynamically via [carFormatDrawableExists] (`resources.getIdentifier`),
+ * avoiding hardcoded per-service lists while `res/raw/keep.xml` protects every
+ * generated drawable from `isShrinkResources = true` in release builds.
  */
 @DrawableRes
 internal fun carAudioFormatDrawableRes(iconName: String): Int? = when (iconName) {
     CarAudioFormat.ICON_SPATIAL_AUDIO_LARGE -> R.drawable.ic_car_spatial_audio_large
     CarAudioFormat.ICON_SPATIAL_AUDIO_SMALL -> R.drawable.ic_car_spatial_audio_small
+    CarAudioFormat.ICON_QUALITY_HD_LARGE -> R.drawable.ic_car_fmt_quality_hd
+    CarAudioFormat.ICON_QUALITY_HD_SMALL -> R.drawable.ic_car_fmt_small_hd
+    CarAudioFormat.ICON_QUALITY_HIGH_LARGE -> R.drawable.ic_car_fmt_quality_high
+    CarAudioFormat.ICON_QUALITY_STANDARD_LARGE -> R.drawable.ic_car_fmt_quality_standard
+    CarAudioFormat.ICON_QUALITY_SAVER_LARGE -> R.drawable.ic_car_fmt_quality_saver
     else -> null
 }
 
+@android.annotation.SuppressLint("DiscouragedApi")
+internal fun carFormatDrawableExists(
+    resources: android.content.res.Resources,
+    packageName: String,
+    iconName: String,
+): Boolean {
+    if (iconName.isEmpty() || !iconName.all { it.isLetterOrDigit() || it == '_' }) return false
+    return resources.getIdentifier(iconName, "drawable", packageName) != 0
+}
+
 /**
- * Local `android.resource://` URI string for a [CarAudioFormat] vector drawable
- * (`android.resource://<packageName>/drawable/<iconName>`, matching the
+ * Local `android.resource://` URI string for a [CarNowPlayingFormat] vector
+ * drawable (`android.resource://<packageName>/drawable/<iconName>`, matching the
  * `android.resource://<pkg>/drawable/<name>` format used by car tab icons and
- * recommended by Android for Cars). Validates [iconName] against
- * [carAudioFormatDrawableRes]; `res/raw/keep.xml` protects the drawables under
- * `isShrinkResources = true`.
+ * recommended by Android for Cars). Validates [iconName] via [hasDrawable] (or
+ * [carAudioFormatDrawableRes] when no dynamic lookup is supplied); `res/raw/keep.xml`
+ * protects every drawable under `isShrinkResources = true`.
  */
-internal fun carAudioFormatIconUri(packageName: String, iconName: String): String? {
-    if (carAudioFormatDrawableRes(iconName) == null) return null
+internal fun carAudioFormatIconUri(
+    packageName: String,
+    iconName: String,
+    hasDrawable: (String) -> Boolean = { carAudioFormatDrawableRes(it) != null },
+): String? {
+    if (iconName.isEmpty() || !iconName.all { it.isLetterOrDigit() || it == '_' }) return null
+    if (carAudioFormatDrawableRes(iconName) == null && !hasDrawable(iconName)) return null
     return "android.resource://$packageName/drawable/$iconName"
 }
 
 /**
  * Build the car Now Playing format-attribution extras for [format]:
- * - [KEY_IMMERSIVE_AUDIO] = `1L` only when [CarAudioFormat.isImmersive] is true
+ * - [KEY_IMMERSIVE_AUDIO] = `1L` only when [CarNowPlayingFormat.isImmersive] is true
  *   (Dolby Atmos E-AC-3 JOC / AC-4 and MPEG-H; omitted for Dolby Audio and stereo);
- * - [KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI] as a `String` URI when present
- *   (`ic_car_spatial_audio_large` for immersive/spatial formats);
- * - [KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI] as a `String` URI when present
- *   (`ic_car_spatial_audio_small` for immersive/spatial formats).
+ * - [KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI] as a `String` URI when present;
+ * - [KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI] as a `String` URI when present.
  */
 internal fun audioFormatExtras(
-    format: CarAudioFormat,
+    format: CarNowPlayingFormat,
     packageName: String = DEFAULT_CAR_PACKAGE_NAME,
+    hasDrawable: (String) -> Boolean = { carAudioFormatDrawableRes(it) != null },
 ): android.os.Bundle =
     android.os.Bundle().apply {
         if (format.isImmersive) {
             putLong(KEY_IMMERSIVE_AUDIO, METADATA_VALUE_ATTRIBUTE_PRESENT)
         }
-        format.largeIconName?.let { carAudioFormatIconUri(packageName, it) }?.let {
+        format.largeIconName?.let { carAudioFormatIconUri(packageName, it, hasDrawable) }?.let {
             putString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI, it)
         }
-        format.smallIconName?.let { carAudioFormatIconUri(packageName, it) }?.let {
+        format.smallIconName?.let { carAudioFormatIconUri(packageName, it, hasDrawable) }?.let {
             putString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI, it)
         }
     }
+
+internal fun audioFormatExtras(
+    format: CarAudioFormat,
+    packageName: String = DEFAULT_CAR_PACKAGE_NAME,
+): android.os.Bundle = audioFormatExtras(carNowPlayingFormatFor(resolver = null, audioFormat = format), packageName)
 
 /**
  * The standard media-browse content-style hints (`MediaDescriptionCompat`'s
@@ -188,13 +216,15 @@ internal fun carLayoutExtras(
  */
 fun TrackEntity.toAutoMediaItem(
     audioFormat: CarAudioFormat = CarAudioFormat.NONE,
+    carFormat: CarNowPlayingFormat = carNowPlayingFormatFor(resolver = null, audioFormat = audioFormat),
     packageName: String = DEFAULT_CAR_PACKAGE_NAME,
+    hasFormatDrawable: (String) -> Boolean = { carAudioFormatDrawableRes(it) != null },
     /** The browse id the artist line opens ([com.parachord.shared.car.carArtistLink]); the playing item only. */
     artistLink: String? = null,
     /**
-     * Now Playing's subtitle when it says more than the artist ("22-20s ·
-     * Playing from Spotify", [com.parachord.shared.car.carNowPlayingSubtitle]);
-     * the playing item only.
+     * Now Playing's subtitle ("22-20s", or "22-20s · Playing from CustomPlugin"
+     * when no source icon is shown in `ContentFormatView`,
+     * [com.parachord.shared.car.carNowPlayingSubtitle]); the playing item only.
      */
     subtitle: String? = null,
     artworkData: ByteArray? = null,
@@ -214,9 +244,9 @@ fun TrackEntity.toAutoMediaItem(
     // AAOS's car-media-common (Templates Host + CarLauncher) reads the local
     // content:// artworkUri supplied by MediaArtworkProvider instead.
     artworkData?.let { builder.setArtworkData(it) }
-    if (audioFormat.hasAttribution || artistLink != null) {
+    if (carFormat.hasAttribution || artistLink != null) {
         builder.setExtras(
-            (if (audioFormat.hasAttribution) audioFormatExtras(audioFormat, packageName) else android.os.Bundle()).apply {
+            (if (carFormat.hasAttribution) audioFormatExtras(carFormat, packageName, hasFormatDrawable) else android.os.Bundle()).apply {
                 artistLink?.let { putString(KEY_SUBTITLE_LINK_MEDIA_ID, it) }
             },
         )

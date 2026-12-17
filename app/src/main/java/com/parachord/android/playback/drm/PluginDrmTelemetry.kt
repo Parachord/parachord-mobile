@@ -86,6 +86,7 @@ class PluginDrmTelemetry(
             carAudioFormatFor(
                 codecs = it.codecs,
                 sampleMimeType = it.sampleMimeType,
+                bitrate = it.bitrate.takeIf { b -> b > 0 },
             )
         } ?: CarAudioFormat.NONE
         emitAudioFormat(format)

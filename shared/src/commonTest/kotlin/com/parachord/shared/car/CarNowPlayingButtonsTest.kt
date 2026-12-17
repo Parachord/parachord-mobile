@@ -111,4 +111,12 @@ class CarNowPlayingButtonsTest {
         assertEquals("22-20s", carNowPlayingSubtitle("22-20s", null))
         assertEquals("Playing from Spotify", carNowPlayingSubtitle("", "spotify"))
     }
+
+    @Test
+    fun `the subtitle omits playing from when the source icon is shown`() {
+        assertEquals("22-20s", carNowPlayingSubtitle("22-20s", "spotify", sourceIconShown = true))
+        assertEquals(null, carNowPlayingSubtitle("", "spotify", sourceIconShown = true))
+        assertEquals(null, carNowPlayingSubtitle(null, "spotify", sourceIconShown = true))
+        assertEquals("22-20s · Playing from Custom", carNowPlayingSubtitle("22-20s", "custom", sourceIconShown = false))
+    }
 }
