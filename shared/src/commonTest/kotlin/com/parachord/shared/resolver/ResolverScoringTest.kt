@@ -59,4 +59,14 @@ class ResolverScoringTest {
         )
         assertEquals("soundcloud", ranked.first().resolver)
     }
+
+    @Test
+    fun sortedByPriority_keeps_every_entry() = runTest {
+        val s = scoring(listOf("spotify", "soundcloud", "subsonic"), active = listOf("subsonic"))
+        val sorted = s.sortedByPriority(
+            listOf(src("youtube", 0.95), src("subsonic", 0.95), src("soundcloud", 0.40), src("spotify", 0.70)),
+        )
+        // Inactive and below-floor entries stay; only the order changes.
+        assertEquals(listOf("spotify", "soundcloud", "subsonic", "youtube"), sorted.map { it.resolver })
+    }
 }

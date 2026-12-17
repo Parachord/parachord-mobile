@@ -32,6 +32,10 @@ object SecretRedaction {
     val SECRET_QUERY_PARAMS: List<String> = listOf(
         "key", "api_key", "apikey", "access_token", "refresh_token", "token", "t", "s", "sk",
         "code", "state", "client_secret", "code_verifier", "X-Plex-Token",
+        // A plug-in stream URL's: Subsonic's `p` (an enc: password), jwt, a signed CDN URL
+        // (Amazon's purchase stream, CloudFront, S3).
+        "p", "jwt", "password", "signature", "key-pair-id", "policy", "coid",
+        "x-amz-signature", "x-amz-credential", "x-amz-security-token",
     )
 
     /** JSON fields whose string values are credentials (a token endpoint's answer, a session). */

@@ -47,7 +47,7 @@ class PluginStreamHandlerTest {
         every { pluginManager.html5StreamPlugin(null) } returns null
         every { trackResolverCache.trackSources } returns MutableStateFlow(emptyMap())
         coEvery { trackResolverCache.awaitLoaded() } returns Unit
-        handler = PluginStreamHandler(pluginManager, trackResolverCache)
+        handler = PluginStreamHandler(pluginManager, trackResolverCache, audioOnlyRecovery())
     }
 
     private fun track(sourceUrl: String? = "subsonic:track:mf3") = TrackEntity(

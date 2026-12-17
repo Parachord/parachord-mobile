@@ -495,6 +495,39 @@ class QueueManager {
         emitSnapshot()
     }
 
+    /**
+     * Swaps each queued track for [transform]'s answer: Up Next, history, the
+     * unshuffled order and the track last made current. [transform] returns
+     * the same instance for a track it leaves alone. Used when a plug-in names
+     * a new id for a track (#980), so the queue's copies stop carrying the
+     * dead one.
+     */
+    fun replaceTracks(transform: (Track) -> Track) {
+        var changed = false
+        fun swap(entries: MutableList<Entry>) {
+            for (i in entries.indices) {
+                val e = entries[i]
+                val t = transform(e.track)
+                if (t !== e.track) {
+                    entries[i] = Entry(t, e.inLap, e.fromContext)
+                    changed = true
+                }
+            }
+        }
+        swap(upNext)
+        swap(playHistory)
+        originalOrder?.let { order ->
+            val mapped = order.map(transform)
+            if (mapped.indices.any { mapped[it] !== order[it] }) {
+                originalOrder = mapped
+                changed = true
+            }
+        }
+        madeCurrent = madeCurrent?.let(transform)
+        madeCurrentReplaced = madeCurrentReplaced?.let(transform)
+        if (changed) emitSnapshot()
+    }
+
     private fun emitSnapshot() {
         _snapshot.value = QueueSnapshot(
             upNext = upNext.map { it.track },

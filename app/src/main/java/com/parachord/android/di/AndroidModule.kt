@@ -594,7 +594,46 @@ val androidModule = module {
         secureStore = get<com.parachord.shared.store.SecureTokenStore>(),
         onConfigSaved = { pluginId -> get<com.parachord.shared.plugin.PluginManager>().refreshConfiguredCache(pluginId) },
     ) }
-    singleOf(::PluginStreamHandler)
+    single { PluginStreamHandler(get(), get(), get()) }
+    // A dead plug-in stream source (a Subsonic id a rescan replaced, #980): the
+    // shared probe and recovery; this wiring re-asks the plug-in and saves the
+    // fresh source to the cache, the saved rows and the queue.
+    single { com.parachord.shared.playback.StreamUrlProbe(get()) }
+    single { com.parachord.shared.playback.StaleSourceAttempts() }
+    single { com.parachord.shared.playback.SavedPluginSources(get(), get()) }
+    single {
+        val coordinator: com.parachord.shared.resolver.ResolverCoordinator = get()
+        val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        val savedPluginSources: com.parachord.shared.playback.SavedPluginSources = get()
+        // Lazy: the cache and playback are only needed once a recovery saves.
+        val trackResolverCache = lazy { get<TrackResolverCache>() }
+        val queueManager = lazy { get<QueueManager>() }
+        val stateHolder = lazy { get<PlaybackStateHolder>() }
+        com.parachord.shared.playback.StaleStreamRecovery(
+            probe = get(),
+            attempts = get(),
+            // As iOS's IosResolverCoordinator.resolveSingle: one plug-in, live, no cache.
+            resolveSingle = { pluginId, artist, title, album ->
+                pluginManager.ensureInitialized()
+                coordinator.resolveSingle(
+                    resolverId = pluginId,
+                    query = "$artist $title",
+                    targetTitle = title,
+                    targetArtist = artist,
+                    album = album,
+                )
+            },
+            saveRecovered = com.parachord.shared.playback.RecoveredSourceSaver(
+                replaceCached = { track, fresh ->
+                    trackResolverCache.value.replaceSource(track.key, fresh, track.title, track.artist, track.album)
+                },
+                replaceRows = savedPluginSources::replace,
+                queueManager = { queueManager.value },
+                // The current track is the controller's, on Main (the saver's main context).
+                healCurrentTrack = { heal -> stateHolder.value.update { copy(currentTrack = currentTrack?.let(heal)) } },
+            )::save,
+        )
+    }
     single { com.parachord.android.playback.cache.ExoPlayerStreamCache(androidContext(), get()) }
     // The plugin-supplied Widevine path (capabilities.widevine: Amazon Music).
     single<com.parachord.android.playback.drm.PluginDrmJs> { com.parachord.android.playback.drm.PluginManagerDrmJs(get()) }
