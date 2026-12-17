@@ -40,8 +40,13 @@ class IosPluginStreamStaleTest {
         saveRecovered = { _, _, _ -> },
     )
 
-    private suspend fun fail(r: StaleStreamRecovery, kind: String, online: Boolean = true) = iosStaleStreamFailure(
-        r, kind, online, "key", failed, plugin, "t1", "Artist", "Title", null,
+    private suspend fun fail(
+        r: StaleStreamRecovery,
+        kind: String,
+        online: Boolean = true,
+        html5Stream: Boolean = true,
+    ) = iosStaleStreamFailure(
+        r, html5Stream, kind, online, "key", failed, plugin, "t1", "Artist", "Title", null,
     )
 
     @Test fun `a fresh id replays`() = runTest {
@@ -68,6 +73,17 @@ class IosPluginStreamStaleTest {
         assertNull(fail(recovery { source("new") }, "NOT_AUDIO", online = false))
         assertNull(fail(recovery { source("new") }, "AUTH"))
         assertNull(fail(recovery { source("new") }, "not-a-kind"))
+    }
+
+    @Test fun `a plug-in that isn't html5Stream is left to the app without asking`() = runTest {
+        var asked = 0
+        assertNull(fail(recovery { asked++; source("new") }, "NOT_AUDIO", html5Stream = false))
+        assertEquals(0, asked)
+    }
+
+    @Test fun `a failing rank keeps the replaced list unranked`() = runTest {
+        val fresh = source("new")
+        assertEquals(listOf(fresh), iosReplacedSources(listOf(failed), fresh) { error("no prefs") })
     }
 
     @Test fun `failure names cover every outcome`() {

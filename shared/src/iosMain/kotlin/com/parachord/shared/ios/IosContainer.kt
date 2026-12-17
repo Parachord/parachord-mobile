@@ -333,10 +333,13 @@ internal fun iosPreflightStream(
  * The shared [com.parachord.shared.playback.StaleStreamRecovery.onFailure],
  * flattened for Swift: [IosStaleFailure]'s names, or null to leave the failure
  * to the app's existing handling (offline, a kind that isn't stale, an unknown
- * [kind], or an error here). Never throws but for cancellation.
+ * [kind], a plug-in that isn't `html5Stream`, or an error here). Only
+ * `html5Stream` plug-ins are recovered: a DRM plug-in's plain stream (Amazon's
+ * fallback) is left alone, as on Android. Never throws but for cancellation.
  */
 internal suspend fun iosStaleStreamFailure(
     recovery: com.parachord.shared.playback.StaleStreamRecovery,
+    html5Stream: Boolean,
     kind: String,
     online: Boolean,
     trackKey: String,
@@ -347,8 +350,12 @@ internal suspend fun iosStaleStreamFailure(
     title: String,
     album: String?,
 ): String? {
+    if (!html5Stream) return null
     val failureKind = com.parachord.shared.playback.StreamFailureKind.entries.firstOrNull { it.name == kind }
-        ?: return null
+        ?: run {
+            Log.w("PluginStream", "Unknown stream failure kind \"$kind\" for \"$title\"")
+            return null
+        }
     return try {
         recovery.onFailure(failureKind, online, trackKey, failed, pluginId, trackId, artist, title, album).toIosName()
     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -359,12 +366,25 @@ internal suspend fun iosStaleStreamFailure(
     }
 }
 
-/** [sources] with [fresh] in its plug-in's place (shared `withReplacedSource`), ranked by [rank]. */
+/**
+ * [sources] with [fresh] in its plug-in's place (shared `withReplacedSource`),
+ * ranked by [rank]; unranked when ranking fails. Never throws but for cancellation.
+ */
 internal suspend fun iosReplacedSources(
     sources: List<ResolvedSource>,
     fresh: ResolvedSource,
     rank: suspend (List<ResolvedSource>) -> List<ResolvedSource>,
-): List<ResolvedSource> = rank(com.parachord.shared.resolver.withReplacedSource(sources, fresh))
+): List<ResolvedSource> {
+    val replaced = com.parachord.shared.resolver.withReplacedSource(sources, fresh)
+    return try {
+        rank(replaced)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("PluginStream", "Ranking ${fresh.resolver}'s recovered source failed: ${e::class.simpleName}")
+        replaced
+    }
+}
 
 /**
  * A plug-in's FairPlay session for one play ([IosContainer.openFairPlay]):
@@ -4311,7 +4331,10 @@ class IosContainer private constructor() {
                     val freshOutcome = requestPluginStream(
                         fresh, resolverId, plugin.name, html5, trackId, title, artist, album, durationMs,
                     ).second
-                    (freshOutcome as? com.parachord.shared.playback.PluginStreamOutcome.Play)?.url
+                    (freshOutcome as? com.parachord.shared.playback.PluginStreamOutcome.Play)?.url ?: run {
+                        Log.w("PluginStream", "'$title': $resolverId's fresh source gave no stream (${freshOutcome::class.simpleName})")
+                        null
+                    }
                 }
                 val result = iosPreflightStream(preflight, source, resolverId, plugin.name)
                 when (result.kind) {
@@ -4385,17 +4408,24 @@ class IosContainer private constructor() {
         return reply to com.parachord.shared.playback.pluginStreamOutcome(reply, resolverId, serviceName, html5)
     }
 
-    /** Swift's half of saving a recovered source (#980): its resolver cache and its current track. */
-    private var staleSourceSaver: ((trackKey: String, fresh: ResolvedSource) -> Unit)? = null
+    /** Swift's halves of saving a recovered source (#980): its resolver cache and its current track. */
+    private var staleSourceCacheSaver: ((trackKey: String, fresh: ResolvedSource) -> Unit)? = null
+    private var staleSourceTrackHealer: ((heal: (com.parachord.shared.model.Track) -> com.parachord.shared.model.Track) -> Unit)? = null
 
     /**
-     * Registers Swift's half of saving a recovered plug-in source (#980): the
-     * resolver cache's replace (`IosTrackResolverCache`, keyed by
-     * [iosResolverCacheKey]) and the coordinator's current track. Called on the
-     * main thread. The saved rows and the shared queue are updated here.
+     * Registers Swift's halves of saving a recovered plug-in source (#980),
+     * both called on the main thread: [cache] replaces the source in
+     * `IosTrackResolverCache` (keyed by [iosResolverCacheKey]; rank with
+     * [replacedSources]), [currentTrack] applies the given heal to the
+     * coordinator's current track. The saved rows and the shared queue are
+     * updated in Kotlin (the shared `RecoveredSourceSaver`, Android's too).
      */
-    fun setStaleSourceSaver(saver: (trackKey: String, fresh: ResolvedSource) -> Unit) {
-        staleSourceSaver = saver
+    fun setStaleSourceSaver(
+        cache: (trackKey: String, fresh: ResolvedSource) -> Unit,
+        currentTrack: (heal: (com.parachord.shared.model.Track) -> com.parachord.shared.model.Track) -> Unit,
+    ) {
+        staleSourceCacheSaver = cache
+        staleSourceTrackHealer = currentTrack
     }
 
     private val savedPluginSources by lazy {
@@ -4411,26 +4441,15 @@ class IosContainer private constructor() {
             resolveSingle = { pluginId, artist, title, album ->
                 resolverCoordinator.resolveSingle(pluginId, artist, title, album)
             },
-            saveRecovered = { key, failed, fresh -> saveRecoveredSource(key, failed, fresh) },
+            saveRecovered = com.parachord.shared.playback.RecoveredSourceSaver(
+                // Swift's cache is main-actor state.
+                replaceCached = { key, fresh -> withContext(Dispatchers.Main) { staleSourceCacheSaver?.invoke(key, fresh) } },
+                replaceRows = savedPluginSources::replace,
+                // Swift owns the shared QueueManager and hands it over with startRecentContexts.
+                queueManager = { homeQueueManager },
+                healCurrentTrack = { heal -> staleSourceTrackHealer?.invoke(heal) },
+            )::save,
         )
-    }
-
-    private suspend fun saveRecoveredSource(trackKey: String, failed: ResolvedSource?, fresh: ResolvedSource) {
-        val pluginId = fresh.resolver
-        val oldId = com.parachord.shared.resolver.pluginTrackIdOf(failed, pluginId)
-        val newId = com.parachord.shared.resolver.pluginTrackIdOf(fresh, pluginId)
-        // Swift's cache and current track, and the shared queue Swift owns, on Main.
-        withContext(Dispatchers.Main) {
-            staleSourceSaver?.invoke(trackKey, fresh)
-            if (oldId != null && newId != null && oldId != newId) {
-                homeQueueManager?.replaceTracks { t ->
-                    com.parachord.shared.playback.withPluginTrackReplaced(t, pluginId, oldId, newId)
-                }
-            }
-        }
-        if (oldId != null && newId != null && oldId != newId) {
-            savedPluginSources.replace(pluginId, oldId, newId)
-        }
     }
 
     /**
@@ -4452,8 +4471,8 @@ class IosContainer private constructor() {
         title: String,
         album: String?,
     ): String? = iosStaleStreamFailure(
-        staleStreamRecovery, kind, online, iosResolverCacheKey(artist, title, album),
-        failed, pluginId, trackId, artist, title, album,
+        staleStreamRecovery, pluginManager.html5StreamPlugin(pluginId) != null, kind, online,
+        iosResolverCacheKey(artist, title, album), failed, pluginId, trackId, artist, title, album,
     )
 
     /** A track started playing: its stale-source attempts are free again (#980). */

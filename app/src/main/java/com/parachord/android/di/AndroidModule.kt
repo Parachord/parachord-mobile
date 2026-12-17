@@ -623,23 +623,13 @@ val androidModule = module {
                     album = album,
                 )
             },
-            saveRecovered = { key, failed, fresh ->
-                trackResolverCache.value.replaceSource(key, fresh)
-                val pluginId = fresh.resolver
-                val oldId = com.parachord.shared.resolver.pluginTrackIdOf(failed, pluginId)
-                val newId = com.parachord.shared.resolver.pluginTrackIdOf(fresh, pluginId)
-                if (oldId != null && newId != null && oldId != newId) {
-                    savedPluginSources.replace(pluginId, oldId, newId)
-                    // The queue and the current track are the controller's, on Main.
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        val heal = { t: com.parachord.shared.model.Track ->
-                            com.parachord.shared.playback.withPluginTrackReplaced(t, pluginId, oldId, newId)
-                        }
-                        queueManager.value.replaceTracks(heal)
-                        stateHolder.value.update { copy(currentTrack = currentTrack?.let(heal)) }
-                    }
-                }
-            },
+            saveRecovered = com.parachord.shared.playback.RecoveredSourceSaver(
+                replaceCached = { key, fresh -> trackResolverCache.value.replaceSource(key, fresh) },
+                replaceRows = savedPluginSources::replace,
+                queueManager = { queueManager.value },
+                // The current track is the controller's, on Main (the saver's main context).
+                healCurrentTrack = { heal -> stateHolder.value.update { copy(currentTrack = currentTrack?.let(heal)) } },
+            )::save,
         )
     }
     single { com.parachord.android.playback.cache.ExoPlayerStreamCache(androidContext(), get()) }
