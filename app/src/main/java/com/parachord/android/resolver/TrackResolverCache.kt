@@ -405,14 +405,26 @@ class TrackResolverCache constructor(
      * A plug-in named a new source for [key] after its saved one stopped
      * playing (#980, shared `StaleStreamRecovery`): [fresh] takes the place of
      * that resolver's entry ([com.parachord.shared.resolver.withReplacedSource]),
-     * the list is re-ranked, and it's stored and saved like any resolve.
+     * the list is put back in the user's order with every entry kept
+     * ([ResolverScoring.sortedByPriority]), and it's stored and saved like any
+     * resolve. A track with no sources yet gets [fresh] alone, with the other
+     * services a full lookup asks marked as still to ask (#566's retry, using
+     * [title], [artist] and [album]), so its other sources fill in rather than
+     * the track being skipped as resolved for the days the cache keeps it.
      */
-    suspend fun replaceSource(key: String, fresh: ResolvedSource) {
+    suspend fun replaceSource(key: String, fresh: ResolvedSource, title: String, artist: String, album: String?) {
         awaitLoaded()
-        val current = _trackSources.value[key].orEmpty()
+        val existing = _trackSources.value[key]
+        val current = existing.orEmpty()
         val replaced = com.parachord.shared.resolver.withReplacedSource(current, fresh)
         if (replaced === current) return
-        store(key, resolverScoring.selectRanked(replaced))
+        val sorted = resolverScoring.sortedByPriority(replaced)
+        if (existing != null) {
+            store(key, sorted)
+        } else {
+            val others = servicesAskedIds.value.toSet() - fresh.resolver
+            store(key, sorted, others, RetryRequest(title, artist, null, null, album))
+        }
     }
 
     /** The resolvers to ask again for [key] now, or null when none are due. */
@@ -578,16 +590,20 @@ class TrackResolverCache constructor(
             badgeMap.derive(sources, BadgeSettings(resolverOrder, active, disabled.toList(), off))
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    /** How many services a full lookup asks (shared [com.parachord.shared.ui.TrackRowRules.servicesAsked]). */
-    private val servicesAskedCount: StateFlow<Int> =
+    /** The services a full lookup asks (shared [com.parachord.shared.ui.TrackRowRules.servicesAskedIds]). */
+    private val servicesAskedIds: StateFlow<List<String>> =
         combine(
             settingsStore.getResolverOrderFlow(),
             settingsStore.getActiveResolversFlow(),
             settingsStore.getDisabledPluginsFlow(),
             notPlaying,
         ) { order, active, disabled, off ->
-            com.parachord.shared.ui.TrackRowRules.servicesAsked(order, active, disabled.toList(), off)
-        }.stateIn(scope, SharingStarted.Eagerly, 0)
+            com.parachord.shared.ui.TrackRowRules.servicesAskedIds(order, active, disabled.toList(), off)
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** How many services a full lookup asks (shared [com.parachord.shared.ui.TrackRowRules.servicesAsked]). */
+    private val servicesAskedCount: StateFlow<Int> =
+        servicesAskedIds.map { it.size }.stateIn(scope, SharingStarted.Eagerly, 0)
 
     /** Resolver badge names per track key ("title|artist"), leftmost first ([trackBadges]). */
     val trackResolvers: StateFlow<Map<String, List<String>>> =

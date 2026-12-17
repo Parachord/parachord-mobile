@@ -4443,7 +4443,7 @@ class IosContainer private constructor() {
             },
             saveRecovered = com.parachord.shared.playback.RecoveredSourceSaver(
                 // Swift's cache is main-actor state.
-                replaceCached = { key, fresh -> withContext(Dispatchers.Main) { staleSourceCacheSaver?.invoke(key, fresh) } },
+                replaceCached = { track, fresh -> withContext(Dispatchers.Main) { staleSourceCacheSaver?.invoke(track.key, fresh) } },
                 replaceRows = savedPluginSources::replace,
                 // Swift owns the shared QueueManager and hands it over with startRecentContexts.
                 queueManager = { homeQueueManager },

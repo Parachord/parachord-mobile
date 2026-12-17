@@ -57,7 +57,7 @@ class StaleStreamRecovery(
     private val probe: StreamUrlProbe,
     val attempts: StaleSourceAttempts,
     private val resolveSingle: suspend (pluginId: String, artist: String, title: String, album: String?) -> ResolvedSource?,
-    private val saveRecovered: suspend (trackKey: String, failed: ResolvedSource?, fresh: ResolvedSource) -> Unit,
+    private val saveRecovered: suspend (track: RecoveredTrack, failed: ResolvedSource?, fresh: ResolvedSource) -> Unit,
     /**
      * Where a re-ask runs, apart from the play that asked: a play the person
      * skipped stops waiting, but the re-ask still finishes and saves, as desktop's does.
@@ -83,7 +83,7 @@ class StaleStreamRecovery(
         }
         val fresh = recoveredStreamSource(failed, answered) ?: return ReaskResult.NothingNew
         try {
-            saveRecovered(trackKey, failed, fresh)
+            saveRecovered(RecoveredTrack(trackKey, title, artist, album), failed, fresh)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

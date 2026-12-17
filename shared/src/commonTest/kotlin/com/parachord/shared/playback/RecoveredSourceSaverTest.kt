@@ -21,13 +21,15 @@ class RecoveredSourceSaverTest {
 
     private fun t(id: String, url: String?) = Track(id = id, title = id, artist = "artist", resolver = plugin, sourceUrl = url)
 
+    private val key = RecoveredTrack("key", "Title", "Artist", null)
+
     private class Harness {
         val steps = mutableListOf<String>()
         val rows = mutableListOf<Triple<String, String, String>>()
         val queue = QueueManager()
         var current: Track? = null
         val saver = RecoveredSourceSaver(
-            replaceCached = { key, fresh -> steps += "cache $key ${fresh.pluginTrackId}" },
+            replaceCached = { track, fresh -> steps += "cache ${track.key} ${fresh.pluginTrackId}" },
             replaceRows = { p, old, new -> steps += "rows"; rows += Triple(p, old, new) },
             queueManager = { steps += "queue"; queue },
             healCurrentTrack = { heal -> steps += "current"; current = current?.let(heal) },
@@ -39,7 +41,7 @@ class RecoveredSourceSaverTest {
         val h = Harness()
         h.queue.setQueue(listOf(t("z", null), t("a", "subsonic:track:old"), t("b", "subsonic:track:other")), 0)
         h.current = t("c", "subsonic:track:old")
-        h.saver.save("key", source("old"), source("new"))
+        h.saver.save(key, source("old"), source("new"))
         assertEquals(listOf("cache key new", "rows", "queue", "current"), h.steps)
         assertEquals(listOf(Triple(plugin, "old", "new")), h.rows)
         assertEquals(
@@ -51,20 +53,20 @@ class RecoveredSourceSaverTest {
 
     @Test fun `the same id only updates the cache`() = runTest {
         val h = Harness()
-        h.saver.save("key", source("old"), source("old"))
+        h.saver.save(key, source("old"), source("old"))
         assertEquals(listOf("cache key old"), h.steps)
     }
 
     @Test fun `an unknown old id only updates the cache`() = runTest {
         val h = Harness()
-        h.saver.save("key", null, source("new"))
+        h.saver.save(key, null, source("new"))
         assertEquals(listOf("cache key new"), h.steps)
     }
 
     @Test fun `the failed placeholder url names the old id`() = runTest {
         val h = Harness()
         val failed = ResolvedSource(url = pluginTrackUrl(plugin, "old"), sourceType = "stream", resolver = plugin)
-        h.saver.save("key", failed, source("new"))
+        h.saver.save(key, failed, source("new"))
         assertEquals(listOf(Triple(plugin, "old", "new")), h.rows)
     }
 }

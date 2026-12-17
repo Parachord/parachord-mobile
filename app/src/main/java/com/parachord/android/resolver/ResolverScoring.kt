@@ -34,6 +34,10 @@ class ResolverScoring constructor(
         preferredResolver: String? = null,
     ): List<ResolvedSource> = shared.selectRanked(sources, preferredResolver)
 
+    /** Every one of [sources] in the user's order; nothing dropped (shared [com.parachord.shared.resolver.ResolverScoring.sortedByPriority]). */
+    suspend fun sortedByPriority(sources: List<ResolvedSource>): List<ResolvedSource> =
+        shared.sortedByPriority(sources)
+
     fun insertInCanonicalOrder(order: List<String>, newId: String): List<String> =
         shared.insertInCanonicalOrder(order, newId)
 }

@@ -149,7 +149,15 @@ object TrackRowRules {
         active: Collection<String>,
         disabled: Collection<String>,
         notPlaying: Collection<String>,
-    ): Int = order.count { (active.isEmpty() || it in active) && it !in disabled && it !in notPlaying }
+    ): Int = servicesAskedIds(order, active, disabled, notPlaying).size
+
+    /** The services [servicesAsked] counts, in the user's [order]. */
+    fun servicesAskedIds(
+        order: List<String>,
+        active: Collection<String>,
+        disabled: Collection<String>,
+        notPlaying: Collection<String>,
+    ): List<String> = order.filter { (active.isEmpty() || it in active) && it !in disabled && it !in notPlaying }
 
     /** A row with nothing yet, for screen readers. */
     const val FINDING_SOURCES = "Finding sources\u2026"

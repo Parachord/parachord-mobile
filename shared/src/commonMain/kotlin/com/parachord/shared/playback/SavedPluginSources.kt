@@ -41,6 +41,13 @@ fun withPluginTrackReplaced(track: Track, pluginId: String, oldId: String, newId
 }
 
 /**
+ * The track a recovered source is saved for: its resolver-cache [key], and the
+ * [title], [artist] and [album] a resolver is asked with (Android's cache asks
+ * its other resolvers for a track it had no sources for yet).
+ */
+data class RecoveredTrack(val key: String, val title: String, val artist: String, val album: String?)
+
+/**
  * Saves a recovered plug-in source everywhere the app keeps it (#980), the
  * same on both apps: the platform's resolver cache ([replaceCached]), then, when
  * the old and new plug-in ids are both known and differ, the saved rows
@@ -52,14 +59,14 @@ fun withPluginTrackReplaced(track: Track, pluginId: String, oldId: String, newId
  * when an id is unknown. This is [StaleStreamRecovery]'s `saveRecovered`.
  */
 class RecoveredSourceSaver(
-    private val replaceCached: suspend (trackKey: String, fresh: ResolvedSource) -> Unit,
+    private val replaceCached: suspend (track: RecoveredTrack, fresh: ResolvedSource) -> Unit,
     private val replaceRows: suspend (pluginId: String, oldId: String, newId: String) -> Unit,
     private val queueManager: () -> QueueManager?,
     private val healCurrentTrack: (heal: (Track) -> Track) -> Unit,
     private val mainContext: CoroutineContext = Dispatchers.Main,
 ) {
-    suspend fun save(trackKey: String, failed: ResolvedSource?, fresh: ResolvedSource) {
-        replaceCached(trackKey, fresh)
+    suspend fun save(track: RecoveredTrack, failed: ResolvedSource?, fresh: ResolvedSource) {
+        replaceCached(track, fresh)
         val pluginId = fresh.resolver
         val oldId = pluginTrackIdOf(failed, pluginId) ?: return
         val newId = pluginTrackIdOf(fresh, pluginId) ?: return

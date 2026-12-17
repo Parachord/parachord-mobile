@@ -624,7 +624,9 @@ val androidModule = module {
                 )
             },
             saveRecovered = com.parachord.shared.playback.RecoveredSourceSaver(
-                replaceCached = { key, fresh -> trackResolverCache.value.replaceSource(key, fresh) },
+                replaceCached = { track, fresh ->
+                    trackResolverCache.value.replaceSource(track.key, fresh, track.title, track.artist, track.album)
+                },
                 replaceRows = savedPluginSources::replace,
                 queueManager = { queueManager.value },
                 // The current track is the controller's, on Main (the saver's main context).

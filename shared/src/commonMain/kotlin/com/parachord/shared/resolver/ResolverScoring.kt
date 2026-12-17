@@ -96,6 +96,21 @@ class ResolverScoring constructor(
     }
 
     /**
+     * Every one of [sources] in the user's resolver order, confidence descending
+     * within a resolver; nothing is dropped (unlike [selectRanked]). For a list
+     * that is stored rather than played from, where an entry inactive today must
+     * survive a re-order (the #980 fresh-source swap).
+     */
+    suspend fun sortedByPriority(sources: List<ResolvedSource>): List<ResolvedSource> {
+        if (sources.size < 2) return sources
+        val order = getResolverOrder()
+        fun rank(id: String) = order.indexOf(id).let { if (it < 0) order.size else it }
+        return sources.sortedWith(
+            compareBy<ResolvedSource> { rank(it.resolver) }.thenByDescending { it.confidence ?: 0.0 },
+        )
+    }
+
+    /**
      * Select the single best source — the head of [selectRanked]. Same
      * priority-first, confidence-second gate.
      */
