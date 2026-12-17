@@ -8,6 +8,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -182,5 +185,36 @@ class StaleStreamRecoveryTest {
         assertIs<PreflightResult.Play>(h.check())
         assertEquals(PreflightResult.Gone(couldNotAsk = false), h.check())
         assertEquals(1, h.asked)
+    }
+
+    @Test fun `a superseded play still saves the fresh source — and keeps the attempt`() = runTest {
+        val fresh = source("new")
+        val answer = CompletableDeferred<ResolvedSource?>()
+        val asking = CompletableDeferred<Unit>()
+        val attempts = StaleSourceAttempts()
+        val saved = mutableListOf<ResolvedSource>()
+        var asked = 0
+        val recovery = StaleStreamRecovery(
+            probe = probe("application/xml"),
+            attempts = attempts,
+            resolveSingle = { _, _, _, _ -> asked++; asking.complete(Unit); answer.await() },
+            saveRecovered = { _, _, f -> saved += f },
+            scope = backgroundScope,
+        )
+        val play = launch {
+            recovery.checkBeforePlay(
+                url = oldUrl, trackKey = trackKey, failed = failed, pluginId = plugin, trackId = trackId,
+                artist = "Artist", title = "Title", album = null, streamUrlFor = { newUrl },
+            )
+        }
+        asking.await() // the probe runs off the test clock
+        play.cancel() // the person skipped while the plug-in was being asked
+        answer.complete(fresh)
+        runCurrent() // advanceUntilIdle skips backgroundScope's work
+        assertEquals(true, play.isCancelled)
+        assertEquals(listOf(fresh), saved)
+        // The attempt stays taken: the next play of the track does not ask again.
+        assertEquals(false, attempts.begin(staleSourceAttemptKey(trackId, "Artist", "Title", plugin)!!))
+        assertEquals(1, asked)
     }
 }

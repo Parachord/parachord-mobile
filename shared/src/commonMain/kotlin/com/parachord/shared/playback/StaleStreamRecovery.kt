@@ -4,6 +4,10 @@ import com.parachord.shared.platform.Log
 import com.parachord.shared.resolver.ResolvedSource
 import com.parachord.shared.resolver.recoveredStreamSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -54,6 +58,11 @@ class StaleStreamRecovery(
     val attempts: StaleSourceAttempts,
     private val resolveSingle: suspend (pluginId: String, artist: String, title: String, album: String?) -> ResolvedSource?,
     private val saveRecovered: suspend (trackKey: String, failed: ResolvedSource?, fresh: ResolvedSource) -> Unit,
+    /**
+     * Where a re-ask runs, apart from the play that asked: a play the person
+     * skipped stops waiting, but the re-ask still finishes and saves, as desktop's does.
+     */
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     /** Asks [pluginId] for the track again; saves and returns a source other than [failed]. */
     suspend fun reask(
@@ -85,6 +94,19 @@ class StaleStreamRecovery(
         return ReaskResult.Recovered(fresh)
     }
 
+    /**
+     * [reask] in [scope]: a cancelled caller stops waiting, but the re-ask runs on
+     * and saves, so the attempt [begin][StaleSourceAttempts.begin] took isn't wasted.
+     */
+    private suspend fun reaskDetached(
+        trackKey: String,
+        failed: ResolvedSource?,
+        pluginId: String,
+        artist: String,
+        title: String,
+        album: String?,
+    ): ReaskResult = scope.async { reask(trackKey, failed, pluginId, artist, title, album) }.await()
+
     /** Probes [url] and, when it is gone, spends the track's one re-ask. */
     suspend fun checkBeforePlay(
         url: String,
@@ -101,7 +123,7 @@ class StaleStreamRecovery(
         val key = staleSourceAttemptKey(trackId, artist, title, pluginId)
             ?: return PreflightResult.Gone(couldNotAsk = false)
         if (!attempts.begin(key)) return PreflightResult.Gone(couldNotAsk = false)
-        return when (val result = reask(trackKey, failed, pluginId, artist, title, album)) {
+        return when (val result = reaskDetached(trackKey, failed, pluginId, artist, title, album)) {
             is ReaskResult.Recovered -> {
                 val newUrl = try {
                     streamUrlFor(result.source)
@@ -140,7 +162,7 @@ class StaleStreamRecovery(
         if (!recoversStaleSource(kind, online)) return null
         val key = staleSourceAttemptKey(trackId, artist, title, pluginId) ?: return null
         if (!attempts.begin(key)) return staleFailureFor(null)
-        return staleFailureFor(reask(trackKey, failed, pluginId, artist, title, album))
+        return staleFailureFor(reaskDetached(trackKey, failed, pluginId, artist, title, album))
     }
 
     private companion object {
