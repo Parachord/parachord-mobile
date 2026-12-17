@@ -1,3 +1,40 @@
+# Parachord v0.9.15
+
+**Release date:** 2026-12-17
+
+> Jump back in picks up the playlists, albums and mixes you didn't finish. A track whose music server rescanned its library finds itself again instead of failing every time. In the car, Now Playing shows where a track is playing from and its quality, and a setting chooses whether Home's tiles play or open. Subsonic and Amazon Music can cache what they stream, a sync you start keeps going when you leave the app, and Shuffleupagus works again on Gemini.
+
+---
+
+## Home
+
+- **Jump back in resumes what you didn't finish.** Playlists, albums and mixes you started and left part-way show in Jump back in, and a tap carries on where you stopped.
+
+## Playback
+
+- **A track your music server moved plays again.** When a Subsonic or Navidrome server rescans its library, its tracks get new ids, and Parachord used to fail on them every time. Now it asks the server for the track again and saves what it finds. If the server no longer has it, the track's next source plays, and a message shows only when nothing can play it.
+- **Stream cache.** **Settings › General › Stream Cache** keeps what Subsonic and Amazon Music stream on the phone, so replaying or seeking a track doesn't download it again. It's off by default, with a size limit from 100 MB to 2 GB and a Clear button. It isn't offline playback. On iOS it covers Subsonic and Amazon Music purchases. Thanks to @theli-ua.
+- **The top quality tier is now called HD.** Settings' Playback Quality reads HD, High, Standard and Data saver. What you picked doesn't change.
+
+## In the car
+
+- **Now Playing shows where a track is playing from and its quality** on Android Auto and Android Automotive: the service's icon, and the tier the stream falls in (HD, High, Standard or Data saver) or Dolby Atmos. Thanks to @theli-ua.
+- **Choose whether Home's tiles play or open.** **Settings › General › Auto** (Android) or **CarPlay** (iOS) has **Tapping a tile on Home or Recommendations**: **Plays it** (the default) or **Opens its page**.
+- **Your playlists on the car's Home play when you tap them**, like every other Home tile. The Playlists tab still opens them.
+- **Android Automotive:** the Spatial Audio mark now appears when an Atmos mix plays (it could stay hidden), Settings and sign-in close cleanly when you start driving, and Parachord is listed as an audio app. Thanks to @theli-ua.
+
+## Sync
+
+- **A sync you start keeps going in the background** (Android). Sync now, or turning a service on, used to fail with a network error once you left the app unless its battery use was set to Unrestricted.
+
+## Shuffleupagus and AI
+
+- **Shuffleupagus works on Gemini after it uses a tool.** Every message after the first song search or queue change used to fail.
+- **Claude offers current models**, and a saved model Claude has retired switches to Claude Opus 5.5.
+- **Changing an AI provider's model saves**, without typing the API key again, and stays chosen when you come back to Settings. Each provider has **Refresh models**. Thanks to @theli-ua.
+
+---
+
 # Parachord v0.9.14
 
 **Release date:** 2026-12-07
