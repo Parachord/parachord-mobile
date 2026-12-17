@@ -4489,6 +4489,13 @@ class IosContainer private constructor() {
     fun pluginSettingsMessage(resolverId: String): String =
         com.parachord.shared.playback.checkPluginSettingsMessage(resolverId)
 
+    /**
+     * The stale-source message for [resolverId]'s server (#980): shown when its
+     * source failed as gone after a player error and nothing else played.
+     */
+    fun staleSourceMessage(resolverId: String): String =
+        com.parachord.shared.playback.staleStreamSourceMessage(pluginName(resolverId))
+
     /** Whether [resolverId]'s plug-in declares `html5Stream` (its stream's 401/403 is a settings problem). */
     fun isHtml5StreamResolver(resolverId: String): Boolean = pluginManager.html5StreamPlugin(resolverId) != null
 

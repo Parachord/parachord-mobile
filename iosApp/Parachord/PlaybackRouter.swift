@@ -75,6 +75,11 @@ struct PlaybackRouter {
     /// `settings` / `startFailed` stop on the track with [message], `refused`
     /// is a refused source named [service]). The walk then moves on.
     var onPluginStreamFailed: ((_ kind: String, _ message: String, _ service: String) -> Void)? = nil
+    /// A plug-in's server no longer has the track's source and the plug-in
+    /// named nothing new (#980, `IosPluginStream.GONE`): the walk moves on to
+    /// the next source silently (no `onRefused`, no "Playing via" notice);
+    /// [message] (`staleStreamSourceMessage`) shows only if nothing plays.
+    var onStaleSource: ((_ message: String) -> Void)? = nil
     /// What a not-signed-in refusal does next ([signInFirst]).
     enum SignInStep {
         /// Stop the route here: the coordinator asks to sign in (#775).
@@ -258,13 +263,29 @@ struct PlaybackRouter {
         let container = IosContainer.companion.shared
         let stream = try? await container.pluginStream(source: source, trackId: trackId, title: title,
                                                        artist: artist, album: album, durationMs: durationMs)
+        // A newer play took over while the plug-in (or its stream check, #980) answered.
+        if Task.isCancelled { return .superseded }
         guard let stream else {
             onPluginStreamFailed?(IosPluginStream.companion.START_FAILED, PlayFailureKt.PLAY_START_FAILED_MESSAGE, resolver)
             return .next
         }
+        if stream.kind == IosPluginStream.companion.GONE {
+            // The server answered without audio and the plug-in named nothing
+            // new (#980). A plug-in that couldn't be asked is a start failure;
+            // otherwise the next source, silently.
+            if stream.couldNotAsk {
+                onPluginStreamFailed?(IosPluginStream.companion.START_FAILED, PlayFailureKt.PLAY_START_FAILED_MESSAGE,
+                                      stream.serviceName)
+            } else {
+                onStaleSource?(stream.message ?? PlayFailureKt.staleStreamSourceMessage(serviceName: stream.serviceName))
+            }
+            return .next
+        }
         if stream.kind == IosPluginStream.companion.PLAY, let url = stream.url {
             // Nil (cache off, or a resolver it doesn't cover) plays the URL directly (#974).
-            let cacheKey = try? await container.streamCache.keyFor(resolver: source.resolver, url: url, trackId: trackId)
+            // A recovered source (#980) keys the cache by the id that plays.
+            let cacheKey = try? await container.streamCache.keyFor(resolver: source.resolver, url: url,
+                                                                   trackId: stream.freshPluginTrackId ?? trackId)
             avPlayer.load(url: url, title: title, artist: artist, resolver: source.resolver, tag: avLoadTag,
                           startAtSec: startAtSec, cacheKey: cacheKey)
             return .played
