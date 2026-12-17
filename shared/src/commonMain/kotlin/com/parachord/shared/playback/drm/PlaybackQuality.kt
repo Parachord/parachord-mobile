@@ -85,11 +85,22 @@ data class DrmVariant(
     val channels: Int? = null,
 )
 
-/** The codec families, desktop's `widevineCodecFamily` vocabulary. */
+/** The codec families, desktop's `widevineCodecFamily` vocabulary plus local/stream lossless & lossy codecs. */
 object CodecFamilies {
     const val FLAC = "flac"
+    const val ALAC = "alac"
+    const val PCM = "pcm"
+    const val AIFF = "aiff"
+    const val APE = "ape"
+    const val WV = "wv"
+    const val DSD = "dsd"
+    const val TRUEHD = "truehd"
     const val OPUS = "opus"
     const val AAC = "aac"
+    const val MP3 = "mp3"
+    const val VORBIS = "vorbis"
+    const val WMA = "wma"
+    const val AC3 = "ac3"
     const val EC3 = "ec3"
     const val AC4 = "ac4"
     const val MPEGH = "mpegh"
@@ -97,22 +108,97 @@ object CodecFamilies {
     /** Spatial / immersive families. */
     val SPATIAL: Set<String> = setOf(EC3, AC4, MPEGH)
 
-    /** Stereo / lossless families: always candidates (the decoder permitting). */
+    /** Widevine DRM candidate families: always candidates (the decoder permitting). */
     val PLAYABLE: Set<String> = setOf(FLAC, OPUS, AAC)
+
+    /** Lossless stereo / PCM / DSD families (used identically by Phone Now Playing and Car badges). */
+    val LOSSLESS: Set<String> = setOf(FLAC, ALAC, PCM, AIFF, APE, WV, DSD, TRUEHD)
+
+    private fun String.matchesPrefix(prefix: String): Boolean =
+        this == prefix || startsWith("$prefix.") || startsWith("${prefix}_")
 
     /** The family of a codec string (`mp4a.40.2` → `aac`, `ec-3` / `ec+3` → `ec3`); null for none. */
     fun of(codec: String?): String? {
-        val c = codec?.lowercase().orEmpty()
+        val c = codec?.trim()?.lowercase().orEmpty()
         return when {
+            c.isEmpty() -> null
             c.startsWith("flac") -> FLAC
+            c.matchesPrefix("alac") -> ALAC
+            c.matchesPrefix("pcm") || c.matchesPrefix("lpcm") || c.matchesPrefix("ipcm") || c.matchesPrefix("fpcm") || c.matchesPrefix("wav") -> PCM
+            c.matchesPrefix("aiff") -> AIFF
+            c.matchesPrefix("ape") -> APE
+            c.matchesPrefix("wavpack") || c.matchesPrefix("wv") -> WV
+            c.matchesPrefix("dsd") || c.matchesPrefix("dsf") || c.matchesPrefix("dff") -> DSD
+            c.matchesPrefix("mlp") -> TRUEHD
             c.startsWith("opus") -> OPUS
             c.startsWith("mp4a") || c.startsWith("aac") -> AAC
+            c.matchesPrefix("mp3") -> MP3
+            c.matchesPrefix("vorbis") -> VORBIS
+            c.matchesPrefix("wma") -> WMA
             c.startsWith("ec-3") || c.startsWith("ec+3") -> EC3
+            c.matchesPrefix("ac-3") -> AC3
             c.startsWith("ac-4") -> AC4
             c.startsWith("mha") || c.startsWith("mhm") -> MPEGH
-            c.isEmpty() -> null
             else -> c
         }
+    }
+}
+
+internal fun isDolbyAtmosStream(codecs: String?, sampleMimeType: String?): Boolean {
+    val mime = sampleMimeType?.trim()?.lowercase().orEmpty()
+    if (mime == "audio/eac3-joc" || mime == "audio/ac4") return true
+    val tokens = codecs?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }.orEmpty()
+    return tokens.any {
+        it == "ec+3" || it.startsWith("ec+3.") || it.startsWith("ec+3_") ||
+            it == "ac-4" || it.startsWith("ac-4.") || it.startsWith("ac-4_")
+    }
+}
+
+internal fun isDolbyAudioStream(codecs: String?, sampleMimeType: String?): Boolean {
+    if (isDolbyAtmosStream(codecs, sampleMimeType)) return false
+    val mime = sampleMimeType?.trim()?.lowercase().orEmpty()
+    if (mime == "audio/eac3" || mime == "audio/ac3") return true
+    val tokens = codecs?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }.orEmpty()
+    return tokens.any {
+        it == "ec-3" || it.startsWith("ec-3.") || it.startsWith("ec-3_") ||
+            it == "ac-3" || it.startsWith("ac-3.") || it.startsWith("ac-3_")
+    }
+}
+
+internal fun isImmersiveOtherStream(codecs: String?, sampleMimeType: String?): Boolean {
+    val mime = sampleMimeType?.trim()?.lowercase().orEmpty()
+    if (mime == "audio/mha1" || mime == "audio/mhm1") return true
+    val tokens = codecs?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }.orEmpty()
+    return tokens.any { it.startsWith("mha") || it.startsWith("mhm") }
+}
+
+/**
+ * Classify a playing stream into the Settings [PlaybackQualityTier] it falls in:
+ * - spatial / Dolby surround (Atmos, MPEG-H, AC-3, plain E-AC-3) → null (handled separately, never a tier);
+ * - lossless ([CodecFamilies.LOSSLESS] via shared [codecFamilyOf]) → [PlaybackQualityTier.MAX] (`HD`);
+ * - lossy stream with a known positive [bitrate] → lowest tier whose [PlaybackQualityTier.ceilingBps]
+ *   holds [bitrate] (`SAVER` ≤ 100 kbps, `STANDARD` ≤ 200 kbps, `HIGH` ≤ 500 kbps, `MAX` > 500 kbps);
+ * - unknown bitrate or unknown format → null (no badge).
+ */
+fun PlaybackQualityTier.Companion.forStream(
+    codecs: String?,
+    sampleMimeType: String?,
+    bitrate: Int? = null,
+): PlaybackQualityTier? {
+    if (isDolbyAtmosStream(codecs, sampleMimeType) ||
+        isDolbyAudioStream(codecs, sampleMimeType) ||
+        isImmersiveOtherStream(codecs, sampleMimeType)
+    ) {
+        return null
+    }
+    val family = codecFamilyOf(codecs, sampleMimeType)
+    if (family in CodecFamilies.LOSSLESS) return PlaybackQualityTier.MAX
+    if (bitrate == null || bitrate <= 0) return null
+    val lossyKnown = family != null || !codecs.isNullOrBlank() || !sampleMimeType.isNullOrBlank()
+    if (!lossyKnown) return null
+    return ORDERED.asReversed().firstOrNull { tier ->
+        val cap = tier.ceilingBps
+        cap == null || bitrate <= cap
     }
 }
 

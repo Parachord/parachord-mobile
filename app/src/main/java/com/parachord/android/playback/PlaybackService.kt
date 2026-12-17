@@ -445,6 +445,7 @@ class PlaybackService : MediaLibraryService() {
             artworkUriMapper = { url -> MediaArtworkProvider.uriFor(packageName, url) },
             callerIsExternalController = { callerIsExternal(mediaSession?.controllerForCurrentRequest?.packageName, packageName) },
             packageName = packageName,
+            hasFormatDrawable = { name -> carFormatDrawableExists(resources, packageName, name) },
         )
         forwardingPlayer = wrapper
 
@@ -2151,6 +2152,7 @@ class PlaybackService : MediaLibraryService() {
         private val callerIsExternalController: () -> Boolean = { false },
         private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
         private val packageName: String = DEFAULT_CAR_PACKAGE_NAME,
+        private val hasFormatDrawable: (String) -> Boolean = { carAudioFormatDrawableRes(it) != null },
     ) : ForwardingPlayer(delegate) {
 
         /** When true, next/prev commands are available and routed to PlaybackController. */
@@ -2860,7 +2862,11 @@ class PlaybackService : MediaLibraryService() {
                     com.parachord.shared.car.CarAudioFormat.NONE
                 }
                 val carFormat = if (currentTrack != null) {
-                    com.parachord.shared.car.carNowPlayingFormatFor(currentTrack.resolver, audioFormat)
+                    com.parachord.shared.car.carNowPlayingFormatFor(
+                        resolver = currentTrack.resolver,
+                        audioFormat = audioFormat,
+                        hasDrawable = hasFormatDrawable,
+                    )
                 } else {
                     com.parachord.shared.car.CarNowPlayingFormat.NONE
                 }
@@ -2870,9 +2876,9 @@ class PlaybackService : MediaLibraryService() {
                     // content:// artworkUri from MediaArtworkProvider.
                     val data = currentArtworkData?.takeIf { it.first == t.artworkUrl && i == 0 }?.second
                     t.toAutoMediaItem(
-                        audioFormat = if (i == 0) audioFormat else com.parachord.shared.car.CarAudioFormat.NONE,
                         carFormat = if (i == 0) carFormat else com.parachord.shared.car.CarNowPlayingFormat.NONE,
                         packageName = packageName,
+                        hasFormatDrawable = hasFormatDrawable,
                         artistLink = if (i == 0) com.parachord.shared.car.carArtistLink(t.artist) else null,
                         subtitle = if (i == 0) {
                             com.parachord.shared.car.carNowPlayingSubtitle(

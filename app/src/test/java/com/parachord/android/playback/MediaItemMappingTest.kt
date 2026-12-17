@@ -110,13 +110,14 @@ class MediaItemMappingTest {
         assertNull(item.mediaMetadata.extras)
     }
 
-    @Test fun `toAutoMediaItem sets quality icons without immersive flag for HD SD and LD`() {
+    @Test fun `toAutoMediaItem sets quality icons without immersive flag for PlaybackQualityTier levels`() {
         val pkg = "com.parachord.android.debug"
         val track = Track(id = "t", title = "T", artist = "A", album = "B")
-        for ((fmt, quality) in listOf(
-            com.parachord.shared.car.CarAudioFormat.HD to "hd",
-            com.parachord.shared.car.CarAudioFormat.SD to "sd",
-            com.parachord.shared.car.CarAudioFormat.LD to "ld",
+        for ((fmt, quality, expectedSmall) in listOf(
+            Triple(com.parachord.shared.car.CarAudioFormat.TIER_HD, "hd", "android.resource://$pkg/drawable/ic_car_fmt_small_hd"),
+            Triple(com.parachord.shared.car.CarAudioFormat.TIER_HIGH, "high", null),
+            Triple(com.parachord.shared.car.CarAudioFormat.TIER_STANDARD, "standard", null),
+            Triple(com.parachord.shared.car.CarAudioFormat.TIER_SAVER, "saver", null),
         )) {
             val item = track.toAutoMediaItem(audioFormat = fmt, packageName = pkg)
             val extras = item.mediaMetadata.extras!!
@@ -126,22 +127,26 @@ class MediaItemMappingTest {
                 extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
             )
             assertEquals(
-                "android.resource://$pkg/drawable/ic_car_fmt_small_$quality",
+                expectedSmall,
                 extras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
             )
         }
     }
 
-    @Test fun `toAutoMediaItem maps composite source and quality format extras`() {
-        val pkg = "com.parachord.android.debug"
+    @Test fun `toAutoMediaItem maps composite source and quality format extras via dynamic resource lookup`() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val pkg = ctx.packageName
+        val hasDrawable: (String) -> Boolean = { name -> carFormatDrawableExists(ctx.resources, pkg, name) }
         val track = Track(id = "t", title = "T", artist = "A", album = "B")
 
         val amazonHd = track.toAutoMediaItem(
             carFormat = com.parachord.shared.car.carNowPlayingFormatFor(
                 "amazonmusic",
-                com.parachord.shared.car.CarAudioFormat.HD,
+                com.parachord.shared.car.CarAudioFormat.TIER_HD,
+                hasDrawable,
             ),
             packageName = pkg,
+            hasFormatDrawable = hasDrawable,
         )
         val hdExtras = amazonHd.mediaMetadata.extras!!
         assertEquals(false, hdExtras.containsKey(KEY_IMMERSIVE_AUDIO))
@@ -158,8 +163,10 @@ class MediaItemMappingTest {
             carFormat = com.parachord.shared.car.carNowPlayingFormatFor(
                 "amazonmusic",
                 com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
+                hasDrawable,
             ),
             packageName = pkg,
+            hasFormatDrawable = hasDrawable,
         )
         val atmosExtras = amazonAtmos.mediaMetadata.extras!!
         assertEquals(1L, atmosExtras.getLong(KEY_IMMERSIVE_AUDIO))
@@ -176,13 +183,15 @@ class MediaItemMappingTest {
             carFormat = com.parachord.shared.car.carNowPlayingFormatFor(
                 "spotify",
                 com.parachord.shared.car.CarAudioFormat.NONE,
+                hasDrawable,
             ),
             packageName = pkg,
+            hasFormatDrawable = hasDrawable,
         )
         val spotifyExtras = spotify.mediaMetadata.extras!!
         assertEquals(false, spotifyExtras.containsKey(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_fmt_spotify",
+            "android.resource://$pkg/drawable/ic_auto_source_spotify",
             spotifyExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
@@ -193,27 +202,22 @@ class MediaItemMappingTest {
 
     @Test fun `all car format and source vector drawables resolve and inflate cleanly`() {
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()
-        val expectedNames = buildList {
-            add("ic_car_spatial_audio_large")
-            add("ic_car_spatial_audio_small")
-            for (q in listOf("hd", "sd", "ld")) {
-                add("ic_car_fmt_quality_$q")
-                add("ic_car_fmt_small_$q")
+        val drawableNames = com.parachord.android.R.drawable::class.java.fields
+            .map { it.name }
+            .filter {
+                it.startsWith("ic_car_spatial_audio_") ||
+                    it.startsWith("ic_car_fmt_") ||
+                    it.startsWith("ic_auto_source_")
             }
-            for (src in com.parachord.shared.car.CarNowPlayingFormat.CAR_ICON_SOURCES) {
-                add("ic_auto_source_$src")
-                add("ic_car_fmt_$src")
-            }
-            for (src in com.parachord.shared.car.CarNowPlayingFormat.EXO_QUALITY_SOURCES) {
-                for (q in listOf("atmos", "spatial", "hd", "sd", "ld")) {
-                    add("ic_car_fmt_${src}_$q")
-                }
-            }
-        }
-        for (name in expectedNames) {
-            val resId = carAudioFormatDrawableRes(name)
-            org.junit.Assert.assertNotNull("Missing carAudioFormatDrawableRes mapping for $name", resId)
-            org.junit.Assert.assertNotNull("Failed to inflate drawable $name", ctx.getDrawable(resId!!))
+        org.junit.Assert.assertTrue("Expected generated ic_car_fmt_* drawables", drawableNames.any { it.startsWith("ic_car_fmt_") })
+        for (name in drawableNames) {
+            org.junit.Assert.assertTrue(
+                "carFormatDrawableExists returned false for $name",
+                carFormatDrawableExists(ctx.resources, ctx.packageName, name),
+            )
+            val resId = ctx.resources.getIdentifier(name, "drawable", ctx.packageName)
+            org.junit.Assert.assertTrue("Zero resId for $name", resId != 0)
+            org.junit.Assert.assertNotNull("Failed to inflate drawable $name", ctx.getDrawable(resId))
         }
     }
 

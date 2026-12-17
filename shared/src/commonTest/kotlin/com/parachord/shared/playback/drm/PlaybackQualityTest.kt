@@ -240,4 +240,36 @@ class PlaybackQualityTest {
             PlaybackQuality.selectVariant(amazonAtmosManifest, PlaybackQualityTier.MAX, spatial = false)!!.id,
         )
     }
+
+    @Test
+    fun `forStream classifies lossless as MAX, lossy by ceilingBps, and unknown or spatial as null`() {
+        // Lossless streams always map to MAX (HD) regardless of bitrate.
+        assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream("flac", "audio/flac"))
+        assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream("alac", "audio/alac"))
+        assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream("pcm_s16le", null))
+        assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream(null, "audio/wav"))
+        assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream(null, "audio/dsf"))
+        assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream("mlp", "audio/true-hd"))
+
+        // Lossy streams use the lowest tier whose ceilingBps holds the bitrate.
+        assertEquals(PlaybackQualityTier.SAVER, PlaybackQualityTier.forStream("opus", "audio/opus", bitrate = 53_000))
+        assertEquals(PlaybackQualityTier.SAVER, PlaybackQualityTier.forStream("opus", "audio/opus", bitrate = 100_000))
+        assertEquals(PlaybackQualityTier.STANDARD, PlaybackQualityTier.forStream("mp4a.40.2", "audio/mp4a-latm", bitrate = 100_001))
+        assertEquals(PlaybackQualityTier.STANDARD, PlaybackQualityTier.forStream(null, "audio/mpeg", bitrate = 192_000))
+        assertEquals(PlaybackQualityTier.STANDARD, PlaybackQualityTier.forStream(null, "audio/mpeg", bitrate = 200_000))
+        assertEquals(PlaybackQualityTier.HIGH, PlaybackQualityTier.forStream("mp4a.40.2", "audio/mp4a-latm", bitrate = 200_001))
+        assertEquals(PlaybackQualityTier.HIGH, PlaybackQualityTier.forStream(null, "audio/mpeg", bitrate = 320_000))
+        assertEquals(PlaybackQualityTier.HIGH, PlaybackQualityTier.forStream("opus", "audio/opus", bitrate = 500_000))
+        assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream("opus", "audio/opus", bitrate = 512_000))
+
+        // Unknown bitrate or spatial / Dolby surround → null (no tier badge).
+        assertNull(PlaybackQualityTier.forStream("opus", "audio/opus", bitrate = null))
+        assertNull(PlaybackQualityTier.forStream(null, "audio/mpeg", bitrate = 0))
+        assertNull(PlaybackQualityTier.forStream(null, "audio/mpeg", bitrate = -1))
+        assertNull(PlaybackQualityTier.forStream(null, null, bitrate = 320_000))
+        assertNull(PlaybackQualityTier.forStream("ec+3", "audio/eac3-joc", bitrate = 770_000))
+        assertNull(PlaybackQualityTier.forStream("ec-3", "audio/eac3", bitrate = 448_000))
+        assertNull(PlaybackQualityTier.forStream("ac-4", "audio/ac4", bitrate = 256_000))
+        assertNull(PlaybackQualityTier.forStream("mhm1", "audio/mhm1", bitrate = 512_000))
+    }
 }

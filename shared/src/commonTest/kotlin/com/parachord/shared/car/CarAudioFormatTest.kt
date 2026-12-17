@@ -8,11 +8,37 @@ import kotlin.test.assertTrue
 
 class CarAudioFormatTest {
 
+    private val knownDrawables = setOf(
+        "ic_auto_source_amazonmusic",
+        "ic_auto_source_localfiles",
+        "ic_auto_source_plex",
+        "ic_auto_source_spotify",
+        "ic_auto_source_subsonic",
+        "ic_car_fmt_amazonmusic_atmos",
+        "ic_car_fmt_amazonmusic_hd",
+        "ic_car_fmt_amazonmusic_high",
+        "ic_car_fmt_amazonmusic_standard",
+        "ic_car_fmt_amazonmusic_saver",
+        "ic_car_fmt_localfiles_spatial",
+        "ic_car_fmt_plex_standard",
+        "ic_car_fmt_subsonic_hd",
+        "ic_car_fmt_subsonic_high",
+        "ic_car_fmt_subsonic_saver",
+        // Demonstrates an arbitrary html5Stream / .axe plug-in gets badges without any list in shared code.
+        "ic_auto_source_navidrome",
+        "ic_car_fmt_navidrome_hd",
+        "ic_auto_source_custom_axe",
+        "ic_car_fmt_custom_axe_hd",
+    )
+
+    private val hasDrawable: (String) -> Boolean = { it in knownDrawables }
+
     @Test
     fun `dolby atmos carries immersive flag and spatial audio icons`() {
         val f = CarAudioFormat.DOLBY_ATMOS
         assertTrue(f.isImmersive)
         assertTrue(f.hasAttribution)
+        assertEquals("atmos", f.qualityKey)
         assertEquals("ic_car_spatial_audio_large", f.largeIconName)
         assertEquals("ic_car_spatial_audio_small", f.smallIconName)
     }
@@ -22,6 +48,7 @@ class CarAudioFormatTest {
         val f = CarAudioFormat.DOLBY_AUDIO
         assertFalse(f.isImmersive)
         assertFalse(f.hasAttribution)
+        assertNull(f.qualityKey)
         assertNull(f.largeIconName)
         assertNull(f.smallIconName)
     }
@@ -31,26 +58,36 @@ class CarAudioFormatTest {
         val f = CarAudioFormat.IMMERSIVE_OTHER
         assertTrue(f.isImmersive)
         assertTrue(f.hasAttribution)
+        assertEquals("spatial", f.qualityKey)
         assertEquals("ic_car_spatial_audio_large", f.largeIconName)
         assertEquals("ic_car_spatial_audio_small", f.smallIconName)
     }
 
     @Test
-    fun `hd sd and ld carry quality icons without immersive flag`() {
-        assertFalse(CarAudioFormat.HD.isImmersive)
-        assertTrue(CarAudioFormat.HD.hasAttribution)
-        assertEquals("ic_car_fmt_quality_hd", CarAudioFormat.HD.largeIconName)
-        assertEquals("ic_car_fmt_small_hd", CarAudioFormat.HD.smallIconName)
+    fun `settings tiers carry quality icons without immersive flag`() {
+        assertFalse(CarAudioFormat.TIER_HD.isImmersive)
+        assertTrue(CarAudioFormat.TIER_HD.hasAttribution)
+        assertEquals("hd", CarAudioFormat.TIER_HD.qualityKey)
+        assertEquals("ic_car_fmt_quality_hd", CarAudioFormat.TIER_HD.largeIconName)
+        assertEquals("ic_car_fmt_small_hd", CarAudioFormat.TIER_HD.smallIconName)
 
-        assertFalse(CarAudioFormat.SD.isImmersive)
-        assertTrue(CarAudioFormat.SD.hasAttribution)
-        assertEquals("ic_car_fmt_quality_sd", CarAudioFormat.SD.largeIconName)
-        assertEquals("ic_car_fmt_small_sd", CarAudioFormat.SD.smallIconName)
+        assertFalse(CarAudioFormat.TIER_HIGH.isImmersive)
+        assertTrue(CarAudioFormat.TIER_HIGH.hasAttribution)
+        assertEquals("high", CarAudioFormat.TIER_HIGH.qualityKey)
+        assertEquals("ic_car_fmt_quality_high", CarAudioFormat.TIER_HIGH.largeIconName)
+        assertNull(CarAudioFormat.TIER_HIGH.smallIconName)
 
-        assertFalse(CarAudioFormat.LD.isImmersive)
-        assertTrue(CarAudioFormat.LD.hasAttribution)
-        assertEquals("ic_car_fmt_quality_ld", CarAudioFormat.LD.largeIconName)
-        assertEquals("ic_car_fmt_small_ld", CarAudioFormat.LD.smallIconName)
+        assertFalse(CarAudioFormat.TIER_STANDARD.isImmersive)
+        assertTrue(CarAudioFormat.TIER_STANDARD.hasAttribution)
+        assertEquals("standard", CarAudioFormat.TIER_STANDARD.qualityKey)
+        assertEquals("ic_car_fmt_quality_standard", CarAudioFormat.TIER_STANDARD.largeIconName)
+        assertNull(CarAudioFormat.TIER_STANDARD.smallIconName)
+
+        assertFalse(CarAudioFormat.TIER_SAVER.isImmersive)
+        assertTrue(CarAudioFormat.TIER_SAVER.hasAttribution)
+        assertEquals("saver", CarAudioFormat.TIER_SAVER.qualityKey)
+        assertEquals("ic_car_fmt_quality_saver", CarAudioFormat.TIER_SAVER.largeIconName)
+        assertNull(CarAudioFormat.TIER_SAVER.smallIconName)
     }
 
     @Test
@@ -58,19 +95,21 @@ class CarAudioFormatTest {
         val f = CarAudioFormat.NONE
         assertFalse(f.isImmersive)
         assertFalse(f.hasAttribution)
+        assertNull(f.qualityKey)
         assertNull(f.largeIconName)
         assertNull(f.smallIconName)
     }
 
     @Test
-    fun `attribution equality groups spatial formats together and non spatial formats together`() {
+    fun `attribution equality compares immersive flag and icon names`() {
         assertTrue(CarAudioFormat.DOLBY_ATMOS.hasSameAttributionAs(CarAudioFormat.IMMERSIVE_OTHER))
         assertTrue(CarAudioFormat.DOLBY_AUDIO.hasSameAttributionAs(CarAudioFormat.NONE))
         assertFalse(CarAudioFormat.DOLBY_ATMOS.hasSameAttributionAs(CarAudioFormat.DOLBY_AUDIO))
         assertFalse(CarAudioFormat.DOLBY_ATMOS.hasSameAttributionAs(CarAudioFormat.NONE))
-        assertFalse(CarAudioFormat.HD.hasSameAttributionAs(CarAudioFormat.SD))
-        assertFalse(CarAudioFormat.SD.hasSameAttributionAs(CarAudioFormat.LD))
-        assertFalse(CarAudioFormat.HD.hasSameAttributionAs(CarAudioFormat.NONE))
+        assertFalse(CarAudioFormat.TIER_HD.hasSameAttributionAs(CarAudioFormat.TIER_HIGH))
+        assertFalse(CarAudioFormat.TIER_HIGH.hasSameAttributionAs(CarAudioFormat.TIER_STANDARD))
+        assertFalse(CarAudioFormat.TIER_STANDARD.hasSameAttributionAs(CarAudioFormat.TIER_SAVER))
+        assertFalse(CarAudioFormat.TIER_HD.hasSameAttributionAs(CarAudioFormat.NONE))
     }
 
     @Test
@@ -117,110 +156,137 @@ class CarAudioFormatTest {
     }
 
     @Test
-    fun `lossless formats classify as hd`() {
-        assertEquals(CarAudioFormat.HD, carAudioFormatFor("flac", "audio/flac"))
-        assertEquals(CarAudioFormat.HD, carAudioFormatFor("alac", "audio/alac"))
-        assertEquals(CarAudioFormat.HD, carAudioFormatFor(null, "audio/raw"))
-        assertEquals(CarAudioFormat.HD, carAudioFormatFor(null, "audio/wav"))
-        assertEquals(CarAudioFormat.HD, carAudioFormatFor("pcm_s16le", null))
-        assertEquals(CarAudioFormat.HD, carAudioFormatFor(null, "audio/dsf"))
-        assertEquals(CarAudioFormat.HD, carAudioFormatFor("mlp", "audio/true-hd"))
+    fun `lossless formats classify as TIER_HD`() {
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor("flac", "audio/flac"))
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor("alac", "audio/alac"))
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor(null, "audio/raw"))
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor(null, "audio/wav"))
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor("pcm_s16le", null))
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor(null, "audio/dsf"))
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor("mlp", "audio/true-hd"))
     }
 
     @Test
-    fun `lossy formats classify as sd or ld by bitrate`() {
-        assertEquals(CarAudioFormat.SD, carAudioFormatFor("opus", "audio/opus"))
-        assertEquals(CarAudioFormat.SD, carAudioFormatFor("mp4a.40.2", "audio/mp4a-latm"))
-        assertEquals(CarAudioFormat.SD, carAudioFormatFor(null, "audio/mpeg"))
-        assertEquals(CarAudioFormat.SD, carAudioFormatFor("vorbis", "audio/vorbis", bitrate = 320_000))
-        assertEquals(CarAudioFormat.SD, carAudioFormatFor("mp4a.40.2", "audio/mp4a-latm", bitrate = 160_000))
-        assertEquals(CarAudioFormat.SD, carAudioFormatFor(null, "audio/mpeg", bitrate = 0))
-        assertEquals(CarAudioFormat.SD, carAudioFormatFor(null, "audio/mpeg", bitrate = -1))
-        assertEquals(CarAudioFormat.LD, carAudioFormatFor("mp4a.40.2", "audio/mp4a-latm", bitrate = 159_999))
-        assertEquals(CarAudioFormat.LD, carAudioFormatFor(null, "audio/mpeg", bitrate = 128_000))
-        assertEquals(CarAudioFormat.LD, carAudioFormatFor("opus", "audio/opus", bitrate = 96_000))
+    fun `lossy formats follow PlaybackQualityTier ceilings and emit NONE when bitrate unknown`() {
+        // Unknown / invalid bitrate → NONE (no badge)
+        assertEquals(CarAudioFormat.NONE, carAudioFormatFor("opus", "audio/opus"))
+        assertEquals(CarAudioFormat.NONE, carAudioFormatFor("mp4a.40.2", "audio/mp4a-latm"))
+        assertEquals(CarAudioFormat.NONE, carAudioFormatFor(null, "audio/mpeg"))
+        assertEquals(CarAudioFormat.NONE, carAudioFormatFor(null, "audio/mpeg", bitrate = 0))
+        assertEquals(CarAudioFormat.NONE, carAudioFormatFor(null, "audio/mpeg", bitrate = -1))
+
+        // Saver ≤ 100 kbps
+        assertEquals(CarAudioFormat.TIER_SAVER, carAudioFormatFor("opus", "audio/opus", bitrate = 53_000))
+        assertEquals(CarAudioFormat.TIER_SAVER, carAudioFormatFor("opus", "audio/opus", bitrate = 100_000))
+
+        // Standard ≤ 200 kbps
+        assertEquals(CarAudioFormat.TIER_STANDARD, carAudioFormatFor("mp4a.40.2", "audio/mp4a-latm", bitrate = 100_001))
+        assertEquals(CarAudioFormat.TIER_STANDARD, carAudioFormatFor(null, "audio/mpeg", bitrate = 128_000))
+        assertEquals(CarAudioFormat.TIER_STANDARD, carAudioFormatFor("mp4a.40.2", "audio/mp4a-latm", bitrate = 200_000))
+
+        // High ≤ 500 kbps
+        assertEquals(CarAudioFormat.TIER_HIGH, carAudioFormatFor("mp4a.40.2", "audio/mp4a-latm", bitrate = 200_001))
+        assertEquals(CarAudioFormat.TIER_HIGH, carAudioFormatFor("vorbis", "audio/vorbis", bitrate = 320_000))
+        assertEquals(CarAudioFormat.TIER_HIGH, carAudioFormatFor("opus", "audio/opus", bitrate = 500_000))
+
+        // > 500 kbps → HD
+        assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor("opus", "audio/opus", bitrate = 512_000))
     }
 
     @Test
     fun `unknown and empty formats classify as none`() {
         assertEquals(CarAudioFormat.NONE, carAudioFormatFor(null, null))
         assertEquals(CarAudioFormat.NONE, carAudioFormatFor("", ""))
-        assertEquals(CarAudioFormat.NONE, carAudioFormatFor("avc1.640028", "video/mp4"))
+        assertEquals(CarAudioFormat.NONE, carAudioFormatFor(null, null, bitrate = 320_000))
     }
 
     @Test
-    fun `exoplayer sources with detected quality show composite icon and trim subtitle`() {
-        val atmos = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_ATMOS)
+    fun `sources with drawables show composite quality lockup or source glyph and trim subtitle`() {
+        val atmos = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_ATMOS, hasDrawable)
         assertTrue(atmos.isImmersive)
         assertTrue(atmos.showsSourceIcon)
         assertEquals("ic_car_fmt_amazonmusic_atmos", atmos.largeIconName)
         assertEquals("ic_car_spatial_audio_small", atmos.smallIconName)
 
-        val spatial = carNowPlayingFormatFor("localfiles", CarAudioFormat.IMMERSIVE_OTHER)
+        val spatial = carNowPlayingFormatFor("localfiles", CarAudioFormat.IMMERSIVE_OTHER, hasDrawable)
         assertTrue(spatial.isImmersive)
         assertTrue(spatial.showsSourceIcon)
         assertEquals("ic_car_fmt_localfiles_spatial", spatial.largeIconName)
         assertEquals("ic_car_spatial_audio_small", spatial.smallIconName)
 
-        val hd = carNowPlayingFormatFor("subsonic", CarAudioFormat.HD)
+        val hd = carNowPlayingFormatFor("subsonic", CarAudioFormat.TIER_HD, hasDrawable)
         assertFalse(hd.isImmersive)
         assertTrue(hd.showsSourceIcon)
         assertEquals("ic_car_fmt_subsonic_hd", hd.largeIconName)
         assertEquals("ic_auto_source_subsonic", hd.smallIconName)
 
-        val sd = carNowPlayingFormatFor("plex", CarAudioFormat.SD)
-        assertEquals("ic_car_fmt_plex_sd", sd.largeIconName)
-        assertEquals("ic_auto_source_plex", sd.smallIconName)
+        val high = carNowPlayingFormatFor("subsonic", CarAudioFormat.TIER_HIGH, hasDrawable)
+        assertEquals("ic_car_fmt_subsonic_high", high.largeIconName)
+        assertEquals("ic_auto_source_subsonic", high.smallIconName)
 
-        val ld = carNowPlayingFormatFor("subsonic", CarAudioFormat.LD)
-        assertEquals("ic_car_fmt_subsonic_ld", ld.largeIconName)
-        assertEquals("ic_auto_source_subsonic", ld.smallIconName)
+        val standard = carNowPlayingFormatFor("plex", CarAudioFormat.TIER_STANDARD, hasDrawable)
+        assertEquals("ic_car_fmt_plex_standard", standard.largeIconName)
+        assertEquals("ic_auto_source_plex", standard.smallIconName)
 
-        val initial = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.NONE)
+        val saver = carNowPlayingFormatFor("subsonic", CarAudioFormat.TIER_SAVER, hasDrawable)
+        assertEquals("ic_car_fmt_subsonic_saver", saver.largeIconName)
+        assertEquals("ic_auto_source_subsonic", saver.smallIconName)
+
+        // New html5Stream / .axe plug-in gets attribution without any hardcoded service list.
+        val navidrome = carNowPlayingFormatFor("navidrome", CarAudioFormat.TIER_HD, hasDrawable)
+        assertTrue(navidrome.showsSourceIcon)
+        assertEquals("ic_car_fmt_navidrome_hd", navidrome.largeIconName)
+        assertEquals("ic_auto_source_navidrome", navidrome.smallIconName)
+
+        // Before format detection, on unknown lossy bitrate, or for plain Dolby Audio: source glyph only.
+        val initial = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.NONE, hasDrawable)
         assertFalse(initial.isImmersive)
         assertTrue(initial.showsSourceIcon)
-        assertEquals("ic_car_fmt_amazonmusic", initial.largeIconName)
+        assertEquals("ic_auto_source_amazonmusic", initial.largeIconName)
         assertEquals("ic_auto_source_amazonmusic", initial.smallIconName)
 
-        val dolbyAudio = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_AUDIO)
+        val dolbyAudio = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_AUDIO, hasDrawable)
         assertFalse(dolbyAudio.isImmersive)
         assertTrue(dolbyAudio.showsSourceIcon)
-        assertEquals("ic_car_fmt_amazonmusic", dolbyAudio.largeIconName)
+        assertEquals("ic_auto_source_amazonmusic", dolbyAudio.largeIconName)
         assertEquals("ic_auto_source_amazonmusic", dolbyAudio.smallIconName)
+
+        // External source (effectiveCarAudioFormat supplies NONE): source glyph without quality badge.
+        val spotify = carNowPlayingFormatFor("spotify", CarAudioFormat.NONE, hasDrawable)
+        assertFalse(spotify.isImmersive)
+        assertTrue(spotify.showsSourceIcon)
+        assertTrue(spotify.hasAttribution)
+        assertEquals("ic_auto_source_spotify", spotify.largeIconName)
+        assertEquals("ic_auto_source_spotify", spotify.smallIconName)
     }
 
     @Test
-    fun `external sources show service icon without quality badge and trim subtitle`() {
-        for (src in listOf("spotify", "applemusic", "soundcloud", "bandcamp", "youtube")) {
-            val fmt = carNowPlayingFormatFor(src, CarAudioFormat.NONE)
-            assertFalse(fmt.isImmersive)
-            assertTrue(fmt.showsSourceIcon)
-            assertTrue(fmt.hasAttribution)
-            assertEquals("ic_car_fmt_$src", fmt.largeIconName)
-            assertEquals("ic_auto_source_$src", fmt.smallIconName)
-
-            val evenIfQualityPassed = carNowPlayingFormatFor(src, CarAudioFormat.HD)
-            assertEquals("ic_car_fmt_$src", evenIfQualityPassed.largeIconName)
-            assertEquals("ic_auto_source_$src", evenIfQualityPassed.smallIconName)
-        }
-    }
-
-    @Test
-    fun `unknown or null resolvers fall back to quality icon and keep source subtitle`() {
-        val hd = carNowPlayingFormatFor("custom-axe", CarAudioFormat.HD)
+    fun `resolvers without bundled icons fall back to quality icon and keep source subtitle`() {
+        val hd = carNowPlayingFormatFor("custom-axe", CarAudioFormat.TIER_HD, hasDrawable)
         assertFalse(hd.isImmersive)
         assertFalse(hd.showsSourceIcon)
         assertTrue(hd.hasAttribution)
         assertEquals("ic_car_fmt_quality_hd", hd.largeIconName)
         assertEquals("ic_car_fmt_small_hd", hd.smallIconName)
 
-        val atmos = carNowPlayingFormatFor(null, CarAudioFormat.DOLBY_ATMOS)
+        // Even an html5Stream plugin without icons still gets the quality badge and keeps its name in subtitle.
+        val unlistedHtml5 = carNowPlayingFormatFor("jellyfin", CarAudioFormat.TIER_HIGH, hasDrawable)
+        assertFalse(unlistedHtml5.showsSourceIcon)
+        assertEquals("ic_car_fmt_quality_high", unlistedHtml5.largeIconName)
+        assertNull(unlistedHtml5.smallIconName)
+
+        val underscorePlugin = carNowPlayingFormatFor("custom_axe", CarAudioFormat.TIER_HD, hasDrawable)
+        assertTrue(underscorePlugin.showsSourceIcon)
+        assertEquals("ic_car_fmt_custom_axe_hd", underscorePlugin.largeIconName)
+        assertEquals("ic_auto_source_custom_axe", underscorePlugin.smallIconName)
+
+        val atmos = carNowPlayingFormatFor(null, CarAudioFormat.DOLBY_ATMOS, hasDrawable)
         assertTrue(atmos.isImmersive)
         assertFalse(atmos.showsSourceIcon)
         assertEquals("ic_car_spatial_audio_large", atmos.largeIconName)
         assertEquals("ic_car_spatial_audio_small", atmos.smallIconName)
 
-        val none = carNowPlayingFormatFor("custom-axe", CarAudioFormat.NONE)
+        val none = carNowPlayingFormatFor("custom-axe", CarAudioFormat.NONE, hasDrawable)
         assertFalse(none.hasAttribution)
         assertFalse(none.showsSourceIcon)
         assertNull(none.largeIconName)
@@ -229,12 +295,12 @@ class CarAudioFormatTest {
 
     @Test
     fun `car now playing format attribution equality compares immersive and icon names`() {
-        val amazonInit = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.NONE)
-        val amazonHd = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.HD)
-        val amazonAtmos = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_ATMOS)
+        val amazonInit = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.NONE, hasDrawable)
+        val amazonHd = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.TIER_HD, hasDrawable)
+        val amazonAtmos = carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_ATMOS, hasDrawable)
         assertFalse(amazonInit.hasSameAttributionAs(amazonHd))
         assertFalse(amazonHd.hasSameAttributionAs(amazonAtmos))
-        assertTrue(amazonInit.hasSameAttributionAs(carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_AUDIO)))
+        assertTrue(amazonInit.hasSameAttributionAs(carNowPlayingFormatFor("amazonmusic", CarAudioFormat.DOLBY_AUDIO, hasDrawable)))
     }
 
     @Test

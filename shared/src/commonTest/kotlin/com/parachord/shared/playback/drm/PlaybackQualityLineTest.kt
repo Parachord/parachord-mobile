@@ -26,7 +26,7 @@ class PlaybackQualityLineTest {
     @Test
     fun `a widevine plugin follows with the tier and adjust`() {
         assertEquals(
-            PlaybackQualityLine.Follows("Max: best available, lossless where playable · Adjust to your connection"),
+            PlaybackQualityLine.Follows("HD: best available, lossless where playable · Adjust to your connection"),
             line(amazon),
         )
         assertEquals(
@@ -98,9 +98,15 @@ class PlaybackQualityLineTest {
         assertEquals("Amazon Music and Apple Music use these settings. Other services choose their own quality.", copy.description)
         assertTrue(copy.adjustHint.startsWith("Amazon Music only. Lowers quality"))
         assertEquals(
-            "Amazon Music only. Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Max.",
+            "Amazon Music only. Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is HD.",
             copy.atmosHint,
         )
+    }
+
+    @Test
+    fun `settings and summary labels rename top tier to HD`() {
+        assertEquals("HD (best available, lossless where playable)", PlaybackQualityTier.MAX.settingsLabel)
+        assertEquals("HD: best available, lossless where playable", PlaybackQualityTier.MAX.summaryLabel)
     }
 
     @Test
@@ -138,6 +144,8 @@ class PlaybackQualityLineTest {
         assertNull(qualityLabel(CodecFamilies.AC4, isSpatial = false))
         assertNull(qualityLabel(CodecFamilies.MPEGH, isSpatial = false))
         assertEquals("Lossless", qualityLabel(CodecFamilies.FLAC, isSpatial = false))
+        assertEquals("Lossless", qualityLabel(CodecFamilies.ALAC, isSpatial = false))
+        assertEquals("Lossless", qualityLabel(CodecFamilies.PCM, isSpatial = false))
         assertNull(qualityLabel(CodecFamilies.OPUS, isSpatial = false))
         assertNull(qualityLabel(CodecFamilies.AAC, isSpatial = false))
         assertNull(qualityLabel(null, isSpatial = false))
@@ -181,7 +189,7 @@ class PlaybackQualityLineTest {
     }
 
     @Test
-    fun `qualityLabelFor matches the car Atmos rule and keeps Lossless for FLAC`() {
+    fun `qualityLabelFor matches the car Atmos rule and keeps Lossless for lossless codecs`() {
         // Explicit E-AC-3 JOC and AC-4 classify as Dolby Atmos.
         assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec+3", "audio/eac3-joc"))
         assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec+3", null))
@@ -199,10 +207,14 @@ class PlaybackQualityLineTest {
         assertNull(qualityLabelFor("mha1.0x0e", "audio/mha1"))
         assertNull(qualityLabelFor("mhm1", "audio/mhm1"))
 
-        // FLAC is Lossless (including whitespace and compound codec lists); lossy stereo and unknown formats emit no chip.
+        // FLAC and other lossless codecs/MIMEs emit Lossless; lossy stereo and unknown formats emit no chip.
         assertEquals("Lossless", qualityLabelFor("flac", "audio/flac"))
         assertEquals("Lossless", qualityLabelFor("flac", null))
         assertEquals("Lossless", qualityLabelFor(null, "audio/flac"))
+        assertEquals("Lossless", qualityLabelFor("alac", "audio/alac"))
+        assertEquals("Lossless", qualityLabelFor("pcm_s24le", "audio/wav"))
+        assertEquals("Lossless", qualityLabelFor(null, "audio/dsf"))
+        assertEquals("Lossless", qualityLabelFor("mlp", "audio/true-hd"))
         assertEquals("Lossless", qualityLabelFor(" ", "audio/flac"))
         assertEquals("Lossless", qualityLabelFor(" flac ", "audio/flac"))
         assertEquals("Lossless", qualityLabelFor("avc1.640028, flac", "audio/flac"))

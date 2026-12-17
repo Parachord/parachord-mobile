@@ -1,7 +1,5 @@
 package com.parachord.shared.playback.drm
 
-import com.parachord.shared.car.CarAudioFormat
-import com.parachord.shared.car.carAudioFormatFor
 import com.parachord.shared.plugin.PluginManager
 
 /**
@@ -52,16 +50,16 @@ fun PlaybackQualitySettings.forDevice(device: DeviceAudioCapabilities): Playback
 /** Desktop's Settings labels for the tiers. */
 val PlaybackQualityTier.settingsLabel: String
     get() = when (this) {
-        PlaybackQualityTier.MAX -> "Max (best available, lossless where playable)"
+        PlaybackQualityTier.MAX -> "HD (best available, lossless where playable)"
         PlaybackQualityTier.HIGH -> "High (up to 500 kbps)"
         PlaybackQualityTier.STANDARD -> "Standard (up to 200 kbps)"
         PlaybackQualityTier.SAVER -> "Data saver (up to 100 kbps)"
     }
 
-/** The same label as a plug-in sheet's summary ("Max: best available, lossless where playable"). */
+/** The same label as a plug-in sheet's summary ("HD: best available, lossless where playable"). */
 val PlaybackQualityTier.summaryLabel: String
     get() = when (this) {
-        PlaybackQualityTier.MAX -> "Max: best available, lossless where playable"
+        PlaybackQualityTier.MAX -> "HD: best available, lossless where playable"
         PlaybackQualityTier.HIGH -> "High: up to 500 kbps"
         PlaybackQualityTier.STANDARD -> "Standard: up to 200 kbps"
         PlaybackQualityTier.SAVER -> "Data saver: up to 100 kbps"
@@ -151,7 +149,7 @@ data class PlaybackQualityCopy(
     companion object {
         const val ADJUST_BODY = "Lowers quality when your connection is slow, never above the level you chose."
         const val ATMOS_BODY =
-            "Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Max."
+            "Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is HD."
         /**
          * Added under the Atmos switch while nothing here can play Dolby Atmos (no
          * decoder in the phone, and the current output doesn't take it undecoded).
@@ -209,37 +207,41 @@ object MusicKitQuality {
 
 /**
  * Now Playing's quality label for what the player actually picked: "Dolby
- * Atmos" when [isSpatial] is true (specifically Dolby Atmos,
- * [CarAudioFormat.DOLBY_ATMOS], not generic spatial formats like MPEG-H),
- * "Lossless" for FLAC, else nothing. Callers with raw stream codec/MIME
- * strings should prefer [qualityLabelFor] so Now Playing and the car apply
- * the same Atmos rule.
+ * Atmos" when [isSpatial] is true (explicit Dolby Atmos `ec+3` / `ac-4`,
+ * not generic spatial formats like MPEG-H), "Lossless" for any lossless codec
+ * family ([CodecFamilies.LOSSLESS]), else nothing. Callers with raw stream
+ * codec/MIME strings should prefer [qualityLabelFor] so Now Playing and the
+ * car apply the same Atmos and lossless rules.
  */
 fun qualityLabel(codecFamily: String?, isSpatial: Boolean): String? = when {
     isSpatial -> DOLBY_ATMOS_LABEL
-    codecFamily == CodecFamilies.FLAC -> "Lossless"
+    codecFamily in CodecFamilies.LOSSLESS -> "Lossless"
     else -> null
 }
 
 /**
  * Now Playing's quality label from a track's codecs string and sample MIME
- * type: "Dolby Atmos" only when [carAudioFormatFor] classifies it as
- * [CarAudioFormat.DOLBY_ATMOS] (explicit E-AC-3 JOC or AC-4, never plain 5.1
- * E-AC-3), "Lossless" for FLAC, else null.
+ * type: "Dolby Atmos" only for explicit E-AC-3 JOC or AC-4 (never plain 5.1
+ * E-AC-3), "Lossless" for lossless codecs/MIMEs ([CodecFamilies.LOSSLESS]),
+ * else null.
  *
- * Shared so Android and future iOS DRM playback apply the exact same Atmos
- * rule as the car.
+ * Shared so Phone Now Playing and Car Now Playing apply the exact same Atmos
+ * and lossless rules.
  */
 fun qualityLabelFor(codecs: String?, sampleMimeType: String?): String? =
     qualityLabel(
         codecFamily = codecFamilyOf(codecs, sampleMimeType),
-        isSpatial = carAudioFormatFor(codecs, sampleMimeType) == CarAudioFormat.DOLBY_ATMOS,
+        isSpatial = isDolbyAtmosStream(codecs, sampleMimeType),
     )
 
 /** [qualityLabel]'s name for a Dolby Atmos mix. */
 const val DOLBY_ATMOS_LABEL = "Dolby Atmos"
 
-private val KNOWN_CODEC_FAMILIES: Set<String> = CodecFamilies.PLAYABLE + CodecFamilies.SPATIAL
+private val KNOWN_CODEC_FAMILIES: Set<String> =
+    CodecFamilies.PLAYABLE +
+        CodecFamilies.SPATIAL +
+        CodecFamilies.LOSSLESS +
+        setOf(CodecFamilies.AC3, CodecFamilies.MP3, CodecFamilies.VORBIS, CodecFamilies.WMA)
 
 /** A format's family from its codecs string, else its sample MIME type (`audio/flac`, `audio/eac3-joc`). */
 fun codecFamilyOf(codecs: String?, sampleMimeType: String?): String? {
@@ -252,9 +254,20 @@ fun codecFamilyOf(codecs: String?, sampleMimeType: String?): String? {
     families.firstOrNull { it in KNOWN_CODEC_FAMILIES }?.let { return it }
     return when (sampleMimeType?.trim()?.lowercase()) {
         "audio/flac" -> CodecFamilies.FLAC
+        "audio/alac" -> CodecFamilies.ALAC
+        "audio/raw", "audio/wav", "audio/x-wav" -> CodecFamilies.PCM
+        "audio/aiff", "audio/x-aiff" -> CodecFamilies.AIFF
+        "audio/ape", "audio/x-ape" -> CodecFamilies.APE
+        "audio/wv", "audio/x-wv" -> CodecFamilies.WV
+        "audio/dsd", "audio/x-dsd", "audio/dsf", "audio/dff" -> CodecFamilies.DSD
+        "audio/true-hd" -> CodecFamilies.TRUEHD
         "audio/opus" -> CodecFamilies.OPUS
-        "audio/mp4a-latm", "audio/aac" -> CodecFamilies.AAC
+        "audio/mp4a-latm", "audio/aac", "audio/aacp" -> CodecFamilies.AAC
+        "audio/mpeg", "audio/mp3" -> CodecFamilies.MP3
+        "audio/vorbis", "audio/ogg" -> CodecFamilies.VORBIS
+        "audio/x-ms-wma" -> CodecFamilies.WMA
         "audio/eac3", "audio/eac3-joc" -> CodecFamilies.EC3
+        "audio/ac3" -> CodecFamilies.AC3
         "audio/ac4" -> CodecFamilies.AC4
         "audio/mhm1", "audio/mha1" -> CodecFamilies.MPEGH
         else -> families.firstOrNull()

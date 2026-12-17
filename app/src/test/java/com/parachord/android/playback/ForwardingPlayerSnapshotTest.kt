@@ -341,11 +341,13 @@ class ForwardingPlayerSnapshotTest {
         every { delegate.trackSelectionParameters } returns androidx.media3.common.TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT
 
         val controller = mockk<PlaybackController>(relaxed = true)
+        val hasDrawable: (String) -> Boolean = { name -> carFormatDrawableExists(ctx.resources, pkg, name) }
         val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(
             delegate,
             controller,
             PlaybackStateHolder(),
             packageName = pkg,
+            hasFormatDrawable = hasDrawable,
         )
         val session = androidx.media3.session.MediaSession.Builder(ctx, wrapper)
             .setId("test-atmos-legacy-stub")
@@ -413,7 +415,7 @@ class ForwardingPlayerSnapshotTest {
             assertNull(clearedMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
             assertEquals("artist-named:Björk", clearedMeta.getString(KEY_SUBTITLE_LINK_MEDIA_ID))
 
-            // 4. Known ExoPlayer source (amazonmusic): transitions from NONE -> HD -> DOLBY_ATMOS
+            // 4. Known ExoPlayer source (amazonmusic): transitions from NONE -> TIER_HD -> DOLBY_ATMOS
             // keep subtitle trimmed to just the artist and update ContentFormatView icon URIs
             // through MediaSessionLegacyStub even though extras remain non-null throughout.
             val amazonTrack = Track(
@@ -428,7 +430,7 @@ class ForwardingPlayerSnapshotTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val amzInitial = publishedLegacyMetadata()!!
             assertEquals(
-                "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic",
+                "android.resource://$pkg/drawable/ic_auto_source_amazonmusic",
                 amzInitial.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
             )
             assertEquals(
@@ -436,7 +438,7 @@ class ForwardingPlayerSnapshotTest {
                 amzInitial.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
             )
 
-            wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.HD)
+            wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_HD)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val amzHd = publishedLegacyMetadata()!!
             assertEquals(0L, amzHd.getLong(KEY_IMMERSIVE_AUDIO))
@@ -467,7 +469,9 @@ class ForwardingPlayerSnapshotTest {
     }
 
     @Test fun `source-backed and fallback tracks set ContentFormatView icons and trim subtitle accordingly`() {
-        val pkg = "com.parachord.android.debug"
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val pkg = ctx.packageName
+        val hasDrawable: (String) -> Boolean = { name -> carFormatDrawableExists(ctx.resources, pkg, name) }
         val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
         every { delegate.currentTimeline } returns Timeline.EMPTY
         val controller = mockk<PlaybackController>(relaxed = true)
@@ -476,9 +480,10 @@ class ForwardingPlayerSnapshotTest {
             controller,
             PlaybackStateHolder(),
             packageName = pkg,
+            hasFormatDrawable = hasDrawable,
         )
 
-        // External source (Spotify): source lockup + trimmed subtitle ("Artist", no "Playing from Spotify").
+        // External source (Spotify): source glyph + trimmed subtitle ("Artist", no "Playing from Spotify").
         wrapper.updateQueueSnapshot(
             track("s").copy(artist = "The Strokes", resolver = "spotify"),
             emptyList(),
@@ -486,7 +491,7 @@ class ForwardingPlayerSnapshotTest {
         )
         assertEquals("The Strokes", wrapper.mediaMetadata.subtitle)
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_fmt_spotify",
+            "android.resource://$pkg/drawable/ic_auto_source_spotify",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
@@ -498,11 +503,11 @@ class ForwardingPlayerSnapshotTest {
         wrapper.updateQueueSnapshot(
             track("sub").copy(artist = "Boards of Canada", resolver = "subsonic"),
             emptyList(),
-            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.LD,
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_SAVER,
         )
         assertEquals("Boards of Canada", wrapper.mediaMetadata.subtitle)
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_fmt_subsonic_ld",
+            "android.resource://$pkg/drawable/ic_car_fmt_subsonic_saver",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
@@ -514,7 +519,7 @@ class ForwardingPlayerSnapshotTest {
         wrapper.updateQueueSnapshot(
             track("cust").copy(artist = "Autechre", resolver = "CustomRadio"),
             emptyList(),
-            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.HD,
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_HD,
         )
         assertEquals("Autechre · Playing from CustomRadio", wrapper.mediaMetadata.subtitle)
         assertEquals(

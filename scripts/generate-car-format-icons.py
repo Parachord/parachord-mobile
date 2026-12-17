@@ -66,19 +66,14 @@ SPATIAL_WAVES = (
     "M18.29,5.01A9.4,9.4 0 0 1 18.29,18.99"
 )
 
-SERVICES = [
-    ("amazonmusic", "Amazon Music"),
-    ("applemusic", "Apple Music"),
-    ("bandcamp", "Bandcamp"),
-    ("localfiles", "Local Files"),
-    ("plex", "Plex"),
-    ("soundcloud", "SoundCloud"),
-    ("spotify", "Spotify"),
-    ("subsonic", "Subsonic"),
-    ("youtube", "YouTube"),
-]
-
-EXO_QUALITY_SOURCES = {"amazonmusic", "localfiles", "plex", "subsonic"}
+def discover_source_ids() -> list[str]:
+    """Discover all monochrome `ic_auto_source_<id>.xml` drawables (no hardcoded service list)."""
+    ids: list[str] = []
+    for p in sorted(DRAWABLE_DIR.glob("ic_auto_source_*.xml")):
+        sid = p.stem.removeprefix("ic_auto_source_")
+        if sid and all(c.isalnum() or c == "_" for c in sid):
+            ids.append(sid)
+    return ids
 
 
 def generate_subsonic_source_xml(work_dir: Path) -> str:
@@ -375,41 +370,34 @@ def write_vector(filename: str, width: float, height: float, body_elements: list
 
 
 def main() -> None:
+    # Remove any stale ic_car_fmt_*.xml drawables before regenerating.
+    for stale in DRAWABLE_DIR.glob("ic_car_fmt_*.xml"):
+        stale.unlink()
+
     with tempfile.TemporaryDirectory(prefix="car-fmt-icons-") as tmp_dir:
         work_dir = Path(tmp_dir)
         generate_subsonic_source_xml(work_dir)
-        sources = {sid: (name, load_source_vector(sid, work_dir)) for sid, name in SERVICES}
+        source_ids = discover_source_ids()
+        sources = {sid: load_source_vector(sid, work_dir) for sid in source_ids}
 
     generated_names: list[str] = []
 
-    # 1. Source-only large lockups: [Source Icon] <Service Name>
-    for sid, (display_name, src) in sources.items():
-        icon_xml, icon_right = render_source_group(src, target_x=1.0, max_w=19.0, max_h=19.0)
-        text_x = round(icon_right + 5.5, 2)
-        text_d, _, text_bbox = text_to_path(display_name, ROBOTO_REGULAR, 13.5, text_x, 16.8)
-        total_w = text_bbox[2] + 1.5
-        text_el = f'    <path\n        android:fillColor="#FFFFFFFF"\n        android:pathData="{text_d}" />'
-        fname = f"ic_car_fmt_{sid}.xml"
-        write_vector(
-            fname,
-            total_w,
-            24,
-            [icon_xml, text_el],
-            f"AAOS / Android Auto Now Playing format icon: {display_name} (source only). Tintable.",
-        )
-        generated_names.append(fname[:-4])
+    tier_specs = [
+        ("hd", "HD", True),
+        ("high", "HIGH", False),
+        ("standard", "STANDARD", False),
+        ("saver", "DATA SAVER", False),
+    ]
 
-    # 2. ExoPlayer composite lockups: [Source Icon] + [Quality Pill] (and Spatial Waves + ATMOS/SPATIAL)
-    for sid in sorted(EXO_QUALITY_SOURCES):
-        display_name, src = sources[sid]
+    # 1. Source + quality composite lockups for every discovered source icon:
+    #    [Source Glyph] + [Tier Pill] and [Source Glyph] + [Spatial Waves] + [ATMOS / SPATIAL]
+    #    Untiered / external sources use ic_auto_source_<id> directly (zero baked English names).
+    for sid in source_ids:
+        src = sources[sid]
         icon_xml, icon_right = render_source_group(src, target_x=1.0, max_w=19.0, max_h=19.0)
         pill_x = round(icon_right + 5.0, 2)
 
-        for qual, label, filled in [
-            ("hd", "HD", True),
-            ("sd", "SD", False),
-            ("ld", "LD", False),
-        ]:
+        for qual, label, filled in tier_specs:
             pill_els, right = pill_elements(pill_x, label, filled=filled)
             fname = f"ic_car_fmt_{sid}_{qual}.xml"
             write_vector(
@@ -417,7 +405,7 @@ def main() -> None:
                 right + 1.0,
                 24,
                 [icon_xml, *pill_els],
-                f"AAOS / Android Auto Now Playing format icon: {display_name} {label}. Tintable.",
+                f"AAOS / Android Auto Now Playing format icon: {sid} {label}. Tintable.",
             )
             generated_names.append(fname[:-4])
 
@@ -432,47 +420,44 @@ def main() -> None:
                 right + 1.0,
                 24,
                 [icon_xml, waves_xml, *pill_els],
-                f"AAOS / Android Auto Now Playing format icon: {display_name} {label}. Tintable.",
+                f"AAOS / Android Auto Now Playing format icon: {sid} {label}. Tintable.",
             )
             generated_names.append(fname[:-4])
 
-    # 3. Quality-only fallbacks (unknown / null resolver)
-    for qual, badge, filled, desc in [
-        ("hd", "HD", True, "Lossless"),
-        ("sd", "SD", False, "Standard"),
-        ("ld", "LD", False, "Low"),
-    ]:
-        pill_els, right = pill_elements(1.0, badge, filled=filled)
-        text_d, _, text_bbox = text_to_path(desc, ROBOTO_REGULAR, 13.5, round(right + 5.5, 2), 16.8)
-        text_el = f'    <path\n        android:fillColor="#FFFFFFFF"\n        android:pathData="{text_d}" />'
+    # 2. Quality-only fallbacks (unknown / null resolver or custom .axe plugin with no source glyph)
+    for qual, label, filled in tier_specs:
+        pill_els, right = pill_elements(1.0, label, filled=filled)
         fname = f"ic_car_fmt_quality_{qual}.xml"
         write_vector(
             fname,
-            text_bbox[2] + 1.5,
+            right + 1.0,
             24,
-            [*pill_els, text_el],
-            f"AAOS / Android Auto Now Playing format icon: {badge} {desc} (quality only). Tintable.",
+            pill_els,
+            f"AAOS / Android Auto Now Playing format icon: {label} (quality only). Tintable.",
         )
         generated_names.append(fname[:-4])
 
-        # Small 24x24 pill centered
-        small_els, sright = pill_elements(0.0, badge, filled=filled, y=4.0, h=16.0, font_size=9.5, pad_x=4.5)
-        shift_x = (24.0 - sright) / 2.0
-        small_els, _ = pill_elements(shift_x, badge, filled=filled, y=4.0, h=16.0, font_size=9.5, pad_x=4.5)
-        sfname = f"ic_car_fmt_small_{qual}.xml"
-        write_vector(
-            sfname,
-            24,
-            24,
-            small_els,
-            f"AAOS / Android Auto Now Playing small format icon: {badge}. Tintable.",
-        )
-        generated_names.append(sfname[:-4])
+        # Compact small pill only for HD (2 letters fit cleanly in the 24x24 small slot;
+        # wider HIGH / STANDARD / DATA SAVER pills would squish into illegibility without a source glyph).
+        if qual == "hd":
+            small_els, sright = pill_elements(0.0, label, filled=filled, y=4.0, h=16.0, font_size=9.0, pad_x=3.0)
+            small_w = max(24.0, sright + 2.0)
+            shift_x = (small_w - sright) / 2.0
+            small_els, _ = pill_elements(shift_x, label, filled=filled, y=4.0, h=16.0, font_size=9.0, pad_x=3.0)
+            sfname = f"ic_car_fmt_small_{qual}.xml"
+            write_vector(
+                sfname,
+                small_w,
+                24,
+                small_els,
+                f"AAOS / Android Auto Now Playing small format icon: {label}. Tintable.",
+            )
+            generated_names.append(sfname[:-4])
 
-    # 4. Update res/raw/keep.xml
+    # 3. Update res/raw/keep.xml
     keep_items = (
         ["ic_car_spatial_audio_large", "ic_car_spatial_audio_small"]
-        + [f"ic_auto_source_{sid}" for sid, _ in SERVICES]
+        + [f"ic_auto_source_{sid}" for sid in source_ids]
         + sorted(generated_names)
     )
     keep_attr = ",".join(f"@drawable/{n}" for n in keep_items)
