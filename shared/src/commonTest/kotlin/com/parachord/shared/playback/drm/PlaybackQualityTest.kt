@@ -242,7 +242,7 @@ class PlaybackQualityTest {
     }
 
     @Test
-    fun `forStream classifies lossless as MAX, lossy by ceilingBps, and unknown or spatial as null`() {
+    fun `forStream — lossless is MAX — lossy by ceilingBps — unknown or spatial is null`() {
         // Lossless streams always map to MAX (HD) regardless of bitrate.
         assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream("flac", "audio/flac"))
         assertEquals(PlaybackQualityTier.MAX, PlaybackQualityTier.forStream("alac", "audio/alac"))
