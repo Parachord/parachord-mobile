@@ -14,6 +14,17 @@ fun staleSourceAttemptKey(trackId: String?, artist: String?, title: String?, plu
 /** Why a stream URL could not be played. */
 enum class StreamFailureKind { NOT_AUDIO, GONE, AUTH, NETWORK, OTHER }
 
+/**
+ * What a stream server's HTTP [status] says about a failed play, on both apps:
+ * 404 / 410 is a track id the server no longer has, 401 / 403 is the plug-in's
+ * credentials; anything else says nothing (null).
+ */
+fun streamFailureKindForStatus(status: Int): StreamFailureKind? = when (status) {
+    404, 410 -> StreamFailureKind.GONE
+    401, 403 -> StreamFailureKind.AUTH
+    else -> null
+}
+
 /** Only a server that answered without audio is a stale id; offline never is. */
 fun recoversStaleSource(kind: StreamFailureKind, online: Boolean): Boolean =
     online && (kind == StreamFailureKind.NOT_AUDIO || kind == StreamFailureKind.GONE)

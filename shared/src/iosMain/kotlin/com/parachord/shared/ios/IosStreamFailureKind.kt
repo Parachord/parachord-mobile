@@ -1,6 +1,7 @@
 package com.parachord.shared.ios
 
 import com.parachord.shared.playback.StreamFailureKind
+import com.parachord.shared.playback.streamFailureKindForStatus
 
 /** AVFoundation's "file format not recognized" (`AVErrorFileFormatNotRecognized`). */
 const val AV_ERROR_FILE_FORMAT_NOT_RECOGNIZED = -11828L
@@ -48,9 +49,7 @@ fun iosStreamFailureKind(
     underlyingDomain: String?,
     underlyingCode: Long,
 ): String {
-    val kind = when {
-        httpStatus == 404 || httpStatus == 410 -> StreamFailureKind.GONE
-        httpStatus == 401 || httpStatus == 403 -> StreamFailureKind.AUTH
+    val kind = streamFailureKindForStatus(httpStatus) ?: when {
         (domain == NS_URL_ERROR_DOMAIN && code == NS_URL_ERROR_FILE_DOES_NOT_EXIST) ||
             (underlyingDomain == NS_OS_STATUS_ERROR_DOMAIN && underlyingCode == CORE_MEDIA_HTTP_404) ->
             StreamFailureKind.GONE

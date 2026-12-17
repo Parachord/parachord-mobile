@@ -44,4 +44,14 @@ class StaleStreamRulesTest {
         "The Subsonic server answered without audio. The track may have been removed from the server, or the server may have rescanned its library since this track was saved. If it keeps failing, check the server's details in Settings › Plug-Ins.",
         staleStreamSourceMessage("Subsonic"),
     )
+
+    @Test fun `an HTTP status names the failure kind — gone — auth — or none`() {
+        assertEquals(StreamFailureKind.GONE, streamFailureKindForStatus(404))
+        assertEquals(StreamFailureKind.GONE, streamFailureKindForStatus(410))
+        assertEquals(StreamFailureKind.AUTH, streamFailureKindForStatus(401))
+        assertEquals(StreamFailureKind.AUTH, streamFailureKindForStatus(403))
+        assertEquals(null, streamFailureKindForStatus(500))
+        assertEquals(null, streamFailureKindForStatus(200))
+        assertEquals(null, streamFailureKindForStatus(0))
+    }
 }

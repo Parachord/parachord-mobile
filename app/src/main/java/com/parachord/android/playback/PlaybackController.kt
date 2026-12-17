@@ -1596,11 +1596,9 @@ class PlaybackController constructor(
      * password on an html5Stream plugin's server), else null.
      */
     private fun authRejectionCode(error: androidx.media3.common.PlaybackException): Int? =
-        generateSequence<Throwable>(error) { it.cause }
-            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-            .firstOrNull()
-            ?.takeIf { it.responseCode == 401 || it.responseCode == 403 }
-            ?.responseCode
+        httpStatus(error)?.takeIf {
+            com.parachord.shared.playback.streamFailureKindForStatus(it) == com.parachord.shared.playback.StreamFailureKind.AUTH
+        }
 
     /**
      * ExoPlayer's item for the current track failed at [positionMs]: Play
