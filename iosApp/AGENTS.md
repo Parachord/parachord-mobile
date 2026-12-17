@@ -1767,10 +1767,24 @@ shared; iOS supplies AVPlayer and the sheet.
   results under that placeholder and keeps a stream plug-in's `pluginFields`
   (Amazon's ASIN), which `pluginStreamTrackJson` hands back as
   `sources[<id>]`.
-- **Failures.** A 401/403 in the failed item's error log
-  (`IosAVPlayer.failedHttpStatus`) for an html5Stream plug-in shows
+- **Failures.** A 401/403 recorded for the failed item
+  (`IosAVPlayer.failedHttpStatus`, which for a plain URL only the stream
+  cache's loader fills in) for an html5Stream plug-in shows
   `checkPluginSettingsMessage`; other AVPlayer failures follow the usual
-  `avPlaybackFailed` rules. A failed deck switch keeps the playback, as for
+  `avPlaybackFailed` rules.
+- **A dead id heals (#980).** `IosContainer.pluginStream` probes the URL
+  before it plays (html5Stream only) and re-asks the plug-in once per track
+  and plug-in (`docs/agents/playback-and-handlers.md` → "A dead stream source
+  heals"). `avPlaybackFailed` (item not started) maps the error with
+  `iosStreamFailureKind`: `NSURLErrorDomain -1100` is gone, AVFoundation
+  -11828 / -11829 is not audio, and -11850 is not audio when no status is
+  known; with no stream cache a 403 looks like a 200 XML body and re-asks once.
+  A recovery saves through `setStaleSourceSaver(cache:, currentTrack:)`
+  (shared `RecoveredSourceSaver`: `IosTrackResolverCache.replace`, the rows,
+  the queue, then the current track). `playPluginStream` returns `.next` for a
+  dead source with nothing new, so the router tries the next ranked source
+  with no notice; the stale message shows only when none is left. AVPlayer
+  reaching playing clears the track's attempt. A failed deck switch keeps the playback, as for
   every source.
 - **Settings.** A plug-in whose fields the app doesn't set up itself
   (`PluginUserConfig.usesGenericSettings`) gets `PluginFieldsSection`: its
