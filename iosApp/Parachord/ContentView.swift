@@ -2860,8 +2860,11 @@ final class QueuePlaybackCoordinator {
                 },
                 currentTrack: { [weak self] heal in
                     MainActor.assumeIsolated {
-                        guard let self, let track = self.currentTrack else { return }
-                        self.currentTrack = heal(track)
+                        guard let self else { return }
+                        if let track = self.currentTrack { self.currentTrack = heal(track) }
+                        // The saver healed the shared queue just before: Up Next
+                        // and the persisted queue pick it up here.
+                        self.syncSnapshot()
                     }
                 })
         }

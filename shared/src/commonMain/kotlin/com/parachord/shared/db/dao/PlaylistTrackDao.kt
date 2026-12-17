@@ -140,7 +140,6 @@ class PlaylistTrackDao(
         }
     }
 
-    /** Remove every track of a playlist that is itself going. Doesn't stamp. */
     /**
      * Swap a plug-in placeholder URL on playlist rows; touches only `trackSourceUrl`.
      * Doesn't stamp playlist freshness: no track was added or removed.
@@ -150,6 +149,7 @@ class PlaylistTrackDao(
             queries.replacePluginTrackSourceUrl(newUrl = newUrl, resolver = resolver, oldUrl = oldUrl)
         }
 
+    /** Remove every track of a playlist that is itself going. Doesn't stamp. */
     suspend fun deleteByPlaylistId(playlistId: String): Unit = withContext(Dispatchers.Default) {
         queries.deleteByPlaylistId(playlistId)
         changed(playlistId)
