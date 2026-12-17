@@ -156,10 +156,12 @@ class MiniPlayerWidgetUpdater constructor(
     }
 
     private fun pushUpdate() {
-        val manager = AppWidgetManager.getInstance(context)
+        // Null on devices without app-widget support (Android Automotive
+        // head units, e.g. the Android 13 automotive image).
+        val manager: AppWidgetManager? = AppWidgetManager.getInstance(context)
         val component = ComponentName(context, MiniPlayerWidgetProvider::class.java)
-        val ids = manager.getAppWidgetIds(component)
-        if (ids.isEmpty()) return
+        val ids = installedWidgetIds(manager, component)
+        if (ids.isEmpty() || manager == null) return
 
         val views = MiniPlayerWidgetProvider.buildRemoteViews(
             context,
@@ -220,3 +222,12 @@ class MiniPlayerWidgetUpdater constructor(
         }
     }
 }
+
+/**
+ * The ids of the mini player widgets on the home screen, or none when the
+ * device has no [AppWidgetManager]: `AppWidgetManager.getInstance` returns
+ * null on devices without app-widget support, such as many Android
+ * Automotive head units, and the updater runs at every launch.
+ */
+internal fun installedWidgetIds(manager: AppWidgetManager?, component: ComponentName): IntArray =
+    manager?.getAppWidgetIds(component) ?: IntArray(0)
