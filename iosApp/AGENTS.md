@@ -1776,12 +1776,17 @@ shared; iOS supplies AVPlayer and the sheet.
   before it plays (html5Stream only) and re-asks the plug-in once per track
   and plug-in (`docs/agents/playback-and-handlers.md` → "A dead stream source
   heals"). `avPlaybackFailed` (item not started) maps the error with
-  `iosStreamFailureKind`: `NSURLErrorDomain -1100` is gone, AVFoundation
+  `iosStreamFailureKind` (an HTTP status through the shared
+  `streamFailureKindForStatus`): `NSURLErrorDomain -1100` is gone, and so is
+  CoreMedia's -12938 under it, AVFoundation
   -11828 / -11829 is not audio, and -11850 is not audio when no status is
   known; with no stream cache a 403 looks like a 200 XML body and re-asks once.
   A recovery saves through `setStaleSourceSaver(cache:, currentTrack:)`
   (shared `RecoveredSourceSaver`: `IosTrackResolverCache.replace`, the rows,
-  the queue, then the current track). `playPluginStream` returns `.next` for a
+  the queue, then the current track; `ContentView` then calls `syncSnapshot()`
+  so Up Next and the persisted queue pick up the healed copies). The re-ask
+  finishes and saves even if the play moved on meanwhile. The attempt lasts
+  for the life of the app process. `playPluginStream` returns `.next` for a
   dead source with nothing new, so the router tries the next ranked source
   with no notice; the stale message shows only when none is left. AVPlayer
   reaching playing clears the track's attempt. A failed deck switch keeps the playback, as for

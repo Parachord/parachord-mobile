@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Which tracks have used their one stale-source recovery this session, keyed by
+ * Which tracks have used their one stale-source recovery while the app runs, keyed by
  * [staleSourceAttemptKey]. A key is taken by [begin]; the platform's "is playing"
  * hook frees a track again with [clearTrack]. Port of desktop's attempt memory (#980).
  */
