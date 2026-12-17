@@ -1661,6 +1661,10 @@ class PlaybackController constructor(
      * - nothing new, or the attempt already used, plays the next source with
      *   no notice ([playAfterStaleSource]);
      * - a plug-in that couldn't be asked is a start failure.
+     * The replay and the next source start where the play failed. With no
+     * Parachord screen showing, the foreground is held across the re-ask
+     * ([holdForegroundFromBackground]): the play that follows takes it over,
+     * and an outcome that plays nothing releases it (#614).
      * A play asked for meanwhile abandons it. False leaves the error to the
      * existing handling ([onLocalPlayerFailed]).
      */
@@ -1682,13 +1686,17 @@ class PlaybackController constructor(
         val handler = router.getPluginStreamHandler()
         Log.w(TAG, "ExoPlayer failed '${track.title}' before it played ($kind); asking $resolver again")
         // Play during the re-ask loads the track again (and abandons this).
-        loadOnPlay = failedLoad(
+        val load = failedLoad(
             track,
             skipReselect = manualPickTrackId == track.id,
             failedAtMs = positionMs,
             durationMs = durationMs,
         )
+        loadOnPlay = load
         stateHolder.update { copy(isPlaying = false, isBuffering = false) }
+        // The re-ask and the play after it run from the background when no
+        // screen is showing: hold the foreground before they start (#614).
+        holdForegroundFromBackground(track, "the recovery of")
         scope.launch {
             val outcome = try {
                 handler.recoverAfterPlayerError(track, kind, online)
@@ -1701,10 +1709,18 @@ class PlaybackController constructor(
                 stateHolder.state.value.currentTrack?.id != track.id
             ) {
                 Log.d(TAG, "'${track.title}': something else was played during its recovery")
+                // A play under way takes the held foreground over; with none, nothing will.
+                if (!isPlayStarting) releaseForegroundHeldForPlay("recovery of '${track.title}' was superseded")
                 return@launch
             }
+            // Where the play failed, for the replay or the next source
+            // ([playTrackInternalUnsafe] reads it); cleared if nothing plays.
+            if (outcome != null && load.positionMs > 0) pendingStartAt = track.id to load.positionMs
             when (outcome) {
-                null -> onLocalPlayerFailed(positionMs, durationMs)
+                null -> {
+                    releaseForegroundHeldForPlay("recovery of '${track.title}' left it to the player's failure")
+                    onLocalPlayerFailed(positionMs, durationMs)
+                }
                 is com.parachord.shared.playback.StaleFailure.Replay -> {
                     // The healed copy (saveRecovered rewrote its placeholder).
                     val healed = stateHolder.state.value.currentTrack ?: track
@@ -1729,7 +1745,12 @@ class PlaybackController constructor(
                     launchPlay {
                         playTrackInternal(track, skipReselect = true, advancing = advancing, userRequested = false, instead = {
                             loadOnPlay = null
-                            playAfterStaleSource(track, stale, advancing)
+                            try {
+                                playAfterStaleSource(track, stale, advancing)
+                            } finally {
+                                // Nothing played it from there: a later play starts from the top.
+                                if (pendingStartAt?.first == track.id) pendingStartAt = null
+                            }
                         })
                     }
                 }
@@ -1742,6 +1763,7 @@ class PlaybackController constructor(
     @androidx.annotation.VisibleForTesting
     internal fun onLocalTrackPlaying() {
         val track = stateHolder.state.value.currentTrack ?: return
+        if (playingReachedTrackId == track.id) return
         playingReachedTrackId = track.id
         val handler = router.getPluginStreamHandler()
         scope.launch { handler.trackPlayed(track.id) }
@@ -4704,9 +4726,16 @@ class PlaybackController constructor(
      * while Android still allows a start (Media3 has let it go once ExoPlayer
      * ended, #614).
      */
-    private fun holdForegroundForAutoSkip(track: TrackEntity) {
+    private fun holdForegroundForAutoSkip(track: TrackEntity) = holdForegroundFromBackground(track, "the skip past")
+
+    /**
+     * [holdForegroundForAutoSkip]'s hold, for any wait after which the queue
+     * plays from the background ([what] names it in the log): a stale-source
+     * recovery after a player error (#980) holds it the same way.
+     */
+    private fun holdForegroundFromBackground(track: TrackEntity, what: String) {
         if (!shouldHoldForegroundForAutoSkip(isAppVisible(), isExternalPlayback, foregroundHeldForPlay)) return
-        Log.d(TAG, "Holding the foreground across the skip past '${track.title}'")
+        Log.d(TAG, "Holding the foreground across $what '${track.title}'")
         sendExternalPlaybackStart(track)
         foregroundHeldForPlay = true
     }

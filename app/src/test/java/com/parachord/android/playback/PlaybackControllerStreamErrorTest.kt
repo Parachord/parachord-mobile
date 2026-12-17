@@ -3,6 +3,7 @@ package com.parachord.android.playback
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import com.parachord.android.data.db.entity.TrackEntity
+import com.parachord.android.playback.handlers.ExternalPlaybackHandler
 import com.parachord.android.playback.handlers.PlaybackAction
 import com.parachord.android.playback.handlers.PluginStreamHandler
 import com.parachord.android.resolver.trackKey
@@ -161,5 +162,80 @@ class PlaybackControllerStreamErrorTest {
 
         coVerify(exactly = 0) { f.router.route(match { it.id == "t1" }) }
         coVerify(exactly = 1) { f.router.route(match { it.id == "t2" }) }
+    }
+
+    // ── The foreground across a background recovery (#614) ──
+    // No Parachord screen shows in these tests (CurrentActivityHolder is empty).
+
+    private fun pendingReask(): CompletableDeferred<StaleFailure?> {
+        val reask = CompletableDeferred<StaleFailure?>()
+        coEvery { stream.recoverAfterPlayerError(any(), any(), any()) } coAnswers { reask.await() }
+        return reask
+    }
+
+    @Test
+    fun `the foreground is held during the re-ask and released when it leaves the failure to the player`() {
+        val reask = pendingReask()
+        f.controller.onStreamPlayerError(notAudio, 0, 0)
+        run()
+        assertTrue("held while the plug-in is asked", f.controller.holdsForegroundForPlay)
+
+        reask.complete(null)
+        run()
+        assertFalse(f.controller.holdsForegroundForPlay)
+    }
+
+    @Test
+    fun `a replay that does not start releases the held foreground`() {
+        val reask = pendingReask()
+        f.controller.onStreamPlayerError(notAudio, 0, 0)
+        run()
+        assertTrue(f.controller.holdsForegroundForPlay)
+        // The fixture has no ExoPlayer, so the replay's local route plays nothing.
+        reask.complete(StaleFailure.Replay(subsonic.copy(url = "subsonic:track:new", pluginTrackId = "new")))
+        run()
+        coVerify(exactly = 1) { f.router.route(match { it.id == "t1" }) }
+        assertFalse(f.controller.holdsForegroundForPlay)
+    }
+
+    @Test
+    fun `the next source takes the held foreground over and starts where the play failed`() {
+        val external = mockk<ExternalPlaybackHandler>(relaxed = true)
+        coEvery { f.router.route(any()) } answers {
+            if (firstArg<TrackEntity>().resolver == "spotify") PlaybackAction.ExternalPlayback(external)
+            else PlaybackAction.ExoPlayerItem(item)
+        }
+        val reask = pendingReask()
+        f.controller.onStreamPlayerError(notAudio, 30_000, 200_000)
+        run()
+        assertTrue(f.controller.holdsForegroundForPlay)
+
+        reask.complete(StaleFailure.NextSource)
+        run()
+        coVerify(exactly = 1) { f.router.route(match { it.id == "t1" && it.resolver == "spotify" }) }
+        coVerify(exactly = 1) { external.startsAt(30_000) }
+        assertFalse("external playback owns it now", f.controller.holdsForegroundForPlay)
+    }
+
+    @Test
+    fun `a superseded recovery with nothing starting releases the held foreground`() {
+        val reask = pendingReask()
+        f.controller.onStreamPlayerError(notAudio, 0, 0)
+        run()
+        assertTrue(f.controller.holdsForegroundForPlay)
+        // The current track changed without a play (the queue was cleared).
+        f.stateHolder.update { copy(currentTrack = next) }
+        reask.complete(StaleFailure.NextSource)
+        run()
+        coVerify(exactly = 0) { f.router.route(any()) }
+        assertFalse(f.controller.holdsForegroundForPlay)
+    }
+
+    @Test
+    fun `a second playing report does not clear the attempt again`() {
+        f.controller.onLocalTrackPlaying()
+        f.controller.onLocalTrackPlaying()
+        run()
+        coVerify(exactly = 1) { stream.trackPlayed("t1") }
     }
 }
