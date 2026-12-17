@@ -122,4 +122,20 @@ class SecretRedactionTest {
         val out = SecretRedaction.redactSecrets("https://example.test/list.xspf?id=42&token=abc")
         assertEquals("https://example.test/list.xspf?id=42&token=REDACTED", out)
     }
+
+    @Test
+    fun `a Subsonic stream URL loses its token salt and password but keeps the song id`() {
+        val out = SecretRedaction.redactSecrets("https://h/rest/stream.view?u=me&t=abc&s=xyz&p=enc:6869&id=9")
+        assertFalse(out.contains("abc"))
+        assertFalse(out.contains("xyz"))
+        assertFalse(out.contains("enc:6869"))
+        assertTrue(out.contains("id=9"))
+    }
+
+    @Test
+    fun `a signed CDN stream URL loses its signature`() {
+        val out = SecretRedaction.redactSecrets("https://cdn/a.mp3?Signature=sig1&Key-Pair-Id=kp1&Policy=pol1&coid=c1&X-Amz-Signature=as1&X-Amz-Credential=ac1&X-Amz-Security-Token=at1&id=9")
+        for (secret in listOf("sig1", "kp1", "pol1", "c1&", "as1", "ac1", "at1")) assertFalse(out.contains(secret), secret)
+        assertTrue(out.contains("id=9"))
+    }
 }

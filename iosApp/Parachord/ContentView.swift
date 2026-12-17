@@ -1630,6 +1630,10 @@ final class IosAVPlayer {
     /// The HTTP status the loaded item's last error carried (its error log),
     /// 0 when none: a plug-in stream's 401/403 is a wrong password (#670).
     private(set) var failedHttpStatus = 0
+    /// The loaded item's failure as the shared `StreamFailureKind` name (#980,
+    /// `iosStreamFailureKind`: its HTTP status and `NSError`), set with
+    /// `failedHttpStatus`; "OTHER" when none.
+    private(set) var failedStreamKind = "OTHER"
 
     var status: Status = .idle
     var isPlaying = false
@@ -1658,6 +1662,10 @@ final class IosAVPlayer {
     /// failure against the play that loaded it. Only for the item that is
     /// still loaded: a replaced item's late failure is dropped.
     var onPlaybackFailed: ((_ atSec: Double, _ durationSec: Double, _ started: Bool, _ tag: Int) -> Void)?
+    /// Fired once per loaded item when its clock first runs (it played), with
+    /// the tag `load` was given: a plug-in stream that plays frees its
+    /// stale-source attempt (#980).
+    var onStartedPlaying: ((_ tag: Int) -> Void)?
 
     init() {
         configureAudioSession()
@@ -1845,7 +1853,7 @@ final class IosAVPlayer {
                     self.status = .failed
                     self.errorMessage = item.error?.localizedDescription
                         ?? "Item failed (unknown)"
-                    self.reportFailure(item)
+                    self.reportFailure(item, error: item.error)
                 default:
                     break
                 }
@@ -1866,7 +1874,10 @@ final class IosAVPlayer {
                 self.duration = d
             }
             self.isPlaying = newPlayer.timeControlStatus == .playing
-            if self.isPlaying, self.currentTime > 0 { self.startedPlaying = true }
+            if self.isPlaying, self.currentTime > 0, !self.startedPlaying {
+                self.startedPlaying = true
+                self.onStartedPlaying?(self.loadedTag)
+            }
         }
         failedObservation = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemFailedToPlayToEndTime,
@@ -1876,7 +1887,7 @@ final class IosAVPlayer {
             guard let self else { return }
             let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
             self.errorMessage = error?.localizedDescription ?? "Item failed to play to its end"
-            self.reportFailure(item)
+            self.reportFailure(item, error: error)
         }
         endObservation = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -1901,18 +1912,24 @@ final class IosAVPlayer {
 
     /// The item failed: report it once, saying whether it had started playing,
     /// and only while it is still the loaded item.
-    private func reportFailure(_ item: AVPlayerItem) {
+    private func reportFailure(_ item: AVPlayerItem, error: Error?) {
         guard player?.currentItem === item else { return }
         guard !failureReported else { return }
         failureReported = true
         // A cached stream's requests are the loader's, so its status comes first.
         let loaderStatus = streamCacheLoader?.lastHttpStatus ?? 0
         failedHttpStatus = loaderStatus != 0 ? loaderStatus : (item.errorLog()?.events.last?.errorStatusCode ?? 0)
+        let nsError = error.map { $0 as NSError }
+        let underlying = nsError?.userInfo[NSUnderlyingErrorKey] as? NSError
+        failedStreamKind = IosStreamFailureKindKt.iosStreamFailureKind(
+            httpStatus: Int32(failedHttpStatus), domain: nsError?.domain, code: Int64(nsError?.code ?? 0),
+            underlyingDomain: underlying?.domain, underlyingCode: Int64(underlying?.code ?? 0))
         let at = currentTime
         let length = duration
         isPlaying = false
-        NSLog("AVPLAYER item failed %@ at %.1f s (load %d): %@", startedPlaying ? "while playing" : "before it started",
-              at, loadedTag, errorMessage ?? "")
+        NSLog("AVPLAYER item failed %@ at %.1f s (load %d, %@, HTTP %d): %@",
+              startedPlaying ? "while playing" : "before it started",
+              at, loadedTag, failedStreamKind, failedHttpStatus, errorMessage ?? "")
         onPlaybackFailed?(at, length, startedPlaying, loadedTag)
     }
 
@@ -1980,6 +1997,7 @@ final class IosAVPlayer {
         startedPlaying = false
         failureReported = false
         failedHttpStatus = 0
+        failedStreamKind = "OTHER"
         loadedTag = 0
         fairPlayKeys?.close()
         fairPlayKeys = nil
@@ -2090,6 +2108,10 @@ final class QueuePlaybackCoordinator {
         var signedOutResolver: String?
         /// That plug-in's quiet retry (its hiccup rule) was used.
         var signedOutRetried = false
+        /// A plug-in's server no longer has the track and the plug-in named
+        /// nothing new (#980): the first such message, shown only when no
+        /// source plays and nothing else recorded a message.
+        var staleMessage: String?
     }
 
     /// The track a sign-in prompt already played again once (#775): a second
@@ -2111,10 +2133,13 @@ final class QueuePlaybackCoordinator {
     @ObservationIgnored private var playingPick: (trackId: String, resolver: String)?
 
     /// The latest requested play (`playTrack`): its request number, track,
-    /// where it aimed and its forced resolver. A start that fails on AVPlayer
-    /// before playing builds its slot from this, and only while it's still
-    /// the latest play (a superseded start's failure is ignored).
-    @ObservationIgnored private var latestStart: (request: Int, trackId: String, aimedAtMs: Int64, pickedResolver: String?)?
+    /// where it aimed, its forced resolver, whether the queue (or a spinoff)
+    /// was moving on, and the sources it routed. A start that fails on
+    /// AVPlayer before playing builds its slot from this, and only while it's
+    /// still the latest play (a superseded start's failure is ignored); a dead
+    /// plug-in source plays again or falls through with its `advancing` (#980).
+    @ObservationIgnored private var latestStart: (request: Int, trackId: String, aimedAtMs: Int64, pickedResolver: String?,
+                                                  advancing: Bool, sources: [ResolvedSource])?
 
     /// The slot Play would load now: `loadOnPlay` while its track is current.
     private var loadOnPlayTarget: LoadOnPlay? {
@@ -2742,6 +2767,14 @@ final class QueuePlaybackCoordinator {
             // notification is delivered on `.main`).
             MainActor.assumeIsolated { self?.avPlaybackFailed(atSec: atSec, durationSec: durationSec, started: started, tag: tag) }
         }
+        // A track that plays frees its stale-source attempt (#980). On the
+        // main queue (the periodic time observer's).
+        self.player.onStartedPlaying = { [weak self] tag in
+            MainActor.assumeIsolated {
+                guard let self, tag == self.playRequestCount, let id = self.currentTrack?.id else { return }
+                IosContainer.companion.shared.staleStreamPlaying(trackId: id)
+            }
+        }
         self.musicKit.onTrackEnded = { [weak self] in
             self?.autoAdvance()
         }
@@ -2817,6 +2850,23 @@ final class QueuePlaybackCoordinator {
                 Task { @MainActor in self?.resumeActiveEngine() }
             }
             self.audioMonitor = monitor
+            // A plug-in named a new source for a dead one (#980): Swift's
+            // halves of saving it (the rows and the shared queue are Kotlin's).
+            // Both called on the main thread. The cache changes at once, so
+            // the replay that follows reads the new source.
+            IosContainer.companion.shared.setStaleSourceSaver(
+                cache: { [resolverCache] key, fresh in
+                    MainActor.assumeIsolated { resolverCache.replace(key: key, source: fresh) }
+                },
+                currentTrack: { [weak self] heal in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if let track = self.currentTrack { self.currentTrack = heal(track) }
+                        // The saver healed the shared queue just before: Up Next
+                        // and the persisted queue pick it up here.
+                        self.syncSnapshot()
+                    }
+                })
         }
         // Refresh the stream:false resolver set from plugin capabilities (the
         // seeded "bandcamp" default covers the pre-load window).
@@ -2832,6 +2882,7 @@ final class QueuePlaybackCoordinator {
         // the scrobbling-enabled gate, exactly like Android.
         let scrobbleContainer = IosContainer.companion.shared
         scrobbleContainer.startScrobbling()
+        scrobbleContainer.startRecentContexts(queueManager: queueManager)
         scrobblePublishTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 if let self {
@@ -3293,8 +3344,13 @@ final class QueuePlaybackCoordinator {
     /// is the slot's picked resolver, a retry rather than a deck switch, so a
     /// failure stops on the track for Play like any other (a failed deck
     /// switch leaves the playback that was going on as it was).
+    ///
+    /// [excludingResolver]: a resolver this play leaves out (a plug-in whose
+    /// server no longer has the track, #980); [staleMessage] is its message,
+    /// shown only if nothing else plays.
     private func playTrack(_ track: Track, forcedResolver: String? = nil, advancing: Bool = false,
-                           aimedAtSec: Double = 0, fromLoadOnPlay: Bool = false) {
+                           aimedAtSec: Double = 0, fromLoadOnPlay: Bool = false,
+                           excludingResolver: String? = nil, staleMessage: String? = nil) {
         // A track row's source icon picked where this track plays from (#760):
         // play it forced to that resolver, as the Now Playing deck does.
         let pick = nextPlaySourcePick
@@ -3316,7 +3372,8 @@ final class QueuePlaybackCoordinator {
         pendingSourcePick = deckSwitch ? PendingSourcePick(trackId: track.id, resolver: forcedResolver!) : nil
         // The start a pre-start AVPlayer failure belongs to (`avPlaybackFailed`).
         latestStart = (request: playRequestCount, trackId: track.id,
-                       aimedAtMs: Int64(aimedAtSec * 1000), pickedResolver: forcedResolver)
+                       aimedAtMs: Int64(aimedAtSec * 1000), pickedResolver: forcedResolver,
+                       advancing: advancing, sources: [])
         onTrackStarting?(track)
         // An explicit play (a tap, Play on a stopped track) starts a new run of
         // unplayable tracks; only the queue moving on adds to one.
@@ -3464,11 +3521,20 @@ final class QueuePlaybackCoordinator {
             // A newer playTrack superseded us during the async resolve — don't
             // route a stale track over the one the user actually wants.
             if Task.isCancelled { return }
+            // A plug-in whose server no longer has the track (#980): the
+            // other sources only.
+            if let excluded = excludingResolver {
+                ranked = ranked?.filter { $0.resolver != excluded }
+            }
+            // The sources this play routes: a dead plug-in source after a
+            // player error is found here when the cache doesn't hold it (#980).
+            if latestStart?.request == request { latestStart?.sources = ranked ?? [] }
 
             // An embedded player (SoundCloud's widget) refusing a source is a
             // failed source: the router moves on to the next one (#495).
             let refusal = EmbedRefusal()
             refusal.resolversCouldNotAnswer = resolversCouldNotAnswer
+            refusal.staleMessage = staleMessage
             var router = self.router
             router.avLoadTag = request
             router.onRefused = { service, pageUrl, reason in
@@ -3479,6 +3545,11 @@ final class QueuePlaybackCoordinator {
                 if refusal.startFailure == nil { refusal.startFailure = timedOut ? .startTimedOut : .startFailed }
             }
             router.onAppleMusicUnauthorized = { refusal.appleMusicUnauthorized = true }
+            // A plug-in's server no longer has the track (#980): the walk
+            // moves on silently; its message shows only if nothing plays.
+            router.onStaleSource = { message in
+                if refusal.staleMessage == nil { refusal.staleMessage = message }
+            }
             // A plug-in's getStreamUrl gave no stream (#670): its settings or a
             // failed request stop on the track for Play with its words (shared
             // START_FAILED); a plug-in that won't play it is a refused source.
@@ -3695,8 +3766,12 @@ final class QueuePlaybackCoordinator {
                 let noSource = PlayFailureKt.noSourceFailure(
                     online: IosNetworkStatus.shared.isOnline,
                     resolversCouldNotAnswer: refusal.resolversCouldNotAnswer)
+                // A dead plug-in source (#980) is a refused source, with its
+                // own message, when nothing else recorded one.
+                let staleMessage = refusal.service == nil && refusal.startFailure == nil ? refusal.staleMessage : nil
                 let failure: PlayFailure = refusal.startFailure
-                    ?? (noSource == .startFailed ? .startFailed : (refusal.service != nil ? .embedRefused : noSource))
+                    ?? (noSource == .startFailed ? .startFailed
+                        : (refusal.service != nil || staleMessage != nil ? .embedRefused : noSource))
                 let startFailed = failure == .startFailed || failure == .startTimedOut
                 if !startFailed, refusal.spotifyFailed, CarPlaySession.shared.isConnected {
                     // In the car, Spotify couldn't start (it isn't running on
@@ -3729,7 +3804,7 @@ final class QueuePlaybackCoordinator {
                 let session = CarPlaySession.shared
                 let refusedMessage = refusal.refusedMessage ?? refusal.service.map {
                     SoundCloudWidget.shared.refusedMessage(serviceName: $0, title: track.title, reason: refusal.reason)
-                }
+                } ?? staleMessage
                 let outcome = PlayFailureKt.unplayableTrackOutcome(
                     failure: failure, advancing: advancing, spinoffMode: spinoffMode,
                     refusedMessage: refusedMessage,
@@ -3824,6 +3899,12 @@ final class QueuePlaybackCoordinator {
             return
         }
         let lengthMs = durationSec > 0 ? Int64(durationSec * 1000) : (track.duration?.int64Value ?? 0)
+        // What failed, read before `player.stop()` clears it.
+        let failedResolver = player.loadedResolverId
+        let failedHttpStatus = player.failedHttpStatus
+        let failedKind = player.failedStreamKind
+        // The failed start, for a dead plug-in source's recovery (#980).
+        var failedStart: (aimedAtMs: Int64, pickedResolver: String?, advancing: Bool, sources: [ResolvedSource])?
         if started {
             guard activeEngine == .avPlayer, !isStarting else { return }
             let picked = pick(for: track)
@@ -3840,6 +3921,7 @@ final class QueuePlaybackCoordinator {
                 return
             }
             latestStart = nil
+            failedStart = (start.aimedAtMs, start.pickedResolver, start.advancing, start.sources)
             avFailedLoad = tag
             player.stop()
             loadOnPlay = LoadOnPlayKt.failedLoad(
@@ -3863,13 +3945,64 @@ final class QueuePlaybackCoordinator {
         }
         // An html5Stream plug-in's server refused the stream's credentials
         // (Subsonic answers 401/403 for a wrong password): its settings (#670).
-        if let resolver = player.loadedResolverId, [401, 403].contains(player.failedHttpStatus),
+        if let resolver = failedResolver, [401, 403].contains(failedHttpStatus),
            container.isHtml5StreamResolver(resolverId: resolver) {
-            NSLog("QUEUE '%@': %@ refused the stream (HTTP %d)", track.title, resolver, player.failedHttpStatus)
+            NSLog("QUEUE '%@': %@ refused the stream (HTTP %d)", track.title, resolver, failedHttpStatus)
             notice = Notice(message: container.pluginSettingsMessage(resolverId: resolver))
             return
         }
+        // An html5Stream plug-in's stream that failed before it played (#980):
+        // a server that answered without audio, or a 404 / 410, asks the
+        // plug-in once more for the track (the shared rule decides; a DRM
+        // plug-in's plain stream is left alone there).
+        if let start = failedStart, let resolver = failedResolver, container.isHtml5StreamResolver(resolverId: resolver) {
+            recoverStaleStream(track, resolver: resolver, kind: failedKind, tag: tag, aimedAtMs: start.aimedAtMs,
+                               pickedResolver: start.pickedResolver, advancing: start.advancing, sources: start.sources)
+            return
+        }
         notice = Notice(message: PlayFailureKt.PLAY_START_FAILED_MESSAGE)
+    }
+
+    /// A plug-in stream failed before it played (#980): the shared
+    /// `staleStreamFailure` re-asks the plug-in once for a server that
+    /// answered without audio. A fresh source (already saved to the cache,
+    /// the rows, the queue and `currentTrack`) plays the track again; nothing
+    /// new plays its other sources silently, its message shown only if none
+    /// plays; otherwise the start-failed message, as before. The track stays
+    /// stopped for Play meanwhile, and a play started during the re-ask
+    /// abandons it.
+    @MainActor
+    private func recoverStaleStream(_ track: Track, resolver: String, kind: String, tag: Int, aimedAtMs: Int64,
+                                    pickedResolver: String?, advancing: Bool, sources: [ResolvedSource]) {
+        // The source that failed: the cache's (it holds a recovered one too),
+        // else the one this play routed.
+        let failed = (resolverCache.cached(artist: track.artist, title: track.title, album: track.album) ?? [])
+            .first { $0.resolver == resolver } ?? sources.first { $0.resolver == resolver }
+        let aimedAtSec = Double(aimedAtMs) / 1000
+        Task { @MainActor [weak self] in
+            let container = IosContainer.companion.shared
+            let outcome = try? await container.staleStreamFailure(
+                kind: kind, online: IosNetworkStatus.shared.isOnline, failed: failed, pluginId: resolver,
+                trackId: track.id, artist: track.artist, title: track.title, album: track.album)
+            guard let self else { return }
+            guard tag == self.playRequestCount, self.currentTrack?.id == track.id else {
+                NSLog("QUEUE '%@': something else was played during its stream recovery", track.title)
+                return
+            }
+            switch outcome {
+            case IosStaleFailure.shared.REPLAY:
+                // The healed copy: the saver rewrote its placeholder.
+                NSLog("QUEUE '%@': %@ named a new source; playing it again", track.title, resolver)
+                self.playTrack(self.currentTrack ?? track, forcedResolver: pickedResolver, advancing: advancing,
+                               aimedAtSec: aimedAtSec, fromLoadOnPlay: pickedResolver != nil)
+            case IosStaleFailure.shared.NEXT:
+                NSLog("QUEUE '%@': %@'s server no longer has it; trying its other sources", track.title, resolver)
+                self.playTrack(track, advancing: advancing, aimedAtSec: aimedAtSec, excludingResolver: resolver,
+                               staleMessage: container.staleSourceMessage(resolverId: resolver))
+            default:
+                self.notice = Notice(message: PlayFailureKt.PLAY_START_FAILED_MESSAGE)
+            }
+        }
     }
 
     /// Stop whichever engine is playing and drop the keepalive, keeping the
@@ -4053,6 +4186,8 @@ final class QueuePlaybackCoordinator {
 
     /// Saves the current track's position on a pause and every 15 s while it
     /// plays, apart from the queue (shared `PlaybackResumePosition`, #567).
+    /// `scrobbled` records that the listen was counted: scrobbled, or, with
+    /// scrobbling off, reported as a listen (#977).
     /// Called from the 1 s tick.
     @MainActor
     private func savePositionIfDue() {

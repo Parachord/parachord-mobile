@@ -114,6 +114,8 @@ class HomeViewModelTest {
             imageEnrichmentService = mockk<ImageEnrichmentService>(relaxed = true),
             recommendationsRepository = mockk<RecommendationsRepository>(relaxed = true),
             collectionRepository = mockk(relaxed = true),
+            weeklyPlaylistsRepository = mockk(relaxed = true),
+            queueManager = mockk(relaxed = true),
         )
     }
 

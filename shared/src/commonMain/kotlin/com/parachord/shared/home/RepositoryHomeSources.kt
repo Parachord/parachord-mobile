@@ -91,6 +91,8 @@ class RepositoryHomeSources(
     private val notPlaying: Flow<List<String>> = kotlinx.coroutines.flow.flowOf(emptyList()),
     /** The plug-ins' plan limits (`PluginStatusStore.limits`), for the service tiles. */
     private val limits: Flow<Map<String, com.parachord.shared.home.PlaybackLimit>> = kotlinx.coroutines.flow.flowOf(emptyMap()),
+    /** The started, unfinished contexts ([RecentContextsStore.entries]), for Jump back in. */
+    override val recentContexts: Flow<List<RecentContext>> = kotlinx.coroutines.flow.flowOf(emptyList()),
     /** Shares the plug-in snapshot between its three flows. */
     scope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate +

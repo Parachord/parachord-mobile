@@ -52,6 +52,8 @@ object BackupRules {
     val notBackedUpKeys: Set<String> = setOf(
         SettingsStore.PERSISTED_QUEUE_STATE,
         SettingsStore.PERSISTED_QUEUE_POSITION,
+        // What was started on this device, pointing at queues it may not have.
+        SettingsStore.RECENT_PLAY_CONTEXTS,
     )
 
     /** True when a restore must leave [key] as this device has it. */

@@ -78,6 +78,12 @@ const val PLAY_NO_SOURCE_MESSAGE = "Couldn't find a playable source for this tra
 fun checkPluginSettingsMessage(resolver: String): String =
     "Check ${resolverDisplayName(resolver)}'s settings to play this."
 
+/** What the person is told when a music server answered a stream request without audio and nothing else plays. */
+fun staleStreamSourceMessage(serviceName: String): String =
+    "The $serviceName server answered without audio. The track may have been removed from the server, " +
+        "or the server may have rescanned its library since this track was saved. " +
+        "If it keeps failing, check the server's details in Settings \u203A Plug-Ins."
+
 /** What a play that ended with nothing playing does: [unplayableTrackOutcome]. */
 sealed class UnplayableTrackOutcome {
     /** The queue moves on to the next track. */

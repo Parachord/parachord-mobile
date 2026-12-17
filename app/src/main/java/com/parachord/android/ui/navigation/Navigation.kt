@@ -75,6 +75,12 @@ object Routes {
     fun servicePlaylist(url: String, name: String, sourceName: String, imageUrl: String?): String =
         "service_playlist?url=${Uri.encode(url)}&name=${Uri.encode(name)}&source=${Uri.encode(sourceName)}&image=${Uri.encode(imageUrl ?: "")}"
 
+    /**
+     * The route type for a weekly playlist opened from a `parachord://playlist/<id>` link,
+     * which doesn't say its kind; the page takes it from the header (shared `weeklyPlayType`).
+     */
+    const val WEEKLY_LINK_TYPE = "link"
+
     fun weeklyPlaylist(playlistId: String, contextType: String): String =
         "weekly_playlist/${Uri.encode(playlistId)}/${Uri.encode(contextType)}"
 
@@ -239,6 +245,9 @@ fun ParachordNavHost(
                 onOpenServicePlaylist = { url, name, source, imageUrl ->
                     navController.navigate(Routes.servicePlaylist(url, name, source, imageUrl))
                 },
+                onOpenWeeklyPlaylist = { id, contextType ->
+                    navController.navigate(Routes.weeklyPlaylist(id, contextType))
+                },
                 onOpenConcerts = { navController.navigate(Routes.CONCERTS) },
                 onOpenArtistTour = { name ->
                     navController.openArtist(name, tab = com.parachord.shared.home.ARTIST_ON_TOUR_TAB)
@@ -394,6 +403,9 @@ fun ParachordNavHost(
                 // A recommended playlist's queue: its view by link (the source name isn't carried).
                 onNavigateToServicePlaylist = { url, name ->
                     navController.navigate(Routes.servicePlaylist(url, name, sourceName = "", imageUrl = null))
+                },
+                onNavigateToWeeklyPlaylist = { id, contextType ->
+                    navController.navigate(Routes.weeklyPlaylist(id, contextType))
                 },
                 // A Recent Loves queue opens Collection's songs Recently Added, as Home's tile does.
                 onNavigateToCollection = { recentLoves ->

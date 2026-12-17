@@ -29,6 +29,25 @@ class ResolverRetryTest {
         assertEquals("a.jpg", merged.single().artworkUrl)
     }
 
+    private fun subsonic(id: String, art: String? = null) = ResolvedSource(
+        url = "subsonic:track:$id", sourceType = "subsonic", resolver = "subsonic",
+        pluginTrackId = id, artworkUrl = art, confidence = 0.95,
+    )
+
+    @Test fun `merge replaces a changed id`() {
+        val existing = listOf(subsonic("old"))
+        val merged = ResolverRetry.merge(existing, ResolveReport(listOf(subsonic("new", art = "n.jpg")), asked = setOf("subsonic")))
+        assertEquals("new", merged.single().pluginTrackId)
+        assertEquals("subsonic:track:new", merged.single().url)
+    }
+
+    @Test fun `merge keeps the same id`() {
+        val existing = listOf(subsonic("same"))
+        val merged = ResolverRetry.merge(existing, ResolveReport(listOf(subsonic("same", art = "s.jpg")), asked = setOf("subsonic")))
+        assertEquals("same", merged.single().pluginTrackId)
+        assertEquals("s.jpg", merged.single().artworkUrl)
+    }
+
     @Test fun `a retry that finds nothing keeps what was there`() {
         val existing = listOf(src("applemusic", id = "1880091921"))
         val merged = ResolverRetry.merge(existing, ResolveReport(emptyList(), asked = setOf("spotify"), failed = setOf("spotify")))

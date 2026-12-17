@@ -134,4 +134,16 @@ class TrackRowRulesTest {
         assertEquals(2, TrackRowRules.servicesAsked(order, listOf("spotify", "bandcamp", "youtube"), emptyList(), emptyList()))
         assertEquals(3, TrackRowRules.servicesAsked(order, emptyList(), listOf("soundcloud"), listOf("applemusic")))
     }
+
+    @Test fun `servicesAskedIds names the services a full lookup asks — in order`() {
+        assertEquals(
+            listOf("spotify", "subsonic"),
+            TrackRowRules.servicesAskedIds(
+                order = listOf("spotify", "applemusic", "soundcloud", "subsonic"),
+                active = emptyList(),
+                disabled = listOf("applemusic"),
+                notPlaying = listOf("soundcloud"),
+            ),
+        )
+    }
 }

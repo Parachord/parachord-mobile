@@ -253,10 +253,25 @@ data class IosPlaylistShare(
  * What a plug-in's `getStreamUrl` gave for one play ([IosContainer.pluginStream]):
  * [kind] is [PLAY] (with [url], the credential for this play only), [SETTINGS]
  * (an html5Stream plug-in's settings, START_FAILED with [message]), [REFUSED] (a
- * refused source: another source, else [message]), [START_FAILED] or [SUPERSEDED].
+ * refused source: another source, else [message]), [START_FAILED], [SUPERSEDED]
+ * or [GONE] (the server answered without audio and the plug-in had nothing new,
+ * #980: the next source, silently, else [message]; [couldNotAsk] when the
+ * plug-in failed to answer the re-ask, which stops on the track as START_FAILED).
+ * [freshPluginTrackId] is set when a recovered source plays: the cache and the
+ * saved rows were already updated (the saver set by
+ * [IosContainer.setStaleSourceSaver]).
  */
-data class IosPluginStream(val kind: String, val url: String?, val message: String?, val serviceName: String) {
+data class IosPluginStream(
+    val kind: String,
+    val url: String?,
+    val message: String?,
+    val serviceName: String,
+    val couldNotAsk: Boolean = false,
+    val freshPluginTrackId: String? = null,
+) {
     companion object {
+        /** A dead source with nothing new (#980). */
+        const val GONE = "gone"
         const val PLAY = "play"
         const val SETTINGS = "settings"
         const val REFUSED = "refused"
@@ -264,6 +279,110 @@ data class IosPluginStream(val kind: String, val url: String?, val message: Stri
         const val NOT_SIGNED_IN = "notSignedIn"
         const val START_FAILED = "startFailed"
         const val SUPERSEDED = "superseded"
+    }
+}
+
+/** Swift's names for the shared `StaleFailure` ([IosContainer.staleStreamFailure], #980). */
+object IosStaleFailure {
+    /** The plug-in named a fresh source (already saved): play the track again. */
+    const val REPLAY = "replay"
+    /** Nothing new: the next ranked source, without a notice. */
+    const val NEXT = "next"
+    /** The plug-in couldn't answer: stop on the track with the start-failed message. */
+    const val START_FAILED = "startFailed"
+}
+
+internal fun com.parachord.shared.playback.StaleFailure?.toIosName(): String? = when (this) {
+    null -> null
+    is com.parachord.shared.playback.StaleFailure.Replay -> IosStaleFailure.REPLAY
+    com.parachord.shared.playback.StaleFailure.NextSource -> IosStaleFailure.NEXT
+    com.parachord.shared.playback.StaleFailure.StartFailed -> IosStaleFailure.START_FAILED
+}
+
+/**
+ * The key Swift's `IosTrackResolverCache` keeps a track's sources under
+ * (`ResolveRequest.key`): artist, title and album, lowercased, joined by U+0001.
+ * The stale-source saver is handed this key.
+ */
+fun iosResolverCacheKey(artist: String, title: String, album: String?): String =
+    "${artist.lowercase()}\u0001${title.lowercase()}\u0001${album.orEmpty().lowercase()}"
+
+/** What a plug-in stream's check before play ([PreflightResult]) tells Swift (#980). */
+internal fun iosPreflightStream(
+    result: com.parachord.shared.playback.PreflightResult,
+    source: ResolvedSource,
+    resolverId: String,
+    serviceName: String,
+): IosPluginStream = when (result) {
+    is com.parachord.shared.playback.PreflightResult.Play -> IosPluginStream(
+        IosPluginStream.PLAY, result.url, null, serviceName,
+        freshPluginTrackId = result.source
+            ?.takeIf { it != source }
+            ?.let { com.parachord.shared.resolver.pluginTrackIdOf(it, resolverId) },
+    )
+    is com.parachord.shared.playback.PreflightResult.Gone -> IosPluginStream(
+        IosPluginStream.GONE, null, com.parachord.shared.playback.staleStreamSourceMessage(serviceName), serviceName,
+        couldNotAsk = result.couldNotAsk,
+    )
+    is com.parachord.shared.playback.PreflightResult.NoUrlForFresh -> IosPluginStream(
+        IosPluginStream.SETTINGS, null, com.parachord.shared.playback.checkPluginSettingsMessage(resolverId), serviceName,
+    )
+}
+
+/**
+ * The shared [com.parachord.shared.playback.StaleStreamRecovery.onFailure],
+ * flattened for Swift: [IosStaleFailure]'s names, or null to leave the failure
+ * to the app's existing handling (offline, a kind that isn't stale, an unknown
+ * [kind], a plug-in that isn't `html5Stream`, or an error here). Only
+ * `html5Stream` plug-ins are recovered: a DRM plug-in's plain stream (Amazon's
+ * fallback) is left alone, as on Android. Never throws but for cancellation.
+ */
+internal suspend fun iosStaleStreamFailure(
+    recovery: com.parachord.shared.playback.StaleStreamRecovery,
+    html5Stream: Boolean,
+    kind: String,
+    online: Boolean,
+    trackKey: String,
+    failed: ResolvedSource?,
+    pluginId: String,
+    trackId: String,
+    artist: String,
+    title: String,
+    album: String?,
+): String? {
+    if (!html5Stream) return null
+    val failureKind = com.parachord.shared.playback.StreamFailureKind.entries.firstOrNull { it.name == kind }
+        ?: run {
+            Log.w("PluginStream", "Unknown stream failure kind \"$kind\" for \"$title\"")
+            return null
+        }
+    return try {
+        recovery.onFailure(failureKind, online, trackKey, failed, pluginId, trackId, artist, title, album).toIosName()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("PluginStream", "Stale-source recovery for \"$title\" failed: ${e::class.simpleName}")
+        null
+    }
+}
+
+/**
+ * [sources] with [fresh] in its plug-in's place (shared `withReplacedSource`),
+ * ranked by [rank]; unranked when ranking fails. Never throws but for cancellation.
+ */
+internal suspend fun iosReplacedSources(
+    sources: List<ResolvedSource>,
+    fresh: ResolvedSource,
+    rank: suspend (List<ResolvedSource>) -> List<ResolvedSource>,
+): List<ResolvedSource> {
+    val replaced = com.parachord.shared.resolver.withReplacedSource(sources, fresh)
+    return try {
+        rank(replaced)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("PluginStream", "Ranking ${fresh.resolver}'s recovered source failed: ${e::class.simpleName}")
+        replaced
     }
 }
 
@@ -2186,6 +2305,7 @@ class IosContainer private constructor() {
                 freshDrops = { homeSources.freshDrops.first() },
                 criticalDarlings = { homeSources.criticalDarlings.first() },
                 loadFeeds = { homeSources.loadFeeds(force = false) },
+                recentContexts = { recentContextsStore.entries.value },
                 queues = homeQueues,
             ),
             // For You, on the car: the same cached page and the same shared
@@ -2856,6 +2976,7 @@ class IosContainer private constructor() {
             playingContext = homePlayingContext,
             isPlaying = homeIsPlaying,
             pluginIsOn = ::iosPluginIsOn,
+            recentContexts = recentContextsStore.entries,
             scope = appScope,
         )
     }
@@ -2879,8 +3000,16 @@ class IosContainer private constructor() {
             },
             catalogQueues = catalogQueues,
             collectionRadio = { carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO) },
+            weeklyTracks = { id ->
+                com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
+            },
+            // Swift owns the QueueManager; it arrives with startRecentContexts. Off until then.
+            shuffleOn = { homeQueueManager?.shuffleEnabled ?: false },
         )
     }
+
+    /** The queue Swift passed to [startRecentContexts]; Home's resumed plays read its shuffle setting. */
+    private var homeQueueManager: com.parachord.shared.playback.QueueManager? = null
 
     /**
      * Home's one session for the whole app, so coming back to Home keeps the
@@ -3821,6 +3950,32 @@ class IosContainer private constructor() {
     /** Begin observing playback state for scrobbling. Call once at app start. */
     fun startScrobbling() { scrobbleManager.startObserving() }
 
+    /** What Home's Jump back in offers to resume (#977); shared with Android. */
+    val recentContextsStore: com.parachord.shared.home.RecentContextsStore by lazy {
+        com.parachord.shared.home.RecentContextsStore(kvStore)
+    }
+
+    /**
+     * Record started, unfinished playlists, albums and mixes (#977). Swift owns the
+     * [QueueManager], so it passes it in; call once at app start, beside [startScrobbling].
+     */
+    fun startRecentContexts(queueManager: com.parachord.shared.playback.QueueManager) {
+        homeQueueManager = queueManager
+        recentContextsTracker?.start() ?: run {
+            val tracker = com.parachord.shared.home.RecentContextsTracker(
+                playbackState = scrobbleState,
+                queueManager = queueManager,
+                listened = scrobbleManager.listened,
+                store = recentContextsStore,
+                scope = appScope,
+            )
+            recentContextsTracker = tracker
+            tracker.start()
+        }
+    }
+
+    private var recentContextsTracker: com.parachord.shared.home.RecentContextsTracker? = null
+
     /**
      * Push the current playback snapshot from Swift (positions in ms). Drives
      * the now-playing + scrobble-threshold logic in the shared [ScrobbleManager].
@@ -4150,27 +4305,48 @@ class IosContainer private constructor() {
             ?: pluginManager.drmPlainStreamPlugin(resolverId)
             ?: return IosPluginStream(IosPluginStream.START_FAILED, null, com.parachord.shared.playback.PLAY_START_FAILED_MESSAGE, resolverId)
         val html5 = plugin.capabilities[com.parachord.shared.plugin.HostPlayback.HTML5_STREAM] == true
-        val pluginTrackId = source.pluginTrackId
-            ?: com.parachord.shared.resolver.parsePluginTrackUrl(source.url)?.takeIf { it.first == resolverId }?.second
-        val trackJson = com.parachord.shared.playback.pluginStreamTrackJson(
-            trackId, title, artist, album, durationMs.takeIf { it > 0 }, resolverId, pluginTrackId, source,
+        val (reply, outcome) = requestPluginStream(
+            source, resolverId, plugin.name, html5, trackId, title, artist, album, durationMs,
         )
-        val reply = try {
-            com.parachord.shared.playback.PluginStreamReplies.parse(
-                pluginManager.requestStreamUrl(resolverId, trackJson.toString()),
-            )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            com.parachord.shared.playback.PluginStreamReply.Failed(
-                com.parachord.shared.playback.drm.PluginDrmError(message = e.message?.take(120)),
-            )
-        }
-        val outcome = com.parachord.shared.playback.pluginStreamOutcome(reply, resolverId, plugin.name, html5)
         return when (outcome) {
             is com.parachord.shared.playback.PluginStreamOutcome.Play -> {
-                Log.d("PluginStream", "Playing '$title' from $resolverId: ${com.parachord.shared.playback.PluginStreamUrl.redact(outcome.url)}")
-                IosPluginStream(IosPluginStream.PLAY, outcome.url, null, plugin.name)
+                if (!html5) {
+                    Log.d("PluginStream", "Playing '$title' from $resolverId: ${com.parachord.shared.playback.PluginStreamUrl.redact(outcome.url)}")
+                    return IosPluginStream(IosPluginStream.PLAY, outcome.url, null, plugin.name)
+                }
+                // A dead id (a server rescan, #980): one HEAD before AVPlayer gets
+                // the URL; a gone answer re-asks the plug-in once for this track.
+                // [source] is the failed source, so a recovery rewrites the saved
+                // rows, the cache and the queue (staleStreamRecovery's saver).
+                val preflight = staleStreamRecovery.checkBeforePlay(
+                    url = outcome.url,
+                    trackKey = iosResolverCacheKey(artist, title, album),
+                    failed = source,
+                    pluginId = resolverId,
+                    trackId = trackId,
+                    artist = artist,
+                    title = title,
+                    album = album,
+                ) { fresh ->
+                    val freshOutcome = requestPluginStream(
+                        fresh, resolverId, plugin.name, html5, trackId, title, artist, album, durationMs,
+                    ).second
+                    (freshOutcome as? com.parachord.shared.playback.PluginStreamOutcome.Play)?.url ?: run {
+                        Log.w("PluginStream", "'$title': $resolverId's fresh source gave no stream (${freshOutcome::class.simpleName})")
+                        null
+                    }
+                }
+                val result = iosPreflightStream(preflight, source, resolverId, plugin.name)
+                when (result.kind) {
+                    IosPluginStream.PLAY -> Log.d(
+                        "PluginStream",
+                        "Playing '$title' from $resolverId${if (result.freshPluginTrackId != null) " (recovered)" else ""}: " +
+                            com.parachord.shared.playback.PluginStreamUrl.redact(result.url.orEmpty()),
+                    )
+                    IosPluginStream.GONE -> Log.w("PluginStream", "'$title': $resolverId's server has no audio for it (gone)")
+                    else -> Log.w("PluginStream", "'$title': $resolverId's fresh source has no stream (settings)")
+                }
+                result
             }
             is com.parachord.shared.playback.PluginStreamOutcome.Settings -> {
                 Log.w("PluginStream", "'$title': $resolverId has no stream (settings)")
@@ -4202,9 +4378,123 @@ class IosContainer private constructor() {
         }
     }
 
+    /** One `getStreamUrl` for [source]: the plug-in's reply and the shared outcome. Never throws but for cancellation. */
+    private suspend fun requestPluginStream(
+        source: ResolvedSource,
+        resolverId: String,
+        serviceName: String,
+        html5: Boolean,
+        trackId: String,
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long,
+    ): Pair<com.parachord.shared.playback.PluginStreamReply, com.parachord.shared.playback.PluginStreamOutcome> {
+        val pluginTrackId = com.parachord.shared.resolver.pluginTrackIdOf(source, resolverId)
+        val trackJson = com.parachord.shared.playback.pluginStreamTrackJson(
+            trackId, title, artist, album, durationMs.takeIf { it > 0 }, resolverId, pluginTrackId, source,
+        )
+        val reply = try {
+            com.parachord.shared.playback.PluginStreamReplies.parse(
+                pluginManager.requestStreamUrl(resolverId, trackJson.toString()),
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.parachord.shared.playback.PluginStreamReply.Failed(
+                com.parachord.shared.playback.drm.PluginDrmError(message = e.message?.take(120)),
+            )
+        }
+        return reply to com.parachord.shared.playback.pluginStreamOutcome(reply, resolverId, serviceName, html5)
+    }
+
+    /** Swift's halves of saving a recovered source (#980): its resolver cache and its current track. */
+    private var staleSourceCacheSaver: ((trackKey: String, fresh: ResolvedSource) -> Unit)? = null
+    private var staleSourceTrackHealer: ((heal: (com.parachord.shared.model.Track) -> com.parachord.shared.model.Track) -> Unit)? = null
+
+    /**
+     * Registers Swift's halves of saving a recovered plug-in source (#980),
+     * both called on the main thread: [cache] replaces the source in
+     * `IosTrackResolverCache` (keyed by [iosResolverCacheKey]; rank with
+     * [replacedSources]), [currentTrack] applies the given heal to the
+     * coordinator's current track. The saved rows and the shared queue are
+     * updated in Kotlin (the shared `RecoveredSourceSaver`, Android's too).
+     */
+    fun setStaleSourceSaver(
+        cache: (trackKey: String, fresh: ResolvedSource) -> Unit,
+        currentTrack: (heal: (com.parachord.shared.model.Track) -> com.parachord.shared.model.Track) -> Unit,
+    ) {
+        staleSourceCacheSaver = cache
+        staleSourceTrackHealer = currentTrack
+    }
+
+    private val savedPluginSources by lazy {
+        com.parachord.shared.playback.SavedPluginSources(trackDao, playlistTrackDao)
+    }
+
+    /** The shared stale-source recovery (#980), as Android's: probe, one re-ask per track, save. */
+    private val staleStreamRecovery: com.parachord.shared.playback.StaleStreamRecovery by lazy {
+        com.parachord.shared.playback.StaleStreamRecovery(
+            probe = com.parachord.shared.playback.StreamUrlProbe(httpClient),
+            attempts = com.parachord.shared.playback.StaleSourceAttempts(),
+            // As resolveSingleResolver: one plug-in, live, no cache.
+            resolveSingle = { pluginId, artist, title, album ->
+                resolverCoordinator.resolveSingle(pluginId, artist, title, album)
+            },
+            saveRecovered = com.parachord.shared.playback.RecoveredSourceSaver(
+                // Swift's cache is main-actor state.
+                replaceCached = { track, fresh -> withContext(Dispatchers.Main) { staleSourceCacheSaver?.invoke(track.key, fresh) } },
+                replaceRows = savedPluginSources::replace,
+                // Swift owns the shared QueueManager and hands it over with startRecentContexts.
+                queueManager = { homeQueueManager },
+                healCurrentTrack = { heal -> staleSourceTrackHealer?.invoke(heal) },
+            )::save,
+        )
+    }
+
+    /**
+     * What an AVPlayer failure of a plug-in stream does next (#980): the shared
+     * `StaleStreamRecovery.onFailure`, flattened. [kind] is a `StreamFailureKind`
+     * name; [failed] the source that played. Returns [IosStaleFailure]'s
+     * `"replay"` (a fresh source was saved: play the track again), `"next"` (the
+     * next ranked source, no notice), `"startFailed"`, or null to leave the
+     * failure to the existing handling. Never throws but for cancellation.
+     */
+    @Throws(Throwable::class)
+    suspend fun staleStreamFailure(
+        kind: String,
+        online: Boolean,
+        failed: ResolvedSource?,
+        pluginId: String,
+        trackId: String,
+        artist: String,
+        title: String,
+        album: String?,
+    ): String? = iosStaleStreamFailure(
+        staleStreamRecovery, pluginManager.html5StreamPlugin(pluginId) != null, kind, online,
+        iosResolverCacheKey(artist, title, album), failed, pluginId, trackId, artist, title, album,
+    )
+
+    /** A track started playing: its stale-source attempts are free again (#980). */
+    fun staleStreamPlaying(trackId: String) {
+        appScope.launch { staleStreamRecovery.attempts.clearTrack(trackId) }
+    }
+
+    /** [sources] with [fresh] in its plug-in's place, re-ranked (#980); Swift's cache replace uses it. */
+    @Throws(Throwable::class)
+    suspend fun replacedSources(sources: List<ResolvedSource>, fresh: ResolvedSource): List<ResolvedSource> =
+        iosReplacedSources(sources, fresh) { resolverScoring.selectRanked(it, null) }
+
     /** The settings message for [resolverId] (a 401/403 from its stream: a wrong password). */
     fun pluginSettingsMessage(resolverId: String): String =
         com.parachord.shared.playback.checkPluginSettingsMessage(resolverId)
+
+    /**
+     * The stale-source message for [resolverId]'s server (#980): shown when its
+     * source failed as gone after a player error and nothing else played.
+     */
+    fun staleSourceMessage(resolverId: String): String =
+        com.parachord.shared.playback.staleStreamSourceMessage(pluginName(resolverId))
 
     /** Whether [resolverId]'s plug-in declares `html5Stream` (its stream's 401/403 is a settings problem). */
     fun isHtml5StreamResolver(resolverId: String): Boolean = pluginManager.html5StreamPlugin(resolverId) != null
@@ -5202,17 +5492,6 @@ class IosContainer private constructor() {
         null
     }
 
-    private fun com.parachord.shared.recommendations.WeeklyHeader.toIos(): IosWeeklyHeader {
-        val kind = com.parachord.shared.recommendations.weeklyKindLabel(contextType)
-        return IosWeeklyHeader(
-            id = id,
-            title = title,
-            weekLabel = weekLabel,
-            kind = kind,
-            headline = com.parachord.shared.recommendations.weeklyHeadline(kind, dateLabel),
-            blurb = blurb,
-        )
-    }
 
     /**
      * The weekly playlist [playlistId]'s header from the recommendation
@@ -6255,6 +6534,20 @@ data class IosPlaylistTrack(
     val durationMs: Long?,
 )
 
+/** The shared weekly header as Swift's [IosWeeklyHeader]. */
+internal fun com.parachord.shared.recommendations.WeeklyHeader.toIos(): IosWeeklyHeader {
+    val kind = com.parachord.shared.recommendations.weeklyKindLabel(contextType)
+    return IosWeeklyHeader(
+        id = id,
+        title = title,
+        weekLabel = weekLabel,
+        kind = kind,
+        contextType = contextType,
+        headline = com.parachord.shared.recommendations.weeklyHeadline(kind, dateLabel),
+        blurb = blurb,
+    )
+}
+
 /**
  * A weekly playlist's header for Swift. The blurb is `blurb`, not
  * `description`: a Kotlin `description` reads back as ObjC's
@@ -6266,6 +6559,11 @@ data class IosWeeklyHeader(
     val weekLabel: String,
     /** "Weekly Jam" | "Weekly Exploration". */
     val kind: String,
+    /**
+     * `weekly-jam` | `weekly-exploration`: what the playlist plays under when the route
+     * didn't say (a link opens it by id alone), so Jump back in can offer it (#977).
+     */
+    val contextType: String,
     /** "Weekly Jam · Jun 15, 2026", or the kind alone with no date. */
     val headline: String,
     val blurb: String,

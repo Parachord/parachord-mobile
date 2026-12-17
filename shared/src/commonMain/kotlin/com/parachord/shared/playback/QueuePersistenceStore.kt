@@ -80,6 +80,9 @@ class QueuePersistenceStore(
             currentIsPoolTrack = queueManager.currentIsPoolTrack,
             upNextInLap = queueManager.upNextInLap,
             currentInLap = queueManager.currentInLap,
+            playHistoryFromContext = queueManager.historyFromContext,
+            upNextFromContext = queueManager.upNextFromContext,
+            currentFromContext = queueManager.currentFromContext,
         )
     }
 
@@ -142,6 +145,9 @@ class QueuePersistenceStore(
             restoredCurrentIsPoolTrack = state.currentIsPoolTrack,
             restoredUpNextInLap = state.upNextInLap,
             restoredCurrentInLap = state.currentInLap,
+            restoredHistoryFromContext = state.playHistoryFromContext,
+            restoredUpNextFromContext = state.upNextFromContext,
+            restoredCurrentFromContext = state.currentFromContext,
         )
         hadQueueThisRun = true
         return state.currentTrack

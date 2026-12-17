@@ -29,6 +29,8 @@ import org.junit.Test
  */
 class DeepLinkViewModelChatOriginTest {
 
+    private val playlistDao = mockk<com.parachord.android.data.db.dao.PlaylistDao>(relaxed = true)
+
     private val testDispatcher = StandardTestDispatcher()
     private val deepLinkHandler = mockk<DeepLinkHandler>()
     private val chatService = mockk<AiChatService>(relaxed = true)
@@ -58,6 +60,7 @@ class DeepLinkViewModelChatOriginTest {
         pluginManager = mockk(relaxed = true),
         trackResolverCache = mockk(relaxed = true),
         lockedLinkNotifier = mockk(relaxed = true),
+        playlistDao = playlistDao,
     )
 
     @Test

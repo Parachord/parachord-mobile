@@ -521,6 +521,32 @@ val androidModule = module {
     singleOf(::PlaybackRouter)
     singleOf(::PlaybackController)
     singleOf(::JsScrobblePluginDispatcher)
+    // Unfinished playlists, albums and mixes for Jump back in (#977). The store
+    // shares SettingsStore's KvStore, the one a backup reads (RECENT_PLAY_CONTEXTS
+    // is in BackupRules.notBackedUpKeys). The tracker runs on Main: QueueManager
+    // is touched from the main thread.
+    single { com.parachord.shared.home.RecentContextsStore(get<com.parachord.shared.store.KvStore>()) }
+    single {
+        com.parachord.shared.home.RecentContextsTracker(
+            playbackState = get<PlaybackStateHolder>().state.map {
+                com.parachord.shared.playback.scrobbler.ScrobbleState(
+                    currentTrack = it.currentTrack,
+                    isPlaying = it.isPlaying,
+                    position = it.position,
+                    duration = it.duration,
+                )
+            },
+            queueManager = get(),
+            listened = get<ScrobbleManager>().listened,
+            store = get(),
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        android.util.Log.e("RecentContexts", "Uncaught: ${e.message}", e)
+                    },
+            ),
+        )
+    }
     // ScrobbleManager moved to shared/commonMain (#193). Forward the two
     // platform-coupled concerns: the playback-state flow (mapped from
     // PlaybackStateHolder) and the JS-plugin dispatch (achordion telemetry).
@@ -568,7 +594,46 @@ val androidModule = module {
         secureStore = get<com.parachord.shared.store.SecureTokenStore>(),
         onConfigSaved = { pluginId -> get<com.parachord.shared.plugin.PluginManager>().refreshConfiguredCache(pluginId) },
     ) }
-    singleOf(::PluginStreamHandler)
+    single { PluginStreamHandler(get(), get(), get()) }
+    // A dead plug-in stream source (a Subsonic id a rescan replaced, #980): the
+    // shared probe and recovery; this wiring re-asks the plug-in and saves the
+    // fresh source to the cache, the saved rows and the queue.
+    single { com.parachord.shared.playback.StreamUrlProbe(get()) }
+    single { com.parachord.shared.playback.StaleSourceAttempts() }
+    single { com.parachord.shared.playback.SavedPluginSources(get(), get()) }
+    single {
+        val coordinator: com.parachord.shared.resolver.ResolverCoordinator = get()
+        val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        val savedPluginSources: com.parachord.shared.playback.SavedPluginSources = get()
+        // Lazy: the cache and playback are only needed once a recovery saves.
+        val trackResolverCache = lazy { get<TrackResolverCache>() }
+        val queueManager = lazy { get<QueueManager>() }
+        val stateHolder = lazy { get<PlaybackStateHolder>() }
+        com.parachord.shared.playback.StaleStreamRecovery(
+            probe = get(),
+            attempts = get(),
+            // As iOS's IosResolverCoordinator.resolveSingle: one plug-in, live, no cache.
+            resolveSingle = { pluginId, artist, title, album ->
+                pluginManager.ensureInitialized()
+                coordinator.resolveSingle(
+                    resolverId = pluginId,
+                    query = "$artist $title",
+                    targetTitle = title,
+                    targetArtist = artist,
+                    album = album,
+                )
+            },
+            saveRecovered = com.parachord.shared.playback.RecoveredSourceSaver(
+                replaceCached = { track, fresh ->
+                    trackResolverCache.value.replaceSource(track.key, fresh, track.title, track.artist, track.album)
+                },
+                replaceRows = savedPluginSources::replace,
+                queueManager = { queueManager.value },
+                // The current track is the controller's, on Main (the saver's main context).
+                healCurrentTrack = { heal -> stateHolder.value.update { copy(currentTrack = currentTrack?.let(heal)) } },
+            )::save,
+        )
+    }
     single { com.parachord.android.playback.cache.ExoPlayerStreamCache(androidContext(), get()) }
     // The plugin-supplied Widevine path (capabilities.widevine: Amazon Music).
     single<com.parachord.android.playback.drm.PluginDrmJs> { com.parachord.android.playback.drm.PluginManagerDrmJs(get()) }
@@ -1109,6 +1174,7 @@ val androidModule = module {
                 val libraryRepository: com.parachord.shared.repository.LibraryRepository = get()
                 val mixes: com.parachord.shared.repository.HistoryMixesRepository = get()
                 val stateHolder: com.parachord.android.playback.PlaybackStateHolder = get()
+                val recentContexts: com.parachord.shared.home.RecentContextsStore = get()
                 com.parachord.shared.car.RepositoryCarHome(
                     playlists = { playlistDao.getAllSync() },
                     collectionTracks = { trackDao.getAll().first() },
@@ -1118,6 +1184,7 @@ val androidModule = module {
                     freshDrops = { get<com.parachord.shared.home.HomeSources>().freshDrops.first() },
                     criticalDarlings = { get<com.parachord.shared.home.HomeSources>().criticalDarlings.first() },
                     loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
+                    recentContexts = { recentContexts.entries.value },
                     queues = com.parachord.shared.home.HomeQueues(
                         lovedTracks = {
                             com.parachord.shared.repository.recentLoves(
@@ -1135,6 +1202,10 @@ val androidModule = module {
                         catalogQueues = get<com.parachord.shared.playback.CatalogQueues>(),
                         // Collection Radio is the car tree's own tile; this queue never asks for it.
                         collectionRadio = { null },
+                        weeklyTracks = { id ->
+                            com.parachord.shared.recommendations.weeklyTracksById(id) { get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(it) }
+                        },
+                        shuffleOn = { get<com.parachord.shared.playback.QueueManager>().shuffleEnabled },
                     ),
                 )
             },
@@ -1312,6 +1383,7 @@ val androidModule = module {
             pluginIsOn = { id, isMeta, needsAccount -> androidPluginIsOn(settings, id, isMeta, needsAccount) },
             notPlaying = get<com.parachord.shared.plugin.PluginStatusStore>().notPlaying,
             limits = get<com.parachord.shared.plugin.PluginStatusStore>().limits,
+            recentContexts = get<com.parachord.shared.home.RecentContextsStore>().entries,
         )
     }
     // Listeners' people (similar_users_cache.json). Explicit `single {}`

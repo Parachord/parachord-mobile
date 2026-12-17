@@ -229,6 +229,27 @@ final class IosTrackResolverCache {
         scheduleSave()
     }
 
+    /// A plug-in named a new source for [key] after its saved one stopped
+    /// playing (#980, the shared `StaleStreamRecovery`, as Android's
+    /// `replaceSource`): [fresh] takes that resolver's place (shared
+    /// `withReplacedSource`) at once, so a replay that follows reads it; the
+    /// list is re-ranked after (`replacedSources`) unless it changed meanwhile.
+    /// [key] is `iosResolverCacheKey`, the same as `ResolveRequest.key`.
+    func replace(key: String, source fresh: ResolvedSource) {
+        let current = cache[key] ?? []
+        let replaced = SourceIdentityKt.withReplacedSource(sources: current, fresh: fresh)
+        guard replaced != current else { return }
+        cache[key] = replaced
+        scheduleSave()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ranked = (try? await self.container.replacedSources(sources: current, fresh: fresh)) ?? replaced
+            guard self.cache[key] == replaced, ranked != replaced else { return }
+            self.cache[key] = ranked
+            self.scheduleSave()
+        }
+    }
+
     /// The track's sources: its resolved ones plus any plug-in library source
     /// (#872, shared `withLibrarySources`). The library sources are never
     /// stored in `cache`, so they're never saved and never count as resolved.

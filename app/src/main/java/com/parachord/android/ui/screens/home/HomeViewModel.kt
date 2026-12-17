@@ -71,6 +71,8 @@ class HomeViewModel(
     private val imageEnrichmentService: ImageEnrichmentService,
     private val recommendationsRepository: RecommendationsRepository,
     private val collectionRepository: com.parachord.shared.library.CollectionRepository,
+    private val weeklyPlaylistsRepository: com.parachord.shared.repository.WeeklyPlaylistsRepository,
+    private val queueManager: com.parachord.shared.playback.QueueManager,
 ) : ViewModel() {
 
     private companion object {
@@ -189,6 +191,10 @@ class HomeViewModel(
         mixTracks = { url -> providerPlaylistResolver.resolve(url)?.let { servicePlaylistTracks(it) }.orEmpty() },
         catalogQueues = catalogQueues,
         collectionRadio = { carBrowse.playRequest(CarIds.COLLECTION_RADIO) },
+        weeklyTracks = { id ->
+            com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
+        },
+        shuffleOn = { queueManager.shuffleEnabled },
     )
 
     /**

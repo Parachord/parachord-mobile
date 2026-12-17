@@ -1767,10 +1767,29 @@ shared; iOS supplies AVPlayer and the sheet.
   results under that placeholder and keeps a stream plug-in's `pluginFields`
   (Amazon's ASIN), which `pluginStreamTrackJson` hands back as
   `sources[<id>]`.
-- **Failures.** A 401/403 in the failed item's error log
-  (`IosAVPlayer.failedHttpStatus`) for an html5Stream plug-in shows
+- **Failures.** A 401/403 recorded for the failed item
+  (`IosAVPlayer.failedHttpStatus`, which for a plain URL only the stream
+  cache's loader fills in) for an html5Stream plug-in shows
   `checkPluginSettingsMessage`; other AVPlayer failures follow the usual
-  `avPlaybackFailed` rules. A failed deck switch keeps the playback, as for
+  `avPlaybackFailed` rules.
+- **A dead id heals (#980).** `IosContainer.pluginStream` probes the URL
+  before it plays (html5Stream only) and re-asks the plug-in once per track
+  and plug-in (`docs/agents/playback-and-handlers.md` → "A dead stream source
+  heals"). `avPlaybackFailed` (item not started) maps the error with
+  `iosStreamFailureKind` (an HTTP status through the shared
+  `streamFailureKindForStatus`): `NSURLErrorDomain -1100` is gone, and so is
+  CoreMedia's -12938 under it, AVFoundation
+  -11828 / -11829 is not audio, and -11850 is not audio when no status is
+  known; with no stream cache a 403 looks like a 200 XML body and re-asks once.
+  A recovery saves through `setStaleSourceSaver(cache:, currentTrack:)`
+  (shared `RecoveredSourceSaver`: `IosTrackResolverCache.replace`, the rows,
+  the queue, then the current track; `ContentView` then calls `syncSnapshot()`
+  so Up Next and the persisted queue pick up the healed copies). The re-ask
+  finishes and saves even if the play moved on meanwhile. The attempt lasts
+  for the life of the app process. `playPluginStream` returns `.next` for a
+  dead source with nothing new, so the router tries the next ranked source
+  with no notice; the stale message shows only when none is left. AVPlayer
+  reaching playing clears the track's attempt. A failed deck switch keeps the playback, as for
   every source.
 - **Settings.** A plug-in whose fields the app doesn't set up itself
   (`PluginUserConfig.usesGenericSettings`) gets `PluginFieldsSection`: its
@@ -1970,6 +1989,7 @@ lives in Swift: the screens draw what the page says.
   cards, halves, concerts and getting-started steps) that `HomeModel.swift`
   watches. A return to Home or a tab switch finds the session warm, so its
   loads run under their own throttles (`onVisible`, `enteredHome`).
+- **Unfinished contexts (#977).** `RecentContextsTracker` is started by `QueuePlaybackCoordinator`'s init (`IosContainer.startRecentContexts`, once the coordinator has the `QueueManager`) and records what you play; the shared `jumpBackInTiles` turns it into resumable tiles (`resume`, `UnsavedPlaylist`), and a tile's Play goes through the shared `HomeQueues`. The tile's "n of m played" line is shared copy (`HomeCopy.playedOf`); Swift only draws it. Weekly contexts open through the shared `ContextDestination.Weekly`. The record is per device, not synced or backed up (`docs/agents/library-home-and-discover.md`).
 - **The playback push.** Jump back in drops the tile that is playing, and
   getting started's step 3 needs to know a listen happened. The coordinator's 1 s
   tick calls `IosContainer.updateHomePlayback(context, isPlaying)` (`isPlaying`

@@ -56,6 +56,11 @@ interface HomeSources {
     val collectionTracks: Flow<List<Track>>
     /** Tracks or albums in the collection (desktop's `hasCollection`). */
     val hasCollection: Flow<Boolean>
+    /**
+     * The started, unfinished playlists, albums and mixes ([RecentContextsStore.entries]),
+     * for Jump back in. Empty by default.
+     */
+    val recentContexts: Flow<List<RecentContext>> get() = kotlinx.coroutines.flow.flowOf(emptyList())
     /** The playing queue's context, for Jump back in's active check. */
     val playingContext: Flow<PlaybackContext?>
     /** Something is playing (not paused, not stopped on a failed track). Marks getting-started's step 3. */
