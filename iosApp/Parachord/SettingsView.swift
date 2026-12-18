@@ -168,6 +168,8 @@ final class SettingsViewModel {
     var pluginConfigured: [String: Bool] = [:]
     /// The saved field values, per plug-in (passwords from the Keychain).
     var pluginFieldValues: [String: [String: String]] = [:]
+    /// A plug-in's own switches (`settings.switches`, #992), per plug-in id.
+    var pluginSwitchRows: [String: [PluginSwitchRowState]] = [:]
     /// Test connection: running, then its line (ok or the error).
     var connectionTests: [String: IosConnectionTest] = [:]
     var connectionTesting: Set<String> = []
@@ -180,6 +182,19 @@ final class SettingsViewModel {
     func fields(_ id: String) -> [IosPluginField] { container.pluginConfigFields(id: id) }
     func refreshPluginConfigured(_ id: String) async {
         if let answer = try? await container.pluginConfigured(id: id) { pluginConfigured[id] = answer.boolValue }
+    }
+    func loadPluginSwitches(_ id: String) {
+        Task { @MainActor in
+            pluginSwitchRows[id] = (try? await container.pluginSwitchRows(id: id)) ?? []
+        }
+    }
+    /// Turns one of a plug-in's own switches on or off; saved as a JSON boolean in its config.
+    func setPluginOwnSwitch(_ id: String, _ key: String, _ on: Bool) {
+        Task { @MainActor in
+            if let rows = try? await container.setPluginOwnSwitch(id: id, key: key, on: on) {
+                pluginSwitchRows[id] = rows
+            }
+        }
     }
     func loadPluginFields(_ id: String) {
         Task { @MainActor in
@@ -1249,6 +1264,23 @@ private struct PluginConfigSheet: View {
         }
     }
 
+    /// The plug-in's own on/off options (settings.switches, #992: Subsonic's
+    /// "Report plays to your server" and "Send the password itself"), while
+    /// it's on: nested under its account and keys, in the manifest's words
+    /// (desktop's PluginSwitches, Android's sheet).
+    @ViewBuilder private func ownSwitchesSection(_ sheet: IosPluginSheet, active: Bool) -> some View {
+        let on = service.kind == .resolver ? sheet.enable.checked : active
+        if on, let rows = model.pluginSwitchRows[service.id], !rows.isEmpty {
+            Section {
+                ForEach(rows, id: \.key) { row in
+                    switchRow(row.label, row.hint, on: row.on, nested: true) {
+                        model.setPluginOwnSwitch(service.id, row.key, $0)
+                    }
+                }
+            }
+        }
+    }
+
     /// The account row for a status-capable plugin (desktop's AccountRow),
     /// shown whether or not the plug-in is on.
     @ViewBuilder private func statusAccountSection(_ sheet: IosPluginSheet) -> some View {
@@ -1370,6 +1402,7 @@ private struct PluginConfigSheet: View {
                     statusAccountSection(sheet)
                     serviceSection
                     enableSections(sheet, active: active)
+                    ownSwitchesSection(sheet, active: active)
                     // Loved tracks for a plug-in that signs in (Plex's likes, Apple
                     // Music's favourites): after its switches, as in the other branch.
                     if let rows = model.loveRows[service.id] {
@@ -1399,6 +1432,7 @@ private struct PluginConfigSheet: View {
                     }
 
                     serviceSection
+                    ownSwitchesSection(sheet, active: active)
                 }
                 // A server's playlists (#872, desktop's PluginPlaylists): shown
                 // while the plug-in is on and set up (shared `showsPluginPlaylists`).
@@ -1414,6 +1448,7 @@ private struct PluginConfigSheet: View {
                 spotifyIdDraft = model.spotifyClientId
                 model.sessionMessage = nil
                 model.refreshPluginStatus(service.id)
+                model.loadPluginSwitches(service.id)
             }
         }
     }

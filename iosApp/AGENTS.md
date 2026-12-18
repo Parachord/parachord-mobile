@@ -1798,7 +1798,11 @@ shared; iOS supplies AVPlayer and the sheet.
   caches the configs in memory until a save. Unconfigured, its disabled row
   reads "Set up" (`SettingsViewModel.needsSetup`).
   Once configured it shows "Credentials saved" under the fields
-  (`CREDENTIALS_SAVED`). A plug-in with `capabilities.playlists` also gets a
+  (`CREDENTIALS_SAVED`). A plug-in's own switches (`settings.switches`, #992:
+  Subsonic's "Report plays to your server" and "Send the password itself")
+  show as nested rows after its fields while it's on (`ownSwitchesSection`,
+  `IosContainer.pluginSwitchRows` / `setPluginOwnSwitch`, the shared
+  `PluginSwitches`); see `docs/agents/plugins-axe.md`. A plug-in with `capabilities.playlists` also gets a
   Playlists section (`PluginPlaylistsSection`, #872; `docs/agents/plugins-axe.md` → "A
   server's playlists in its sheet"): it asks the import question itself,
   since `RootView`'s import alert can't present over Settings.

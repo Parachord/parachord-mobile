@@ -4550,6 +4550,22 @@ class IosContainer private constructor() {
         pluginUserConfig.fields(id).associate { it.key to pluginUserConfig.editorValue(id, it) }
 
     /**
+     * The plug-in's own switches (`settings.switches`, #992) as its sheet draws
+     * them: the manifest's label and hint, and whether each is on (saved value,
+     * else the default). Empty for a plug-in that declares none.
+     */
+    @Throws(Throwable::class)
+    suspend fun pluginSwitchRows(id: String): List<com.parachord.shared.plugin.PluginSwitchRowState> =
+        pluginUserConfig.switchRows(id)
+
+    /** Turn one of the plug-in's own switches on or off (a JSON boolean in its config); answers the rows after. */
+    @Throws(Throwable::class)
+    suspend fun setPluginOwnSwitch(id: String, key: String, on: Boolean): List<com.parachord.shared.plugin.PluginSwitchRowState> {
+        pluginUserConfig.setSwitch(id, key, on)
+        return pluginUserConfig.switchRows(id)
+    }
+
+    /**
      * A plug-in's model choices (#398, shared `modelChoices`): a `dynamic-select`
      * asks its `listModels` with [values] — the sheet's own, so a base URL typed
      * but not saved still finds the list — else the stored config; a static

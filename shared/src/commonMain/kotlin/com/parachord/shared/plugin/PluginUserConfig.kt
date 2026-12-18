@@ -31,6 +31,9 @@ import kotlinx.serialization.json.put
  *   `plugin_saved_config_<id>`, since it can hold a token. A patch key that
  *   names a declared field goes to that field's store instead, so a value
  *   lives in one place.
+ * - the plugin's own switches (`settings.switches`, [setSwitch], #992) →
+ *   the same `plugin_saved_config_<id>` object, as JSON booleans, beside the
+ *   `enabled` flag: the plugin reads `config[key] === true`.
  *
  * The plugin's own `isConfigured` decides readiness — this class never
  * second-guesses a plugin's rules.
@@ -129,6 +132,13 @@ class PluginUserConfig(
      * "password": … }` for Subsonic — omitting unset fields.
      */
     suspend fun configJson(pluginId: String): String = buildJsonObject {
+        if (!usesGenericSettings(pluginId)) {
+            // A plug-in the app sets up itself: only its own switches come from
+            // here; the rest of its config is the app's (`mergeResolverConfigs`).
+            val saved = savedValues(pluginId)
+            for (sw in switches(pluginId)) saved[sw.key]?.let { put(sw.key, it) }
+            return@buildJsonObject
+        }
         for ((key, value) in savedValues(pluginId)) put(key, value)
         for (field in fields(pluginId)) {
             value(pluginId, field).takeIf { it.isNotEmpty() }?.let { put(field.key, it) }
@@ -197,6 +207,31 @@ class PluginUserConfig(
     suspend fun enabledFlag(pluginId: String): Boolean? =
         PluginFields.enabledFlag(savedValues(pluginId).toString())
 
+    /** The plug-in's own switches (`settings.switches`), in manifest order. */
+    fun switches(pluginId: String): List<PluginSwitchDef> =
+        plugins().find { it.id == pluginId }?.switches ?: emptyList()
+
+    /** The switch rows a settings sheet draws for the plug-in: saved value, else the default. */
+    suspend fun switchRows(pluginId: String): List<PluginSwitchRowState> =
+        PluginSwitches.rows(switches(pluginId), savedValues(pluginId))
+
+    /**
+     * Turn one of the plug-in's own switches on or off: saved in its config as
+     * a JSON boolean (desktop's `meta_service_configs[id][key] = on`), so the
+     * plug-in reads `config[key] === true`. A key the manifest doesn't declare
+     * is ignored.
+     */
+    suspend fun setSwitch(pluginId: String, key: String, on: Boolean) {
+        if (switches(pluginId).none { it.key == key }) return
+        saveMutex.withLock {
+            val saved = mergeConfigPatch(savedValues(pluginId), buildJsonObject { put(key, on) })
+            secureStore.set(savedKey(pluginId), saved.toString())
+        }
+        dropConfigCache()
+        bumpRevision()
+        onConfigSaved(pluginId)
+    }
+
     /** Switch a chat/generate meta-service on or off (its `config.enabled`). */
     suspend fun setEnabled(pluginId: String, enabled: Boolean) = saveMutex.withLock {
         val saved = mergeConfigPatch(savedValues(pluginId), buildJsonObject { put(PluginFields.ENABLED_KEY, enabled) })
@@ -234,7 +269,8 @@ class PluginUserConfig(
     /**
      * Configs for every loaded plugin edited through the generic editor
      * ([usesGenericSettings]) with configurable fields or settings it saved
-     * itself ([savePatch]), for the resolver
+     * itself ([savePatch]), and of any other plugin with saved switches
+     * ([setSwitch], those values only), for the resolver
      * config provider (merged field by field after the per-service configs,
      * [mergeResolverConfigs], so a plugin's own fields win and its unset ones
      * leave the per-service values in place). Cached — the provider runs before every plugin
@@ -243,9 +279,13 @@ class PluginUserConfig(
      */
     suspend fun pluginConfigs(): Map<String, String> {
         val plugins = plugins().filter {
-            usesGenericSettings(it.id) && (it.configFields.isNotEmpty() || secureStore.contains(savedKey(it.id)))
+            if (usesGenericSettings(it.id)) it.configFields.isNotEmpty() || secureStore.contains(savedKey(it.id))
+            // A plug-in the app sets up itself sends only its saved switches.
+            else it.switches.isNotEmpty() && secureStore.contains(savedKey(it.id))
         }
-        val fingerprint = plugins.joinToString(";") { p -> p.id + ":" + p.configFields.joinToString(",") { it.key } }
+        val fingerprint = plugins.joinToString(";") { p ->
+            p.id + ":" + p.configFields.joinToString(",") { it.key } + "|" + p.switches.joinToString(",") { it.key }
+        }
         val generationAtBuild: Long
         configCacheMutex.withLock {
             val cached = configCache
