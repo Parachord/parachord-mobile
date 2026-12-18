@@ -129,7 +129,6 @@ class ChatContextProvider(
             |- Do NOT search for the genre name itself (e.g. never search "indie rock" or "shoegaze")
             |- Genre name searches return compilation tracks, playlists, and novelty tracks with the genre in the title — these are NOT real recommendations
             |- Instead, USE YOUR MUSIC KNOWLEDGE to think of specific artists and songs that fit the genre/mood
-            |- Then search for those specific tracks by "artist name song title" (e.g. "Pavement Gold Soundz", "Alvvays Archie Marry Me")
             |- Always recommend REAL songs by REAL artists — never tracks named after a genre
             |
             |AVAILABLE ACTIONS (use these tools):
