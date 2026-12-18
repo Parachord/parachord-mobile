@@ -38,6 +38,9 @@ class ResolverScoring constructor(
     suspend fun sortedByPriority(sources: List<ResolvedSource>): List<ResolvedSource> =
         shared.sortedByPriority(sources)
 
+    /** Whether a stored-ID source on [resolver] may play without waiting for a resolve (shared [com.parachord.shared.resolver.SourceReselection.storedIdPlaysAtOnce]). */
+    suspend fun storedIdPlaysAtOnce(resolver: String): Boolean = shared.storedIdPlaysAtOnce(resolver)
+
     fun insertInCanonicalOrder(order: List<String>, newId: String): List<String> =
         shared.insertInCanonicalOrder(order, newId)
 }

@@ -3774,17 +3774,43 @@ class PlaybackController constructor(
         trackResolverCache.awaitLoaded()
         val cachedSources = trackResolverCache.trackSources.value[key]
         if (cachedSources.isNullOrEmpty()) {
-            // Nothing resolved yet (a cold start — Android Auto, a widget, a
-            // restored queue). Resolve in the background so the source icons
-            // show and later plays have every source, and meanwhile route by
-            // the IDs the track already carries, in the user's priority order.
+            // Nothing resolved yet (a cold start — a car tile that plays without
+            // opening its playlist, a widget, a restored queue). The IDs the
+            // track carries play at once only when nothing the user ranks above
+            // them could play (shared `storedIdPlaysAtOnce`); otherwise wait for
+            // the resolve, so an Apple Music playlist's track plays from Amazon
+            // when Amazon ranks higher, with the stored ID as the fallback.
+            val stored = bestStoredIdSource(track)
+            if (stored != null && !resolverScoring.storedIdPlaysAtOnce(stored.resolver)) {
+                val resolved = try {
+                    trackResolverCache.resolveTrack(
+                        track.title, track.artist, track.spotifyId, track.appleMusicId,
+                        track.soundcloudId, track.isrc, track.recordingMbid, track.album,
+                    )
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.w(TAG, "Play-time resolve failed for '${track.title}': ${e.message}")
+                    emptyList()
+                }
+                if (resolved.isNotEmpty()) {
+                    Log.d(TAG, "Resolved '${track.title}' before playing: a resolver ranked above ${stored.resolver} is on")
+                    return routeBySources(track, resolved)
+                }
+                return routeByStoredIds(track)
+            }
+            // Resolve in the background so the source icons show and later
+            // plays have every source.
             trackResolverCache.resolveInBackground(listOf(track))
             return routeByStoredIds(track)
         }
         // Only library sources so far (#872): route by them. The play fill
         // ([fillLocalTrackSources], after the play started) is the one resolve
         // that finds the track's other sources: a music server's song counts as local.
+        return routeBySources(track, cachedSources)
+    }
 
+    /** [track] routed to the best of [cachedSources] in the user's order, carrying its ISRC. */
+    private suspend fun routeBySources(track: TrackEntity, cachedSources: List<com.parachord.shared.resolver.ResolvedSource>): TrackEntity {
         val best = resolverScoring.selectBest(cachedSources) ?: return track
 
         // Attach the played source's ISRC for the MBID fallback even when the
@@ -3810,6 +3836,17 @@ class PlaybackController constructor(
         )
     }
 
+    /** The best of the sources [track]'s stored IDs stand for, among connected services. */
+    private suspend fun bestStoredIdSource(track: TrackEntity): com.parachord.shared.resolver.ResolvedSource? {
+        val candidates = com.parachord.shared.resolver.SourceReselection.storedIdSources(
+            track,
+            spotifyConnected = !settingsStore.getSpotifyAccessToken().isNullOrBlank(),
+            appleMusicConnected = !settingsStore.getAppleMusicUserToken().isNullOrBlank(),
+        )
+        if (candidates.isEmpty()) return null
+        return resolverScoring.selectBest(candidates)
+    }
+
     /**
      * Route a track with nothing resolved yet by the streaming IDs it already
      * carries, in the user's resolver order, among services that are connected.
@@ -3821,13 +3858,7 @@ class PlaybackController constructor(
      * a stored ID was validated when it was written.
      */
     private suspend fun routeByStoredIds(track: TrackEntity): TrackEntity {
-        val candidates = com.parachord.shared.resolver.SourceReselection.storedIdSources(
-            track,
-            spotifyConnected = !settingsStore.getSpotifyAccessToken().isNullOrBlank(),
-            appleMusicConnected = !settingsStore.getAppleMusicUserToken().isNullOrBlank(),
-        )
-        if (candidates.isEmpty()) return track
-        val best = resolverScoring.selectBest(candidates) ?: return track
+        val best = bestStoredIdSource(track) ?: return track
         if (!com.parachord.shared.resolver.SourceReselection.shouldRerouteToStoredId(track.resolver, best.resolver, settingsStore.getResolverOrder())) return track
         Log.d(TAG, "Routed '${track.title}' by stored IDs: ${track.resolver} → ${best.resolver} (user priority, nothing resolved yet)")
         return track.copy(
