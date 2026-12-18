@@ -554,6 +554,7 @@ private fun PlugInsTab(
     val pluginConfigValues by settingsViewModel.pluginConfigValues.collectAsStateWithLifecycle()
     val pluginConfigured by settingsViewModel.pluginConfigured.collectAsStateWithLifecycle()
     val pluginConnectionTests by settingsViewModel.pluginConnectionTests.collectAsStateWithLifecycle()
+    val pluginSwitchRows by settingsViewModel.pluginSwitchRows.collectAsStateWithLifecycle()
     LaunchedEffect(selectedPlugin?.id) {
         selectedPlugin?.id?.takeIf { it.isNotEmpty() }?.let {
             settingsViewModel.loadPluginConfig(it)
@@ -1132,6 +1133,8 @@ private fun PlugInsTab(
             pluginConfigured = pluginConfigured,
             pluginConnectionTests = pluginConnectionTests,
             onSavePluginConfig = { pluginId, values -> settingsViewModel.savePluginConfig(pluginId, values) },
+            pluginSwitchRows = pluginSwitchRows[plugin.id].orEmpty(),
+            onPluginSwitch = { key, on -> settingsViewModel.setPluginSwitch(plugin.id, key, on) },
             onTestPluginConnection = { pluginId -> settingsViewModel.testPluginConnection(pluginId) },
             pluginPlaylists = pluginPlaylists[plugin.id],
             onLoadPluginPlaylists = { settingsViewModel.loadPluginPlaylists(plugin.id) },
@@ -1482,6 +1485,9 @@ private fun PluginConfigSheet(
     pluginConfigured: Map<String, Boolean> = emptyMap(),
     pluginConnectionTests: Map<String, SettingsViewModel.PluginConnectionTest> = emptyMap(),
     onSavePluginConfig: (pluginId: String, values: Map<String, String>) -> Unit = { _, _ -> },
+    /** The plug-in's own switches (`settings.switches`, #992). */
+    pluginSwitchRows: List<com.parachord.shared.plugin.PluginSwitchRowState> = emptyList(),
+    onPluginSwitch: (key: String, on: Boolean) -> Unit = { _, _ -> },
     onTestPluginConnection: (pluginId: String) -> Unit = {},
     /** A server's playlists (#872): the section's state, null before the first read. */
     pluginPlaylists: com.parachord.shared.playlist.PluginPlaylistsState? = null,
@@ -1573,6 +1579,23 @@ private fun PluginConfigSheet(
             // read off and locked, "Sign in to X first". Display only.
             val signedIn = pluginAccount
             val enableState = com.parachord.shared.plugin.enableSwitchState(info, resolverOn, signedIn)
+            // The plug-in's own on/off options (settings.switches, #992:
+            // Subsonic's "Report plays to your server" and "Send the password
+            // itself"), while it's on: nested under its account and keys, as
+            // on desktop (PluginSwitches). The words are the manifest's.
+            val ownSwitches: @Composable () -> Unit = {
+                if (if (isResolver) enableState.checked else isConnected) {
+                    for (row in pluginSwitchRows) {
+                        PluginSwitchRow(
+                            label = row.label,
+                            hint = row.hint,
+                            checked = row.on,
+                            nested = true,
+                            onCheckedChange = { onPluginSwitch(row.key, it) },
+                        )
+                    }
+                }
+            }
             val enableSection: @Composable () -> Unit = {
                 // "Enable X" (#707, desktop parachord#1505): a music plug-in's one
                 // on switch (`active_resolvers`), and under it, while it's on,
@@ -1850,6 +1873,10 @@ private fun PluginConfigSheet(
                         disabledText = com.parachord.shared.plugin.enableSwitchHint(plugin.sharedInfo).ifEmpty { "Enable ${plugin.name}" },
                     )
                 }
+                // The plug-in's own switches: after its account and keys,
+                // before its loves (a sign-in-first plug-in draws them after
+                // Enable instead, below).
+                if (!com.parachord.shared.plugin.accountFirst(info)) ownSwitches()
                 // A plug-in's own loves (#861: Subsonic's stars, Apple Music's
                 // favourites, Plex's likes): the same rows as Last.fm's and
                 // ListenBrainz's, which draw theirs inside their own sections. For
@@ -1873,6 +1900,7 @@ private fun PluginConfigSheet(
             if (com.parachord.shared.plugin.accountFirst(info)) {
                 accountSection()
                 enableSection()
+                ownSwitches()
             } else {
                 enableSection()
                 accountSection()

@@ -228,6 +228,18 @@ class SettingsViewModel constructor(
     private val _pluginConfigValues = MutableStateFlow<Map<String, Map<String, String>>>(emptyMap())
     val pluginConfigValues: StateFlow<Map<String, Map<String, String>>> = _pluginConfigValues.asStateFlow()
 
+    /** A plug-in's own switches (`settings.switches`, #992) as its sheet draws them, per plugin id. */
+    private val _pluginSwitchRows = MutableStateFlow<Map<String, List<com.parachord.shared.plugin.PluginSwitchRowState>>>(emptyMap())
+    val pluginSwitchRows: StateFlow<Map<String, List<com.parachord.shared.plugin.PluginSwitchRowState>>> = _pluginSwitchRows.asStateFlow()
+
+    /** Turn one of a plug-in's own switches on or off; saved as a JSON boolean in its config. */
+    fun setPluginSwitch(pluginId: String, key: String, on: Boolean) {
+        viewModelScope.launch {
+            pluginUserConfig.setSwitch(pluginId, key, on)
+            _pluginSwitchRows.value = _pluginSwitchRows.value + (pluginId to pluginUserConfig.switchRows(pluginId))
+        }
+    }
+
     /** Test connection results, per plugin id. */
     private val _pluginConnectionTests = MutableStateFlow<Map<String, PluginConnectionTest>>(emptyMap())
     val pluginConnectionTests: StateFlow<Map<String, PluginConnectionTest>> = _pluginConnectionTests.asStateFlow()
@@ -259,6 +271,7 @@ class SettingsViewModel constructor(
                 values[field.key] = pluginUserConfig.value(pluginId, field)
             }
             _pluginConfigValues.value = _pluginConfigValues.value + (pluginId to values)
+            _pluginSwitchRows.value = _pluginSwitchRows.value + (pluginId to pluginUserConfig.switchRows(pluginId))
             refreshPluginConfigured(pluginId)
         }
     }

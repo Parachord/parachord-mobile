@@ -107,6 +107,8 @@ class PluginManager constructor(
         val capabilities: Map<String, Boolean> = emptyMap(),
         /** The plugin's `settings.configurable` fields, in manifest order (plan parachord-mobile#664). */
         val configFields: List<PluginConfigField> = emptyList(),
+        /** The plug-in's own on/off options, `settings.switches` ([PluginSwitches], #992). */
+        val switches: List<PluginSwitchDef> = emptyList(),
         /** `settings.requiresAuth`: the plugin needs its config set before it can answer. */
         val requiresAuth: Boolean = false,
         /** `settings.authType` (e.g. `oauth`, `none`). [needsAccount] follows [requiresAuth]; Home's step 1 also reads this. */
@@ -1452,6 +1454,7 @@ class PluginManager constructor(
                         fallbackOptions = field.fallbackOptions.map { it.toPublic() }.filter { it.value.isNotBlank() },
                     )
                 } ?: emptyList(),
+                switches = PluginSwitches.parse(axe.settings?.switches),
                 requiresAuth = axe.settings?.requiresAuth ?: false,
                 authType = axe.settings?.authType,
                 hasSignIn = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("signIn") == true,
@@ -1546,6 +1549,8 @@ class PluginManager constructor(
         val requiresAuth: Boolean = false,
         val authType: String? = null,
         val configurable: Map<String, AxeConfigField> = emptyMap(),
+        /** The plug-in's own on/off options ([PluginSwitches.parse]). */
+        val switches: JsonElement? = null,
     )
 
     @Serializable
