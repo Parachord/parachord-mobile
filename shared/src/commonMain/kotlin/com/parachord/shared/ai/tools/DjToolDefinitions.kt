@@ -60,7 +60,7 @@ object DjToolDefinitions {
 
     val search = DjToolDefinition(
         name = "search",
-        description = "Search for tracks across all music sources. Returns a list of matching tracks. IMPORTANT: Always search for specific 'artist name song title' queries — never search for genre names like 'indie rock' or 'jazz' as this returns irrelevant compilation tracks.",
+        description = "${DjToolDescriptions.SEARCH} IMPORTANT: Always search for specific 'artist name song title' queries — never search for genre names like 'indie rock' or 'jazz' as this returns irrelevant compilation tracks.",
         parameters = buildJsonObject {
             put("type", "object")
             putJsonObject("properties") {
@@ -81,7 +81,7 @@ object DjToolDefinitions {
 
     val queueAdd = DjToolDefinition(
         name = "queue_add",
-        description = "Add one or more tracks to the playback queue. By default (playFirst=true), clears the queue, plays the first track immediately, and queues the rest. Set playFirst to false to add tracks to the existing queue without clearing it or starting playback.",
+        description = "Add one or more tracks to the playback queue. By default (playFirst=true), clears the queue, plays the first track immediately, and queues the rest. Set playFirst to false to add tracks to the existing queue without clearing it or starting playback. ${DjToolDescriptions.QUEUE_ADD_FINDS_TRACKS}",
         parameters = buildJsonObject {
             put("type", "object")
             putJsonObject("properties") {
@@ -232,4 +232,19 @@ object DjToolDefinitions {
         shuffle,
         blockRecommendation,
     )
+}
+
+/**
+ * Desktop's `tools/tool-descriptions.js`, word for word (parachord#1780,
+ * parachord-mobile#987). `search` only looks up names: described as a way to
+ * find tracks, it led models asked for "something like X" to search for X and
+ * offer X, its remixes and its artist's hits. Change both apps together.
+ */
+object DjToolDescriptions {
+    const val SEARCH =
+        "Look up tracks by name: an artist, a title, or both. It only finds what you name, never similar music. " +
+            "To play music like a song, choose the tracks yourself and pass them to queue_add, which finds each one without a search."
+
+    const val QUEUE_ADD_FINDS_TRACKS =
+        "Give each track's artist and title: the app finds where to play it, so there is no need to search first."
 }
