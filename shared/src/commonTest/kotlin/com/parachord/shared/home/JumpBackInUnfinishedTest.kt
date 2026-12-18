@@ -35,6 +35,12 @@ class JumpBackInUnfinishedTest {
         nextKey = "t${played + 1}",
     )
 
+    // A finished play of a saved playlist (resumeKey null: nothing left).
+    private fun lastPlayed(id: String, name: String, at: Long): RecentContext {
+        val c = PlaybackContext(PLAYLIST_CONTEXT, name, id)
+        return RecentContext(RecentContexts.contextKey(c)!!, c, at, total = 10, played = listOf("a", "b"))
+    }
+
     private fun tiles(
         recent: List<RecentContext>,
         active: ActiveContexts = ActiveContexts(),
@@ -43,12 +49,12 @@ class JumpBackInUnfinishedTest {
     ) = jumpBackInTiles(pls, loves, mixes, active, now, recent)
 
     @Test
-    fun `the unfinished playlist beats the freshest — and says how far you got`() {
-        val recent = listOf(entry(PlaybackContext(PLAYLIST_CONTEXT, "Two", "p2"), 12, 40))
+    fun `the unfinished playlist beats one you played since and finished — and says how far you got`() {
+        val recent = listOf(lastPlayed("p1", "One", now - 1000), entry(PlaybackContext(PLAYLIST_CONTEXT, "Two", "p2"), 12, 40))
         val t = tiles(recent)[0] as JumpTile.Playlist
         assertEquals("p2", t.playlist.id)
         assertEquals("Playlist · 12 of 40 played", t.subtitle)
-        assertSame(recent[0], t.resume)
+        assertSame(recent[1], t.resume)
     }
 
     @Test
@@ -59,13 +65,15 @@ class JumpBackInUnfinishedTest {
     }
 
     @Test
-    fun `an unfinished playlist that is gone or playing falls back`() {
-        val gone = listOf(entry(PlaybackContext(PLAYLIST_CONTEXT, "Old", "deleted"), 3, 10))
+    fun `an unfinished playlist that is gone or playing falls back to the one played before it`() {
+        val before = lastPlayed("p1", "One", now - 2 * day)
+        val gone = listOf(entry(PlaybackContext(PLAYLIST_CONTEXT, "Old", "deleted"), 3, 10), before)
         val g = tiles(gone)[0] as JumpTile.Playlist
         assertEquals("p1", g.playlist.id)
-        assertEquals("Playlist", g.subtitle)
+        assertEquals("Playlist · played 2d ago", g.subtitle)
+        assertNull(g.resume)
 
-        val playing = listOf(entry(PlaybackContext(PLAYLIST_CONTEXT, "Two", "p2"), 3, 10))
+        val playing = listOf(entry(PlaybackContext(PLAYLIST_CONTEXT, "Two", "p2"), 3, 10), before)
         val p = tiles(playing, ActiveContexts(playing = PlaybackContext(PLAYLIST_CONTEXT, "", "p2")))[0] as JumpTile.Playlist
         assertEquals("p1", p.playlist.id)
         assertNull(p.resume)
@@ -146,9 +154,7 @@ class JumpBackInUnfinishedTest {
     fun `a service playlist that is one of Home's mixes goes to the mix tile`() {
         val recent = listOf(entry(PlaybackContext(SERVICE_PLAYLIST_CONTEXT, "Exploration", "https://lb/m2"), 4, 50))
         val t = tiles(recent)
-        val first = t[0] as JumpTile.Playlist
-        assertEquals("p1", first.playlist.id)
-        assertEquals("Playlist", first.subtitle)
+        assertTrue(t.none { it is JumpTile.Playlist || it is JumpTile.UnsavedPlaylist })
         val mix = t.filterIsInstance<JumpTile.Mix>().single()
         assertEquals("m2", mix.mix.id)
         assertSame(recent[0], mix.resume)
@@ -160,7 +166,7 @@ class JumpBackInUnfinishedTest {
         // Playing under another name, but the same key.
         val playing = PlaybackContext(WEEKLY_JAM_CONTEXT, "Weekly Jams", "lb-1")
         val t = jumpBackInTiles(playlists, emptyList(), emptyList(), ActiveContexts(playing = playing), now, recent)
-        assertEquals("p1", (t[0] as JumpTile.Playlist).playlist.id)
+        assertEquals(emptyList(), t)
     }
 
     @Test
@@ -171,13 +177,24 @@ class JumpBackInUnfinishedTest {
         )
         assertEquals("p2", (tiles(recent)[0] as JumpTile.Playlist).playlist.id)
         val old = listOf(entry(PlaybackContext(PLAYLIST_CONTEXT, "Two", "p2"), 2, 10, now - 15 * day))
-        assertEquals("p1", (tiles(old)[0] as JumpTile.Playlist).playlist.id)
+        assertTrue(tiles(old).none { it is JumpTile.Playlist })
     }
 
     @Test
     fun `with nothing unfinished the tiles are as before`() {
         val before = jumpBackInTiles(playlists, loves, mixList, ActiveContexts(), now)
         assertEquals(before, tiles(emptyList()))
-        assertEquals(listOf("Playlist", "Loves", "Album", "Mix"), before.map { it::class.simpleName })
+        assertEquals(listOf("Loves", "Album", "Mix"), before.map { it::class.simpleName })
+    }
+
+    @Test
+    fun `an unsaved playlist you last played and finished is the tile — from the top`() {
+        val c = PlaybackContext(WEEKLY_JAM_CONTEXT, "Jams", "lb-1")
+        val done = RecentContext(RecentContexts.contextKey(c)!!, c, now - 3 * 3_600_000L, total = 10, played = listOf("a"))
+        val t = jumpBackInTiles(playlists, emptyList(), emptyList(), ActiveContexts(), now, listOf(done))
+        val u = t.single() as JumpTile.UnsavedPlaylist
+        assertEquals("Playlist · played 3h ago", u.subtitle)
+        assertNull(u.resume)
+        assertSame(done, u.entry)
     }
 }

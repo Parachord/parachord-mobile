@@ -1,5 +1,6 @@
 package com.parachord.shared.home
 
+import com.parachord.shared.format.TimeAgo
 import com.parachord.shared.metadata.AlbumCatalog
 import com.parachord.shared.model.Playlist as PlaylistModel
 import com.parachord.shared.model.Track
@@ -96,15 +97,19 @@ sealed class JumpTile {
         val resume: RecentContext? = null,
     ) : JumpTile()
     /**
-     * An unsaved weekly or service playlist you started and didn't finish; [context] is
-     * the one it was played under (a ListenBrainz weekly playlist by its id, a service
-     * playlist by its link).
+     * An unsaved weekly or service playlist you played lately; [context] is the one it was
+     * played under (a ListenBrainz weekly playlist by its id, a service playlist by its link)
+     * and [entry] its record. [resumes] when you started it and didn't finish: Play picks up
+     * at [resume]. The playlist you last played, finished or not, plays from the top.
      */
     data class UnsavedPlaylist(
         val context: PlaybackContext,
-        val resume: RecentContext,
+        val entry: RecentContext,
         override val subtitle: String,
-    ) : JumpTile()
+        val resumes: Boolean = true,
+    ) : JumpTile() {
+        val resume: RecentContext? get() = entry.takeIf { resumes }
+    }
 }
 
 /** The title a tile prints (desktop: "Recent Loves", the album, else the item's title). */
@@ -122,7 +127,7 @@ fun jumpCandidate(tile: JumpTile): JumpCandidate = when (tile) {
     is JumpTile.Loves -> JumpCandidate.Loves
     is JumpTile.Album -> JumpCandidate.Album(tile.album.album, tile.album.artist, tile.album.mbid)
     is JumpTile.Mix -> JumpCandidate.Mix(tile.mix.url)
-    is JumpTile.UnsavedPlaylist -> JumpCandidate.Keyed(tile.resume.key)
+    is JumpTile.UnsavedPlaylist -> JumpCandidate.Keyed(tile.entry.key)
 }
 
 /**
@@ -181,8 +186,11 @@ private fun mixForEntry(mixes: List<HistoryMix>, entry: RecentContext): HistoryM
  * `jumpBackInTiles`). Each kind takes its first candidate that isn't playing or
  * queued. The playlist, album and mix tiles first take the newest entry of
  * [recent] you started and didn't finish ([RecentContexts.unfinishedContexts]),
- * with `resume` set and a "n of m played" line; otherwise they fall back to the
- * freshest playlist, the album behind your latest love and the first mix.
+ * with `resume` set and a "n of m played" line. The playlist tile otherwise takes the
+ * playlist you last played, finished or not, within the 14 days [recent] keeps
+ * ("Playlist · played 3h ago", no resume), never one you haven't played: a playlist that
+ * refreshes itself (a hosted feed) is not something to jump back into. The album tile
+ * falls back to the album behind your latest love, the mix tile to the first mix.
  *
  * An entry is skipped while its key is what's playing or queued, or its tile's
  * candidate is active. An unsaved weekly or service playlist can be the playlist
@@ -200,39 +208,33 @@ fun jumpBackInTiles(
     val tiles = mutableListOf<JumpTile>()
     val unfinished = RecentContexts.unfinishedContexts(recent, nowMs)
     val activeKeys = listOfNotNull(active.playing, active.queued).mapNotNull { RecentContexts.contextKey(it) }.toSet()
-    fun <T : Any> resumed(find: (RecentContext) -> T?): Pair<RecentContext, T>? {
-        for (entry in unfinished) {
+    fun <T : Any> firstOf(entries: List<RecentContext>, find: (RecentContext) -> T?): Pair<RecentContext, T>? {
+        for (entry in entries) {
             if (entry.key in activeKeys) continue
             val found = find(entry) ?: continue
             return entry to found
         }
         return null
     }
+    fun <T : Any> resumed(find: (RecentContext) -> T?): Pair<RecentContext, T>? = firstOf(unfinished, find)
 
-    val startedPlaylist = resumed { entry ->
-        if (mixForEntry(mixes, entry) != null) return@resumed null
+    // The playlist tile an entry would be: resuming it, or (not) as the one you last played.
+    fun playlistTile(entry: RecentContext, resumes: Boolean): JumpTile? {
+        if (mixForEntry(mixes, entry) != null) return null
+        val subtitle = if (resumes) HomeCopy.playedOf(HomeCopy.PLAYLIST_PREFIX, entry.played.size, entry.total)
+        else HomeCopy.lastPlayed(HomeCopy.PLAYLIST_PREFIX, TimeAgo.ago(entry.lastPlayedAt, nowMs))
         if (isUnsavedPlaylistEntry(entry)) {
-            val tile = JumpTile.UnsavedPlaylist(
-                entry.context, entry, HomeCopy.playedOf(HomeCopy.PLAYLIST_PREFIX, entry.played.size, entry.total),
-            )
-            return@resumed tile.takeUnless { isActiveContext(jumpCandidate(it), active) }
+            val tile = JumpTile.UnsavedPlaylist(entry.context, entry, subtitle, resumes)
+            return tile.takeUnless { isActiveContext(jumpCandidate(it), active) }
         }
-        val p = savedPlaylistForEntry(playlists, entry) ?: return@resumed null
-        if (isActiveContext(JumpCandidate.Playlist(p.id, p.name), active)) return@resumed null
-        JumpTile.Playlist(p, HomeCopy.playedOf(HomeCopy.PLAYLIST_PREFIX, entry.played.size, entry.total), entry)
+        val p = savedPlaylistForEntry(playlists, entry) ?: return null
+        if (isActiveContext(JumpCandidate.Playlist(p.id, p.name), active)) return null
+        return JumpTile.Playlist(p, subtitle, entry.takeIf { resumes })
     }
-    if (startedPlaylist != null) {
-        tiles += startedPlaylist.second
-    } else {
-        val playlist = freshestPlaylists(playlists, Int.MAX_VALUE)
-            .firstOrNull { !isActiveContext(JumpCandidate.Playlist(it.id, it.name), active) }
-        if (playlist != null) {
-            val subtitle = if (changeBadge(playlist, nowMs) != null)
-                "${HomeCopy.PLAYLIST_PREFIX} · ${playlist.lastChangeAdded} new ${whenPhraseShort(playlist.tracksChangedAt!!, nowMs)}"
-            else HomeCopy.PLAYLIST_PREFIX
-            tiles += JumpTile.Playlist(playlist, subtitle)
-        }
-    }
+
+    val playlistTile = resumed { playlistTile(it, resumes = true) }
+        ?: firstOf(RecentContexts.pruneRecentContexts(recent, nowMs)) { playlistTile(it, resumes = false) }
+    if (playlistTile != null) tiles += playlistTile.second
 
     if (loves.isNotEmpty() && !isActiveContext(JumpCandidate.Loves, active)) tiles += JumpTile.Loves(loves)
 
@@ -467,7 +469,7 @@ fun jumpTileKey(tile: JumpTile): String = when (tile) {
     is JumpTile.Loves -> "loves"
     is JumpTile.Album -> "album:${tile.album.artist.trim().lowercase()}\u0000${tile.album.album.trim().lowercase()}"
     is JumpTile.Mix -> "mix:${tile.mix.id}"
-    is JumpTile.UnsavedPlaylist -> "unsaved:${tile.resume.key}"
+    is JumpTile.UnsavedPlaylist -> "unsaved:${tile.entry.key}"
 }
 
 /**

@@ -15,6 +15,11 @@ class HomeModelTest {
     private fun playing(c: PlaybackContext) = ActiveContexts(playing = c)
     private fun queued(c: PlaybackContext) = ActiveContexts(queued = c)
     private fun pl(id: String, name: String, changed: Long? = null) = Playlist(id = id, name = name, tracksChangedAt = changed)
+    // A finished play of a saved playlist (resumeKey null: nothing left).
+    private fun lastPlayed(id: String, name: String, at: Long): RecentContext {
+        val c = PlaybackContext(PLAYLIST_CONTEXT, name, id)
+        return RecentContext(RecentContexts.contextKey(c)!!, c, at, total = 10, played = listOf("a", "b"))
+    }
     private fun love(title: String, artist: String, album: String? = null, mbid: String? = null, art: String? = null) =
         Track(id = "$artist-$title", title = title, artist = artist, album = album, releaseMbid = mbid, artworkUrl = art)
     private fun mix(id: String) = HistoryMix(id, id, id, url = "https://x/$id", resolverId = "r", resolverName = "R")
@@ -51,7 +56,8 @@ class HomeModelTest {
     @Test
     fun jumpBackInTilesSkipsAPlaylistPlayingByTitleOnly() {
         val playlists = listOf(pl("p1", "Daily Brew", 10), pl("p2", "Older", 5))
-        val tiles = jumpBackInTiles(playlists, emptyList(), emptyList(), playing(ctx("playlist", "Daily Brew")), now)
+        val recent = listOf(lastPlayed("p1", "Daily Brew", now - 1000), lastPlayed("p2", "Older", now - 2000))
+        val tiles = jumpBackInTiles(playlists, emptyList(), emptyList(), playing(ctx("playlist", "Daily Brew")), now, recent)
         assertEquals("p2", (tiles[0] as JumpTile.Playlist).playlist.id)
     }
 
@@ -81,18 +87,21 @@ class HomeModelTest {
 
     @Test
     fun orderAndOneOfEachKind() {
-        val t = jumpBackInTiles(playlists, loves, listOf(mix("m1")), ActiveContexts(null, null), now)
+        val recent = listOf(lastPlayed("p2", "Two", now - 3 * 3_600_000L))
+        val t = jumpBackInTiles(playlists, loves, listOf(mix("m1")), ActiveContexts(null, null), now, recent)
         assertEquals(listOf("Playlist", "Loves", "Album", "Mix"), t.map { it::class.simpleName })
-        assertEquals("p1", (t[0] as JumpTile.Playlist).playlist.id)
-        assertEquals("Playlist", t[0].subtitle)
+        assertEquals("p2", (t[0] as JumpTile.Playlist).playlist.id)
+        assertEquals("Playlist · played 3h ago", t[0].subtitle)
+        assertNull((t[0] as JumpTile.Playlist).resume)
         assertEquals("Your recent loves", t[1].subtitle)
         assertEquals("T · the album behind your latest love", t[2].subtitle)
         assertEquals("Made from your listening", t[3].subtitle)
     }
 
     @Test
-    fun thePlayingFreshestPlaylistGivesWayToTheSecond() {
-        val t = jumpBackInTiles(playlists, loves, emptyList(), playing(ctx("playlist", id = "p1")), now)
+    fun theLastPlayedPlaylistIfItIsPlayingGivesWayToTheOneBefore() {
+        val recent = listOf(lastPlayed("p1", "One", now - 1000), lastPlayed("p2", "Two", now - 2000))
+        val t = jumpBackInTiles(playlists, loves, emptyList(), playing(ctx("playlist", id = "p1")), now, recent)
         assertEquals("p2", (t[0] as JumpTile.Playlist).playlist.id)
     }
 
@@ -102,10 +111,19 @@ class HomeModelTest {
     }
 
     @Test
-    fun aChangedPlaylistTileCarriesTheBadgeSubtitle() {
+    // A playlist that only refreshed itself (a hosted feed) is never offered: the tile is one you played, or none.
+    fun aPlaylistYouNeverPlayedIsNeverThePlaylistTileHoweverFresh() {
         val p = Playlist(id = "p", name = "P", tracksChangedAt = now - 3_600_000L, lastChangeAdded = 4)
-        val t = jumpBackInTiles(listOf(p), emptyList(), emptyList(), ActiveContexts(null, null), now)
-        assertTrue(t[0].subtitle.startsWith("Playlist · 4 new "))
+        val t = jumpBackInTiles(listOf(p), loves, listOf(mix("m1")), ActiveContexts(null, null), now)
+        assertEquals(listOf("Loves", "Album", "Mix"), t.map { it::class.simpleName })
+    }
+
+    @Test
+    fun theLastPlayedPlaylistThatIsGoneOrOlderThan14DaysIsNotOffered() {
+        val gone = listOf(lastPlayed("deleted", "Old", now - 1000))
+        assertEquals(emptyList(), jumpBackInTiles(playlists, emptyList(), emptyList(), ActiveContexts(null, null), now, gone))
+        val old = listOf(lastPlayed("p1", "One", now - 15 * 86_400_000L))
+        assertEquals(emptyList(), jumpBackInTiles(playlists, emptyList(), emptyList(), ActiveContexts(null, null), now, old))
     }
 
     // ── homeSections ──

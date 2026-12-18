@@ -250,6 +250,9 @@ object HomeCopy {
     /** An unfinished tile's line (desktop's `progressLine`): "Playlist · 12 of 40 played". */
     fun playedOf(prefix: String, played: Int, total: Int): String = "$prefix · $played of $total played"
 
+    /** The line under the playlist you last played: "Playlist · played 3h ago" ([ago] from `TimeAgo`). */
+    fun lastPlayed(prefix: String, ago: String): String = "$prefix · played $ago"
+
     /** The header's drawer button. */
     const val MENU = "Menu"
     /** A banner's link that no app could open. */

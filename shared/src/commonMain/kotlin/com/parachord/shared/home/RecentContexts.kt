@@ -12,7 +12,8 @@ const val WEEKLY_JAM_CONTEXT = "weekly-jam"
 const val WEEKLY_EXPLORATION_CONTEXT = "weekly-exploration"
 
 /**
- * One playlist, album or mix started and not finished (#977), for Home's Jump back in.
+ * One playlist, album or mix played lately (#977), for Home's Jump back in: one started and
+ * not finished, to resume, or one finished (the playlist tile can name it as last played).
  * Port of an entry in desktop's `recent-contexts.js`.
  *
  * - [key]: [RecentContexts.contextKey]; one entry per playlist, album or mix, whichever page played it.
@@ -35,9 +36,11 @@ data class RecentContext(
 )
 
 /**
- * Port of desktop's `recent-contexts.js`: the record of started, unfinished contexts.
- * Pure. It is finished, and dropped, once its last queued track counts as played, or once
- * 90% of its tracks have (which covers shuffle).
+ * Port of desktop's `recent-contexts.js`: the record of the playlists, albums and mixes played
+ * lately. Pure. An entry is finished once its last queued track counts as played, or once 90%
+ * of its tracks have (which covers shuffle). A finished entry stays in the list (Jump back in's
+ * playlist tile falls back to the playlist you last played) but is never offered to resume,
+ * and playing it again starts it afresh.
  *
  * Mobile's [PlaybackContext] is `(type, name, id)` and keeps desktop's `playlist` reference,
  * `url` and `artist` in `id`. [contextKey] maps it:
@@ -153,13 +156,15 @@ object RecentContexts {
         // An album context with no artist takes the track's (mobile keeps it in id).
         val ctx = if (context.type == ALBUM_CONTEXT && context.id.isNullOrEmpty() && track.artist.isNotEmpty())
             context.copy(id = track.artist) else context
-        val played = old?.played ?: emptyList()
+        // A finished one played again starts afresh: its old plays would finish it again at once.
+        val carried = old?.takeUnless { finished(it) }
+        val played = carried?.played ?: emptyList()
         val entry = RecentContext(
             key = key,
             context = ctx,
             lastPlayedAt = now,
             // A resumed context starts partway, so its first size stands; one that grew takes the larger.
-            total = maxOf(old?.total ?: 0, played.size + 1 + queued.size),
+            total = maxOf(carried?.total ?: 0, played.size + 1 + queued.size),
             played = played,
             resumeKey = songKey,
             nextKey = queued.firstOrNull(),
@@ -169,7 +174,9 @@ object RecentContexts {
 
     /**
      * A track of [context] reached the listened threshold. Its entry counts it and moves the
-     * resume point to the next track, or is dropped when that finishes it.
+     * resume point to the next track; one that this finishes stays in the list, finished (Jump
+     * back in's playlist tile can still name it as the one you last played), but is never
+     * offered to resume.
      */
     fun noteTrackPlayed(
         list: List<RecentContext>,
@@ -183,7 +190,7 @@ object RecentContexts {
         val played = if (songKey in old.played) old.played else old.played + songKey
         val entry = old.copy(played = played, lastPlayedAt = now, resumeKey = old.nextKey)
         val rest = list.filter { it.key != key }
-        return pruneRecentContexts(if (finished(entry)) rest else listOf(entry) + rest, now)
+        return pruneRecentContexts(listOf(entry) + rest, now)
     }
 
     /** What Jump back in can offer: unfinished entries with at least one track played, newest first. */

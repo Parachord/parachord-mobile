@@ -61,7 +61,11 @@ class HomeQueues(
             queue.copy(tracks = RecentContexts.resumeTracks(queue.tracks, entry, shuffleOn()))
         } else queue
 
-    /** An unsaved weekly or service playlist, loaded by its id or link and played under the context it was started with. */
+    /**
+     * An unsaved weekly or service playlist, loaded by its id or link and played under the
+     * context it was started with: from where it stopped, or from the top when it's the one
+     * you last played rather than one you didn't finish.
+     */
     private suspend fun unsaved(tile: JumpTile.UnsavedPlaylist): HomeQueue {
         val context = tile.context
         return loading(context.name) {
