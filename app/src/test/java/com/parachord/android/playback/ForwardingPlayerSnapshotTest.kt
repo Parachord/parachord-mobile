@@ -265,7 +265,7 @@ class ForwardingPlayerSnapshotTest {
         )
         assertEquals(1L, wrapper.mediaMetadata.extras?.getLong(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
+            "android.resource://$pkg/drawable/ic_car_fmt_quality_atmos",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
@@ -278,7 +278,7 @@ class ForwardingPlayerSnapshotTest {
                 match {
                     it.extras?.getLong(KEY_IMMERSIVE_AUDIO) == 1L &&
                         it.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI) ==
-                        "android.resource://$pkg/drawable/ic_car_spatial_audio_large"
+                        "android.resource://$pkg/drawable/ic_car_fmt_quality_atmos"
                 },
             )
         }
@@ -396,7 +396,7 @@ class ForwardingPlayerSnapshotTest {
             val atmosMeta = publishedLegacyMetadata()!!
             assertEquals(1L, atmosMeta.getLong(KEY_IMMERSIVE_AUDIO))
             assertEquals(
-                "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
+                "android.resource://$pkg/drawable/ic_car_fmt_quality_atmos",
                 atmosMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
             )
             assertEquals(
@@ -415,7 +415,7 @@ class ForwardingPlayerSnapshotTest {
             assertNull(clearedMeta.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI))
             assertEquals("artist-named:Björk", clearedMeta.getString(KEY_SUBTITLE_LINK_MEDIA_ID))
 
-            // 4. Known ExoPlayer source (amazonmusic): transitions from NONE -> TIER_HD -> DOLBY_ATMOS
+            // 4. Known ExoPlayer source (amazonmusic): transitions from NONE -> TIER_UHD -> DOLBY_ATMOS
             // keep subtitle trimmed to just the artist and update ContentFormatView icon URIs
             // through MediaSessionLegacyStub even though extras remain non-null throughout.
             val amazonTrack = Track(
@@ -438,17 +438,17 @@ class ForwardingPlayerSnapshotTest {
                 amzInitial.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
             )
 
-            wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_HD)
+            wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_UHD)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            val amzHd = publishedLegacyMetadata()!!
-            assertEquals(0L, amzHd.getLong(KEY_IMMERSIVE_AUDIO))
+            val amzUhd = publishedLegacyMetadata()!!
+            assertEquals(0L, amzUhd.getLong(KEY_IMMERSIVE_AUDIO))
             assertEquals(
-                "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_hd",
-                amzHd.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+                "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_uhd",
+                amzUhd.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
             )
             assertEquals(
                 "android.resource://$pkg/drawable/ic_auto_source_amazonmusic",
-                amzHd.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+                amzUhd.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
             )
 
             wrapper.updateQueueSnapshot(amazonTrack, emptyList(), currentAudioFormat = com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS)
@@ -507,7 +507,7 @@ class ForwardingPlayerSnapshotTest {
         )
         assertEquals("Boards of Canada", wrapper.mediaMetadata.subtitle)
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_fmt_subsonic_saver",
+            "android.resource://$pkg/drawable/ic_car_fmt_subsonic_ld",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
@@ -519,15 +519,15 @@ class ForwardingPlayerSnapshotTest {
         wrapper.updateQueueSnapshot(
             track("cust").copy(artist = "Autechre", resolver = "CustomRadio"),
             emptyList(),
-            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_HD,
+            currentAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_UHD,
         )
         assertEquals("Autechre · Playing from CustomRadio", wrapper.mediaMetadata.subtitle)
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_fmt_quality_hd",
+            "android.resource://$pkg/drawable/ic_car_fmt_quality_uhd",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_fmt_small_hd",
+            "android.resource://$pkg/drawable/ic_car_fmt_small_uhd",
             wrapper.mediaMetadata.extras?.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
         )
     }

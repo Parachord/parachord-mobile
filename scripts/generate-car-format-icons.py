@@ -383,10 +383,10 @@ def main() -> None:
     generated_names: list[str] = []
 
     tier_specs = [
-        ("hd", "HD", True),
-        ("high", "HIGH", False),
-        ("standard", "STANDARD", False),
-        ("saver", "DATA SAVER", False),
+        ("uhd", "UHD", True),
+        ("hd", "HD", False),
+        ("sd", "SD", False),
+        ("ld", "LD", False),
     ]
 
     # 1. Source + quality composite lockups for every discovered source icon:
@@ -424,7 +424,7 @@ def main() -> None:
             )
             generated_names.append(fname[:-4])
 
-    # 2. Quality-only fallbacks (unknown / null resolver or custom .axe plugin with no source glyph)
+    # 2. Quality-only badges (used on Phone Settings/Now Playing and Car fallback when no source glyph)
     for qual, label, filled in tier_specs:
         pill_els, right = pill_elements(1.0, label, filled=filled)
         fname = f"ic_car_fmt_quality_{qual}.xml"
@@ -433,30 +433,41 @@ def main() -> None:
             right + 1.0,
             24,
             pill_els,
-            f"AAOS / Android Auto Now Playing format icon: {label} (quality only). Tintable.",
+            f"AAOS / Android Auto & Phone Now Playing format icon: {label}. Tintable.",
         )
         generated_names.append(fname[:-4])
 
-        # Compact small pill only for HD (2 letters fit cleanly in the 24x24 small slot;
-        # wider HIGH / STANDARD / DATA SAVER pills would squish into illegibility without a source glyph).
-        if qual == "hd":
-            small_els, sright = pill_elements(0.0, label, filled=filled, y=4.0, h=16.0, font_size=9.0, pad_x=3.0)
-            small_w = max(24.0, sright + 2.0)
-            shift_x = (small_w - sright) / 2.0
-            small_els, _ = pill_elements(shift_x, label, filled=filled, y=4.0, h=16.0, font_size=9.0, pad_x=3.0)
-            sfname = f"ic_car_fmt_small_{qual}.xml"
-            write_vector(
-                sfname,
-                small_w,
-                24,
-                small_els,
-                f"AAOS / Android Auto Now Playing small format icon: {label}. Tintable.",
-            )
-            generated_names.append(sfname[:-4])
+        # Compact small pill for all 4 tiers (UHD/HD/SD/LD are 2–3 letters and fit cleanly in ~29x24dp).
+        small_els, sright = pill_elements(0.0, label, filled=filled, y=4.0, h=16.0, font_size=9.0, pad_x=3.0)
+        small_w = max(24.0, sright + 2.0)
+        shift_x = (small_w - sright) / 2.0
+        small_els, _ = pill_elements(shift_x, label, filled=filled, y=4.0, h=16.0, font_size=9.0, pad_x=3.0)
+        sfname = f"ic_car_fmt_small_{qual}.xml"
+        write_vector(
+            sfname,
+            small_w,
+            24,
+            small_els,
+            f"AAOS / Android Auto Now Playing small format icon: {label}. Tintable.",
+        )
+        generated_names.append(sfname[:-4])
+
+    waves_xml, waves_right = spatial_waves_group(1.0, size=18.0)
+    for qual, label in [("atmos", "ATMOS"), ("spatial", "SPATIAL")]:
+        pill_els, right = pill_elements(round(waves_right + 3.5, 2), label, filled=False, pad_x=5.5)
+        fname = f"ic_car_fmt_quality_{qual}.xml"
+        write_vector(
+            fname,
+            right + 1.0,
+            24,
+            [waves_xml, *pill_els],
+            f"AAOS / Android Auto & Phone Now Playing format icon: {label}. Tintable.",
+        )
+        generated_names.append(fname[:-4])
 
     # 3. Update res/raw/keep.xml
     keep_items = (
-        ["ic_car_spatial_audio_large", "ic_car_spatial_audio_small"]
+        ["ic_car_spatial_audio_small"]
         + [f"ic_auto_source_{sid}" for sid in source_ids]
         + sorted(generated_names)
     )

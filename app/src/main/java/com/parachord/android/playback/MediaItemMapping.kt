@@ -53,13 +53,17 @@ const val KEY_SUBTITLE_LINK_MEDIA_ID = "androidx.car.app.mediaextensions.KEY_SUB
  */
 @DrawableRes
 internal fun carAudioFormatDrawableRes(iconName: String): Int? = when (iconName) {
-    CarAudioFormat.ICON_SPATIAL_AUDIO_LARGE -> R.drawable.ic_car_spatial_audio_large
     CarAudioFormat.ICON_SPATIAL_AUDIO_SMALL -> R.drawable.ic_car_spatial_audio_small
+    CarAudioFormat.ICON_QUALITY_ATMOS_LARGE -> R.drawable.ic_car_fmt_quality_atmos
+    CarAudioFormat.ICON_QUALITY_SPATIAL_LARGE -> R.drawable.ic_car_fmt_quality_spatial
+    CarAudioFormat.ICON_QUALITY_UHD_LARGE -> R.drawable.ic_car_fmt_quality_uhd
+    CarAudioFormat.ICON_QUALITY_UHD_SMALL -> R.drawable.ic_car_fmt_small_uhd
     CarAudioFormat.ICON_QUALITY_HD_LARGE -> R.drawable.ic_car_fmt_quality_hd
     CarAudioFormat.ICON_QUALITY_HD_SMALL -> R.drawable.ic_car_fmt_small_hd
-    CarAudioFormat.ICON_QUALITY_HIGH_LARGE -> R.drawable.ic_car_fmt_quality_high
-    CarAudioFormat.ICON_QUALITY_STANDARD_LARGE -> R.drawable.ic_car_fmt_quality_standard
-    CarAudioFormat.ICON_QUALITY_SAVER_LARGE -> R.drawable.ic_car_fmt_quality_saver
+    CarAudioFormat.ICON_QUALITY_SD_LARGE -> R.drawable.ic_car_fmt_quality_sd
+    CarAudioFormat.ICON_QUALITY_SD_SMALL -> R.drawable.ic_car_fmt_small_sd
+    CarAudioFormat.ICON_QUALITY_LD_LARGE -> R.drawable.ic_car_fmt_quality_ld
+    CarAudioFormat.ICON_QUALITY_LD_SMALL -> R.drawable.ic_car_fmt_small_ld
     else -> null
 }
 

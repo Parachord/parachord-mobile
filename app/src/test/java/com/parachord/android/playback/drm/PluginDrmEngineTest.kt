@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.datasource.DefaultDataSource
 import com.parachord.android.data.db.entity.TrackEntity
+import com.parachord.android.playback.effectiveAudioFormat
 import com.parachord.shared.playback.drm.PlaybackQualitySettings
 import com.parachord.shared.playback.drm.PlaybackQualityTier
 import com.parachord.shared.playback.drm.DrmVariant
@@ -523,7 +524,7 @@ class PluginDrmEngineTest {
             player = player,
             sessions = s,
             scope = CoroutineScope(Dispatchers.Unconfined),
-            onAudioFormat = { seen.add(it) },
+            onAudioFormat = { format, _ -> seen.add(format) },
         )
 
         // DRM E-AC-3 JOC → DOLBY_ATMOS
@@ -587,12 +588,12 @@ class PluginDrmEngineTest {
 
         val player = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
         val events = mockk<androidx.media3.common.Player.Events>(relaxed = true)
-        val seen = mutableListOf<com.parachord.shared.car.CarAudioFormat>()
+        val seen = mutableListOf<Pair<com.parachord.shared.car.CarAudioFormat, String?>>()
         val telemetry = PluginDrmTelemetry(
             player = player,
             sessions = s,
             scope = CoroutineScope(Dispatchers.Unconfined),
-            onAudioFormat = { seen.add(it) },
+            onAudioFormat = { format, mediaId -> seen.add(format to mediaId) },
         )
 
         // Playing DRM Atmos (audio/eac3-joc) at STATE_READY.
@@ -612,7 +613,7 @@ class PluginDrmEngineTest {
         telemetry.onMediaItemTransition(localItem, androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
         telemetry.onEvents(player, events)
 
-        // New item becomes READY with 320 kbps MP3 audioFormat → classifies as TIER_HIGH (never falsely emits DOLBY_ATMOS).
+        // New item becomes READY with 320 kbps MP3 audioFormat → classifies as TIER_HD (never falsely emits DOLBY_ATMOS).
         io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
         io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
             .setSampleMimeType("audio/mpeg")
@@ -633,85 +634,31 @@ class PluginDrmEngineTest {
             listOf(
                 com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
                 com.parachord.shared.car.CarAudioFormat.NONE,
-                com.parachord.shared.car.CarAudioFormat.TIER_HIGH,
+                com.parachord.shared.car.CarAudioFormat.TIER_HD,
                 com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
                 com.parachord.shared.car.CarAudioFormat.NONE,
             ),
-            seen,
+            seen.map { it.first },
         )
     }
 
     @Test
-    fun `telemetry publishes Now Playing quality label using the car Atmos rule`() {
+    fun `telemetry updates unified audioFormat and mediaId on AnalyticsListener onAudioInputFormatChanged`() {
         val js = FakeJs()
         val s = sessions(js)
         s.register(session("drm_1_a"))
-        val drmItem = MediaItem.fromUri(PluginDrmUris.uriFor("drm_1_a"))
-        val localItem = MediaItem.fromUri("content://media/external/audio/media/42")
+        val drmItem = MediaItem.Builder()
+            .setMediaId("track-drm-1")
+            .setUri(PluginDrmUris.uriFor("drm_1_a"))
+            .build()
 
         val player = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
-        val events = mockk<androidx.media3.common.Player.Events>(relaxed = true)
-        val labels = mutableListOf<String?>()
+        val formats = mutableListOf<Pair<com.parachord.shared.car.CarAudioFormat, String?>>()
         val telemetry = PluginDrmTelemetry(
             player = player,
             sessions = s,
             scope = CoroutineScope(Dispatchers.Unconfined),
-            onQualityLabel = { labels.add(it) },
-        )
-
-        // DRM E-AC-3 JOC → "Dolby Atmos"
-        io.mockk.every { player.currentMediaItem } returns drmItem
-        io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
-        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
-            .setCodecs("ec-3")
-            .setSampleMimeType("audio/eac3-joc")
-            .build()
-        telemetry.onEvents(player, events)
-
-        // DRM plain 5.1 E-AC-3 (without JOC) → null (never "Dolby Atmos")
-        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
-            .setCodecs("ec-3")
-            .setSampleMimeType("audio/eac3")
-            .build()
-        telemetry.onEvents(player, events)
-
-        // DRM FLAC → "Lossless"
-        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
-            .setCodecs("flac")
-            .setSampleMimeType("audio/flac")
-            .build()
-        telemetry.onEvents(player, events)
-
-        // Non-DRM local E-AC-3 JOC → null (quality chip is DRM-only)
-        io.mockk.every { player.currentMediaItem } returns localItem
-        io.mockk.every { player.audioFormat } returns androidx.media3.common.Format.Builder()
-            .setCodecs("ec+3")
-            .setSampleMimeType("audio/eac3-joc")
-            .build()
-        telemetry.onEvents(player, events)
-
-        assertEquals(
-            listOf("Dolby Atmos", null, "Lossless", null),
-            labels,
-        )
-    }
-
-    @Test
-    fun `telemetry updates audioFormat and qualityLabel on AnalyticsListener onAudioInputFormatChanged`() {
-        val js = FakeJs()
-        val s = sessions(js)
-        s.register(session("drm_1_a"))
-        val drmItem = MediaItem.fromUri(PluginDrmUris.uriFor("drm_1_a"))
-
-        val player = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
-        val formats = mutableListOf<com.parachord.shared.car.CarAudioFormat>()
-        val labels = mutableListOf<String?>()
-        val telemetry = PluginDrmTelemetry(
-            player = player,
-            sessions = s,
-            scope = CoroutineScope(Dispatchers.Unconfined),
-            onQualityLabel = { labels.add(it) },
-            onAudioFormat = { formats.add(it) },
+            onAudioFormat = { format, mediaId -> formats.add(format to mediaId) },
         )
 
         io.mockk.every { player.currentMediaItem } returns drmItem
@@ -734,14 +681,13 @@ class PluginDrmEngineTest {
 
         assertEquals(
             listOf(
-                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS,
-                com.parachord.shared.car.CarAudioFormat.TIER_HD,
+                com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS to "track-drm-1",
+                com.parachord.shared.car.CarAudioFormat.TIER_UHD to "track-drm-1",
             ),
             formats,
         )
-        assertEquals(listOf("Dolby Atmos", "Lossless"), labels)
 
-        // Lossy bitrate maps to PlaybackQualityTier thresholds: 96 kbps → TIER_SAVER, 320 kbps → TIER_HIGH.
+        // Lossy bitrate maps to PlaybackQualityTier thresholds: 96 kbps → TIER_SAVER, 320 kbps → TIER_HD.
         val lowMp3 = androidx.media3.common.Format.Builder()
             .setSampleMimeType("audio/mpeg")
             .setAverageBitrate(96_000)
@@ -751,9 +697,9 @@ class PluginDrmEngineTest {
             .setAverageBitrate(320_000)
             .build()
         telemetry.onAudioInputFormatChanged(eventTime, lowMp3, null)
-        assertEquals(com.parachord.shared.car.CarAudioFormat.TIER_SAVER, formats.last())
+        assertEquals(com.parachord.shared.car.CarAudioFormat.TIER_SAVER to "track-drm-1", formats.last())
         telemetry.onAudioInputFormatChanged(eventTime, highMp3, null)
-        assertEquals(com.parachord.shared.car.CarAudioFormat.TIER_HIGH, formats.last())
+        assertEquals(com.parachord.shared.car.CarAudioFormat.TIER_HD to "track-drm-1", formats.last())
 
         // During STATE_BUFFERING immediately after a media item transition,
         // onAudioInputFormatChanged must stay gated at NONE until STATE_READY.
@@ -762,11 +708,45 @@ class PluginDrmEngineTest {
         io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_BUFFERING
         io.mockk.every { player.audioFormat } returns jocFormat
         telemetry.onAudioInputFormatChanged(eventTime, jocFormat, null)
-        assertEquals(com.parachord.shared.car.CarAudioFormat.NONE, formats.last())
+        assertEquals(com.parachord.shared.car.CarAudioFormat.NONE to null, formats.last())
 
         io.mockk.every { player.playbackState } returns androidx.media3.common.Player.STATE_READY
         telemetry.onEvents(player, mockk<androidx.media3.common.Player.Events>(relaxed = true))
-        assertEquals(com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS, formats.last())
+        assertEquals(com.parachord.shared.car.CarAudioFormat.DOLBY_ATMOS to "track-drm-1", formats.last())
+    }
+
+    @Test
+    fun `PlaybackState effectiveAudioFormat shares car gating across Phone Now Playing`() {
+        val track = com.parachord.android.data.db.entity.TrackEntity(
+            id = "track-1",
+            title = "Song",
+            artist = "Artist",
+            album = "Album",
+        )
+        val base = com.parachord.android.playback.PlaybackState(
+            currentTrack = track,
+            playingAudioFormat = com.parachord.shared.car.CarAudioFormat.TIER_UHD,
+            playingAudioFormatMediaId = "track-1",
+        )
+        assertEquals(com.parachord.shared.car.CarAudioFormat.TIER_UHD, base.effectiveAudioFormat)
+        assertEquals(
+            com.parachord.shared.car.CarAudioFormat.NONE,
+            base.copy(isStartingPlay = true).effectiveAudioFormat,
+        )
+        assertEquals(
+            com.parachord.shared.car.CarAudioFormat.NONE,
+            base.copy(isExternalPlayback = true).effectiveAudioFormat,
+        )
+        assertEquals(
+            com.parachord.shared.car.CarAudioFormat.NONE,
+            base.copy(playingAudioFormatMediaId = "track-other").effectiveAudioFormat,
+        )
+        assertEquals(
+            com.parachord.shared.car.CarAudioFormat.NONE,
+            base.copy(
+                pendingSourcePick = com.parachord.shared.resolver.PendingSourcePick("track-1", "spotify"),
+            ).effectiveAudioFormat,
+        )
     }
 
     companion object {

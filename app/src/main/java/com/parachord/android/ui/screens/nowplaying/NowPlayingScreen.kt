@@ -61,7 +61,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -79,6 +78,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import com.parachord.android.data.db.entity.FriendEntity
 import com.parachord.android.playback.effectiveArtwork
+import com.parachord.android.playback.effectiveAudioFormat
+import com.parachord.android.ui.components.QualityLabelWithBadge
 import com.parachord.android.ui.components.hapticClickable
 import com.parachord.android.ui.components.rememberHapticClick
 import com.parachord.android.resolver.trackKey
@@ -545,21 +546,30 @@ fun NowPlayingScreen(
                             availableSources = sources,
                             onSwitchSource = { resolver -> viewModel.switchSource(resolver) },
                         )
-                        // What the player actually selected for a plugin DRM
-                        // stream ("Dolby Atmos", "Lossless"); nothing otherwise.
-                        playbackState.playingQualityLabel?.let { label ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PlayerTextSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .border(1.dp, PlayerTextSecondary.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
+                    }
+                    // Active audio format label + graphical badge ("Ultra HD [UHD]",
+                    // "High [HD]", "Standard [SD]", "Data saver [LD]", "Dolby Atmos [ATMOS]",
+                    // "Spatial [SPATIAL]") consistent with Car Now Playing and Settings.
+                    val format = playbackState.effectiveAudioFormat
+                    val formatLabel = format.displayLabel
+                    val formatIcon = format.badgeIconName
+                    if (formatLabel != null && formatIcon != null) {
+                        Spacer(
+                            modifier = Modifier.height(
+                                if (track?.resolver != null) 6.dp
+                                else if (isLandscape) 8.dp else 12.dp,
+                            ),
+                        )
+                        QualityLabelWithBadge(
+                            label = formatLabel,
+                            iconName = formatIcon,
+                            tint = PlayerTextSecondary,
+                            textStyle = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            badgeHeight = 18.dp,
+                        )
                     }
                 }
 

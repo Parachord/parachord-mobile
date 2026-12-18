@@ -419,11 +419,10 @@ class PlaybackService : MediaLibraryService() {
             player = exoPlayer,
             sessions = pluginDrmSessions,
             scope = serviceScope,
-            onQualityLabel = { label ->
-                stateHolder.update { copy(playingQualityLabel = label) }
-            },
-            onAudioFormat = { format ->
-                stateHolder.update { copy(playingAudioFormat = format) }
+            onAudioFormat = { format, mediaId ->
+                stateHolder.update {
+                    copy(playingAudioFormat = format, playingAudioFormatMediaId = mediaId)
+                }
             },
         )
         exoPlayer.addListener(drmTelemetry)

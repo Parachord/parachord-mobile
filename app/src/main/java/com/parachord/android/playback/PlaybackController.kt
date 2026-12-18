@@ -153,6 +153,11 @@ class PlaybackController constructor(
     /** Whether playback is currently managed externally (e.g. Spotify Connect). */
     private var isExternalPlayback = false
 
+    private fun setExternalPlayback(active: Boolean) {
+        isExternalPlayback = active
+        stateHolder.update { copy(isExternalPlayback = active) }
+    }
+
     /**
      * An external engine plays (Spotify, Apple Music, an embed), by the
      * controller's own state. The session's player routes play and pause by
@@ -1102,7 +1107,7 @@ class PlaybackController constructor(
             stopEmbedStatePolling()
             scope.launch { router.stopExternalPlayback() }
             sendExternalPlaybackStop()
-            isExternalPlayback = false
+            setExternalPlayback(false)
         }
         // A foreground kept across an auto-skip ([scheduleAutoSkip]): nothing
         // plays next, so it goes.
@@ -2178,7 +2183,7 @@ class PlaybackController constructor(
                     }
                 }
                 foregroundHeldForPlay = false
-                isExternalPlayback = false
+                setExternalPlayback(false)
                 notifyExternalMode(false)
                 stopSpotifyStatePolling()
                 stopAppleMusicStatePolling()
@@ -2234,7 +2239,7 @@ class PlaybackController constructor(
             is PlaybackAction.ExternalPlayback -> {
                 val wasAlreadyExternal = isExternalPlayback
                 val oldHandler = router.activeExternalHandler
-                isExternalPlayback = true
+                setExternalPlayback(true)
                 // External playback owns the foreground from here on.
                 foregroundHeldForPlay = false
                 stopPositionUpdates()
@@ -3086,7 +3091,7 @@ class PlaybackController constructor(
             // play re-chooses its source; a queue given back paused starts
             // from the top): keep it.
             loadOnPlay = idleTimeoutLoad(loadOnPlay, state.currentTrack, state.position)
-            isExternalPlayback = false
+            setExternalPlayback(false)
             router.stopExternalPlayback()
         }
     }
@@ -3969,7 +3974,7 @@ class PlaybackController constructor(
                 val old = origin.handler
                 if (origin.wasExternal && old != null && origin.loadOnPlay == null) {
                     router.restoreActiveExternalHandler(old)
-                    isExternalPlayback = true
+                    setExternalPlayback(true)
                     notifyExternalMode(true)
                     if (recovery == FailedSwitchRecovery.RESUME_IN_PLACE) old.resume()
                     // Its polling (and end-of-track callback) may have been
@@ -4882,7 +4887,7 @@ class PlaybackController constructor(
                 stopEmbedStatePolling()
                 router.stopExternalPlayback()
                 sendExternalPlaybackStop()
-                isExternalPlayback = false
+                setExternalPlayback(false)
             }
             FailedTrackStop.CLEAR_LOCAL_PLAYER -> {
                 // Cleared too, or the player would report the previous track's

@@ -135,7 +135,10 @@ import androidx.compose.material3.Slider
 import com.parachord.android.ui.components.SettingsGroupLabel
 import androidx.compose.ui.draw.alpha
 import com.parachord.shared.playback.ResolverVolume
-import com.parachord.shared.playback.drm.settingsLabel
+import com.parachord.shared.playback.drm.badgeIconName
+import com.parachord.shared.playback.drm.settingsDescription
+import com.parachord.shared.playback.drm.title
+import com.parachord.android.ui.components.QualityLabelWithBadge
 import com.parachord.android.ui.components.SwipeableTabLayout
 import com.parachord.android.ui.screens.sync.ProviderSyncConfigSheet
 import com.parachord.android.ui.screens.sync.SyncViewModel
@@ -4005,7 +4008,19 @@ private fun GeneralTab(
         items(com.parachord.shared.playback.drm.PlaybackQualityTier.ORDERED.size) { i ->
             val tier = com.parachord.shared.playback.drm.PlaybackQualityTier.ORDERED[i]
             ListItem(
-                headlineContent = { Text(tier.settingsLabel) },
+                headlineContent = {
+                    QualityLabelWithBadge(
+                        label = tier.title,
+                        iconName = tier.badgeIconName,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        badgeTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        badgeHeight = 18.dp,
+                    )
+                },
+                supportingContent = {
+                    Text(tier.settingsDescription.replaceFirstChar { it.uppercase() })
+                },
                 trailingContent = {
                     androidx.compose.material3.RadioButton(
                         selected = playbackQuality == tier,
