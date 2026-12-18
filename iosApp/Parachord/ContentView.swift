@@ -3470,10 +3470,12 @@ final class QueuePlaybackCoordinator {
             } else if ranked == nil || ranked!.isEmpty,
                       let stored = try? await container.storedIdRoute(track: track), !stored.isEmpty {
                 // Nothing resolved yet (a cold start from CarPlay, a restored
-                // queue): play at once from the IDs the track carries, in the
-                // user's order, and resolve fully in the background so its
-                // badges show and the next play has every source. Shared with
-                // Android (`SourceReselection`, #587).
+                // queue) and no service the user ranks above the track's stored
+                // IDs could play: play at once from those IDs, and resolve fully
+                // in the background so its badges show and the next play has
+                // every source. Otherwise `storedIdRoute` is empty and the play
+                // waits for the resolve below. Shared with Android
+                // (`SourceReselection.storedIdPlaysAtOnce`, #587).
                 NSLog("QUEUE '%@': nothing resolved yet; routing by stored IDs (%@)", track.title,
                       stored.map { $0.resolver }.joined(separator: ", "))
                 ranked = stored

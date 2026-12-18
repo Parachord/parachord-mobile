@@ -5281,7 +5281,10 @@ class IosContainer private constructor() {
      * `routeByStoredIds`): the sources its stored Spotify / Apple Music IDs
      * stand for, ranked with the live active gate, when the shared
      * [com.parachord.shared.resolver.SourceReselection.shouldRerouteToStoredId]
-     * says to route by them. Empty means resolve first, as before.
+     * says to route by them, and only when no resolver the user ranks above
+     * them could play ([com.parachord.shared.resolver.SourceReselection.storedIdPlaysAtOnce]).
+     * Empty means resolve first; the full resolve still carries the stored IDs
+     * as hints, so they remain the fallback.
      */
     @Throws(Throwable::class)
     suspend fun storedIdRoute(track: Track): List<com.parachord.shared.resolver.ResolvedSource> {
@@ -5293,6 +5296,9 @@ class IosContainer private constructor() {
         if (candidates.isEmpty()) return emptyList()
         val ranked = resolverScoring.selectRanked(candidates, null)
         val best = ranked.firstOrNull() ?: return emptyList()
+        // A resolver the user ranks above it could play: resolve first, so the
+        // track plays from the user's order, not from the playlist's service.
+        if (!resolverScoring.storedIdPlaysAtOnce(best.resolver)) return emptyList()
         val reroute = com.parachord.shared.resolver.SourceReselection.shouldRerouteToStoredId(
             track.resolver, best.resolver, settingsStore.getResolverOrder(),
         )

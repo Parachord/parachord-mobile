@@ -29,11 +29,14 @@ internal class PlaybackControllerFixture(
     val networkMonitor: NetworkMonitor = mockk(relaxed = true)
     val resolverScoring: ResolverScoring = mockk(relaxed = true)
     val lastFmClient: com.parachord.shared.api.LastFmClient = mockk(relaxed = true)
+    val settingsStore: com.parachord.android.data.store.SettingsStore = mockk(relaxed = true)
 
     init {
         // Nothing resolved: tracks route by what they carry.
         every { trackResolverCache.trackSources } returns MutableStateFlow(emptyMap())
         every { networkMonitor.isOnline } returns MutableStateFlow(online)
+        // A stored ID plays at once unless a test says a higher-ranked service could play.
+        io.mockk.coEvery { resolverScoring.storedIdPlaysAtOnce(any()) } returns true
     }
 
     /** Hands out relaxed wake and Wi-Fi locks, which external playback takes. */
@@ -58,7 +61,7 @@ internal class PlaybackControllerFixture(
         resolverScoring = resolverScoring,
         trackResolverCache = trackResolverCache,
         widgetUpdater = mockk(relaxed = true),
-        settingsStore = mockk(relaxed = true),
+        settingsStore = settingsStore,
         networkMonitor = networkMonitor,
     )
 }

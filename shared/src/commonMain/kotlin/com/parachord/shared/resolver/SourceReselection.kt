@@ -10,7 +10,10 @@ import com.parachord.shared.model.Track
  * **Nothing resolved yet** (a cold start from the car, a widget, a restored
  * queue): the track plays at once from the streaming IDs it already carries
  * ([storedIdSources]), in the user's resolver order, while a full resolve runs
- * in the background. Its stored `resolver` is only whichever service first
+ * in the background, but only when no resolver the user ranks above that ID's
+ * could play ([storedIdPlaysAtOnce]). Otherwise the play waits for the resolve,
+ * so a track from an Apple Music playlist plays from Amazon when Amazon ranks
+ * higher; the stored ID is only the fallback when the resolve finds nothing better. Its stored `resolver` is only whichever service first
  * played or synced it: a Daily Brew track pulled from Spotify keeps
  * `resolver = "spotify"` with an Apple Music ID stored and Apple Music first
  * in the order, and an Android Auto cold start went to Spotify, which couldn't
@@ -49,6 +52,24 @@ object SourceReselection {
                 appleMusicId = track.appleMusicId, confidence = 1.0,
             ))
         }
+    }
+
+    /**
+     * Whether a track with nothing resolved may play at once from its stored-ID
+     * source on [best]: true only when no resolver ranked above [best] in
+     * [order] could play (on, per [active], where an empty list means all, and
+     * not in [notPlaying]). A resolver missing from [order] ranks last, as in
+     * [ResolverScoring.selectRanked]. When false, the play waits for a full
+     * resolve and the stored ID is the fallback.
+     */
+    fun storedIdPlaysAtOnce(
+        best: String,
+        order: List<String>,
+        active: List<String>,
+        notPlaying: Collection<String>,
+    ): Boolean {
+        val rank = order.indexOf(best).let { if (it < 0) order.size else it }
+        return order.take(rank).none { (active.isEmpty() || it in active) && it !in notPlaying }
     }
 
     /**

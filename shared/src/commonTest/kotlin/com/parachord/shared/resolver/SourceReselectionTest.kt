@@ -103,4 +103,38 @@ class SourceReselectionTest {
         assertNull(SourceReselection.sourceForSwitch(listOf(src("spotify", 0.95, noMatch = true)), "spotify"))
         assertNull(SourceReselection.sourceForSwitch(sources, "soundcloud"))
     }
+
+    // A stored id plays at once only when nothing the user ranks above it could play.
+    // An Apple Music playlist in a car whose order is SoundCloud, Amazon, Bandcamp, Apple Music
+    // played every track from Apple Music.
+
+    private val carOrder = listOf("soundcloud", "amazonmusic", "bandcamp", "applemusic")
+
+    @Test
+    fun aStoredIdRankedBelowAPlayingResolverWaitsForTheResolve() {
+        assertFalse(SourceReselection.storedIdPlaysAtOnce("applemusic", carOrder, active = carOrder, notPlaying = emptySet()))
+    }
+
+    @Test
+    fun aStoredIdOnTheTopPlayingResolverPlaysAtOnce() {
+        val order = listOf("applemusic", "spotify", "soundcloud")
+        assertTrue(SourceReselection.storedIdPlaysAtOnce("applemusic", order, active = order, notPlaying = emptySet()))
+    }
+
+    @Test
+    fun resolversAboveItThatAreOffOrDontPlayDontCount() {
+        assertTrue(SourceReselection.storedIdPlaysAtOnce("applemusic", carOrder, active = listOf("bandcamp", "applemusic", "soundcloud"), notPlaying = setOf("soundcloud", "bandcamp")))
+        assertFalse(SourceReselection.storedIdPlaysAtOnce("applemusic", carOrder, active = listOf("bandcamp", "applemusic"), notPlaying = emptySet()))
+    }
+
+    @Test
+    fun anEmptyActiveListMeansEveryResolverIsOn() {
+        assertFalse(SourceReselection.storedIdPlaysAtOnce("applemusic", carOrder, active = emptyList(), notPlaying = emptySet()))
+    }
+
+    @Test
+    fun aStoredIdMissingFromTheOrderRanksLast() {
+        assertFalse(SourceReselection.storedIdPlaysAtOnce("spotify", carOrder, active = emptyList(), notPlaying = emptySet()))
+        assertTrue(SourceReselection.storedIdPlaysAtOnce("spotify", emptyList(), active = emptyList(), notPlaying = emptySet()))
+    }
 }

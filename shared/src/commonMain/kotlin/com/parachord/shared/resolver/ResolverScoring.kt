@@ -111,6 +111,13 @@ class ResolverScoring constructor(
     }
 
     /**
+     * [SourceReselection.storedIdPlaysAtOnce] with the user's current order,
+     * active resolvers and the plug-ins that don't play.
+     */
+    suspend fun storedIdPlaysAtOnce(resolver: String): Boolean =
+        SourceReselection.storedIdPlaysAtOnce(resolver, getResolverOrder(), getActiveResolvers(), getNotPlaying())
+
+    /**
      * Select the single best source — the head of [selectRanked]. Same
      * priority-first, confidence-second gate.
      */
