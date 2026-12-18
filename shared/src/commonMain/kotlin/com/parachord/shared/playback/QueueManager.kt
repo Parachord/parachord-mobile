@@ -7,11 +7,33 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Immutable snapshot of the queue state, exposed to UI via StateFlow.
+ *
+ * It also carries everything the saved queue needs (history, the lap and
+ * from-the-play flags, the unshuffled order), built by [QueueManager] on the
+ * thread that changed the queue. Read the queue from another thread only
+ * through this: Android saves the queue from a background thread, and reading
+ * the manager's own lists there threw ConcurrentModificationException (or
+ * read history and its flags at different sizes).
  */
 data class QueueSnapshot(
     val upNext: List<Track> = emptyList(),
     val playbackContext: PlaybackContext? = null,
     val shuffleEnabled: Boolean = false,
+    /** Play history, oldest first. */
+    val history: List<Track> = emptyList(),
+    /** Whether each [history] entry belongs to the repeat-all lap. */
+    val historyInLap: List<Boolean> = emptyList(),
+    /** Whether each [history] entry came from the play (#977). */
+    val historyFromContext: List<Boolean> = emptyList(),
+    /** Whether each [upNext] entry belongs to the repeat-all lap. */
+    val upNextInLap: List<Boolean> = emptyList(),
+    /** Whether each [upNext] entry came from the play (#977). */
+    val upNextFromContext: List<Boolean> = emptyList(),
+    /** The unshuffled order, while shuffle holds one. */
+    val originalOrder: List<Track>? = null,
+    val currentIsPoolTrack: Boolean = false,
+    val currentInLap: Boolean = true,
+    val currentFromContext: Boolean = true,
 )
 
 /**
@@ -417,26 +439,29 @@ class QueueManager {
         emitSnapshot()
     }
 
-    /** Read-only access to play history for persistence. */
-    val history: List<Track> get() = playHistory.map { it.track }
+    // The persistence views below read the published snapshot, never the live
+    // lists, so they are safe from any thread.
+
+    /** Play history, for persistence. */
+    val history: List<Track> get() = _snapshot.value.history
 
     /** Whether each [history] entry belongs to the lap, for persistence. */
-    val historyInQueue: List<Boolean> get() = playHistory.map { it.inLap }
+    val historyInQueue: List<Boolean> get() = _snapshot.value.historyInLap
 
     /** Whether each Up Next entry belongs to the lap, for persistence. */
-    val upNextInLap: List<Boolean> get() = upNext.map { it.inLap }
+    val upNextInLap: List<Boolean> get() = _snapshot.value.upNextInLap
 
     /** Whether each [history] entry came from the play, for persistence. */
-    val historyFromContext: List<Boolean> get() = playHistory.map { it.fromContext }
+    val historyFromContext: List<Boolean> get() = _snapshot.value.historyFromContext
 
     /** Whether each Up Next entry came from the play, for persistence. */
-    val upNextFromContext: List<Boolean> get() = upNext.map { it.fromContext }
+    val upNextFromContext: List<Boolean> get() = _snapshot.value.upNextFromContext
 
     /** The Up Next tracks that came from the play, in order (not Add to queue or Play next). */
     fun upcomingFromContext(): List<Track> = upNext.filter { it.fromContext }.map { it.track }
 
-    /** Read-only access to original order for persistence. */
-    val savedOriginalOrder: List<Track>? get() = originalOrder?.toList()
+    /** The unshuffled order, for persistence. */
+    val savedOriginalOrder: List<Track>? get() = _snapshot.value.originalOrder
 
     /**
      * Restore full queue state from persistence.
@@ -533,6 +558,15 @@ class QueueManager {
             upNext = upNext.map { it.track },
             playbackContext = _playbackContext,
             shuffleEnabled = _shuffleEnabled,
+            history = playHistory.map { it.track },
+            historyInLap = playHistory.map { it.inLap },
+            historyFromContext = playHistory.map { it.fromContext },
+            upNextInLap = upNext.map { it.inLap },
+            upNextFromContext = upNext.map { it.fromContext },
+            originalOrder = originalOrder?.toList(),
+            currentIsPoolTrack = _currentIsPoolTrack,
+            currentInLap = _currentInLap,
+            currentFromContext = _currentFromContext,
         )
     }
 

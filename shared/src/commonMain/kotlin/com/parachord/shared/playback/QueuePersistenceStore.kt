@@ -45,8 +45,10 @@ fun settingsQueueStorage(settings: SettingsStore): QueueStorage = object : Queue
  * - **The position** ([PlaybackResumePosition]) is saved apart from the queue:
  *   [positionSaveDue] on each playback tick, [savePosition] to write it.
  *
- * Call [saveSoon], [apply] and [positionSaveDue] from the thread that changes
- * the [QueueManager] (iOS: the main thread).
+ * Call [apply] and [positionSaveDue] from the thread that changes the
+ * [QueueManager] (iOS: the main thread). [saveSoon] and [snapshot] read only
+ * the queue's published [QueueSnapshot], so any thread will do (Android calls
+ * them from a background collector).
  */
 class QueuePersistenceStore(
     private val storage: QueueStorage,
@@ -66,23 +68,28 @@ class QueuePersistenceStore(
 
     @Volatile private var pendingSave: Job? = null
 
-    /** The queue as it is now, with [currentTrack] (the queue manager doesn't hold it). */
+    /**
+     * The queue as it is now, with [currentTrack] (the queue manager doesn't
+     * hold it). Everything comes from one published [QueueSnapshot], so this
+     * is safe on any thread (Android calls it on a background one) and never
+     * mixes two versions of the queue.
+     */
     fun snapshot(currentTrack: Track?): PersistedQueueState {
         val snap = queueManager.snapshot.value
         return PersistedQueueState(
             currentTrack = currentTrack,
             upNext = snap.upNext,
-            playHistory = queueManager.history,
+            playHistory = snap.history,
             playbackContext = snap.playbackContext,
             shuffleEnabled = snap.shuffleEnabled,
-            originalOrder = queueManager.savedOriginalOrder,
-            playHistoryInQueue = queueManager.historyInQueue,
-            currentIsPoolTrack = queueManager.currentIsPoolTrack,
-            upNextInLap = queueManager.upNextInLap,
-            currentInLap = queueManager.currentInLap,
-            playHistoryFromContext = queueManager.historyFromContext,
-            upNextFromContext = queueManager.upNextFromContext,
-            currentFromContext = queueManager.currentFromContext,
+            originalOrder = snap.originalOrder,
+            playHistoryInQueue = snap.historyInLap,
+            currentIsPoolTrack = snap.currentIsPoolTrack,
+            upNextInLap = snap.upNextInLap,
+            currentInLap = snap.currentInLap,
+            playHistoryFromContext = snap.historyFromContext,
+            upNextFromContext = snap.upNextFromContext,
+            currentFromContext = snap.currentFromContext,
         )
     }
 
