@@ -77,6 +77,7 @@ fun ServicePlaylistScreen(
 ) {
     val tracksState by viewModel.tracks.collectAsStateWithLifecycle()
     val coverUrl by viewModel.coverUrl.collectAsStateWithLifecycle()
+    val mosaic by viewModel.mosaic.collectAsStateWithLifecycle()
     val saving by viewModel.saving.collectAsStateWithLifecycle()
     val nowPlayingTitle by viewModel.nowPlayingTitle.collectAsStateWithLifecycle()
     val trackResolvers by viewModel.trackResolvers.collectAsStateWithLifecycle()
@@ -117,7 +118,7 @@ fun ServicePlaylistScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    ServicePlaylistCover(cover = coverUrl, trackCovers = viewModel.trackCovers(loaded), size = 160.dp)
+                    ServicePlaylistCover(cover = coverUrl, trackCovers = mosaic, size = 160.dp)
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = viewModel.title,
@@ -215,7 +216,7 @@ fun ServicePlaylistScreen(
     )
 }
 
-/** The cover the card showed; else a 2x2 mosaic of the first track covers (one fills it). */
+/** The cover the card showed; else the page's 2x2 mosaic (one cover fills it). */
 @Composable
 private fun ServicePlaylistCover(cover: String?, trackCovers: List<String>, size: Dp) {
     val half = size / 2

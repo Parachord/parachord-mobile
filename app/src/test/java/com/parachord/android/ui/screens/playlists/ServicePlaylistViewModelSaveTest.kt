@@ -53,11 +53,14 @@ class ServicePlaylistViewModelSaveTest {
         every { holder.state } returns MutableStateFlow(PlaybackState())
         val cache = mockk<TrackResolverCache>(relaxed = true)
         every { cache.trackResolvers } returns MutableStateFlow(emptyMap())
+        val mixes = mockk<com.parachord.shared.repository.HistoryMixesRepository>()
+        every { mixes.mixes } returns MutableStateFlow(com.parachord.shared.repository.HistoryMixesState())
         val resolver = mockk<ProviderPlaylistResolver>()
         coEvery { resolver.resolve(any()) } returns null
         return ServicePlaylistViewModel(
             SavedStateHandle(mapOf("url" to "https://x/p", "name" to "Mix", "source" to "Plug", "image" to "https://img/c.jpg")),
             resolver, saver, library, mockk(relaxed = true), holder, cache,
+            mixes, mockk(relaxed = true), mockk(relaxed = true),
         )
     }
 

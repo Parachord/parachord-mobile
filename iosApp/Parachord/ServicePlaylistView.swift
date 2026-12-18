@@ -15,8 +15,11 @@ final class ServicePlaylistViewModel {
     let url: String
     let name: String
     let source: String
-    /// The card's cover, else the lookup's own (Android's `coverUrl`); nil shows the track mosaic.
+    /// The card's cover, else the lookup's own (Android's `coverUrl`); nil shows the mosaic.
     var image: String?
+    /// The header's 2x2 when there's no cover: Home's tile mosaic at first, then Home's
+    /// rule over the loaded tracks (shared `servicePlaylistMosaic`, Android's `mosaic`).
+    var covers: [String] = []
 
     var tracks: [Track] = []
     var loading = true
@@ -28,16 +31,12 @@ final class ServicePlaylistViewModel {
     init(url: String, name: String, source: String, image: String?) {
         self.url = url; self.name = name; self.source = source
         self.image = (image?.isEmpty ?? true) ? nil : image
+        self.covers = container.servicePlaylistMixMosaic(url: url)
     }
 
     /// The context a queue played from here carries (shared `servicePlaylistContext`).
     var context: PlaybackContext {
         RecommendationQueuesKt.servicePlaylistContext(name: name, url: url)
-    }
-
-    /// The first four distinct track covers (shared rule), for the mosaic when the card had no cover.
-    var covers: [String] {
-        RecommendationQueuesKt.playlistCovers(artworks: tracks.map { $0.artworkUrl })
     }
 
     func load() {
@@ -49,6 +48,10 @@ final class ServicePlaylistViewModel {
             if let q = r?.queue, !q.tracks.isEmpty {
                 tracks = q.tracks
                 if image == nil, let c = r?.cover, !c.isEmpty { image = c }
+                if image == nil, let built = try? await container.servicePlaylistMosaic(tracks: q.tracks, shown: covers),
+                   !Task.isCancelled {
+                    covers = built
+                }
             } else {
                 error = r?.message ?? RecommendationCopy.shared.couldntLoad(name: name)
             }

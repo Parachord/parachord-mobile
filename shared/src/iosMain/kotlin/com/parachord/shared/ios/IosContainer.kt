@@ -3086,6 +3086,28 @@ class IosContainer private constructor() {
             weeklyPlaylistsRepository.loadPlaylistTracks(id)
         }
 
+    /** Home's tile mosaic for the mix at [url], or empty: the service playlist page opens showing it (shared `mixMosaicFor`). */
+    fun servicePlaylistMixMosaic(url: String): List<String> =
+        com.parachord.shared.recommendations.mixMosaicFor(historyMixesRepository.mixes.value.flat, url)
+
+    /**
+     * The page's 2x2 once [tracks] loaded, built as Home builds a mix's tile (shared
+     * `servicePlaylistMosaic`); never fewer covers than [shown]. Never throws but to cancel.
+     */
+    @Throws(Throwable::class)
+    suspend fun servicePlaylistMosaic(tracks: List<com.parachord.shared.model.Track>, shown: List<String>): List<String> =
+        try {
+            com.parachord.shared.recommendations.servicePlaylistMosaic(
+                tracks, shown,
+                albumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
+                artistImage = { artist -> metadataService.getArtistImage(artist) },
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            shown
+        }
+
     /** A recommended service playlist's tracks through the registry's link lookup ([servicePlaylistQueue]); [name] is the card's or view's title. */
     @Throws(Throwable::class)
     suspend fun recommendationsServicePlaylist(url: String, name: String): IosRecQueueResult {
