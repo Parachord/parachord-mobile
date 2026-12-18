@@ -42,9 +42,9 @@ fun AudioFormatBadge(
 }
 
 /**
- * Consistent `<Label> [Badge]` pair used across Settings (`Ultra HD [UHD]`,
- * `High [HD]`, `Standard [SD]`, `Data saver [LD]`) and Phone Now Playing
- * (`Dolby Atmos [ATMOS]`, `Spatial [SPATIAL]`, `Ultra HD [UHD]`, ...).
+ * Consistent `<Label> [Badge]` pair used in Settings (`Ultra [UHD]`,
+ * `High [HD]`, `Standard [SD]`, `Low [LD]`). Phone Now Playing renders
+ * [AudioFormatBadge] alone inside the source selector.
  */
 @Composable
 fun QualityLabelWithBadge(

@@ -34,7 +34,7 @@ class CarAudioFormatTest {
     private val hasDrawable: (String) -> Boolean = { it in knownDrawables }
 
     @Test
-    fun `dolby atmos carries immersive flag, label, badge, and spatial audio icons`() {
+    fun `dolby atmos carries immersive flag label badge and spatial audio icons`() {
         val f = CarAudioFormat.DOLBY_ATMOS
         assertTrue(f.isImmersive)
         assertTrue(f.hasAttribution)
@@ -59,7 +59,7 @@ class CarAudioFormatTest {
     }
 
     @Test
-    fun `non dolby immersive sets immersive flag, label, badge, and spatial audio icons`() {
+    fun `non dolby immersive sets immersive flag label badge and spatial audio icons`() {
         val f = CarAudioFormat.IMMERSIVE_OTHER
         assertTrue(f.isImmersive)
         assertTrue(f.hasAttribution)
@@ -72,11 +72,11 @@ class CarAudioFormatTest {
     }
 
     @Test
-    fun `settings tiers carry quality icons, labels, and badges without immersive flag`() {
+    fun `settings tiers carry quality icons labels and badges without immersive flag`() {
         assertFalse(CarAudioFormat.TIER_UHD.isImmersive)
         assertTrue(CarAudioFormat.TIER_UHD.hasAttribution)
         assertEquals("uhd", CarAudioFormat.TIER_UHD.qualityKey)
-        assertEquals("Ultra HD", CarAudioFormat.TIER_UHD.displayLabel)
+        assertEquals("Ultra", CarAudioFormat.TIER_UHD.displayLabel)
         assertEquals("UHD", CarAudioFormat.TIER_UHD.badgeCode)
         assertEquals("ic_car_fmt_quality_uhd", CarAudioFormat.TIER_UHD.largeIconName)
         assertEquals("ic_car_fmt_small_uhd", CarAudioFormat.TIER_UHD.smallIconName)
@@ -100,7 +100,7 @@ class CarAudioFormatTest {
         assertFalse(CarAudioFormat.TIER_SAVER.isImmersive)
         assertTrue(CarAudioFormat.TIER_SAVER.hasAttribution)
         assertEquals("ld", CarAudioFormat.TIER_SAVER.qualityKey)
-        assertEquals("Data saver", CarAudioFormat.TIER_SAVER.displayLabel)
+        assertEquals("Low", CarAudioFormat.TIER_SAVER.displayLabel)
         assertEquals("LD", CarAudioFormat.TIER_SAVER.badgeCode)
         assertEquals("ic_car_fmt_quality_ld", CarAudioFormat.TIER_SAVER.largeIconName)
         assertEquals("ic_car_fmt_small_ld", CarAudioFormat.TIER_SAVER.smallIconName)
@@ -207,7 +207,7 @@ class CarAudioFormatTest {
         assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor("vorbis", "audio/vorbis", bitrate = 320_000))
         assertEquals(CarAudioFormat.TIER_HD, carAudioFormatFor("opus", "audio/opus", bitrate = 500_000))
 
-        // > 500 kbps → Ultra HD
+        // > 500 kbps → Ultra
         assertEquals(CarAudioFormat.TIER_UHD, carAudioFormatFor("opus", "audio/opus", bitrate = 512_000))
     }
 

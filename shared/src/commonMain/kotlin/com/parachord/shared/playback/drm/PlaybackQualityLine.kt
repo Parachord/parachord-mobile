@@ -47,13 +47,13 @@ data class DeviceAudioCapabilities(
 fun PlaybackQualitySettings.forDevice(device: DeviceAudioCapabilities): PlaybackQualitySettings =
     if (spatial && !device.canPlayAtmos) copy(spatial = false) else this
 
-/** Human-readable tier name shown alongside the graphical badge in Settings and Now Playing. */
+/** Human-readable tier name shown alongside the graphical badge in Settings and used for accessibility descriptions. */
 val PlaybackQualityTier.title: String
     get() = when (this) {
-        PlaybackQualityTier.MAX -> "Ultra HD"
+        PlaybackQualityTier.MAX -> "Ultra"
         PlaybackQualityTier.HIGH -> "High"
         PlaybackQualityTier.STANDARD -> "Standard"
-        PlaybackQualityTier.SAVER -> "Data saver"
+        PlaybackQualityTier.SAVER -> "Low"
     }
 
 /** Short graphical badge code paired with [title] across Settings, Phone, and Car. */
@@ -82,7 +82,7 @@ val PlaybackQualityTier.settingsDescription: String
 val PlaybackQualityTier.settingsLabel: String
     get() = "$title ($settingsDescription)"
 
-/** The same label as a plug-in sheet's summary ("Ultra HD: best available, lossless where playable"). */
+/** The same label as a plug-in sheet's summary ("Ultra: best available, lossless where playable"). */
 val PlaybackQualityTier.summaryLabel: String
     get() = "$title: $settingsDescription"
 
@@ -170,7 +170,7 @@ data class PlaybackQualityCopy(
     companion object {
         const val ADJUST_BODY = "Lowers quality when your connection is slow, never above the level you chose."
         const val ATMOS_BODY =
-            "Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Ultra HD."
+            "Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Ultra."
         /**
          * Added under the Atmos switch while nothing here can play Dolby Atmos (no
          * decoder in the phone, and the current output doesn't take it undecoded).
@@ -215,7 +215,7 @@ data class PlaybackQualityCopy(
 
 /**
  * Apple Music's MusicKit JS bitrate for a tier (desktop's
- * `musicKitBitrateForQuality`): MusicKit has two, so Data saver is its
+ * `musicKitBitrateForQuality`): MusicKit has two, so Low is its
  * standard bitrate and every other tier its high one.
  */
 object MusicKitQuality {

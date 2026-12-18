@@ -28,9 +28,10 @@ private const val QUALITY_LD_SMALL_ICON = "ic_car_fmt_small_ld"
  * Pure and shared: classification delegates to Settings' [PlaybackQualityTier]
  * scale ([PlaybackQualityTier.forStream]) plus separate spatial/surround
  * detection (`isDolbyAtmosStream`, `isImmersiveOtherStream`, `isDolbyAudioStream`).
- * Each attributed format carries a consistent [displayLabel] (e.g. `"Ultra HD"`,
+ * Each attributed format carries a consistent [displayLabel] (e.g. `"Ultra"`,
  * `"Standard"`, `"Dolby Atmos"`) and [badgeCode] (`"UHD"`, `"HD"`, `"SD"`, `"LD"`,
- * `"ATMOS"`, `"SPATIAL"`) paired across Phone Now Playing, Settings, and Car.
+ * `"ATMOS"`, `"SPATIAL"`) paired across Settings, Phone Now Playing (badge only
+ * inside the source selector), and Car.
  * Android combines this with the playing source's resolver via
  * [carNowPlayingFormatFor] and maps the resulting [CarNowPlayingFormat] onto
  * the currently playing `MediaItem`'s `MediaMetadata.extras`
@@ -56,7 +57,7 @@ enum class CarAudioFormat(
     val largeIconName: String?,
     /** Quality-only drawable name for `KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI`, or null when none applies. */
     val smallIconName: String?,
-    /** Human-readable text label shown alongside the graphical badge on Phone Now Playing, or null when none applies. */
+    /** Human-readable text label used in Settings and accessibility descriptions, or null when none applies. */
     val displayLabel: String?,
     /** Short graphical badge code (`UHD`, `HD`, `SD`, `LD`, `ATMOS`, `SPATIAL`), or null when none applies. */
     val badgeCode: String?,
@@ -111,7 +112,7 @@ enum class CarAudioFormat(
         badgeCode = "SPATIAL",
     ),
 
-    /** [PlaybackQualityTier.MAX] (`Ultra HD` / `UHD`): lossless audio (or > 500 kbps). */
+    /** [PlaybackQualityTier.MAX] (`Ultra` / `UHD`): lossless audio (or > 500 kbps). */
     TIER_UHD(
         isImmersive = false,
         qualityKey = "uhd",
@@ -141,7 +142,7 @@ enum class CarAudioFormat(
         badgeCode = PlaybackQualityTier.STANDARD.badgeCode,
     ),
 
-    /** [PlaybackQualityTier.SAVER] (`Data saver` / `LD`): lossy audio ≤ 100 kbps. */
+    /** [PlaybackQualityTier.SAVER] (`Low` / `LD`): lossy audio ≤ 100 kbps. */
     TIER_SAVER(
         isImmersive = false,
         qualityKey = "ld",

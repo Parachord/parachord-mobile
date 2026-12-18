@@ -26,7 +26,7 @@ class PlaybackQualityLineTest {
     @Test
     fun `a widevine plugin follows with the tier and adjust`() {
         assertEquals(
-            PlaybackQualityLine.Follows("Ultra HD: best available, lossless where playable · Adjust to your connection"),
+            PlaybackQualityLine.Follows("Ultra: best available, lossless where playable · Adjust to your connection"),
             line(amazon),
         )
         assertEquals(
@@ -38,8 +38,8 @@ class PlaybackQualityLineTest {
     @Test
     fun `atmos shows only when it is on and the device can decode it`() {
         val s = PlaybackQualitySettings(PlaybackQualityTier.SAVER, adaptive = false, spatial = true)
-        assertEquals(PlaybackQualityLine.Follows("Data saver: up to 100 kbps · Dolby Atmos when available"), line(amazon, s = s, d = atmos))
-        assertEquals(PlaybackQualityLine.Follows("Data saver: up to 100 kbps"), line(amazon, s = s, d = noAtmos))
+        assertEquals(PlaybackQualityLine.Follows("Low: up to 100 kbps · Dolby Atmos when available"), line(amazon, s = s, d = atmos))
+        assertEquals(PlaybackQualityLine.Follows("Low: up to 100 kbps"), line(amazon, s = s, d = noAtmos))
     }
 
     @Test
@@ -98,18 +98,18 @@ class PlaybackQualityLineTest {
         assertEquals("Amazon Music and Apple Music use these settings. Other services choose their own quality.", copy.description)
         assertTrue(copy.adjustHint.startsWith("Amazon Music only. Lowers quality"))
         assertEquals(
-            "Amazon Music only. Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Ultra HD.",
+            "Amazon Music only. Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Ultra.",
             copy.atmosHint,
         )
     }
 
     @Test
-    fun `settings, badge, and summary labels rename top tier to Ultra HD`() {
-        assertEquals("Ultra HD", PlaybackQualityTier.MAX.title)
+    fun `settings badge and summary labels use Ultra and Low`() {
+        assertEquals("Ultra", PlaybackQualityTier.MAX.title)
         assertEquals("UHD", PlaybackQualityTier.MAX.badgeCode)
         assertEquals("ic_car_fmt_quality_uhd", PlaybackQualityTier.MAX.badgeIconName)
-        assertEquals("Ultra HD (best available, lossless where playable)", PlaybackQualityTier.MAX.settingsLabel)
-        assertEquals("Ultra HD: best available, lossless where playable", PlaybackQualityTier.MAX.summaryLabel)
+        assertEquals("Ultra (best available, lossless where playable)", PlaybackQualityTier.MAX.settingsLabel)
+        assertEquals("Ultra: best available, lossless where playable", PlaybackQualityTier.MAX.summaryLabel)
 
         assertEquals("High", PlaybackQualityTier.HIGH.title)
         assertEquals("HD", PlaybackQualityTier.HIGH.badgeCode)
@@ -119,7 +119,7 @@ class PlaybackQualityLineTest {
         assertEquals("SD", PlaybackQualityTier.STANDARD.badgeCode)
         assertEquals("ic_car_fmt_quality_sd", PlaybackQualityTier.STANDARD.badgeIconName)
 
-        assertEquals("Data saver", PlaybackQualityTier.SAVER.title)
+        assertEquals("Low", PlaybackQualityTier.SAVER.title)
         assertEquals("LD", PlaybackQualityTier.SAVER.badgeCode)
         assertEquals("ic_car_fmt_quality_ld", PlaybackQualityTier.SAVER.badgeIconName)
     }
@@ -145,7 +145,7 @@ class PlaybackQualityLineTest {
     }
 
     @Test
-    fun `musickit plays data saver at its standard bitrate and every other tier high`() {
+    fun `musickit plays low at its standard bitrate and every other tier high`() {
         assertEquals(64, MusicKitQuality.bitrateFor(PlaybackQualityTier.SAVER))
         for (t in listOf(PlaybackQualityTier.STANDARD, PlaybackQualityTier.HIGH, PlaybackQualityTier.MAX, null)) {
             assertEquals(256, MusicKitQuality.bitrateFor(t))

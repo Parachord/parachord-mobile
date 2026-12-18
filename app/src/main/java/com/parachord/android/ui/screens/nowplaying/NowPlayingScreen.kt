@@ -79,7 +79,7 @@ import androidx.compose.material.icons.filled.Headphones
 import com.parachord.android.data.db.entity.FriendEntity
 import com.parachord.android.playback.effectiveArtwork
 import com.parachord.android.playback.effectiveAudioFormat
-import com.parachord.android.ui.components.QualityLabelWithBadge
+import com.parachord.android.ui.components.AudioFormatBadge
 import com.parachord.android.ui.components.hapticClickable
 import com.parachord.android.ui.components.rememberHapticClick
 import com.parachord.android.resolver.trackKey
@@ -533,7 +533,11 @@ fun NowPlayingScreen(
                         } else Modifier,
                     )
 
-                    // Resolver source dropdown — shows current source with option to switch
+                    // Resolver source dropdown — shows current source icon, active
+                    // audio format badge (`UHD`, `HD`, `SD`, `LD`, `ATMOS`, `SPATIAL`),
+                    // and option to switch sources without adding an extra text line.
+                    val format = playbackState.effectiveAudioFormat
+                    val formatIcon = format.badgeIconName
                     if (track?.resolver != null) {
                         Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 16.dp))
                         val key = trackKey(track.title, track.artist)
@@ -545,30 +549,16 @@ fun NowPlayingScreen(
                             ) ?: track.resolver!!,
                             availableSources = sources,
                             onSwitchSource = { resolver -> viewModel.switchSource(resolver) },
+                            qualityBadgeIconName = formatIcon,
+                            qualityBadgeContentDescription = format.displayLabel,
                         )
-                    }
-                    // Active audio format label + graphical badge ("Ultra HD [UHD]",
-                    // "High [HD]", "Standard [SD]", "Data saver [LD]", "Dolby Atmos [ATMOS]",
-                    // "Spatial [SPATIAL]") consistent with Car Now Playing and Settings.
-                    val format = playbackState.effectiveAudioFormat
-                    val formatLabel = format.displayLabel
-                    val formatIcon = format.badgeIconName
-                    if (formatLabel != null && formatIcon != null) {
-                        Spacer(
-                            modifier = Modifier.height(
-                                if (track?.resolver != null) 6.dp
-                                else if (isLandscape) 8.dp else 12.dp,
-                            ),
-                        )
-                        QualityLabelWithBadge(
-                            label = formatLabel,
+                    } else if (formatIcon != null) {
+                        Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 16.dp))
+                        AudioFormatBadge(
                             iconName = formatIcon,
                             tint = PlayerTextSecondary,
-                            textStyle = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            badgeHeight = 18.dp,
+                            badgeHeight = 24.dp,
+                            contentDescription = format.displayLabel,
                         )
                     }
                 }
