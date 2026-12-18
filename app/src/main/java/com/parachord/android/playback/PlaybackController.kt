@@ -360,7 +360,11 @@ class PlaybackController constructor(
     // main-thread only, and every entry point that fires a hook or counts a
     // play ([playTrack], [playQueue], [playFromQueue], [skipNext],
     // [skipPrevious], [togglePlayPause], [stopAndClear]) logs an error when
-    // called from another thread ([checkMainThread]). It doesn't re-post
+    // called from another thread ([checkMainThread]). So does every entry
+    // point that changes the queue ([addToQueue], [insertNext],
+    // [moveInQueue], [removeFromQueue], [clearQueue], [toggleShuffle]):
+    // `QueueManager`'s lists are main-thread only, and other threads read the
+    // queue only through its published snapshot. It doesn't re-post
     // itself: re-posting only some entry points reorders a mixed sequence
     // from one thread (clearQueue inline, playTrack later).
 
@@ -772,6 +776,7 @@ class PlaybackController constructor(
 
     /** Append tracks to the end of the queue. */
     fun addToQueue(tracks: List<TrackEntity>) {
+        checkMainThread("addToQueue")
         queueManager.addToQueue(tracks)
         syncQueueState()
         // Pre-enrich queued tracks with MBIDs so they're ready for scrobbling
@@ -780,6 +785,7 @@ class PlaybackController constructor(
 
     /** Insert tracks at the front of the queue (play next). */
     fun insertNext(tracks: List<TrackEntity>) {
+        checkMainThread("insertNext")
         queueManager.insertNext(tracks)
         syncQueueState()
         // Pre-enrich queued tracks with MBIDs so they're ready for scrobbling
@@ -1192,18 +1198,21 @@ class PlaybackController constructor(
 
     /** Drag-to-reorder in the queue. */
     fun moveInQueue(from: Int, to: Int) {
+        checkMainThread("moveInQueue")
         queueManager.moveInQueue(from, to)
         syncQueueState()
     }
 
     /** Remove a single track from the queue. */
     fun removeFromQueue(index: Int) {
+        checkMainThread("removeFromQueue")
         queueManager.removeFromQueue(index)
         syncQueueState()
     }
 
     /** Clear the queue. */
     fun clearQueue() {
+        checkMainThread("clearQueue")
         queueManager.clearQueue()
         syncQueueState()
     }
@@ -1501,6 +1510,7 @@ class PlaybackController constructor(
      * @return false when shuffle isn't allowed right now.
      */
     fun toggleShuffle(): Boolean {
+        checkMainThread("toggleShuffle")
         val state = stateHolder.state.value
         if (!shuffleAllowed(state.spinoffMode, queueManager.playbackContext?.type)) {
             Log.d(TAG, "Shuffle refused: spinoff or Listen Along")
