@@ -95,6 +95,14 @@ class HomeQueuesResumeTest {
     }
 
     @Test
+    fun `an unsaved playlist you last played rather than left unfinished plays from the top`() = runTest {
+        val ctx = PlaybackContext(WEEKLY_JAM_CONTEXT, "Jams", "lb-1")
+        val q = queues(weekly = { abc })
+        val r = q.tile(JumpTile.UnsavedPlaylist(ctx, entry(ctx, listOf(key("a")), key("b")), "x", resumes = false))
+        assertEquals(HomeQueue.Play(abc, ctx), r)
+    }
+
+    @Test
     fun `an unsaved playlist that loads nothing fails with could not load`() = runTest {
         val ctx = PlaybackContext(WEEKLY_JAM_CONTEXT, "Jams", "lb-1")
         val r = queues().tile(JumpTile.UnsavedPlaylist(ctx, entry(ctx), "x"))

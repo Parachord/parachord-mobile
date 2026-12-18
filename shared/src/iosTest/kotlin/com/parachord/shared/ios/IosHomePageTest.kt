@@ -179,7 +179,7 @@ class IosHomePageTest {
 
     private fun unsaved(ctx: PlaybackContext) = JumpTile.UnsavedPlaylist(
         context = ctx,
-        resume = RecentContext(key = "k", context = ctx, lastPlayedAt = 1L, total = 3, played = emptyList()),
+        entry = RecentContext(key = "k", context = ctx, lastPlayedAt = 1L, total = 3, played = emptyList()),
         subtitle = "Resume",
     )
 

@@ -173,8 +173,26 @@ class RecentContextsTest {
 
     // finishing
 
-    @Test fun `playing its last track finishes it`() {
-        assertEquals(emptyList(), playThrough(emptyList(), pl, 10))
+    // A finished context is kept, for Jump back in's "the playlist you last played", but it is
+    // no longer offered to resume.
+    @Test fun `playing its last track finishes it — kept and not offered to resume`() {
+        val list = playThrough(emptyList(), pl, 10)
+        assertEquals(1, list.size)
+        assertEquals("playlist:p1", list[0].key)
+        assertEquals(emptyList(), rc.unfinishedContexts(list, now + 20))
+        assertNull(rc.findRecentContext(list, pl, now + 20))
+    }
+
+    @Test fun `a finished context played again starts afresh`() {
+        var list = playThrough(emptyList(), pl, 10)
+        list = rc.noteTrackStart(list, pl, t(1), listOf(t(2), t(3)), now + 100)
+        assertEquals(emptyList(), list[0].played)
+        assertEquals(3, list[0].total)
+        assertEquals(k(1), list[0].resumeKey)
+        assertEquals(now + 100, list[0].lastPlayedAt)
+        list = rc.noteTrackPlayed(list, pl, t(1), now + 101)
+        assertEquals(1, rc.unfinishedContexts(list, now + 102).size)
+        assertEquals(listOf(k(1)), list[0].played)
     }
 
     @Test fun `playing 90 percent of it finishes it — which covers shuffle`() {
@@ -185,7 +203,8 @@ class RecentContextsTest {
             list = rc.noteTrackStart(list, pl, t(n), upcoming, now + i)
             list = rc.noteTrackPlayed(list, pl, t(n), now + i)
         }
-        assertEquals(emptyList(), list)
+        assertEquals(1, list.size)
+        assertEquals(emptyList(), rc.unfinishedContexts(list, now + 20))
     }
 
     @Test fun `a context with no track played yet is not offered`() {
