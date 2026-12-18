@@ -370,7 +370,9 @@ without opening the view; its notice has an Open action (`parachord://playlist/<
 which `navPlaylist` opens as the saved playlist when one has that id, else as a
 weekly playlist). It never throws: a failure comes back with its message, while a
 double tap while saving is ignored. Its header shows the card's cover, else the lookup's own
-(`IosRecQueueResult.cover`), else a mosaic of the first track covers, as
+(`IosRecQueueResult.cover`), else a 2x2 mosaic: Home's tile mosaic for that link
+(`IosContainer.servicePlaylistMixMosaic`), then Home's rule over the loaded tracks
+(`servicePlaylistMosaic`, shared `ServicePlaylistArt.kt`), as
 Android's. Now Playing's "Playing from" returns to it through `pcRouteForContext`
 (`playbackContextDestination`). A Listener who isn't a saved friend opens as an
 unsaved profile, and `FriendProfileScreen`'s Follow calls `followProfile`.

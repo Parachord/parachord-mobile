@@ -95,7 +95,21 @@ class ProviderPlaylistResolver(
                 val o = el.jsonObject
                 val title = o["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val artist = o["artist"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                ProtocolTrack(artist = artist, title = title, album = o["album"]?.jsonPrimitive?.contentOrNull)
+                fun text(key: String) = (o[key] as? kotlinx.serialization.json.JsonPrimitive)
+                    ?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                // What the plug-in sent rides along, as desktop's servicePlaylistTracksFrom:
+                // the track's own cover, ids and ISRC, and its length (seconds).
+                ProtocolTrack(
+                    artist = artist,
+                    title = title,
+                    album = text("album"),
+                    mbid = text("mbid"),
+                    isrc = text("isrc"),
+                    spotifyId = text("spotifyId"),
+                    appleMusicId = text("appleMusicId"),
+                    durationMs = text("duration")?.toDoubleOrNull()?.takeIf { it > 0 }?.let { (it * 1000).toLong() },
+                    artworkUrl = text("albumArt"),
+                )
             }
             if (tracks.isEmpty()) null
             else ResolvedProtocolPlay(

@@ -12,7 +12,6 @@ import com.parachord.android.resolver.TrackResolverCache
 import com.parachord.shared.deeplink.ProviderPlaylistResolver
 import com.parachord.shared.model.Resource
 import com.parachord.shared.recommendations.RecommendationCopy
-import com.parachord.shared.recommendations.playlistCovers
 import com.parachord.shared.playlist.ServicePlaylistSave
 import com.parachord.shared.playlist.ServicePlaylistSaver
 import com.parachord.shared.recommendations.servicePlaylistContext
@@ -48,6 +47,9 @@ class ServicePlaylistViewModel(
     private val playbackController: PlaybackController,
     private val playbackStateHolder: PlaybackStateHolder,
     private val trackResolverCache: TrackResolverCache,
+    historyMixes: com.parachord.shared.repository.HistoryMixesRepository,
+    private val imageEnrichment: com.parachord.shared.metadata.ImageEnrichmentService,
+    private val metadataService: com.parachord.shared.metadata.MetadataService,
 ) : ViewModel() {
 
     private val url: String = savedStateHandle["url"] ?: ""
@@ -60,6 +62,15 @@ class ServicePlaylistViewModel(
     private val _coverUrl = MutableStateFlow(image)
     /** The cover the card showed, else the lookup's cover. */
     val coverUrl: StateFlow<String?> = _coverUrl
+
+    private val _mosaic = MutableStateFlow(
+        com.parachord.shared.recommendations.mixMosaicFor(historyMixes.mixes.value.flat, url),
+    )
+    /**
+     * The header's 2x2 when the card had no cover: Home's tile mosaic at first,
+     * then Home's rule over the loaded tracks (shared `servicePlaylistMosaic`).
+     */
+    val mosaic: StateFlow<List<String>> = _mosaic
 
     private val _tracks = MutableStateFlow<Resource<List<TrackEntity>>>(Resource.Loading)
     val tracks: StateFlow<Resource<List<TrackEntity>>> = _tracks
@@ -107,11 +118,15 @@ class ServicePlaylistViewModel(
                 _coverUrl.value = play.albumArt?.takeIf { it.isNotBlank() }
             }
             _tracks.value = Resource.Success(list)
+            if (_coverUrl.value == null) {
+                _mosaic.value = com.parachord.shared.recommendations.servicePlaylistMosaic(
+                    list, _mosaic.value,
+                    albumArt = { album, artist -> imageEnrichment.lookupAlbumArt(album, artist) },
+                    artistImage = { artist -> metadataService.getArtistImage(artist) },
+                )
+            }
         }
     }
-
-    /** The first four distinct track covers, for the header's mosaic when the card had no cover. */
-    fun trackCovers(list: List<TrackEntity>): List<String> = playlistCovers(list.map { it.artworkUrl })
 
     /** Row resolution is visibility-scoped: the row's `ResolveWhileVisible` cancels this job. */
     fun resolveVisible(track: TrackEntity): Job =
