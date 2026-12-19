@@ -110,6 +110,7 @@ What Siri sends (seen on the iPad):
   paused, "shuffle X", "play X next", a made-up name (a miss), with the iPad locked, and
   with the app closed. Siri's own player shows the title and cover but no artist.
   Sending the track with the answer, and sending it before the answer, changed nothing.
+  Spotify's plays show none either, so it's Siri's player, not ours.
 - **Siri AI.** Whether it still uses this route isn't known. Try it when J is off the
   waitlist.
 - **Locked phone.** SoundCloud and Bandcamp need a phone window. With none, the
