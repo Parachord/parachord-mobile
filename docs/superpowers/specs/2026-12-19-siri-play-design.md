@@ -1,6 +1,7 @@
 # Siri plays music on Parachord (#932)
 
-Status: approved 2026-12-19.
+Status: approved 2026-12-19; route changed the same day after the proof on an iPad,
+awaiting approval of the change.
 
 ## Why
 
@@ -12,12 +13,14 @@ should play the same music on both.
 
 | | Reaches | Trade-off |
 |---|---|---|
-| SiriKit (`INPlayMediaIntent`), the issue's plan | iOS 17+ | Apple's older route; needs the Siri capability on the App ID |
-| **App Intents `.audio.playAudio` + Media Intents `AudioSearch`** (chosen) | iOS 27+ | Nothing for older iOS; the route Apple documents for Siri AI |
-| Both | iOS 17+ | Twice the Siri code and testing |
+| **SiriKit (`INPlayMediaIntent`), the issue's plan** (chosen) | iOS 17+ | Apple's older route; needs the Siri capability on the App ID |
+| App Intents `.audio.playAudio` + Media Intents `AudioSearch` (first choice) | iOS 27+, and probably only with Siri AI | Apple's newer route; couldn't be tested |
+| Both | Everyone above | Twice the Siri code and testing |
 
-Chosen by J: there are few iOS users yet, and most will be on the latest iOS by
-the time there are many.
+**Now chosen: SiriKit.** J first picked App Intents, expecting most people to be on
+the latest iOS soon. On the test iPad (iPadOS 27.2.1) the older Siri never called
+it, and Siri AI is a separate beta behind a waitlist. SiriKit worked there the same
+day. The App Intents proof is kept on the local branch `wip/siri-app-intents`.
 
 ## Goals
 
@@ -30,25 +33,33 @@ the time there are many.
 
 ## Not included
 
-- iOS 26 and earlier. The app still runs on iOS 17; the Siri code is
-  `@available(iOS 27.0, *)`.
+- The App Intents route. Look at it again once Siri AI can be tested.
 - Adding to the library, liking a song, stations, Siri's on-screen context,
   Spotlight indexing, and links ("play that playlist Glow sent me").
-- Custom Siri actions and skills. Apple's Siri AI Developer Preview limits those
-  to development builds and internal testers; built-in schemas such as
-  `playAudio` are not limited.
 - Asking Shuffleupagus by voice (#996).
 
 ## How it works
 
-1. Siri calls our `IntentValueQuery` with an `AudioSearch`: the words, or
-   `.unspecified` for "play Parachord".
-2. The query awaits `AppBootstrap.start()`, asks the shared rules what the words
-   mean, and returns **one** item: artist, album, song, playlist or station. One,
-   so Siri doesn't stop to ask which.
-3. Siri calls our play intent with that item. It builds the queue and hands it to
-   `AppPlayback.shared.coordinator.setQueue`, the path a CarPlay tap uses.
-   Sources are picked by the user's own order, as everywhere.
+1. Siri launches the app in the background if needed and gives its app delegate an
+   `INPlayMediaIntent`: a name, sometimes an artist, album and kind, and whether it's
+   "my" music. The app handles it itself; there's no extension.
+2. **Resolve.** Wait for `AppBootstrap.start()`, ask the shared rules what the request
+   means, and return **one** `INMediaItem`. One, so Siri doesn't stop to ask which.
+3. **Handle.** Siri gives that item back. Build the queue and hand it to
+   `AppPlayback.shared.coordinator.setQueue`, the path a CarPlay tap uses. Sources
+   are picked by the user's own order, as everywhere.
+4. **Answer once there's sound**, or after 6 seconds, holding a background task until
+   the music starts. Without that, iOS suspends an app Siri just launched, and nothing
+   plays.
+
+What Siri sends (seen on the iPad):
+
+| Said | Name | Artist | Kind |
+|---|---|---|---|
+| "play Radiohead" | Radiohead | | unknown |
+| "play Karma Police by Radiohead" | Karma police | Radiohead | unknown |
+| "play my Daily Brew playlist" | daily brew | | playlist, "my" |
+| "play Parachord" | **Parachord** | | unknown |
 
 ### Shared (`shared/.../car/CarVoice.kt`)
 
@@ -60,35 +71,42 @@ the time there are many.
   second search.
 - If a matched artist or album has nothing to play, it falls back to the song, as
   Android does now.
-- **Playlists.** If the words end in "playlist", strip that and a leading "my" or
-  "the", and look for a playlist with that exact normalized name first. Without
-  the word "playlist", a playlist is used only when no artist, album or song
-  matches the words exactly, so "play 1989" is still the album.
+- **Siri's fields.** A shared function turns them into the request `CarVoice` already
+  takes: a name with an artist is that song, or that album when the kind says so; the
+  app's own name, or nothing, means "just play".
+- **Playlists.** When Siri says it's a playlist, or the words end in "playlist" (strip
+  that and a leading "my" or "the"), look for a playlist with that exact normalized
+  name first. Otherwise a playlist is used only when no artist, album or song matches
+  the words exactly, so "play 1989" is still the album.
 
 ### iOS (`iosApp/Parachord/Siri/`)
 
-- Entities for the five kinds, the query, and the play intent
-  (`AudioPlaybackIntent`, assistant-only so Shortcuts doesn't list a duplicate).
-  They only translate between Apple's types and the shared match.
+- An app delegate that hands `INPlayMediaIntent` to one handler. The handler only
+  translates between Apple's types and the shared match.
+- `INIntentsSupported`, `INSupportedMediaCategories` (music), `NSSiriUsageDescription`
+  and the `com.apple.developer.siri` entitlement.
+- The app doesn't ask for Siri permission at launch; Siri asks the first time it's
+  needed. If testing shows it doesn't, ask from Settings instead.
 - "Shuffle" sets the queue's shuffle. "Play next" and "play last" add to the
   queue, as the track menu does. Repeat uses the app's repeat mode.
 - `IosContainer` exposes the match and the play, marked `@Throws`.
-- The messages are the shared `CarMessages.NOTHING_FOUND_FOR_VOICE` and
-  `VOICE_NOT_READY`.
+- A miss tells Siri the item isn't available, and Siri says so in its own words: this
+  route doesn't let the app choose them. Not ready yet is "service unavailable".
 
 ## Limits and risks
 
-- **Proof first.** The first task is a minimal version on the M2 iPad Air: one
-  spoken request that plays one fixed artist. If Siri doesn't reach it, stop and
-  come back with the findings. What's known so far: the code compiles against
-  our iOS 17 minimum, and another music app reports this route working on an
-  iPhone 17 Pro with iOS 27.0.1 (WXYC/wxyc-ios-64#1159).
-- **Permissions.** Apple's pages for this route don't mention the Siri
-  capability or a permission prompt. The proof confirms whether either is needed.
-- **Which iPhones.** Apple ties Siri AI to devices that support Apple
-  Intelligence. Whether an older iPhone on iOS 27 gets this is not known.
-- **Cold start.** Siri may give up before the plug-ins finish loading. Measure it
-  in the proof.
+- **Proof: passed** on the M2 iPad Air, iPadOS 27.2.1, 2026-12-19.
+  - App open or in the background: music within about 3 seconds.
+  - App fully closed: 3.6 seconds to load the plug-ins, music 10 to 12 seconds after
+    Siri launched it. The answer took 8.4 seconds. Siri is said to give up at about
+    10, so there isn't much to spare.
+  - Not yet tried: a locked iPad, as far as we know.
+- **Permission.** The entitlement was in the build, and Siri access was already
+  allowed on the test iPad, so the first-time prompt hasn't been seen.
+- **Siri picks another app.** One request that may not have included "on Parachord"
+  got a Spotify permission prompt and never reached us. Siri chooses the app.
+- **Siri AI.** Whether it still uses this route isn't known. Try it when J is off the
+  waitlist.
 - **Locked phone.** SoundCloud and Bandcamp need a phone window. With none, the
   existing CarPlay rule moves on to another source.
 - **CarPlay itself** needs a physical iPhone: the other app found the simulator
