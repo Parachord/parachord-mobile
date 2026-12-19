@@ -660,9 +660,9 @@ class AppleMusicSyncProvider(
      * Mirrors the ISRC-keyed LB hydration. FALLBACK: iTunes Search (text, no
      * auth) for tracks with no ISRC or a catalog miss.
      *
-     * The iTunes fallback is confidence-gated against
-     * [com.parachord.shared.resolver.ResolverScoring.MIN_CONFIDENCE_THRESHOLD]
-     * (0.60) using [com.parachord.shared.resolver.scoreConfidence].
+     * [pickLookupMatch] chooses among the iTunes results; null when none of them
+     * is the track. iTunes reports no ISRC, so there the album is what separates
+     * two copies that share artist and title.
      */
     override suspend fun searchForTrackId(title: String, artist: String, album: String?, isrc: String?): String? {
         // PRIMARY — exact catalog lookup by ISRC.
@@ -697,21 +697,19 @@ class AppleMusicSyncProvider(
             val response = catalogClient.search(
                 term = term, media = "music", entity = "song", limit = 5, throwOnServerError = true,
             )
-            val songs = response.results.filter { it.kind == "song" || it.wrapperType == "track" }
-            val candidate = songs.firstOrNull { it.trackId != null } ?: return null
-            val confidence = com.parachord.shared.resolver.scoreConfidence(
-                targetTitle = title,
-                targetArtist = artist,
-                matchedTitle = candidate.trackName,
-                matchedArtist = candidate.artistName,
-            )
-            if (confidence < com.parachord.shared.resolver.ResolverScoring.MIN_CONFIDENCE_THRESHOLD) {
-                Log.d(TAG, "searchForTrackId: low-confidence match for '$title' by " +
-                    "'$artist' (got '${candidate.trackName}' by '${candidate.artistName}', " +
-                    "conf=$confidence) — skipping")
-                return null
+            val songs = response.results.filter {
+                it.trackId != null && (it.kind == "song" || it.wrapperType == "track")
             }
-            candidate.trackId.toString()
+            val match = pickLookupMatch(
+                songs, title, artist, album, isrc,
+                titleOf = { it.trackName },
+                artistOf = { it.artistName },
+                albumOf = { it.collectionName },
+            )
+            if (match == null) {
+                Log.d(TAG, "searchForTrackId: none of ${songs.size} results is '$title' by '$artist' — skipping")
+            }
+            match?.trackId?.toString()
         } catch (e: ItunesRateLimitedException) {
             // 429: arm the 5-minute breaker and silently skip. Subsequent tracks
             // in this window short-circuit at the top of this method; the breaker
