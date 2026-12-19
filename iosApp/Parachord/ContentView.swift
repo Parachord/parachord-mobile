@@ -2452,6 +2452,9 @@ final class QueuePlaybackCoordinator {
     /// primary coordinator has one (MPRemoteCommandCenter is process-wide).
     @ObservationIgnored private var nowPlaying: NowPlayingPublisher?
 
+    /// Publish the track now rather than at the next tick (Siri reads it as we answer).
+    @MainActor func publishNowPlaying() { nowPlaying?.refresh() }
+
     /// True from the moment a track is tapped until its engine starts (resolve
     /// + route can take a beat). The mini-player shows a spinner so the tap
     /// feels responsive instead of the play/pause glyph lagging behind.

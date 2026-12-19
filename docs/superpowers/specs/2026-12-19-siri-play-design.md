@@ -105,6 +105,11 @@ What Siri sends (seen on the iPad):
   allowed on the test iPad, so the first-time prompt hasn't been seen.
 - **Siri picks another app.** One request that may not have included "on Parachord"
   got a Spotify permission prompt and never reached us. Siri chooses the app.
+- **Voice test of the finished build, 2026-12-19 (iPad, iPadOS 27.2.1).** All worked: an
+  artist, "X by Y", an album, "my X playlist", "play Parachord" while playing and while
+  paused, "shuffle X", "play X next", a made-up name (a miss), with the iPad locked, and
+  with the app closed. Siri's player often showed no artist: the answer now carries the
+  playing track (`nowPlayingInfo`).
 - **Siri AI.** Whether it still uses this route isn't known. Try it when J is off the
   waitlist.
 - **Locked phone.** SoundCloud and Bandcamp need a phone window. With none, the

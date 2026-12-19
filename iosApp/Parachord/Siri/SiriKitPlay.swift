@@ -1,4 +1,5 @@
 import Intents
+import MediaPlayer
 import Shared
 import UIKit
 
@@ -83,7 +84,14 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
             case .queued, .starting: .success
             case .failed: .failure
             }
-            completion(INPlayMediaIntentResponse(code: code, userActivity: nil))
+            let response = INPlayMediaIntentResponse(code: code, userActivity: nil)
+            if progress == .starting {
+                // Siri's own player shows this; without it, an artist or a playlist
+                // request shows no artist for the track that started.
+                coordinator.publishNowPlaying()
+                response.nowPlayingInfo = Self.nowPlayingInfo(coordinator.currentTrack)
+            }
+            completion(response)
 
             while progress == .working || (progress == .starting && !hasSound()),
                   Date().timeIntervalSince(began) < Self.holdFor {
@@ -133,6 +141,13 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
             if intent.playbackRepeatMode == .one { coordinator.repeatMode = .one }
         }
         return .starting
+    }
+
+    private static func nowPlayingInfo(_ track: Track?) -> [String: Any]? {
+        guard let track else { return nil }
+        var info: [String: Any] = [MPMediaItemPropertyTitle: track.title, MPMediaItemPropertyArtist: track.artist]
+        if let album = track.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
+        return info
     }
 
     // MARK: Apple's kinds
