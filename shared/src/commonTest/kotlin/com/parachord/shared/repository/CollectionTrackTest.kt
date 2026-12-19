@@ -14,19 +14,13 @@ class CollectionTrackTest {
     @Test
     fun aNewLoveIsDatedNow() {
         assertEquals(0L, playing.addedAt)
-        assertEquals(now, collectionTrack(playing, existing = null, nowMs = now).addedAt)
+        assertEquals(now, collectionTrack(playing, nowMs = now).addedAt)
     }
 
     @Test
     fun aNewLoveIgnoresTheDateTheQueuedTrackCarried() {
         val queued = playing.copy(addedAt = 1_000L)
-        assertEquals(now, collectionTrack(queued, existing = null, nowMs = now).addedAt)
-    }
-
-    @Test
-    fun aTrackAlreadyInTheCollectionKeepsItsDate() {
-        val saved = playing.copy(id = "lib-1", addedAt = 1_700_000_000_000L)
-        assertEquals(1_700_000_000_000L, collectionTrack(playing, existing = saved, nowMs = now).addedAt)
+        assertEquals(now, collectionTrack(queued, nowMs = now).addedAt)
     }
 
     // #705: a scanned local file is in the library, not the collection.
@@ -34,7 +28,7 @@ class CollectionTrackTest {
 
     @Test
     fun aLoveIsInTheCollection() {
-        assertTrue(collectionTrack(scanned, existing = null, nowMs = now).inCollection)
+        assertTrue(collectionTrack(scanned, nowMs = now).inCollection)
     }
 
     @Test

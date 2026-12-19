@@ -63,6 +63,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -372,7 +373,7 @@ class PlaybackService : MediaLibraryService() {
         val track = stateHolder.state.value.currentTrack ?: return
         serviceScope.launch {
             try {
-                val loved = libraryRepository.isTrackInCollection(track.title, track.artist).first()
+                val loved = libraryRepository.isTrackInCollection(track).first()
                 if (loved) libraryRepository.removeFromCollection(track)
                 else libraryRepository.addToCollection(track)
             } catch (e: Exception) {
@@ -571,11 +572,11 @@ class PlaybackService : MediaLibraryService() {
         // Spinoff tapped in the app updates the car too).
         serviceScope.launch {
             val lovedFlow = stateHolder.state
-                .map { it.currentTrack?.let { t -> t.title to t.artist } }
-                .distinctUntilChanged()
-                .flatMapLatest { key ->
-                    if (key == null) flowOf(null)
-                    else libraryRepository.isTrackInCollection(key.first, key.second)
+                .map { it.currentTrack }
+                .distinctUntilChangedBy { it?.let(com.parachord.shared.library.SavedSongs::heartKey) }
+                .flatMapLatest { track ->
+                    if (track == null) flowOf(null)
+                    else libraryRepository.isTrackInCollection(track)
                 }
             val spinoffFlow = stateHolder.state
                 .map { Triple(it.spinoffMode, it.spinoffAvailable, it.spinoffLoading) }

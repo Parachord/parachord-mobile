@@ -3826,7 +3826,7 @@ class PlaybackController constructor(
         // it must be re-merged from the resolved source on each play. Walk +
         // validate with desktop-parity precedence (#217): carried top-level first,
         // then sources (skipping noMatch), canonical-or-null.
-        val isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, cachedSources)
+        val isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, cachedSources, track.duration)
 
         // Only re-route if the best resolver actually changed (but still carry isrc).
         if (best.resolver == track.resolver) return track.copy(isrc = isrc)
@@ -4165,7 +4165,7 @@ class PlaybackController constructor(
                 spotifyId = best.spotifyId ?: track.spotifyId.takeIf { excluded != "spotify" },
                 soundcloudId = best.soundcloudId ?: track.soundcloudId.takeIf { excluded != "soundcloud" },
                 appleMusicId = best.appleMusicId ?: track.appleMusicId.takeIf { excluded != "applemusic" },
-                isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, sources),
+                isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, sources, track.duration),
             ),
             skipReselect = true,
             advancing = advancing,
@@ -5061,7 +5061,7 @@ class PlaybackController constructor(
                 soundcloudId = best.soundcloudId,
                 appleMusicId = best.appleMusicId,
                 // Walk + validate, desktop-parity precedence (#217).
-                isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, sources),
+                isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, sources, track.duration),
             ))
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e

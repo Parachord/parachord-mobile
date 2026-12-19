@@ -1,5 +1,6 @@
 package com.parachord.shared.resolver
 
+import com.parachord.shared.library.lengthsFit
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -579,14 +580,20 @@ fun validateIsrc(raw: String?): String? =
  * Mobile has no `track.sources` map (sources live in the resolver cache as a
  * `List<ResolvedSource>`), so this takes the carried top-level ISRC + that list
  * rather than a single track object.
+ *
+ * [trackDurationMs] keeps another version's code off the track (#1013): when a
+ * service lacks the exact version it answers the nearest one, and a saved row
+ * would carry that one's ISRC for good. A source whose length is known not to
+ * fit the track's lends none; an unknown length still does.
  */
-fun pickTrackIsrc(topLevelIsrc: String?, sources: List<ResolvedSource>): String? {
+fun pickTrackIsrc(topLevelIsrc: String?, sources: List<ResolvedSource>, trackDurationMs: Long? = null): String? {
     validateIsrc(topLevelIsrc)?.let { return it }
     for (source in sources) {
         // A match below the floor is another song, kept only so the resolver
         // isn't asked again (desktop never holds one): its ISRC would make that
         // song the track's identity, and the next resolve would accept it at 1.0.
         if (source.noMatch || (source.confidence ?: 1.0) < ResolverScoring.MIN_CONFIDENCE_THRESHOLD) continue
+        if (lengthsFit(trackDurationMs, source.matchedDurationMs) == false) continue
         validateIsrc(source.isrc)?.let { return it }
     }
     return null

@@ -234,9 +234,10 @@ class LibraryViewModel constructor(
         }
     }
 
+    /** Remove one row of the list: only it, not the song's other saved copies (#1013). */
     fun removeTrackFromCollection(track: TrackEntity) {
         viewModelScope.launch {
-            repository.removeFromCollection(track)
+            repository.removeCollectionRow(track)
         }
     }
 

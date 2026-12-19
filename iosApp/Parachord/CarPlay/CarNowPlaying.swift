@@ -148,7 +148,7 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
 
     // MARK: Buttons
 
-    private static func lovedKey(_ track: Track) -> String { "\(track.title)\u{1F}\(track.artist)" }
+    private static func lovedKey(_ track: Track) -> String { SavedSongs.shared.heartKey(track: track) }
 
     private func watchLoved(_ track: Track?) {
         let key = track.map(Self.lovedKey)
@@ -158,7 +158,7 @@ final class CarNowPlaying: NSObject, CPNowPlayingTemplateObserver {
         lovedWatch = nil
         loved = nil
         guard let track, let key else { return }
-        lovedWatch = container.watchTrackInCollection(title: track.title, artist: track.artist) { [weak self] yes in
+        lovedWatch = container.watchTrackInCollection(track: track) { [weak self] yes in
             let value = yes.boolValue
             Task { @MainActor [weak self] in
                 guard let self, self.running, self.lovedKey == key else { return }

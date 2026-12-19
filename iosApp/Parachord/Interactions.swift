@@ -16,7 +16,8 @@ extension View {
         onGoToArtist: (() -> Void)? = nil,
         onGoToAlbum: (() -> Void)? = nil,
         onRemoveFromQueue: (() -> Void)? = nil,
-        onRemoveFromPlaylist: (() -> Void)? = nil
+        onRemoveFromPlaylist: (() -> Void)? = nil,
+        collectionRow: Bool = false
     ) -> some View {
         contextMenu {
             // The rows and their order come from the shared TrackMenu
@@ -55,7 +56,7 @@ extension View {
                     Button { TrackMetadataEditor.shared.start(track) } label: { Label(item.label, systemImage: "pencil") }
                 case .collection:
                     // Self-managed: observes the database for its label and adds or removes.
-                    PCCollectionToggleButton(target: .track(track))
+                    PCCollectionToggleButton(target: collectionRow ? .collectionRow(track) : .track(track))
                 case .goToArtist:
                     Button { onGoToArtist?() } label: { Label(item.label, systemImage: "music.mic") }
                 case .goToAlbum:
@@ -138,13 +139,13 @@ struct PCHeartButton: View {
         }
         .buttonStyle(.plain)
         // Re-watch when the track changes (the player stays mounted; currentTrack swaps).
-        .task(id: "\(track.title)\u{1}\(track.artist)") { watch() }
+        .task(id: SavedSongs.shared.heartKey(track: track)) { watch() }
         .onDisappear { sub?.cancel(); sub = nil }
     }
 
     private func watch() {
         sub?.cancel()
-        sub = container.watchTrackInCollection(title: track.title, artist: track.artist) { yes in inCollection = yes.boolValue }
+        sub = container.watchTrackInCollection(track: track) { yes in inCollection = yes.boolValue }
     }
 
     private func toggle() {
@@ -370,6 +371,9 @@ private struct PCArtistMenuItems: View {
 struct PCCollectionToggleButton: View {
     enum Target {
         case track(Track)
+        /// A row of the Collection list: its own heart, and Remove takes only it
+        /// (#1013), as Android's and desktop's.
+        case collectionRow(Track)
         case album(title: String, artist: String, artworkUrl: String?)
         case artist(name: String, imageUrl: String?)
     }
@@ -398,7 +402,9 @@ struct PCCollectionToggleButton: View {
         guard sub == nil else { return }
         switch target {
         case .track(let t):
-            sub = container.watchTrackInCollection(title: t.title, artist: t.artist) { yes in inCollection = yes.boolValue }
+            sub = container.watchTrackInCollection(track: t) { yes in inCollection = yes.boolValue }
+        case .collectionRow(let t):
+            inCollection = t.inCollection
         case .album(let title, let artist, _):
             sub = container.watchAlbumInCollection(title: title, artist: artist) { yes in inCollection = yes.boolValue }
         case .artist(let name, _):
@@ -411,6 +417,9 @@ struct PCCollectionToggleButton: View {
             switch target {
             case .track(let t):
                 if inCollection { try? await container.removeTrackFromCollection(track: t) }
+                else { try? await container.addTrackToCollection(track: t) }
+            case .collectionRow(let t):
+                if inCollection { try? await container.removeCollectionRow(track: t) }
                 else { try? await container.addTrackToCollection(track: t) }
             case .album(let title, let artist, let art):
                 if let m = try? await container.toggleAlbumCollection(title: title, artist: artist, artworkUrl: art, year: 0, trackCount: 0) {

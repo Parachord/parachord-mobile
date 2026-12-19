@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -79,9 +80,10 @@ class MainViewModel constructor(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val isCurrentTrackFavorited: StateFlow<Boolean> = playbackStateHolder.state
         .map { it.currentTrack }
+        .distinctUntilChangedBy { it?.let(com.parachord.shared.library.SavedSongs::heartKey) }
         .flatMapLatest { track ->
             if (track != null) {
-                libraryRepository.isTrackInCollection(track.title, track.artist)
+                libraryRepository.isTrackInCollection(track)
             } else {
                 flowOf(false)
             }
@@ -195,11 +197,11 @@ class MainViewModel constructor(
         val track = playbackState.value.currentTrack ?: return
         viewModelScope.launch {
             if (isCurrentTrackFavorited.value) {
-                // The heart lights up on a title+artist match (isTrackInCollection),
-                // but the playing track may be an ephemeral row (weekly playlist,
+                // The heart lights up for a saved copy of the song (SavedSongs), and
+                // the playing track may be an ephemeral row (weekly playlist,
                 // recommendation, DJ chat) whose id isn't the library row's. Deleting
-                // it by id matched nothing; removeFromCollection resolves the library
-                // row the same way the heart does, then removes it sync-aware (#414).
+                // it by id matched nothing; removeFromCollection finds the song's
+                // saved rows the same way the heart does, then removes them sync-aware (#414).
                 libraryRepository.removeFromCollection(track)
             } else {
                 libraryRepository.addToCollection(track)

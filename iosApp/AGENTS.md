@@ -1622,7 +1622,8 @@ it.
     `Notice.showInCar = false` ("Playing via X") stays on the phone, as Android
     Auto shows only errors.
   - **The heart acts only on the track whose state it shows**: a tap between a
-    track change and the new track's collection answer does nothing.
+    track change and the new track's collection answer does nothing. The track is
+    told apart by the shared `SavedSongs.heartKey`, as every heart's watch is (#1013).
 - **Artwork** (`CarArtwork`). Every row but a Play or Shuffle row loads its own picture (shared `carRowShowsOwnArtwork`: covers, artist photos, friends' avatars, Recommendations tiles). Loaded after the list shows, four at a time.
   Once the list is popped no new loads start; ones already in flight finish.
   http(s) and `file://` URLs go through `PCImageStore`, then a car-sized copy

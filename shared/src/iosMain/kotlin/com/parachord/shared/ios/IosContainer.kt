@@ -2445,8 +2445,8 @@ class IosContainer private constructor() {
     }
 
     // Reactive in-collection checks — back the collection-toggle UI on detail/cards.
-    fun watchTrackInCollection(title: String, artist: String, onEach: (Boolean) -> Unit): Cancellable =
-        FlowWatcher(appScope).watch(trackDao.existsByTitleAndArtist(title, artist)) { onEach((it as? Boolean) ?: false) }
+    fun watchTrackInCollection(track: Track, onEach: (Boolean) -> Unit): Cancellable =
+        FlowWatcher(appScope).watch(libraryRepository.isTrackInCollection(track)) { onEach((it as? Boolean) ?: false) }
     fun watchAlbumInCollection(title: String, artist: String, onEach: (Boolean) -> Unit): Cancellable =
         FlowWatcher(appScope).watch(albumDao.existsByTitleAndArtist(title, artist)) { onEach((it as? Boolean) ?: false) }
     fun watchArtistInCollection(name: String, onEach: (Boolean) -> Unit): Cancellable =
@@ -2547,6 +2547,9 @@ class IosContainer private constructor() {
     // player, search) whose id isn't the library row's, so resolve the row first.
     @Throws(Throwable::class)
     suspend fun removeTrackFromCollection(track: Track) { libraryRepository.removeFromCollection(track) }
+    /** A Collection row's own Remove: that row only, not the song's other copies (#1013). */
+    @Throws(Throwable::class)
+    suspend fun removeCollectionRow(track: Track) { libraryRepository.removeCollectionRow(track) }
     @Throws(Throwable::class)
     suspend fun removeArtistFromCollection(artist: Artist) { libraryRepository.deleteArtistWithSync(artist) }
 
@@ -5377,7 +5380,7 @@ class IosContainer private constructor() {
             soundcloudId = track.soundcloudId ?: pick { it.soundcloudId },
             // Walk + validate ISRC with desktop-parity precedence (#217): carried
             // top-level first, then sources (skipping noMatch), canonical-or-null.
-            isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, sources),
+            isrc = com.parachord.shared.resolver.pickTrackIsrc(track.isrc, sources, track.duration),
         )
     }
 

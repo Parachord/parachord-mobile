@@ -928,7 +928,7 @@ struct PCNowPlayingArtGestures<Content: View>: View {
             .onTapGesture(count: 2, coordinateSpace: .local) { p in love(at: p) }
             .onTapGesture { onSingleTap?() }
             .simultaneousGesture(swipe)
-            .task(id: track.map { "\($0.title)\u{1}\($0.artist)" }) { watchLoved() }
+            .task(id: track.map { SavedSongs.shared.heartKey(track: $0) }) { watchLoved() }
             .onDisappear { sub?.cancel(); sub = nil }
             .accessibilityAction(named: "Next track") { onNext() }
             .accessibilityAction(named: "Previous track") { onPrevious() }
@@ -991,6 +991,6 @@ struct PCNowPlayingArtGestures<Content: View>: View {
         sub?.cancel()
         isLoved = false
         guard let t = track else { return }
-        sub = container.watchTrackInCollection(title: t.title, artist: t.artist) { yes in isLoved = yes.boolValue }
+        sub = container.watchTrackInCollection(track: t) { yes in isLoved = yes.boolValue }
     }
 }

@@ -71,6 +71,17 @@ class IsrcTest {
         )
     }
 
+    @Test fun pickTrackIsrc_skipsASourceOfAnotherVersion() {
+        // #1013: Apple Music lacked the 215 s version and answered the 407 s album cut.
+        val albumCut = source("applemusic", "GBUM71029604").copy(matchedDurationMs = 407_000)
+        val own = source("spotify", "USRC12500400").copy(matchedDurationMs = 216_500)
+        assertNull(pickTrackIsrc(null, listOf(albumCut), 215_000))
+        assertEquals("USRC12500400", pickTrackIsrc(null, listOf(albumCut, own), 215_000))
+        // An unknown length on either side can't rule it out.
+        assertEquals("GBUM71029604", pickTrackIsrc(null, listOf(albumCut), null))
+        assertEquals("GBUM71029604", pickTrackIsrc(null, listOf(albumCut.copy(matchedDurationMs = null)), 215_000))
+    }
+
     @Test fun pickTrackIsrc_normalizesAndDropsMalformed() {
         // First source's value is malformed → skipped; second normalizes.
         val picked = pickTrackIsrc(

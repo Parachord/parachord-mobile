@@ -407,7 +407,7 @@ private fun PageContent(
             onLongPress = { track ->
                 scope.launch {
                     // A loved song's menu offers Remove from Collection.
-                    val loved = viewModel.isTrackInCollection(track.title, track.artist)
+                    val loved = viewModel.isTrackInCollection(track)
                     trackMenu.show(
                         TrackContextInfo(
                             title = track.title,

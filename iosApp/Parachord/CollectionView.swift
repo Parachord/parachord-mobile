@@ -137,7 +137,6 @@ final class CollectionModel {
     var sortedFriends: [Friend] { CollectionSort.shared.friends(list: friends, sort: friendSort, query: searchQuery) }
 
     // ── Mutations — LOCAL only (sync propagation lands with #194). ──────
-    func removeTrack(_ t: Track)   { Task { try? await container.removeTrackFromCollection(track: t) } }
     /// Remove on an album card (#713): its saved copies go, its files' album is hidden.
     func removeAlbum(_ a: IosCollectionAlbum) { Task { try? await container.removeCollectionAlbum(album: a) } }
     /// Play or queue an album card's own tracks (merged copies and files).
@@ -420,7 +419,8 @@ struct CollectionView: View {
                 .onDisappear { IosTrackResolverCache.shared.leave(artist: t.artist, title: t.title) }
                 .pcTrackContextMenu(t, coordinator: coordinator,
                     onGoToArtist: { path.append(.artist(t.artist)) },
-                    onGoToAlbum: t.album.map { a in { path.append(.album(title: a, artist: t.artist)) } })
+                    onGoToAlbum: t.album.map { a in { path.append(.album(title: a, artist: t.artist)) } },
+                    collectionRow: true)
             }
             if items.isEmpty { emptyState(icon: "music.note", text: "No saved songs yet.") }
         }

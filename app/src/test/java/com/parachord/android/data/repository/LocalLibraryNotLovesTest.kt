@@ -57,7 +57,7 @@ class LocalLibraryNotLovesTest {
     )
 
     private fun inCollection(t: Track) = runBlocking {
-        trackDao.existsByTitleAndArtist(t.title, t.artist).first()
+        repo.isTrackInCollection(t).first()
     }
 
     @Test
@@ -150,6 +150,17 @@ class LocalLibraryNotLovesTest {
         repo.addScannedLocalTracks(listOf(file))
         assertFalse(repo.removeFromCollection(file))
         assertEquals(1, trackDao.getAll().first().size)
+    }
+
+    @Test
+    fun `hearting a file whose song is saved from another album marks it without a second love`() = runBlocking {
+        trackDao.insert(Track(id = "spotify-1", title = "Clover", artist = "Tundra 212", album = "One", duration = 180_000))
+        val onTwo = file.copy(album = "Two", duration = 181_000)
+        repo.addScannedLocalTracks(listOf(onTwo))
+        repo.addToCollection(onTwo)
+
+        assertTrue(trackDao.getById(file.id)!!.inCollection)
+        assertTrue(pushed.isEmpty())
     }
 
     @Test

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -61,10 +62,10 @@ class NowPlayingViewModel constructor(
      */
     val currentTrackIsLoved: StateFlow<Boolean> = playbackState
         .map { it.currentTrack }
-        .distinctUntilChanged { a, b -> a?.title == b?.title && a?.artist == b?.artist }
+        .distinctUntilChangedBy { it?.let(com.parachord.shared.library.SavedSongs::heartKey) }
         .flatMapLatest { track ->
             if (track == null) flowOf(false)
-            else libraryRepository.isTrackInCollection(track.title, track.artist)
+            else libraryRepository.isTrackInCollection(track)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
