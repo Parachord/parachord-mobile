@@ -191,6 +191,7 @@ Each of these is one shared component per platform. A screen uses it; it never r
 | Friend avatar / listener | `FriendAvatarSpec`, `FriendCard` | `FriendAvatar`, `ListenerCard` | `PCFriendAvatar`, `PCListenerCard` |
 | Status pill | `BadgeSpec` | `ParachordBadge` | `PCBadge` |
 | Release type badge (off the art) | `ReleaseBadgeSpec` | `ReleaseTypeBadge` | `PCReleaseBadge` |
+| Audio quality badge | `PlaybackQualityTier` (`title`, `badgeCode`), `CarAudioFormat` | `AudioFormatBadge`, `QualityLabelWithBadge` | — (Now Playing has no quality badge yet) |
 | Play button over art | `ArtPlayButtonSpec` | `ArtPlayButton` | `PCArtPlayButton` |
 | Empty / error state | `StateSpec`, `UiMessages` | `EmptyState`, `ErrorState` | `PCEmptyState`, `PCErrorState` |
 | Track menu | `TrackMenu` | `TrackContextMenu` | `pcTrackContextMenu` |
@@ -250,6 +251,23 @@ Android `TrackRow`, iOS `PCTrackRow`; every track list draws it. The rules are t
 - Tones (`BadgeTone`): neutral (bg-secondary, text-secondary), info (text-info on itself at 12%), accent (accent-surface, the accent), surface (the card's colour and shadow, primary text: over a cover).
 - A service's badge takes its colour instead (`serviceColor` / `ResolverColor.solid`): the pill tinted with it at 16%, an 8 dot of it before the label, primary text. Never a hex in a screen.
 - A playlist's page: "Source: X" under the title only where the sync line can't show it (shared `PlaylistOrigin.pageLine`: a service it was imported from by link, "A playlist link" for hosted, "An imported file"; none for one pulled from a service, whose sync line starts with that service and says "From X", or one made in Parachord), then the sync line, centred under the title (#898, desktop's, shared `PlaylistSyncLine`): one bordered row of 20 dp service icons, the source (or Parachord's icon for a playlist made here) then its push mirrors in `PlaylistSyncBadges.sorted`, joined by → (⇄ between every pair under N-way sync, unless mirror only), ending in Parachord's icon when a pulled playlist has no mirrors; a warning dot on a service that isn't connected; every icon dimmed while kept local only; the icons wrap, the chevron stays at the end of the first line. Each icon and the chevron open a menu (a bottom sheet on Android, a menu on iOS) with the shared heading and items, and a line under the row says what's happening (a problem first). Android `PlaylistSyncLineRow`, iOS `PlaylistSyncLineView`. The Playlists list shows no service badges, as desktop's. The sync picker's rows badge where a playlist came from (a service in its colour, Hosted in info, Local neutral).
+
+### Audio quality badge (mobile only; shared `PlaybackQualityTier`, `CarAudioFormat`, #994)
+
+| Tier or format | Name | Badge | What plays |
+|---|---|---|---|
+| Max | Ultra | `UHD`, filled | lossless, or over 500 kbps |
+| High | High | `HD`, outlined | lossy, up to 500 kbps |
+| Standard | Standard | `SD`, outlined | lossy, up to 200 kbps |
+| Saver | Low | `LD`, outlined | lossy, up to 100 kbps |
+| Dolby Atmos | Dolby Atmos | `ATMOS` | E-AC-3 JOC or AC-4 |
+| Other immersive | Spatial | `SPATIAL` | MPEG-H |
+
+- **Settings** (Playback Quality) shows the name with its badge beside it (`QualityLabelWithBadge`, 18 high, text-secondary) and the bitrate below.
+- **Now Playing on the phone** shows the badge alone (`AudioFormatBadge`, 24 high), inside the source picker next to the service's icon, with the name as its accessibility label. Never the name as well, and never on a line of its own: that room is the album art's.
+- **The car** shows the same badge beside the service's glyph.
+- **No badge** when the quality isn't known: an unknown bitrate, plain Dolby Digital, or a service playing in its own player (Spotify, Apple Music, SoundCloud, Bandcamp).
+- The badges are one-colour drawables, tinted where they're used, made by `scripts/generate-car-format-icons.py`. Change the script, never a drawable.
 
 ### Menus
 
