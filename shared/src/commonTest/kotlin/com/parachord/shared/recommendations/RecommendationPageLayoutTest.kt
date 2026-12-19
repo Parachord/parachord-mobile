@@ -68,6 +68,20 @@ class RecommendationPageLayoutTest {
     }
 
     @Test
+    fun `the artist row's header names only the picked source's artists`() {
+        fun by(seed: String, source: String) = item(seed, RecommendationType.ALBUM, source).copy(category = "artist", seedArtist = seed)
+        val albums = RecommendationPageSection(
+            RecommendationType.ALBUM, "Albums",
+            listOf(row("albums:artist", RecommendationType.ALBUM, listOf(by("P", "amazonmusic"), by("X", "applemusic")), category = "artist", title = "Because you like P and X")),
+        )
+        val state = RecommendationPageState(sections = listOf(albums))
+        fun header(filter: String?) = recommendationPageLayout(state, filter, emptySet()).filterIsInstance<RecommendationPageBlock.Row>().single().title
+        assertEquals("Because you like P and X", header(null))
+        assertEquals("Because you like P", header("amazonmusic"))
+        assertEquals("Because you like X", header("applemusic"))
+    }
+
+    @Test
     fun `an open row carries its expanded view`() {
         val many = RecommendationPageSection(RecommendationType.SONG, "Tracks", listOf(row("type:song", RecommendationType.SONG, (1..7).map { item("s$it") })))
         val state = RecommendationPageState(sections = listOf(many))

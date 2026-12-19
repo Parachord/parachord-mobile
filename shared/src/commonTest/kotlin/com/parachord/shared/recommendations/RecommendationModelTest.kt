@@ -907,7 +907,8 @@ class RecommendationModelTest {
         val artist = page.row("playlists:artist")
         assertEquals("Because you like Radiohead and Blur", artist.title)
         assertEquals("artist", artist.category)
-        assertEquals(listOf("Radiohead", "radiohead", "Blur"), artist.items.map { it.seedArtist })
+        // The artists take turns, and a name's case doesn't make it another artist.
+        assertEquals(listOf("Radiohead", "Blur", "radiohead"), artist.items.map { it.seedArtist })
         assertNull(page.row("playlists:personal").items[0].seedArtist)
     }
 
@@ -1009,6 +1010,78 @@ class RecommendationModelTest {
         assertEquals("Because you like FIDLAR", page.row("albums:artist").title)
         assertEquals("FIDLAR", page.row("albums:artist").items[0].seedArtist)
         assertNull(page.row("albums:personal").items[0].seedArtist)
+    }
+
+    // The artists of a Because you like row take turns (desktop parachord#1801).
+    // Apple's albums for other rows come first in its answer, which used to
+    // leave Amazon's one artist alone at the front of this row.
+    private val turnsApple by lazy {
+        norm("a", "A", """[
+          {"id":"new","title":"New","items":[${al("N1")},${al("N2")},${al("N3")}]},
+          {"id":"x","title":"x","category":"artist","seedArtist":"X","items":[${al("X1")},${al("X2")}]},
+          {"id":"y","title":"y","category":"artist","seedArtist":"Y","items":[${al("Y1")}]}
+        ]""")
+    }
+    private val turnsAmazon by lazy {
+        norm("z", "Z", """[{"id":"p","title":"p","category":"artist","seedArtist":"P","items":[${al("P1")},${al("P2")},${al("P3")}]}]""", canExpand = true)
+    }
+
+    @Test
+    fun `artist row — one album per artist then round again — titled in that order`() {
+        val artist = buildRecommendationPage(listOf(turnsApple, turnsAmazon)).row("albums:artist")
+        assertEquals(listOf("P1", "X1", "Y1", "P2", "X2", "P3"), artist.names())
+        assertEquals("Because you like P, X and Y", artist.title)
+    }
+
+    @Test
+    fun `artist row — albums whose service named no artist take one turn together`() {
+        val unnamed = norm("z", "Z", """[{"id":"p","title":"p","category":"artist","items":[${al("P1")},${al("P2")}]}]""")
+        val artist = buildRecommendationPage(listOf(turnsApple, unnamed)).row("albums:artist")
+        assertEquals(listOf("P1", "X1", "Y1", "P2", "X2"), artist.names())
+        assertEquals("Because you like X and Y", artist.title)
+    }
+
+    @Test
+    fun `artist row — a loaded page is added after them and moves nothing`() {
+        fun build(expanded: Map<String, ExpandedSection>) =
+            buildRecommendationPage(listOf(turnsApple, turnsAmazon), expanded = expanded).row("albums:artist").names()
+        val before = build(emptyMap())
+        assertEquals(before + listOf("P4", "P5"), build(mapOf("z|p" to expansion("[${al("P4")},${al("P5")}]"))))
+    }
+
+    @Test
+    fun `artist row — playlists keep a loaded page last with a history mix left out`() {
+        // The mix is dropped after the blend, so the first pages can't be told by their count.
+        val a = norm("a", "A", """[
+          {"id":"mine","title":"Mine","category":"personal","items":[${pl("mix")},${pl("m1")}]},
+          {"id":"x","title":"x","category":"artist","seedArtist":"X","items":[${pl("x1")},${pl("x2")}]}
+        ]""", canExpand = true)
+        val z = norm("z", "Z", """[{"id":"p","title":"p","category":"artist","seedArtist":"P","items":[${pl("p1")},${pl("p2")},${pl("p3")}]}]""")
+        val page = buildRecommendationPage(
+            listOf(a, z),
+            expanded = mapOf("a|x" to expansion("[${pl("x3")},${pl("x4")}]")),
+            excludePlaylistIds = setOf("mix"),
+        )
+        assertEquals(listOf("p1", "x1", "p2", "x2", "p3", "x3", "x4"), page.row("playlists:artist").ids())
+    }
+
+    @Test
+    fun `artist row — the blend order Home reads is unchanged and so are the other rows`() {
+        val page = buildRecommendationPage(listOf(turnsApple, turnsAmazon))
+        val at = page.itemsOf(RecommendationType.ALBUM).associate { it.name to it.blendIndex }
+        assertEquals(mapOf("N1" to 0, "P1" to 1, "N2" to 2, "P2" to 3, "N3" to 4, "P3" to 5, "X1" to 6, "X2" to 7, "Y1" to 8), at)
+        assertEquals(listOf("N1", "N2", "N3"), page.row("albums:other").names())
+        assertEquals(listOf("N1", "P1", "N2", "P2", "N3", "P3", "X1", "X2", "Y1"), homeRecommendationAlbums(page, null).map { it.name })
+    }
+
+    @Test
+    fun `artist row — with a source picked the title names only the artists still shown`() {
+        val page = buildRecommendationPage(listOf(turnsApple, turnsAmazon))
+        val artist = page.row("albums:artist")
+        assertEquals("Because you like P, X and Y", filterRowBySource(artist, "all").title)
+        assertEquals("Because you like X and Y", filterRowBySource(artist, "a").title)
+        assertEquals("Because you like P", filterRowBySource(artist, "z").title)
+        assertEquals("More albums", filterRowBySource(page.row("albums:other"), "a").title)
     }
 
     @Test

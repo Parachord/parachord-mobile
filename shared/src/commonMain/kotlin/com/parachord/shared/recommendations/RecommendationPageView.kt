@@ -37,6 +37,8 @@ fun activeSourceFilter(selected: String?, sources: List<PageSource>): String? =
 
 /** One row as drawn. */
 data class RowView(
+    /** The row's own title for what's showing under the filter; null when it has none. */
+    val title: String?,
     /** The items to draw: the first preview of the filtered list, or all of it when [expanded]. */
     val items: List<RecommendationItem>,
     /** The Listeners row's people, previewed the same way. */
@@ -70,6 +72,7 @@ fun rowView(row: RecommendationRow, state: RecommendationPageState, filter: Stri
     }
     val aiTail = if (state.aiLoading && row.key in AI_TAIL_ROWS && (filter == null || filter == SHUFFLEUPAGUS_ID)) AI_TAIL else 0
     return RowView(
+        title = filtered.title,
         items = if (expanded) filtered.items else filtered.items.take(preview),
         listeners = if (expanded) filtered.listeners else filtered.listeners.take(preview),
         showToggle = showToggle,

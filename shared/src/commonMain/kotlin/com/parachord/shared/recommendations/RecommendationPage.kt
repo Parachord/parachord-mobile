@@ -25,6 +25,8 @@ import kotlinx.serialization.Serializable
  *    `albums:<category>` and `playlists:<category>`, in the table order of
  *    [RecommendationCategories]); with one category each stays its single
  *    `type:<type>` row;
+ *  - in the `artist` row ("Because you like …") the artists take turns
+ *    ([byArtistTurns]), so its title names the first cards' artists;
  *  - Listeners is one blended row built from the providers' similar users.
  *
  * Filtering by source is not done here: [filterRowBySource] runs at render,
@@ -284,12 +286,14 @@ fun buildRecommendationPage(
         // One dedupe across the first pages and the extra pages, so a paged
         // item a first page already showed stays where it is.
         val owned = mergeOwned(base.map { it.getValue(type) } + extra.map { it.getValue(type) })
-        var items = interleave(owned.take(base.size)) + owned.drop(base.size).flatten()
+        val blended = interleave(owned.take(base.size))
+        var items = blended + owned.drop(base.size).flatten()
         // Each album's place in the blend, before the category rows split it,
         // so Home can put the rows back in blend order ([homeRecommendationAlbums]).
         if (type == RecommendationType.ALBUM) items = items.mapIndexed { i, item -> item.copy(blendIndex = i) }
+        val firstPages = items.take(blended.size)
         if (type == RecommendationType.PLAYLIST) items = playlistOrder(items, excludePlaylistIds)
-        val rows = categoryRows(type, items, pageableByCategory[type], order, names)
+        val rows = categoryRows(type, items, firstPages, pageableByCategory[type], order, names)
         if (rows != null) {
             page += RecommendationPageSection(type, title, rows)
         } else if (items.isNotEmpty()) {
@@ -334,14 +338,42 @@ private fun playlistOrder(items: List<RecommendationItem>, excludePlaylistIds: S
         .filter { it.id !in excludePlaylistIds }
 }
 
+private const val ARTIST_CATEGORY = "artist"
+
+/**
+ * A row's title over the [items] showing: the artist row names only their
+ * artists, so a source picked in the filter never leaves it naming another
+ * source's. Every other row keeps its own [title].
+ */
+private fun rowTitle(category: String?, title: String?, items: List<RecommendationItem>): String? =
+    if (category == ARTIST_CATEGORY) RecommendationCategories.artistRowTitle(items.map { it.seedArtist }) else title
+
+/**
+ * The artist row's items with its artists taking turns, in order of first
+ * appearance, so one row of cards shows several of them and the title's names
+ * are the first cards' artists. The blend alone can't: it runs before the rows
+ * are split, so a provider whose other albums come first leaves another
+ * provider's one artist alone at the front. Items with no seed artist share
+ * one turn. Items not in [firstPages] (a loaded page's) stay after them, in
+ * order, so loading more never moves a card. They're told apart by reference,
+ * as on desktop: [playlistOrder] drops and reorders items, so a count can't.
+ */
+private fun byArtistTurns(items: List<RecommendationItem>, firstPages: List<RecommendationItem>): List<RecommendationItem> {
+    val (first, loaded) = items.partition { item -> firstPages.any { it === item } }
+    return interleave(first.groupBy { it.seedArtist.orEmpty().lowercase() }.values.toList()) + loaded
+}
+
 /**
  * The Albums or Playlists category rows, or null when [items] have fewer
  * than two categories (the caller then builds the single `type:<type>` row).
- * Each row keeps its items' relative order.
+ * Each row keeps its items' relative order, except that in the artist row the
+ * artists take turns ([byArtistTurns]). [firstPages] are the items that aren't
+ * from a loaded page.
  */
 private fun categoryRows(
     type: RecommendationType,
     items: List<RecommendationItem>,
+    firstPages: List<RecommendationItem>,
     pageableByCategory: Map<String, List<PageableSection>>?,
     order: List<String>,
     names: Map<String, String>,
@@ -355,14 +387,15 @@ private fun categoryRows(
     }
     if (byCategory.size < 2) return null
     return table.mapNotNull { (id, title) ->
-        val rowItems = byCategory[id] ?: return@mapNotNull null
+        val inCategory = byCategory[id] ?: return@mapNotNull null
+        val rowItems = if (id == ARTIST_CATEGORY) byArtistTurns(inCategory, firstPages) else inCategory
         val sources = itemSources(rowItems, order, names)
         val rowPageable = pageableByCategory?.get(id).orEmpty().toList()
         RecommendationRow(
             key = "${CATEGORY_ROW_PREFIX.getValue(type)}:$id",
             type = type,
             category = id,
-            title = if (id == "artist") RecommendationCategories.artistRowTitle(rowItems.map { it.seedArtist }) else title,
+            title = rowTitle(id, title, rowItems),
             blended = sources.size > 1,
             sources = sources,
             items = rowItems,
@@ -424,12 +457,15 @@ fun friendsRow(
 
 /**
  * The page's source filter: a row with the items [sourceId] sent, shared ones
- * included. Null or `all` returns [row] itself.
+ * included, titled for what's left ([rowTitle]). Null or `all` returns [row]
+ * itself.
  */
 fun filterRowBySource(row: RecommendationRow, sourceId: String?): RecommendationRow {
     if (sourceId == null || sourceId == "all") return row
+    val items = row.items.filter { sourceId in it.sourceIds }
     return row.copy(
-        items = row.items.filter { sourceId in it.sourceIds },
+        title = rowTitle(row.category, row.title, items),
+        items = items,
         listeners = row.listeners.filter { sourceId in it.sourceIds },
     )
 }
