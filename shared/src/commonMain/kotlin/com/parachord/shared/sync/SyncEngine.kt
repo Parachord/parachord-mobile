@@ -136,6 +136,10 @@ class SyncEngine constructor(
          *  fetch and skip the reconcile rather than probe-storm / mass-act. */
         private const val DEAD_MIRROR_MASS_FLOOR = 30
 
+        /** `sync_playlist_link.syncedAt` of a copy that was made but never got its
+         *  tracks: the push loop fills it, and it's never imported. */
+        private const val NEVER_SENT = 0L
+
         /** Consecutive failed ListenBrainz pushes that stop a run's LB push (#291). */
         internal const val LB_PUSH_BREAKER_FAILURES = 3
 
@@ -2612,6 +2616,8 @@ class SyncEngine constructor(
         val localByExternalId = localSources.associateBy { it.externalId }
 
         for ((index, remote) in selectedRemote.withIndex()) {
+            // Before any playlist is read: an edit saved later is after this time.
+            val checkedAt = currentTimeMillis()
             onProgress(SyncProgress(
                 SyncPhase.PLAYLISTS,
                 index + 1,
@@ -2683,6 +2689,16 @@ class SyncEngine constructor(
                 val isCrossProviderPushMirror = existingPullSource != null
                     && existingPullSource.providerId != providerId
                 val isHostedXspf = existingBySpotifyId?.sourceUrl != null
+                // A copy made from this playlist whose tracks never arrived: empty, so
+                // importing it would replace the playlist with nothing. The push loop
+                // fills it.
+                if (existingBySpotifyId != null &&
+                    syncPlaylistLinkDao.selectForLink(existingBySpotifyId.id, providerId)?.syncedAt == NEVER_SENT
+                ) {
+                    Log.d(TAG, "Pull skip: '${remote.entity.name}' on $providerId is a copy still waiting for its tracks")
+                    unchanged++
+                    continue
+                }
                 val preserveLocal = isCrossProviderPushMirror || isHostedXspf
 
                 if (existingBySpotifyId != null && existingBySpotifyId.id != remote.entity.id && !preserveLocal) {
@@ -2709,6 +2725,7 @@ class SyncEngine constructor(
                         providerId = providerId,
                         externalId = remote.spotifyId,
                         snapshotId = remote.snapshotId,
+                        syncedAt = copySyncTime(existingBySpotifyId, providerId, checkedAt),
                     )
                     syncSourceDao.insert(SyncSource(
                         itemId = existingBySpotifyId.id,
@@ -2757,7 +2774,6 @@ class SyncEngine constructor(
             } else {
                 // Read before the playlist, so an edit saved while it's checked is
                 // still newer than the source's `syncedAt` (hasRealLocalEdits).
-                val checkedAt = currentTimeMillis()
                 val localPlaylist = playlistDao.getById(existingSource.itemId)
                 if (localPlaylist == null) {
                     unchanged++
@@ -2781,8 +2797,19 @@ class SyncEngine constructor(
                         providerId = providerId,
                         externalId = remote.spotifyId,
                         snapshotId = remote.snapshotId,
+                        syncedAt = copySyncTime(localPlaylist, providerId, checkedAt),
                     )
                     syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
+                    // The push loop leaves out a playlist that already has a Spotify
+                    // id, so an edit reaches its Spotify copy from here.
+                    if (settings.pushLocalPlaylists && remote.isOwned && copyNeedsPush(localPlaylist, providerId) &&
+                        providerId in effectivePlaylistChannels(localPlaylist.id) &&
+                        playlistTrackDao.getByPlaylistIdSync(localPlaylist.id).isNotEmpty()
+                    ) {
+                        pushPlaylist(localPlaylist, spotifyProvider)
+                        updated++
+                        continue
+                    }
                     unchanged++
                     continue
                 }
@@ -2810,7 +2837,7 @@ class SyncEngine constructor(
                     // poller flipped locallyModified); never pull, because the
                     // next poll tick would revert any pulled Spotify state
                     // within 5 minutes anyway. Desktop parity.
-                    isHosted && localModified -> {
+                    isHosted && localModified && localPlaylist.lastModified > existingSource.syncedAt -> {
                         pushPlaylist(localPlaylist, spotifyProvider)
                         updated++
                     }
@@ -3029,6 +3056,8 @@ class SyncEngine constructor(
         val importPlaylists = (remotePlaylists + unlisted).filter { pullable(it) }
 
         for ((index, remote) in importPlaylists.withIndex()) {
+            // Before any playlist is read: an edit saved later is after this time.
+            val checkedAt = currentTimeMillis()
             _syncPhase.value = "playlists · $providerId pull ${index + 1}/${importPlaylists.size}"
             onProgress(SyncProgress(
                 SyncPhase.PLAYLISTS,
@@ -3097,6 +3126,16 @@ class SyncEngine constructor(
                 val isCrossProviderPushMirror = existingPullSource != null
                     && existingPullSource.providerId != providerId
                 val isHostedXspf = existingLocalPlaylist?.sourceUrl != null
+                // A copy made from this playlist whose tracks never arrived: empty, so
+                // importing it would replace the playlist with nothing. The push loop
+                // fills it.
+                if (existingLocalPlaylist != null &&
+                    syncPlaylistLinkDao.selectForLink(existingLocalPlaylist.id, providerId)?.syncedAt == NEVER_SENT
+                ) {
+                    Log.d(TAG, "Pull skip: '${remote.entity.name}' on $providerId is a copy still waiting for its tracks")
+                    unchanged++
+                    continue
+                }
                 val preserveLocal = isCrossProviderPushMirror || isHostedXspf
 
                 if (existingLocalPlaylist != null && existingLocalPlaylist.id != remote.entity.id && !preserveLocal) {
@@ -3117,6 +3156,7 @@ class SyncEngine constructor(
                         providerId = providerId,
                         externalId = remote.spotifyId,
                         snapshotId = remote.snapshotId,
+                        syncedAt = copySyncTime(existingLocalPlaylist, providerId, checkedAt),
                     )
                     syncSourceDao.insert(SyncSource(
                         itemId = existingLocalPlaylist.id,
@@ -3179,7 +3219,6 @@ class SyncEngine constructor(
             } else {
                 // Read before the playlist, so an edit saved while it's checked is
                 // still newer than the source's `syncedAt` (hasRealLocalEdits).
-                val checkedAt = currentTimeMillis()
                 val localPlaylist = playlistDao.getById(existingSource.itemId)
                 if (localPlaylist == null) {
                     unchanged++
@@ -3207,6 +3246,7 @@ class SyncEngine constructor(
                         providerId = providerId,
                         externalId = remote.spotifyId,
                         snapshotId = remote.snapshotId,
+                        syncedAt = copySyncTime(localPlaylist, providerId, checkedAt),
                     )
                     syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
                     unchanged++
@@ -3237,7 +3277,7 @@ class SyncEngine constructor(
                 val needsTrackRecovery = ownPullSource && localTrackCount == 0
 
                 when {
-                    isHosted && localModified -> {
+                    isHosted && localModified && localPlaylist.lastModified > existingSource.syncedAt -> {
                         pushPlaylist(localPlaylist, provider)
                         updated++
                     }
@@ -3520,7 +3560,8 @@ class SyncEngine constructor(
                 // yet still skips the WRITE when the remote genuinely matches (no
                 // last_modified churn) — the cost is one lightweight READ per LB
                 // link per sync.
-                if (matchSource == "id-link" && !playlist.locallyModified &&
+                val needsPush = copyNeedsPush(playlist, providerId)
+                if (matchSource == "id-link" && !needsPush &&
                     providerId != ListenBrainzSyncProvider.PROVIDER_ID
                 ) {
                     continue
@@ -3580,6 +3621,7 @@ class SyncEngine constructor(
                 // `playlist_track` table, so the create ran but the track push
                 // was skipped — leaving an empty remote playlist. Hydration is
                 // a no-op for a 0-track playlist, so this adds no cost there.
+                val readAt = currentTimeMillis()
                 val rawTracks = playlistTrackDao.getByPlaylistIdSync(playlist.id)
                 val tracks = hydrateMissingTrackIds(playlist.id, rawTracks, provider)
                 val externalTrackIds = extractExternalTrackIds(tracks, providerId)
@@ -3625,12 +3667,14 @@ class SyncEngine constructor(
                 // Write the durable link IMMEDIATELY — before track push
                 // and before the playlist row update. If either of those
                 // fails, the link still protects the next sync from
-                // creating a fresh duplicate.
+                // creating a fresh duplicate. Its time stays put until the
+                // tracks are sent, so a failed send is retried.
                 syncPlaylistLinkDao.upsertWithSnapshot(
                     localPlaylistId = playlist.id,
                     providerId = providerId,
                     externalId = externalId,
                     snapshotId = snapshotId,
+                    syncedAt = link?.syncedAt ?: NEVER_SENT,
                 )
 
                 if (externalTrackIds.isNotEmpty()) {
@@ -3647,10 +3691,10 @@ class SyncEngine constructor(
                     // short-circuits structurally via its `spotifyId == null`
                     // candidate exclusion, and Apple Music's append-only PUT
                     // degradation makes a remote-compare unreliable. A
-                    // locallyModified playlist always re-pushes (the flag clears
-                    // immediately below), so a local edit is never short-circuited.
+                    // copy that doesn't have the latest edit always re-pushes, so
+                    // a local edit is never short-circuited.
                     val canShortCircuit = providerId == ListenBrainzSyncProvider.PROVIDER_ID &&
-                        !playlist.locallyModified &&
+                        !needsPush &&
                         remoteTracklistMatches(provider, externalId, externalTrackIds)
                     if (canShortCircuit) {
                         Log.d(TAG, "Skip-unchanged: '${playlist.name}' on $providerId — remote already matches (${externalTrackIds.size} tracks)")
@@ -3665,15 +3709,21 @@ class SyncEngine constructor(
                 // authoritative (per Decision 5).
                 if (providerId == SpotifySyncProvider.PROVIDER_ID) {
                     updateAfterPush(playlist) { it.copy(spotifyId = externalId, snapshotId = snapshotId) }
-                } else {
-                    updateAfterPush(playlist) { it }
                 }
+                // As of the tracks that were sent: an edit saved since is still unsent.
+                syncPlaylistLinkDao.upsertWithSnapshot(
+                    localPlaylistId = playlist.id,
+                    providerId = providerId,
+                    externalId = externalId,
+                    snapshotId = snapshotId,
+                    syncedAt = readAt,
+                )
                 syncSourceDao.insert(SyncSource(
                     itemId = playlist.id,
                     itemType = "playlist",
                     providerId = providerId,
                     externalId = externalId,
-                    syncedAt = currentTimeMillis(),
+                    syncedAt = readAt,
                 ))
                 added++
                 consecutiveFailures = 0
@@ -4041,15 +4091,14 @@ class SyncEngine constructor(
             // snapshot column is the source of truth.
             if (provider.id == SpotifySyncProvider.PROVIDER_ID) {
                 updateAfterPush(playlist) { it.copy(snapshotId = snapshotId ?: it.snapshotId) }
-            } else {
-                updateAfterPush(playlist) { it }
             }
-            if (snapshotId != null) {
+            if (link != null || snapshotId != null) {
                 syncPlaylistLinkDao.upsertWithSnapshot(
                     localPlaylistId = playlist.id,
                     providerId = provider.id,
                     externalId = externalId,
-                    snapshotId = snapshotId,
+                    snapshotId = snapshotId ?: link?.snapshotId,
+                    syncedAt = readAt,
                 )
             }
 
@@ -4068,16 +4117,35 @@ class SyncEngine constructor(
     }
 
     /**
-     * Save a playlist after a push: [change] on the row as it is NOW, with the flag
-     * cleared. [pushed] is the row the push read, possibly minutes ago: saving that
-     * one back would undo an edit made since, and its time, which is how the next
-     * sync knows about it. Such an edit keeps the flag.
+     * Save a playlist after a push: [change] on the row as it is NOW. [pushed] is the
+     * row the push read, possibly minutes ago: saving that one back would undo an edit
+     * made since, and its time, which is how the next sync knows about it. The
+     * `locallyModified` flag is left alone: this service has the edit, but the others
+     * may not, so only [clearLocallyModifiedFlags] clears it.
      */
     private suspend fun updateAfterPush(pushed: Playlist, change: (Playlist) -> Playlist) {
         val current = playlistDao.getById(pushed.id) ?: return
-        val editedSince = current.lastModified > pushed.lastModified
-        playlistDao.update(change(current).copy(locallyModified = editedSince && current.locallyModified))
+        playlistDao.update(change(current))
     }
+
+    /**
+     * Whether [playlist]'s copy on [providerId] lacks its tracks: never sent, or edited
+     * here (or pulled from its source) since they were. The flag alone can't say which
+     * copy is behind, since it stays up until all of them have the edit.
+     */
+    private suspend fun copyNeedsPush(playlist: Playlist, providerId: String): Boolean {
+        val sentAt = syncPlaylistLinkDao.selectForLink(playlist.id, providerId)?.syncedAt ?: return playlist.locallyModified
+        return sentAt == NEVER_SENT || (playlist.locallyModified && sentAt < playlist.lastModified)
+    }
+
+    /**
+     * The `sync_playlist_link.syncedAt` to save when a sync has seen the copy but sent
+     * it nothing: [checkedAt] (read before [playlist] was), unless it still needs a
+     * push. Moving the time then would read as the copy having the edit.
+     */
+    private suspend fun copySyncTime(playlist: Playlist, providerId: String, checkedAt: Long): Long =
+        if (!copyNeedsPush(playlist, providerId)) checkedAt
+        else syncPlaylistLinkDao.selectForLink(playlist.id, providerId)?.syncedAt ?: NEVER_SENT
 
     private suspend fun pullPlaylist(
         localPlaylist: Playlist,

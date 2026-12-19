@@ -591,7 +591,7 @@ class ListenBrainzPushShortCircuitTest {
 
         // Flag the row modified without touching its tracks.
         val current = h.playlistDao.getById("local-0")!!
-        h.playlistDao.update(current.copy(locallyModified = true, lastModified = 2_000L))
+        h.playlistDao.update(current.copy(locallyModified = true, lastModified = System.currentTimeMillis()))
 
         h.engine.syncAll()
 

@@ -340,7 +340,9 @@ class LibraryRepository(
 
     /** providerId -> when each push mirror was last synced (epoch ms), for the sync line (#898). */
     suspend fun getPlaylistMirrorSyncTimes(localPlaylistId: String): Map<String, Long> =
-        syncPlaylistLinkDao.selectForLocal(localPlaylistId).associate { it.providerId to it.syncedAt }
+        syncPlaylistLinkDao.selectForLocal(localPlaylistId)
+            .filter { it.syncedAt > 0 } // 0: a copy still waiting for its tracks
+            .associate { it.providerId to it.syncedAt }
 
     /** The provider a playlist is pulled from, for its page's source line (shared `PlaylistOrigin`). */
     suspend fun getPlaylistPullProvider(localPlaylistId: String): String? =
