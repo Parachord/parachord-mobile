@@ -12,7 +12,10 @@ package com.parachord.shared.sync
  * [computeNwayPropagationPlan], NwaySourceAuthority) so the dangerous logic is
  * unit-testable without a live provider or DB.
  *
- * STUB BODIES — replaced once the RED tests are watched failing (TDD).
+ * A 404 isn't proof on its own either: an outage can answer 404 for every
+ * playlist. So it counts only while the service is answering, which means one
+ * playlist from its own list ([controlFor]) has to exist when asked for
+ * (#1009, desktop parachord#1719 `serviceIsAnswering`).
  */
 object DeadMirrorReconcile {
 
@@ -26,15 +29,30 @@ object DeadMirrorReconcile {
         localExternalIds - bulkRemoteIds
 
     /**
-     * Of [suspected] mirrors, the ones CONFIRMED gone: the existence probe
-     * ([probeExists]: externalId -> still-exists?) returned an explicit `false`
-     * (definitive 404). A missing entry, or `true`, counts as "still exists" —
-     * conservative by contract: a transient/ambiguous/unavailable probe must
-     * NEVER trigger removal. This is the gate that stops a partial fetch from
-     * mass-deleting live playlists.
+     * Of [suspected] mirrors, the ones the service answered [RemotePresence.Gone]
+     * for. A missing entry, Exists or Unknown never counts: a transient or
+     * unavailable probe must not lead to a removal. Not yet proof: see [confirmedGone].
      */
-    fun confirmedGone(suspected: Set<String>, probeExists: Map<String, Boolean>): Set<String> =
-        suspected.filter { probeExists[it] == false }.toSet()
+    fun answeredGone(suspected: Set<String>, probe: Map<String, RemotePresence>): Set<String> =
+        suspected.filter { probe[it] == RemotePresence.Gone }.toSet()
+
+    /**
+     * The playlist from the service's own list ([listed]) to ask about before a 404
+     * is believed. One the user owns when there is one: Spotify answers 404 for its
+     * own editorial and algorithmic playlists, though it lists them. Null when the
+     * list is empty, and then nothing is confirmed. Desktop trusts an empty list,
+     * because it only marks a copy; here the copy is detached, so an empty answer
+     * during an outage would cost every one of them.
+     */
+    fun controlFor(listed: Collection<SyncedPlaylist>): String? =
+        (listed.firstOrNull { it.isOwned } ?: listed.firstOrNull())?.spotifyId
+
+    /**
+     * The mirrors to act on: [answeredGone], only when the [control] playlist
+     * clearly exists. [control] null means there was nothing to ask about.
+     */
+    fun confirmedGone(answeredGone: Set<String>, control: RemotePresence?): Set<String> =
+        if (control == RemotePresence.Exists) answeredGone else emptySet()
 
     /**
      * The per-playlist channel-override to WRITE when detaching a dead
@@ -59,4 +77,24 @@ object DeadMirrorReconcile {
      */
     fun overrideAfterDetach(effectiveChannels: Set<String>, deadProvider: String): Set<String> =
         effectiveChannels - deadProvider
+}
+
+/** What a service said when asked whether one playlist exists. */
+enum class RemotePresence {
+    /** It served the playlist. */
+    Exists,
+
+    /** It answered 404 for the playlist itself. */
+    Gone,
+
+    /** It couldn't say: an error, a rate limit, no sign-in, or no way to check. */
+    Unknown;
+
+    companion object {
+        fun fromStatus(status: Int): RemotePresence = when (status) {
+            in 200..299 -> Exists
+            404 -> Gone
+            else -> Unknown
+        }
+    }
 }

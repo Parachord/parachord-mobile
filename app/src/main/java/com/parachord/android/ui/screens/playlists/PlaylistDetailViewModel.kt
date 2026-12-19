@@ -46,6 +46,7 @@ class PlaylistDetailViewModel constructor(
     private val syncPlaylistLinkDao: SyncPlaylistLinkDao,
     private val syncPlaylistSourceDao: com.parachord.shared.db.dao.SyncPlaylistSourceDao,
     private val linkUpdater: com.parachord.shared.playlist.PlaylistLinkUpdater,
+    private val syncSourceDao: com.parachord.shared.db.dao.SyncSourceDao,
 ) : ViewModel() {
 
     companion object {
@@ -191,6 +192,10 @@ class PlaylistDetailViewModel constructor(
                     lastModified = now,
                     locallyModified = hasOtherMirrors,
                 ))
+                // The source has these tracks, so the next sync doesn't read them
+                // as an edit made here (SyncEngine.hasRealLocalEdits, #693).
+                syncSourceDao.get(playlistId, "playlist", SpotifySyncProvider.PROVIDER_ID)
+                    ?.let { syncSourceDao.insert(it.copy(syncedAt = now)) }
 
                 _hasRemoteUpdate.value = false
                 Log.d(TAG, "Pulled ${remoteTracks.size} tracks from Spotify playlist $spotifyId")

@@ -120,6 +120,52 @@ class SpotifyPullMirrorGuardTest {
         assertEquals("listenbrainz", sourceDao.selectForLocal(id)?.providerId)
     }
 
+    /** Spotify's own pass (it doesn't share the other providers' helper): #693 and #1009. */
+    @Test
+    fun `a playlist deleted on Spotify is kept — and an outage's 404s change nothing`() = runBlocking {
+        for (outage in listOf(false, true)) {
+            val mock = MockEngine { req ->
+                val path = req.url.encodedPath
+                val headers = headersOf(HttpHeaders.ContentType, "application/json")
+                if (path == "/v1/playlists/gone" || (outage && path == "/v1/playlists/live")) {
+                    return@MockEngine respond("""{"error":{"status":404}}""", HttpStatusCode.NotFound, headers)
+                }
+                val body = when {
+                    path == "/v1/me" -> """{"id":"me","display_name":"Me"}"""
+                    path == "/v1/me/playlists" ->
+                        """{"items":[{"id":"live","name":"Live","owner":{"id":"me"},"collaborative":false,""" +
+                            """"snapshot_id":"s1","tracks":{"total":0}}],"total":1,"offset":0,"limit":50}"""
+                    else -> """{"items":[],"total":0,"offset":0,"limit":100}"""
+                }
+                respond(body, HttpStatusCode.OK, headers)
+            }
+            val spotify = SpotifySyncProvider(SpotifyClient(HttpClient(mock) { install(ContentNegotiation) { json(json) } }, auth))
+            val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ParachordDb.Schema.create(it) }
+            val db = ParachordDb(driver)
+            val playlistDao = PlaylistDao(db)
+            val playlistTrackDao = PlaylistTrackDao(db)
+            val syncSourceDao = SyncSourceDao(db)
+            playlistDao.insert(Playlist(id = "spotify-gone", name = "Gone", trackCount = 1, createdAt = 1, updatedAt = 1, spotifyId = "gone"))
+            playlistTrackDao.insertAll(listOf(PlaylistTrack(playlistId = "spotify-gone", position = 0, trackTitle = "Song", trackArtist = "Artist")))
+            syncSourceDao.insert(com.parachord.shared.model.SyncSource(itemId = "spotify-gone", itemType = "playlist",
+                providerId = "spotify", externalId = "gone", syncedAt = 1))
+            val engine = SyncEngine(
+                db = db, driver = driver, trackDao = TrackDao(db, driver), albumDao = AlbumDao(db), artistDao = ArtistDao(db),
+                playlistDao = playlistDao, playlistTrackDao = playlistTrackDao, syncSourceDao = syncSourceDao,
+                syncPlaylistLinkDao = SyncPlaylistLinkDao(db), syncPlaylistSourceDao = SyncPlaylistSourceDao(db),
+                syncPlaylistBaselineDao = SyncPlaylistBaselineDao(db), syncPlaylistNwayDao = SyncPlaylistNwayDao(db),
+                trackProviderIdCacheDao = TrackProviderIdCacheDao(db), settingsStore = Settings(),
+                providers = listOf(spotify), tombstones = TrackTombstoneService(InMemoryTombstoneStore()),
+            )
+            assertTrue(engine.syncAll().success)
+
+            assertTrue("kept (outage=$outage)", playlistDao.getById("spotify-gone") != null)
+            assertEquals(1, playlistTrackDao.getByPlaylistIdSync("spotify-gone").size)
+            assertEquals("still synced only if it may exist (outage=$outage)", outage,
+                syncSourceDao.get("spotify-gone", "playlist", "spotify") != null)
+        }
+    }
+
     /** #852: the source's own cover comes back over a mosaic, and stock art gives the mosaic back. */
     @Test
     fun `a Spotify playlist's own cover replaces the mosaic made from it`() = runBlocking {

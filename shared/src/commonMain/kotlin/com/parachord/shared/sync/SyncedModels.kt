@@ -56,4 +56,7 @@ data class SyncedPlaylist(
     /** Can the user write to this playlist on this provider (owned OR
      *  collaborative)? Drives push/mirror candidacy (#269). Default true. */
     val writable: Boolean = true,
+    /** The service's own playlist (Spotify's Discover Weekly, Daily Mix): an edit
+     *  here can never reach it, so the service's version always wins. */
+    val sourceOnly: Boolean = false,
 )
