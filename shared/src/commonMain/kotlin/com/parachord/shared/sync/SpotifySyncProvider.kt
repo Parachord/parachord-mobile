@@ -18,6 +18,7 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.platform.Log
 import com.parachord.shared.platform.currentTimeMillis
 import io.ktor.client.call.body
+import io.ktor.client.statement.HttpResponse
 import io.ktor.http.isSuccess
 import kotlinx.datetime.Instant
 
@@ -109,6 +110,18 @@ class SpotifySyncProvider(
         } catch (e: ReauthRequiredException) {
             throw IllegalStateException("Spotify session expired. Reconnect Spotify in Settings.")
         }
+    }
+
+    /**
+     * The snapshot a track write answers with. Throws when Spotify refused the write
+     * (the client doesn't throw for an error status), as the other services do:
+     * taken for a success, the sync would count the edit as sent.
+     */
+    private suspend fun writtenSnapshot(response: HttpResponse): String? {
+        if (!response.status.isSuccess()) {
+            throw IllegalStateException("Spotify refused the playlist write: HTTP ${response.status.value}")
+        }
+        return response.body<SpSnapshotResponse>().snapshotId
     }
 
     /** Lenient ISO-8601 parse to epoch millis using kotlinx-datetime. */
@@ -455,9 +468,7 @@ class SpotifySyncProvider(
             } else {
                 withRetry { spotifyClient.addPlaylistTracks(externalPlaylistId, SpUrisRequest(chunk)) }
             }
-            if (response.status.isSuccess()) {
-                snapshotId = response.body<SpSnapshotResponse>().snapshotId
-            }
+            snapshotId = writtenSnapshot(response)
         }
 
         return snapshotId
@@ -478,9 +489,7 @@ class SpotifySyncProvider(
         var snapshotId: String? = null
         externalTrackIds.chunked(PLAYLIST_TRACK_BATCH_SIZE).forEach { chunk ->
             val response = withRetry { spotifyClient.addPlaylistTracks(externalPlaylistId, SpUrisRequest(chunk)) }
-            if (response.status.isSuccess()) {
-                snapshotId = response.body<SpSnapshotResponse>().snapshotId
-            }
+            snapshotId = writtenSnapshot(response)
         }
         return snapshotId
     }
@@ -504,9 +513,7 @@ class SpotifySyncProvider(
                     SpTracksUriRefRequest(chunk.map { SpUriRef(it) }),
                 )
             }
-            if (response.status.isSuccess()) {
-                snapshotId = response.body<SpSnapshotResponse>().snapshotId
-            }
+            snapshotId = writtenSnapshot(response)
         }
         return snapshotId
     }

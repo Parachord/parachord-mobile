@@ -88,11 +88,29 @@ class SourceEditsSurviveTest {
             playlistDao.update(playlistDao.getById(ID)!!.copy(lastModified = now, updatedAt = now, locallyModified = true))
         }
 
+        /** A playlist made here, already on each of [services] as "ext1". */
+        suspend fun seedLocal(vararg services: String) {
+            playlistDao.insert(Playlist(id = LOCAL, name = "Mine", trackCount = 1, createdAt = 1_000L, updatedAt = 1_000L,
+                lastModified = 9_000L, locallyModified = true))
+            playlistTrackDao.insertAll(listOf(track("Edited").copy(playlistId = LOCAL)))
+            for (service in services) mirror(LOCAL, service)
+        }
+
+        /** [playlistId]'s copy on [service], last sent at 5,000. */
+        suspend fun mirror(playlistId: String, service: String) {
+            linkDao.upsertWithSnapshot(localPlaylistId = playlistId, providerId = service, externalId = "ext1",
+                snapshotId = "snap-1", syncedAt = 5_000L)
+            syncSourceDao.insert(SyncSource(itemId = playlistId, itemType = "playlist", providerId = service,
+                externalId = "ext1", syncedAt = 5_000L))
+        }
+
         suspend fun titles() = playlistTrackDao.getByPlaylistIdSync(ID).map { it.trackTitle }
     }
 
     private companion object {
         const val ID = "applemusic-ext1"
+        const val LOCAL = "local-1"
+        const val LB_ID = "listenbrainz-lb1"
         fun track(title: String) = PlaylistTrack(playlistId = ID, position = 0, trackTitle = title,
             trackArtist = "Artist", trackAppleMusicId = "am-$title", trackRecordingMbid = "mbid-$title")
     }
@@ -103,6 +121,12 @@ class SourceEditsSurviveTest {
         var snapshot = "snap-1"
         var refusesWrites = false
         var sourceOnly = false
+        /** The user's own playlist, even while writes to it fail. */
+        var owned = false
+        /** What a create made, listed from then on, as the service would. */
+        var created: String? = null
+        /** Answers with the tracks it was last sent, as the service would. */
+        var echoes = false
         var attempts = 0
         val sent = mutableListOf<List<String>>()
         /** Runs while the service is being talked to, when an edit can land. */
@@ -110,8 +134,12 @@ class SourceEditsSurviveTest {
         var duringWrite: suspend () -> Unit = {}
 
         override suspend fun fetchPlaylists(onProgress: ((Int, Int) -> Unit)?): List<SyncedPlaylist> =
-            if (!lists) emptyList() else listOf(SyncedPlaylist(entity = Playlist(id = "$id-ext1", name = "Mix"),
-                spotifyId = "ext1", snapshotId = snapshot, trackCount = 1, isOwned = !refusesWrites, sourceOnly = sourceOnly))
+            listOfNotNull(
+                if (!lists) null else SyncedPlaylist(entity = Playlist(id = "$id-ext1", name = "Mix"),
+                    spotifyId = "ext1", snapshotId = snapshot, trackCount = 1, isOwned = owned || !refusesWrites, sourceOnly = sourceOnly),
+                created?.let { SyncedPlaylist(entity = Playlist(id = "$id-new", name = it),
+                    spotifyId = "$id-new".removePrefix("$id-"), snapshotId = null, trackCount = 0, isOwned = true) },
+            )
 
         override suspend fun replacePlaylistTracks(externalPlaylistId: String, externalTrackIds: List<String>): String? {
             attempts++
@@ -123,10 +151,15 @@ class SourceEditsSurviveTest {
 
         override suspend fun fetchPlaylistTracks(externalPlaylistId: String): List<PlaylistTrack> {
             duringFetch()
+            if (externalPlaylistId == "new") return emptyList()
+            if (echoes && sent.isNotEmpty()) return sent.last().map { track(it.substringAfter("-")) }
             return listOf(track("Remote $snapshot"))
         }
         override suspend fun getPlaylistSnapshotId(externalPlaylistId: String): String? = snapshot
-        override suspend fun createPlaylist(name: String, description: String?) = RemoteCreated(externalId = "$id-new", snapshotId = null)
+        override suspend fun createPlaylist(name: String, description: String?): RemoteCreated {
+            created = name
+            return RemoteCreated(externalId = "new", snapshotId = null)
+        }
         override suspend fun updatePlaylistDetails(externalPlaylistId: String, name: String?, description: String?) {}
         override suspend fun deletePlaylist(externalPlaylistId: String): DeleteResult = DeleteResult.Success
     }
@@ -266,5 +299,87 @@ class SourceEditsSurviveTest {
             assertEquals(listOf("Remote snap-$n"), h.titles())
         }
         assertEquals(0, am.attempts)
+    }
+
+    // ── The same for a playlist's other services ──
+
+    /** A playlist pulled from ListenBrainz, edited here, with a copy on Apple Music. */
+    private suspend fun Harness.seedWithAppleMusicCopy() {
+        playlistDao.insert(Playlist(id = LB_ID, name = "Mix", trackCount = 1, createdAt = 1_000L, updatedAt = 1_000L,
+            lastModified = 9_000L, locallyModified = true))
+        playlistTrackDao.insertAll(listOf(track("Edited").copy(playlistId = LB_ID)))
+        syncSourceDao.insert(SyncSource(itemId = LB_ID, itemType = "playlist", providerId = "listenbrainz",
+            externalId = "ext1", syncedAt = 5_000L))
+        sourceDao.upsert(localPlaylistId = LB_ID, providerId = "listenbrainz", externalId = "ext1",
+            snapshotId = "snap-1", ownerId = null, syncedAt = 5_000L)
+        linkDao.upsertWithSnapshot(localPlaylistId = LB_ID, providerId = "listenbrainz", externalId = "ext1", snapshotId = "snap-1")
+        mirror(LB_ID, "applemusic")
+    }
+
+    @Test
+    fun `an edit a copy refused is sent to it again`() = runBlocking {
+        val am = Provider("applemusic").apply { refusesWrites = true; owned = true }
+        val lb = Provider("listenbrainz")
+        val h = Harness(listOf(am, lb), FakeSettings(setOf("applemusic", "listenbrainz")))
+        h.seedWithAppleMusicCopy()
+        h.sync()
+        assertEquals("the source got it", 1, lb.sent.size)
+
+        am.refusesWrites = false
+        h.sync()
+        assertEquals(listOf(listOf("am-Edited")), am.sent)
+
+        // Both have it: nothing more is sent.
+        h.sync()
+        assertEquals(1, am.sent.size)
+        assertEquals(1, lb.sent.size)
+        assertEquals(false, h.playlistDao.getById(LB_ID)!!.locallyModified)
+    }
+
+    @Test
+    fun `a copy that keeps refusing doesn't make the others take the edit again`() = runBlocking {
+        val am = Provider("applemusic")
+        val lb = Provider("listenbrainz").apply { refusesWrites = true; owned = true }
+        val h = Harness(listOf(am, lb), FakeSettings(setOf("applemusic", "listenbrainz")))
+        h.seedLocal("applemusic", "listenbrainz")
+
+        repeat(3) { h.sync() }
+
+        assertEquals("Apple Music got it once", 1, am.sent.size)
+        assertTrue("the other is tried each sync", lb.attempts >= 3)
+    }
+
+    @Test
+    fun `an edit reaches every copy — not just the first`() = runBlocking {
+        val am = Provider("applemusic")
+        val lb = Provider("listenbrainz").apply { echoes = true }
+        val h = Harness(listOf(lb, am), FakeSettings(setOf("applemusic", "listenbrainz")))
+        h.seedLocal("applemusic", "listenbrainz")
+        // Pulled from a service that isn't syncing now, so only the push loop sends it.
+        h.sourceDao.upsert(localPlaylistId = LOCAL, providerId = "tidal", externalId = "t1",
+            snapshotId = null, ownerId = null, syncedAt = 5_000L)
+
+        repeat(2) { h.sync() }
+
+        assertEquals(1, lb.sent.size)
+        assertEquals(1, am.sent.size)
+    }
+
+    @Test
+    fun `a new copy whose tracks didn't arrive never replaces the playlist — and is filled later`() = runBlocking {
+        val am = Provider("applemusic", lists = false).apply { refusesWrites = true }
+        val h = Harness(listOf(am), FakeSettings(setOf("applemusic")))
+        h.seedLocal()
+
+        h.sync()
+        assertEquals("the copy was made", "Mine", am.created)
+        h.sync()
+        assertEquals("the playlist keeps its tracks", listOf("Edited"),
+            h.playlistTrackDao.getByPlaylistIdSync(LOCAL).map { it.trackTitle })
+        assertEquals("and stays one playlist", listOf(LOCAL), h.playlistDao.getAllSync().map { it.id })
+
+        am.refusesWrites = false
+        h.sync()
+        assertEquals(listOf(listOf("am-Edited")), am.sent)
     }
 }

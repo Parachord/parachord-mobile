@@ -120,6 +120,63 @@ class SpotifyPullMirrorGuardTest {
         assertEquals("listenbrainz", sourceDao.selectForLocal(id)?.providerId)
     }
 
+    /** The push loop leaves out a playlist that has a Spotify id, so the pull pass sends the edit. */
+    @Test
+    fun `an edit to a ListenBrainz playlist reaches its Spotify copy — once Spotify takes it`() = runBlocking {
+        val writes = mutableListOf<String>()
+        var refuses = true
+        val mock = MockEngine { req ->
+            val path = req.url.encodedPath
+            if (req.method != HttpMethod.Get) {
+                if (refuses) return@MockEngine respond("""{"error":{"status":403}}""", HttpStatusCode.Forbidden,
+                    headersOf(HttpHeaders.ContentType, "application/json"))
+                writes += "${req.method.value} $path"
+            }
+            val body = when {
+                req.method != HttpMethod.Get -> """{"snapshot_id":"snap-2"}"""
+                path == "/v1/me" -> """{"id":"me","display_name":"Me"}"""
+                path == "/v1/me/playlists" ->
+                    """{"items":[{"id":"copy","name":"Mix","owner":{"id":"me"},"collaborative":false,""" +
+                        """"snapshot_id":"snap-1","tracks":{"total":1}}],"total":1,"offset":0,"limit":50}"""
+                else -> """{"items":[],"total":0,"offset":0,"limit":100}"""
+            }
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val spotify = SpotifySyncProvider(SpotifyClient(HttpClient(mock) { install(ContentNegotiation) { json(json) } }, auth))
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ParachordDb.Schema.create(it) }
+        val db = ParachordDb(driver)
+        val playlistDao = PlaylistDao(db)
+        val playlistTrackDao = PlaylistTrackDao(db)
+        val syncSourceDao = SyncSourceDao(db)
+        val sourceDao = SyncPlaylistSourceDao(db)
+        val linkDao = SyncPlaylistLinkDao(db)
+        val id = "listenbrainz-abc"
+        playlistDao.insert(Playlist(id = id, name = "Mix", trackCount = 1, createdAt = 1, updatedAt = 1,
+            spotifyId = "copy", lastModified = 9_000, locallyModified = true))
+        playlistTrackDao.insertAll(listOf(PlaylistTrack(playlistId = id, position = 0, trackTitle = "Song",
+            trackArtist = "Artist", trackSpotifyUri = "spotify:track:t1", trackSpotifyId = "t1")))
+        sourceDao.upsert(localPlaylistId = id, providerId = "listenbrainz", externalId = "abc", snapshotId = null, ownerId = null)
+        linkDao.upsertWithSnapshot(id, "spotify", "copy", "snap-1", syncedAt = 5_000)
+        syncSourceDao.insert(com.parachord.shared.model.SyncSource(itemId = id, itemType = "playlist",
+            providerId = "spotify", externalId = "copy", syncedAt = 5_000))
+        val engine = SyncEngine(
+            db = db, driver = driver, trackDao = TrackDao(db, driver), albumDao = AlbumDao(db), artistDao = ArtistDao(db),
+            playlistDao = playlistDao, playlistTrackDao = playlistTrackDao, syncSourceDao = syncSourceDao,
+            syncPlaylistLinkDao = linkDao, syncPlaylistSourceDao = sourceDao,
+            syncPlaylistBaselineDao = SyncPlaylistBaselineDao(db), syncPlaylistNwayDao = SyncPlaylistNwayDao(db),
+            trackProviderIdCacheDao = TrackProviderIdCacheDao(db), settingsStore = Settings(push = true),
+            providers = listOf(spotify), tombstones = TrackTombstoneService(InMemoryTombstoneStore()),
+        )
+
+        assertTrue(engine.syncAll().success)
+        assertTrue("a refused write isn't taken for sent", playlistDao.getById(id)!!.locallyModified)
+        refuses = false
+        repeat(2) { assertTrue(engine.syncAll().success) }
+
+        assertEquals("sent once: $writes", 1, writes.count { it.startsWith("PUT") && "/playlists/copy" in it })
+        assertEquals(false, playlistDao.getById(id)!!.locallyModified)
+    }
+
     /** Spotify's own pass (it doesn't share the other providers' helper): #693 and #1009. */
     @Test
     fun `a playlist deleted on Spotify is kept — and an outage's 404s change nothing`() = runBlocking {
@@ -314,14 +371,17 @@ class SpotifyPullMirrorGuardTest {
         }
     }
 
-    private class Settings(private val channels: Map<String, Set<String>> = emptyMap()) : SyncSettingsProvider {
+    private class Settings(
+        private val channels: Map<String, Set<String>> = emptyMap(),
+        private val push: Boolean = false,
+    ) : SyncSettingsProvider {
         override suspend fun getSyncSettings() = SyncSettings(
             enabled = true,
             syncTracks = false,
             syncAlbums = false,
             syncArtists = false,
             syncPlaylists = true,
-            pushLocalPlaylists = false,
+            pushLocalPlaylists = push,
         )
         override suspend fun getEnabledSyncProviders() = setOf(SpotifySyncProvider.PROVIDER_ID)
         override suspend fun getSyncCollectionsForProvider(providerId: String) =
