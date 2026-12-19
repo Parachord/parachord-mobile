@@ -2343,6 +2343,77 @@ class IosContainer private constructor() {
     suspend fun carListenAlongFriend(id: String): com.parachord.shared.model.Friend? =
         carBrowse.listenAlongFriend(id)
 
+    // ── Siri (#932) ────────────────────────────────────────────────────
+    // "Play X on Parachord": Siri asks what the words mean, then plays it. The
+    // same CarVoice as Android's voice play.
+
+    private val carVoice by lazy {
+        com.parachord.shared.car.CarVoice(
+            search = { query, limit -> resolverSearch.search(query, limit) },
+            artistTopSongs = { name -> catalogQueues.artistPlay(name) },
+            album = { title, artist -> catalogQueues.album(title, artist) },
+            songs = { collectionRepository.awaitSongs() },
+            playlists = { playlistDao.getAllSync() },
+            playlistPlay = { id -> carBrowse.playRequest(com.parachord.shared.car.CarIds.playlistPlay(id)) },
+            searchWaitMs = com.parachord.shared.car.SIRI_FIND_WAIT_MS,
+            answerWaitMs = com.parachord.shared.car.SIRI_FIND_WAIT_MS,
+        )
+    }
+
+    /** What Siri's request means. [id] comes back to [siriPlayRequest]; both null when nothing was found. */
+    data class IosSiriMatch(
+        val id: String?,
+        val match: com.parachord.shared.car.CarVoiceMatch?,
+        /** The app couldn't answer (offline, slow), which isn't the same as a miss. */
+        val notReady: Boolean,
+    )
+
+    @Throws(Throwable::class)
+    suspend fun siriMatch(
+        name: String?,
+        artist: String?,
+        album: String?,
+        kind: com.parachord.shared.car.SiriMediaKind,
+        currentTrack: com.parachord.shared.model.Track?,
+    ): IosSiriMatch {
+        fun found(m: com.parachord.shared.car.CarVoiceMatch) =
+            IosSiriMatch(com.parachord.shared.car.carVoiceMatchId(m), m, notReady = false)
+
+        val request = com.parachord.shared.car.siriVoiceRequest(name, artist, album, kind, appName = "Parachord")
+        return when (com.parachord.shared.car.carVoicePlan(request, hasCurrentTrack = currentTrack != null)) {
+            com.parachord.shared.car.CarVoicePlan.RESUME_CURRENT -> found(
+                com.parachord.shared.car.CarVoiceMatch(
+                    com.parachord.shared.car.CarVoiceKind.RESUME, currentTrack?.title.orEmpty(), currentTrack?.artist,
+                ),
+            )
+            com.parachord.shared.car.CarVoicePlan.COLLECTION_RADIO -> found(
+                com.parachord.shared.car.CarVoiceMatch(
+                    com.parachord.shared.car.CarVoiceKind.COLLECTION_RADIO, com.parachord.shared.home.HomeCopy.COLLECTION_RADIO,
+                ),
+            )
+            com.parachord.shared.car.CarVoicePlan.SEARCH -> when (val answer = carVoice.match(request)) {
+                is com.parachord.shared.car.CarVoiceMatchAnswer.Found -> found(answer.match)
+                com.parachord.shared.car.CarVoiceMatchAnswer.NotFound -> IosSiriMatch(null, null, notReady = false)
+                com.parachord.shared.car.CarVoiceMatchAnswer.NotReady -> IosSiriMatch(null, null, notReady = true)
+            }
+        }
+    }
+
+    fun siriMatchFor(id: String): com.parachord.shared.car.CarVoiceMatch? = com.parachord.shared.car.carVoiceMatchOrNull(id)
+
+    /** What [id] plays, or null when it has nothing. */
+    @Throws(Throwable::class)
+    suspend fun siriPlayRequest(id: String, shuffle: Boolean): com.parachord.shared.car.CarPlayRequest? {
+        val match = siriMatchFor(id) ?: return null
+        val request = when (match.kind) {
+            // Carrying on with a queue that has gone since plays the Collection, as with none.
+            com.parachord.shared.car.CarVoiceKind.RESUME, com.parachord.shared.car.CarVoiceKind.COLLECTION_RADIO ->
+                carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO)
+            else -> carVoice.play(match)
+        }
+        return request?.let { com.parachord.shared.car.siriShuffled(it, shuffle) }
+    }
+
     /** What tapping [id] plays, or null when there's nothing (an id gone stale). */
     @Throws(Throwable::class)
     suspend fun carPlayRequest(id: String): com.parachord.shared.car.CarPlayRequest? =

@@ -3314,14 +3314,18 @@ final class QueuePlaybackCoordinator {
     }
 
     /// Insert a track right after the current one (context-menu "Play Next").
-    func playNext(_ track: Track) {
-        queueManager.insertNext(tracks: [track])
+    func playNext(_ track: Track) { playNext([track]) }
+
+    func playNext(_ tracks: [Track]) {
+        queueManager.insertNext(tracks: tracks)
         syncSnapshot()
     }
 
     /// Append a track to the end of the queue (context-menu "Add to Queue").
-    func addToQueue(_ track: Track) {
-        queueManager.addToQueue(tracks: [track])
+    func addToQueue(_ track: Track) { addToQueue([track]) }
+
+    func addToQueue(_ tracks: [Track]) {
+        queueManager.addToQueue(tracks: tracks)
         syncSnapshot()
     }
 

@@ -3,6 +3,7 @@ import Shared
 
 @main
 struct ParachordApp: App {
+    // Siri's play requests arrive at an app delegate (#932). It does no start-up work.
     @UIApplicationDelegateAdaptor(SiriAppDelegate.self) private var siriDelegate
 
     // NOTE: deliberately NO container init() work. Touching IosContainer.companion.shared
