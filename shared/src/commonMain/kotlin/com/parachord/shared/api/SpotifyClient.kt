@@ -1,5 +1,6 @@
 package com.parachord.shared.api
 
+import com.parachord.shared.sync.RemotePresence
 import com.parachord.shared.api.auth.AuthCredential
 import com.parachord.shared.api.auth.AuthRealm
 import com.parachord.shared.api.auth.AuthTokenProvider
@@ -433,25 +434,25 @@ class SpotifyClient(
         }
 
     /**
-     * Targeted existence probe for the dead-mirror reconcile. GETs the playlist
-     * (minimal `fields=id`) and maps the HTTP status to exists/gone WITHOUT
-     * parsing the body or throwing. Routed through the rate-limit gate so it
-     * honors the account-wide cooldown. CONSERVATIVE by contract
-     * ([com.parachord.shared.sync.SyncProvider.remotePlaylistExists]): ONLY a
-     * definitive 404 returns `false`; a 429 / auth / transport error — or an
-     * active-cooldown short-circuit — returns `true`, so a wrongly-cleared link
-     * can never recreate a still-live remote as a duplicate.
+     * Targeted existence probe for the dead-mirror reconcile
+     * ([com.parachord.shared.sync.SyncProvider.remotePlaylistPresence]). GETs the
+     * playlist (minimal `fields=id`) and maps the HTTP status WITHOUT parsing the
+     * body or throwing. Routed through the rate-limit gate so it honors the
+     * account-wide cooldown. A 2xx is Exists, a 404 is Gone, and everything else
+     * (a 429, auth, a transport error, an active cooldown) is Unknown.
      */
-    suspend fun playlistExists(playlistId: String): Boolean = try {
+    suspend fun playlistPresence(playlistId: String): RemotePresence = try {
         gate.withPermit(exceptionFactory = { SpotifyRateLimitedException(it) }) {
             val response: HttpResponse = httpClient.get("$BASE/v1/playlists/$playlistId") {
                 applyAuth(this); parameter("fields", "id")
             }
             gate.handleResponse(response) { SpotifyRateLimitedException(it) }
-            response.status.value != 404
+            RemotePresence.fromStatus(response.status.value)
         }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
-        true
+        RemotePresence.Unknown
     }
 
     suspend fun getCurrentUser(): SpUser =

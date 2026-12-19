@@ -37,6 +37,9 @@ class SpotifySyncProvider(
     private val spotifyClient: SpotifyClient,
 ) : SyncProvider {
     companion object {
+        /** The owner of the playlists Spotify makes itself (Discover Weekly, Daily Mix). */
+        private const val SPOTIFY_OWNER_ID = "spotify"
+
         private const val TAG = "SpotifySyncProvider"
         const val PROVIDER_ID = "spotify"
         /** This service's place in the playlist source rule's order ([PlaylistSourceRule], desktop's `playlistRules.sourceRank`). */
@@ -313,6 +316,7 @@ class SpotifySyncProvider(
                         trackCount = playlist.tracks?.total ?: 0,
                         isOwned = owned,
                         writable = writable,
+                        sourceOnly = playlist.owner?.id == SPOTIFY_OWNER_ID,
                     ))
                 }
             }
@@ -378,15 +382,12 @@ class SpotifySyncProvider(
     }
 
     /**
-     * Targeted existence probe for the dead-mirror reconcile. Spotify otherwise
-     * inherits [SyncProvider.remotePlaylistExists]'s `= true` default, so a
-     * deleted Spotify mirror is never detected gone. [SpotifyClient.playlistExists]
-     * carries the conservative contract: ONLY a definitive 404 returns `false`;
-     * a 429 / auth / transport error (or an active rate-limit cooldown) returns
-     * `true`, so a wrongly-cleared link can't recreate a still-live remote.
+     * Targeted existence probe for the dead-mirror reconcile
+     * ([SpotifyClient.playlistPresence]): only a definitive 404 is Gone, and a 429,
+     * an auth or transport error, or an active rate-limit cooldown is Unknown.
      */
-    override suspend fun remotePlaylistExists(externalPlaylistId: String): Boolean =
-        spotifyClient.playlistExists(externalPlaylistId)
+    override suspend fun remotePlaylistPresence(externalPlaylistId: String): RemotePresence =
+        spotifyClient.playlistPresence(externalPlaylistId)
 
     // ── Write operations ─────────────────────────────────────────
 

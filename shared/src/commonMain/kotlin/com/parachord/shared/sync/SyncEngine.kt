@@ -608,46 +608,99 @@ class SyncEngine constructor(
         axis in settingsStore.getSyncCollectionsForProvider(providerId)
 
     /**
-     * Probe-confirm which of [candidateExternalIds] are DEFINITELY gone after a
-     * pull. A mirror absent from the provider's just-fetched [fullRemoteIds] is
-     * only a SUSPECT — the fetch may have been partial (a mid-pagination timeout,
-     * an API truncation), and treating absence as deletion would mass-delete live
-     * playlists. Each suspect is verified with a targeted
-     * [SyncProvider.remotePlaylistExists] 404 probe; a transient/partial fetch
-     * yields an EMPTY result (the safety gate). Only suspects are probed, so a
-     * clean sync costs zero extra requests. See [DeadMirrorReconcile].
+     * Which of [candidateExternalIds] are DEFINITELY gone from [provider]. Every
+     * caller that removes, detaches or clears a mirror goes through here.
+     *
+     * A mirror absent from the provider's just-fetched list ([listed], plus
+     * [knownToExist]: playlists this sync fetched by id) is only a SUSPECT, since
+     * the fetch may have been partial. Each suspect is asked about
+     * ([SyncProvider.remotePlaylistPresence]). And when one answers 404, one
+     * playlist the list DOES hold is asked about too, last, so an outage that
+     * began during the checks is caught: unless it clearly exists, the 404s mean
+     * nothing and none is acted on (#1009). Only suspects are asked about, and the
+     * extra request is made only after a 404, so a clean sync costs none. The rules
+     * are [DeadMirrorReconcile]'s.
      */
     private suspend fun confirmedGoneMirrors(
         provider: SyncProvider,
         candidateExternalIds: Set<String>,
-        fullRemoteIds: Set<String>,
+        listed: Collection<SyncedPlaylist>,
+        knownToExist: Set<String> = emptySet(),
     ): Set<String> {
-        val suspected = DeadMirrorReconcile.suspectedGone(candidateExternalIds, fullRemoteIds)
+        val suspected = DeadMirrorReconcile.suspectedGone(
+            candidateExternalIds, listed.map { it.spotifyId }.toSet() + knownToExist,
+        )
         if (suspected.isEmpty()) return emptySet()
         // Mass-disappearance floor (workstream B): if an implausible number of
         // mirrors vanished from a single fetch, that's almost certainly a
         // partial/failed fetch — refuse to act AND skip the probe storm. A
         // genuine bulk deletion stays a per-device manual action; under-removing
-        // is always safer than mass-deleting live playlists.
+        // is always safer than mass-detaching live playlists.
         if (suspected.size > DEAD_MIRROR_MASS_FLOOR) {
             Log.w(TAG, "dead-mirror: ${provider.id} — ${suspected.size} mirror(s) absent (> floor $DEAD_MIRROR_MASS_FLOOR); treating as a partial fetch, skipping reconcile")
             return emptySet()
         }
-        val probe = HashMap<String, Boolean>(suspected.size)
-        for (ext in suspected) {
-            probe[ext] = try {
-                provider.remotePlaylistExists(ext)
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                true // a failed probe is NOT proof of deletion — bias toward "exists"
-            }
-        }
-        val gone = DeadMirrorReconcile.confirmedGone(suspected, probe)
-        if (gone.isNotEmpty()) {
+        val answered = DeadMirrorReconcile.answeredGone(suspected, suspected.associateWith { remotePresence(provider, it) })
+        if (answered.isEmpty()) return emptySet()
+        val control = DeadMirrorReconcile.controlFor(listed)?.let { remotePresence(provider, it) }
+        val gone = DeadMirrorReconcile.confirmedGone(answered, control)
+        if (gone.isEmpty()) {
+            Log.w(TAG, "dead-mirror: ${provider.id} — ${answered.size} mirror(s) answered 404, but a playlist it lists " +
+                "didn't clearly exist (${control ?: "nothing listed"}); acting on none")
+        } else {
             Log.w(TAG, "dead-mirror: ${provider.id} — ${gone.size}/${suspected.size} suspected mirror(s) confirmed GONE (404)")
         }
         return gone
+    }
+
+    /** [SyncProvider.remotePlaylistPresence], with a thrown check read as Unknown. */
+    private suspend fun remotePresence(provider: SyncProvider, externalId: String): RemotePresence = try {
+        provider.remotePlaylistPresence(externalId)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        RemotePresence.Unknown
+    }
+
+    /**
+     * Stop syncing a playlist with a service whose copy is gone: drop the link and
+     * the N-way token, and write a channel override without [providerId], which
+     * hides its icon and keeps the push loop from making the copy again. The
+     * playlist and its other mirrors stay. The override is seeded from the
+     * EFFECTIVE channels, read before the link goes, so a service the user turned
+     * off isn't turned back on ([DeadMirrorReconcile.overrideAfterDetach]). The
+     * link is dropped first: if writing the override fails, the next sync sees the
+     * missing link rather than an override hiding an orphan.
+     */
+    private suspend fun detachMirror(localPlaylistId: String, providerId: String) {
+        val effective = getPlaylistMirrors(localPlaylistId).keys.toSet()
+        syncPlaylistLinkDao.deleteForLink(localPlaylistId, providerId)
+        syncPlaylistNwayDao.deleteForLink(localPlaylistId, providerId)
+        settingsStore.setPlaylistChannels(localPlaylistId, DeadMirrorReconcile.overrideAfterDetach(effective, providerId))
+    }
+
+    /**
+     * Playlists synced from [provider] whose remote is confirmed gone ([goneIds])
+     * stop syncing with it and stay here, tracks and all (#693, as desktop). The
+     * person may have deleted the remote to tidy up, or something else did; either
+     * way the list here may be the only one left. Hosted XSPF and `local-*`
+     * playlists are skipped: the service only held a copy, and the push loop
+     * detaches that.
+     */
+    private suspend fun keepPlaylistsWithGoneSource(
+        provider: SyncProvider,
+        localSources: List<SyncSource>,
+        goneIds: Set<String>,
+    ) {
+        for (source in localSources) {
+            if (source.externalId == null || source.externalId !in goneIds) continue
+            val playlist = playlistDao.getById(source.itemId)
+            if (playlist?.sourceUrl != null || playlist?.id?.startsWith("local-") == true) continue
+            syncSourceDao.deleteByKey(source.itemId, "playlist", provider.id)
+            if (playlist == null) continue
+            detachMirror(playlist.id, provider.id)
+            Log.w(TAG, "'${playlist.name}' was deleted on ${provider.id}; kept here, no longer synced with it")
+        }
     }
 
     /**
@@ -663,15 +716,16 @@ class SyncEngine constructor(
      * (a `listenbrainz-*` row) or the N-way source row, where the user deleted the
      * mirror on the service but the local row persists because it has OTHER mirrors.
      * The push detach only sees `sync_playlist_link` mirrors on push-CANDIDATE rows;
-     * the source-row removal only DELETES whole rows (and only `local sync_source`
-     * rows). Reuses [confirmedGoneMirrors] (same 404 probe + mass-floor) and the
-     * caller's [fullRemoteIds] from the pull (no extra fetch); [alreadyGone] are
+     * [keepPlaylistsWithGoneSource] only sees `sync_source` rows. Reuses
+     * [confirmedGoneMirrors] (same checks + mass-floor) and the caller's [listed]
+     * playlists from the pull (no extra fetch); [alreadyGone] are
      * externalIds the caller already probe-confirmed gone, so we never re-probe them.
-     * A token-less provider's probe assumes-exists, so this is inert without auth.
+     * A token-less provider's probe can't tell, so this is inert without auth.
      */
     private suspend fun reconcileStaleMirrorChips(
         provider: SyncProvider,
-        fullRemoteIds: Set<String>,
+        listed: Collection<SyncedPlaylist>,
+        knownToExist: Set<String>,
         alreadyGone: Set<String>,
     ) {
         val pid = provider.id
@@ -684,17 +738,12 @@ class SyncEngine constructor(
         if (shown.isEmpty()) return
         val chipExts = shown.map { it.third }.toSet()
         val gone = (alreadyGone intersect chipExts) +
-            confirmedGoneMirrors(provider, chipExts - alreadyGone, fullRemoteIds)
+            confirmedGoneMirrors(provider, chipExts - alreadyGone, listed, knownToExist)
         if (gone.isEmpty()) return
         for ((plId, plName, ext) in shown) {
             if (ext !in gone) continue
-            // Drop the chip only — keep the playlist + its other mirrors. effective is
-            // captured BEFORE the link delete (matches the push-detach order); the
-            // override (= effective − provider) is the authoritative hider.
-            val effective = getPlaylistMirrors(plId).keys.toSet()
-            syncPlaylistLinkDao.deleteForLink(plId, pid)
-            syncPlaylistNwayDao.deleteForLink(plId, pid)
-            settingsStore.setPlaylistChannels(plId, DeadMirrorReconcile.overrideAfterDetach(effective, pid))
+            // Drop the chip only — keep the playlist + its other mirrors.
+            detachMirror(plId, pid)
             Log.w(TAG, "stale-chip reconcile: '$plName' $pid mirror $ext confirmed 404 — chip dropped, playlist kept")
         }
     }
@@ -2351,21 +2400,15 @@ class SyncEngine constructor(
                 // deleted on the provider's side (Apple Music returns HTTP 400/404
                 // on a stale/404 mirror, and the per-provider isolation above just
                 // skips it — so the dead link would persist forever and that
-                // provider stays permanently empty for this playlist). Probe the
-                // provider for a DEFINITIVE deletion signal (a 404 on the playlist
-                // RESOURCE). If — and ONLY if — it's definitively gone, clear the
-                // dead link + N-way token so the next sync's create-or-link path
-                // mints a fresh mirror. The probe is conservative by contract
-                // (returns true on any transient/ambiguous error); we additionally
-                // guard it here so a probe failure can never throw out of the loop
-                // or be mistaken for "gone".
-                val mirrorGone = try {
-                    !provider.remotePlaylistExists(externalId)
-                } catch (ce: kotlinx.coroutines.CancellationException) {
-                    throw ce
-                } catch (probe: Exception) {
-                    false
-                }
+                // provider stays permanently empty for this playlist). If — and ONLY
+                // if — it's confirmed gone, clear the dead link + N-way token so the
+                // next sync's create-or-link path mints a fresh mirror. Clearing a
+                // live one would make a duplicate, so it takes the same checks as
+                // every other removal: absent from the list this run fetched, a 404,
+                // and a listed playlist that answers (a failed list confirms nothing).
+                val mirrorGone = externalId in confirmedGoneMirrors(
+                    provider, setOf(externalId), remoteLists[provider.id].orEmpty().values,
+                )
                 if (mirrorGone) {
                     Log.w(TAG, "N-way PROPAGATE [${playlist.name}]: ${provider.id} mirror " +
                         "$externalId is GONE (404) — clearing dead link for recreation next sync")
@@ -2405,7 +2448,6 @@ class SyncEngine constructor(
     ): TypeSyncResult {
         val providerId = SpotifySyncProvider.PROVIDER_ID
         var added = 0
-        var removed = 0
         var updated = 0
         var unchanged = 0
 
@@ -2513,7 +2555,7 @@ class SyncEngine constructor(
         // SyncEngine integration tests (which run in legacy mode) prove it.
         if (!SyncEngineMode.legacyPlaylistSyncEnabled(settingsStore.getSyncEngineMode())) {
             if (providerFilter == null) runNwayPropagation()
-            return TypeSyncResult(added, removed, updated, unchanged)
+            return TypeSyncResult(added = added, updated = updated, unchanged = unchanged)
         }
 
         // ── Spotify pull (inline; predates the per-provider helper) ──
@@ -2713,6 +2755,9 @@ class SyncEngine constructor(
                 )
                 added++
             } else {
+                // Read before the playlist, so an edit saved while it's checked is
+                // still newer than the source's `syncedAt` (hasRealLocalEdits).
+                val checkedAt = currentTimeMillis()
                 val localPlaylist = playlistDao.getById(existingSource.itemId)
                 if (localPlaylist == null) {
                     unchanged++
@@ -2737,7 +2782,7 @@ class SyncEngine constructor(
                         externalId = remote.spotifyId,
                         snapshotId = remote.snapshotId,
                     )
-                    syncSourceDao.insert(existingSource.copy(syncedAt = currentTimeMillis()))
+                    syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
                     unchanged++
                     continue
                 }
@@ -2770,23 +2815,18 @@ class SyncEngine constructor(
                         updated++
                     }
                     isHosted -> {
-                        syncSourceDao.insert(existingSource.copy(syncedAt = currentTimeMillis()))
+                        syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
                         unchanged++
                     }
-                    localModified && remoteSnapshotId != localSnapshotId -> {
-                        if (hasRealLocalEdits(localPlaylist, existingSource)) {
-                            pushPlaylist(localPlaylist, spotifyProvider)
-                        } else {
-                            pullPlaylist(localPlaylist, remote)
-                        }
-                        updated++
-                    }
-                    // The flag alone isn't a local edit: a pull sets it to carry the
-                    // pulled tracks to the other mirrors (rule 1). Pushing those back
-                    // to the source they came from re-sent the whole list; Apple Music
-                    // can only append, so every cycle added the tracks again (#802).
-                    // Without a real edit it falls through: pull a changed remote, else unchanged.
-                    localModified && hasRealLocalEdits(localPlaylist, existingSource) -> {
+                    // An edit made here that the source doesn't have goes to the source,
+                    // and is never pulled over, however many syncs ago it was made
+                    // (#693). The `locallyModified` flag isn't asked: a pull sets it to
+                    // carry the pulled tracks to the other mirrors (rule 1), and pushing
+                    // those back re-sent the whole list, which Apple Music can only
+                    // append (#802). An unflagged playlist with no tracks here is the
+                    // recovery case below, not an edit.
+                    hasRealLocalEdits(localPlaylist, existingSource, remote) &&
+                        (localModified || !needsTrackRecovery) -> {
                         pushPlaylist(localPlaylist, spotifyProvider)
                         updated++
                     }
@@ -2801,7 +2841,7 @@ class SyncEngine constructor(
                     }
                     else -> {
                         refreshSourceCover(localPlaylist, remote.entity.artworkUrl)
-                        syncSourceDao.insert(existingSource.copy(syncedAt = currentTimeMillis()))
+                        syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
                         unchanged++
                     }
                 }
@@ -2859,41 +2899,16 @@ class SyncEngine constructor(
         // Handle remote removals — ONLY when the Spotify pull actually ran. If
         // Spotify is connected but not enabled (or the playlists axis is off),
         // `remotePlaylists`/`selectedRemote` are empty by design, and treating
-        // that empty list as the source of truth would delete every Spotify
-        // playlist row. Skip the cleanup entirely in that case.
-        // Probe-gated removal (workstream B): a source absent from the FULL
-        // fetched list is removed ONLY when remotePlaylistExists CONFIRMS a 404 —
-        // a partial/truncated fetch (which would otherwise look like every
-        // playlist vanished) removes nothing. Suspected against the full
-        // `remotePlaylists`, NOT `selectedRemote`: a merely-deselected-but-present
-        // playlist stays (deselection is handled by the picker's keep/remove
-        // prompt), matching the non-Spotify helper's documented behavior.
-        val fullRemoteIds = remotePlaylists.map { it.spotifyId }.toSet()
-        val goneIds = if (spotifyPlaylistsEnabled) {
-            confirmedGoneMirrors(spotifyProvider, localSources.mapNotNull { it.externalId }.toSet(), fullRemoteIds)
-        } else emptySet()
-        val removedSources = localSources.filter { it.externalId != null && it.externalId in goneIds }
-        removedSources.forEach { source ->
-            val localPlaylist = playlistDao.getById(source.itemId)
-            // Locally-owned playlists (hosted XSPF — canonical via `sourceUrl`
-            // — and user-created `local-*` playlists) must NEVER be deleted by
-            // sync cleanup. Spotify is just a downstream mirror for these:
-            // a missing remote means "deselected from sync" or "deleted on
-            // Spotify externally", neither of which should wipe the user's
-            // local row. Skip the entire cleanup so the next push (or next
-            // hosted-XSPF poll) can recover the remote if needed.
-            if (localPlaylist?.sourceUrl != null ||
-                localPlaylist?.id?.startsWith("local-") == true
-            ) {
-                return@forEach
-            }
-            syncSourceDao.deleteByKey(source.itemId, "playlist", providerId)
-            val remaining = syncSourceDao.getByItem(source.itemId, "playlist")
-            if (remaining.isEmpty()) {
-                localPlaylist?.let { playlistDao.delete(it) }
-                playlistTrackDao.deleteByPlaylistId(source.itemId)
-            }
-            removed++
+        // that empty list as the source of truth would detach every Spotify
+        // playlist. Skip the cleanup entirely in that case.
+        // Suspected against the full `remotePlaylists`, NOT `selectedRemote`: a
+        // merely-deselected-but-present playlist stays (deselection is handled by
+        // the picker's keep/remove prompt), as in the non-Spotify helper.
+        if (spotifyPlaylistsEnabled) {
+            val goneIds = confirmedGoneMirrors(
+                spotifyProvider, localSources.mapNotNull { it.externalId }.toSet(), remotePlaylists,
+            )
+            keepPlaylistsWithGoneSource(spotifyProvider, localSources, goneIds)
         }
 
         // ── Phase 5: pull from non-Spotify enabled providers ─────────
@@ -2911,7 +2926,6 @@ class SyncEngine constructor(
             if (!providerHasAxis(provider.id, "playlists")) continue
             val pullResult = pullPlaylistsForProvider(provider, onProgress)
             added += pullResult.added
-            removed += pullResult.removed
             updated += pullResult.updated
             unchanged += pullResult.unchanged
         }
@@ -2939,7 +2953,7 @@ class SyncEngine constructor(
             runNwayPropagation()
         }
 
-        return TypeSyncResult(added = added, removed = removed, updated = updated, unchanged = unchanged)
+        return TypeSyncResult(added = added, updated = updated, unchanged = unchanged)
     }
 
     /**
@@ -2958,7 +2972,6 @@ class SyncEngine constructor(
     ): TypeSyncResult {
         val providerId = provider.id
         var added = 0
-        var removed = 0
         var updated = 0
         var unchanged = 0
 
@@ -3164,6 +3177,9 @@ class SyncEngine constructor(
                 )
                 added++
             } else {
+                // Read before the playlist, so an edit saved while it's checked is
+                // still newer than the source's `syncedAt` (hasRealLocalEdits).
+                val checkedAt = currentTimeMillis()
                 val localPlaylist = playlistDao.getById(existingSource.itemId)
                 if (localPlaylist == null) {
                     unchanged++
@@ -3192,7 +3208,7 @@ class SyncEngine constructor(
                         externalId = remote.spotifyId,
                         snapshotId = remote.snapshotId,
                     )
-                    syncSourceDao.insert(existingSource.copy(syncedAt = currentTimeMillis()))
+                    syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
                     unchanged++
                     continue
                 }
@@ -3226,23 +3242,18 @@ class SyncEngine constructor(
                         updated++
                     }
                     isHosted -> {
-                        syncSourceDao.insert(existingSource.copy(syncedAt = currentTimeMillis()))
+                        syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
                         unchanged++
                     }
-                    localModified && remoteSnapshotId != localSnapshotId -> {
-                        if (hasRealLocalEdits(localPlaylist, existingSource)) {
-                            pushPlaylist(localPlaylist, provider)
-                        } else {
-                            pullPlaylist(localPlaylist, remote, provider)
-                        }
-                        updated++
-                    }
-                    // The flag alone isn't a local edit: a pull sets it to carry the
-                    // pulled tracks to the other mirrors (rule 1). Pushing those back
-                    // to the source they came from re-sent the whole list; Apple Music
-                    // can only append, so every cycle added the tracks again (#802).
-                    // Without a real edit it falls through: pull a changed remote, else unchanged.
-                    localModified && hasRealLocalEdits(localPlaylist, existingSource) -> {
+                    // An edit made here that the source doesn't have goes to the source,
+                    // and is never pulled over, however many syncs ago it was made
+                    // (#693). The `locallyModified` flag isn't asked: a pull sets it to
+                    // carry the pulled tracks to the other mirrors (rule 1), and pushing
+                    // those back re-sent the whole list, which Apple Music can only
+                    // append (#802). An unflagged playlist with no tracks here is the
+                    // recovery case below, not an edit.
+                    hasRealLocalEdits(localPlaylist, existingSource, remote) &&
+                        (localModified || !needsTrackRecovery) -> {
                         pushPlaylist(localPlaylist, provider)
                         updated++
                     }
@@ -3265,61 +3276,50 @@ class SyncEngine constructor(
                     }
                     else -> {
                         if (ownPullSource) refreshSourceCover(localPlaylist, remote.entity.artworkUrl)
-                        syncSourceDao.insert(existingSource.copy(syncedAt = currentTimeMillis()))
+                        syncSourceDao.insert(existingSource.copy(syncedAt = checkedAt))
                         unchanged++
                     }
                 }
             }
         }
 
-        // Removed-source cleanup, mirroring the Spotify path. A locally-
-        // owned playlist (hosted XSPF or local-*) is NEVER deleted by
-        // sync cleanup — it's just deselected/deleted from the provider.
-        // Probe-gated (workstream B): a source absent from the fetched list is
-        // removed ONLY when remotePlaylistExists confirms a 404, so a partial
-        // fetch can't mass-delete live playlists.
-        val fullRemoteIds = (remotePlaylists + unlisted).map { it.spotifyId }.toSet()
-        val goneIds = confirmedGoneMirrors(provider, localSources.mapNotNull { it.externalId }.toSet(), fullRemoteIds)
-        val removedSources = localSources.filter { it.externalId != null && it.externalId in goneIds }
-        removedSources.forEach { source ->
-            val localPlaylist = playlistDao.getById(source.itemId)
-            if (localPlaylist?.sourceUrl != null ||
-                localPlaylist?.id?.startsWith("local-") == true
-            ) {
-                return@forEach
-            }
-            syncSourceDao.deleteByKey(source.itemId, "playlist", providerId)
-            val remaining = syncSourceDao.getByItem(source.itemId, "playlist")
-            if (remaining.isEmpty()) {
-                localPlaylist?.let { playlistDao.delete(it) }
-                playlistTrackDao.deleteByPlaylistId(source.itemId)
-            }
-            removed++
-        }
+        // Sources deleted on the service, as in the Spotify path: confirmed gone,
+        // never just missing from the list, and the playlist stays here.
+        val fetchedById = unlisted.map { it.spotifyId }.toSet()
+        val goneIds = confirmedGoneMirrors(
+            provider, localSources.mapNotNull { it.externalId }.toSet(), remotePlaylists, fetchedById,
+        )
+        keepPlaylistsWithGoneSource(provider, localSources, goneIds)
 
-        // Stale-mirror-CHIP cleanup (companion to the row removal above + the push
+        // Stale-mirror-CHIP cleanup (companion to the source cleanup above + the push
         // detach): a SURVIVING playlist that still shows a chip for this provider
         // whose remote is confirmed-gone (404) gets just the chip dropped (channel
         // override), NOT the playlist. Covers id-prefix-derived (`listenbrainz-*`) /
-        // N-way-source chips the row removal never reaches. Reuses fullRemoteIds +
-        // the goneIds already probed above (no extra fetch, no re-probe).
-        reconcileStaleMirrorChips(provider, fullRemoteIds, goneIds)
+        // N-way-source chips the row removal never reaches. Reuses the list and
+        // the goneIds already checked above (no extra fetch, no re-probe).
+        reconcileStaleMirrorChips(provider, remotePlaylists, fetchedById, goneIds)
 
         // #884 step 3: a copy that should be the source takes over.
         reconcileCopies(provider, remotePlaylists)
 
-        return TypeSyncResult(added = added, removed = removed, updated = updated, unchanged = unchanged)
+        return TypeSyncResult(added = added, updated = updated, unchanged = unchanged)
     }
 
     /**
-     * Whether a playlist was edited here since its pull source last agreed with it,
-     * desktop's `hasRealLocalEdits` fallback (`sync-engine/auto-pull.js`). The
-     * `locallyModified` flag alone doesn't say so: a pull sets it so the push loop
-     * carries the pulled tracks to the other mirrors. A pull stamps `lastModified`
-     * before the source's `syncedAt`, so only an edit made after the pull is newer.
+     * Whether a playlist was edited here since its source last had the same tracks,
+     * desktop's `hasRealLocalEdits` (`sync-engine/auto-pull.js`). Read from times
+     * alone, never the `locallyModified` flag, which answers a different question
+     * (do the other mirrors need a push?) both ways: a pull sets it, and the push
+     * loop and [clearLocallyModifiedFlags] clear it once the mirrors have the edit,
+     * whether or not the source took it (#693). A pull and a push to the source
+     * stamp `syncedAt` no earlier than the edit they carried, and nothing else
+     * moves it past an edit, so the edit keeps counting until the source has it.
+     *
+     * Never for a playlist the service itself owns ([SyncedPlaylist.sourceOnly]):
+     * an edit can't reach it, so its own version always wins, as on desktop.
      */
-    private fun hasRealLocalEdits(playlist: Playlist, source: SyncSource): Boolean =
-        playlist.locallyModified && playlist.lastModified > source.syncedAt
+    private fun hasRealLocalEdits(playlist: Playlist, source: SyncSource, remote: SyncedPlaylist): Boolean =
+        !remote.sourceOnly && playlist.lastModified > source.syncedAt
 
     /**
      * Sweep `locallyModified` playlists and clear the flag iff every
@@ -3417,9 +3417,8 @@ class SyncEngine constructor(
         // Dead-mirror DETACH mass-floor (push-path companion to
         // confirmedGoneMirrors' bail). On a partial/truncated provider fetch where
         // many candidates are all mirrored to THIS provider, every link looks stale
-        // (absent from remoteById), and the stale-link branch below would probe
-        // `remotePlaylistExists` for each one sequentially through the rate-limit
-        // gate — a slow probe-storm. If an implausible number of links are absent
+        // (absent from remoteById), and each would be asked about one by one
+        // through the rate-limit gate — a slow probe-storm. If an implausible number of links are absent
         // at once, that's almost certainly a partial fetch: skip the dead-mirror
         // probe/detach entirely for this push pass (keep all links, don't probe).
         // The normal id-link / Layer-3 dedup still runs; only the dead-mirror branch
@@ -3428,9 +3427,19 @@ class SyncEngine constructor(
             val link = linksByPlaylistId[it.id]
             link != null && link.externalId !in remoteById
         }
-        val skipDeadMirrorDetach = suspectedDeadLinks > DEAD_MIRROR_MASS_FLOOR
-        if (skipDeadMirrorDetach) {
+        val goneLinkIds = if (suspectedDeadLinks > DEAD_MIRROR_MASS_FLOOR) {
             Log.w(TAG, "dead-mirror push: $providerId — $suspectedDeadLinks candidate link(s) absent from fetch (> floor $DEAD_MIRROR_MASS_FLOOR); treating as a partial fetch, skipping detach-probe")
+            emptySet()
+        } else {
+            // Only links the loop below would act on: a playlist's pull source is
+            // never pushed, and the pull pass checks those.
+            val toCheck = candidates.mapNotNull { candidate ->
+                linksByPlaylistId[candidate.id]?.takeIf {
+                    it.pendingAction == null && it.externalId !in remoteById &&
+                        syncPlaylistSourceDao.selectForLocal(candidate.id)?.providerId != providerId
+                }?.externalId
+            }.toSet()
+            confirmedGoneMirrors(provider, toCheck, remotePlaylists)
         }
 
         for ((pIdx, playlist) in candidates.withIndex()) {
@@ -3478,48 +3487,15 @@ class SyncEngine constructor(
                         // The stored mirror isn't in the just-fetched remote list.
                         // Absence is NOT proof of deletion (the fetch may have been
                         // partial), and blindly clearing the link here makes Layer 3
-                        // re-create a DUPLICATE. Probe before acting (workstream A).
-                        //
-                        // Mass-floor gate: if too many candidate links were absent
-                        // at once (likely a partial fetch), skip the probe + detach
-                        // entirely — keep the link and this push cycle's no-op,
-                        // exactly as the probe-says-EXISTS path does below.
-                        if (skipDeadMirrorDetach) {
-                            Log.d(TAG, "Link $providerId:${link.externalId} for ${playlist.id} absent from fetch but mass-floor active — keeping link, skipping push")
+                        // re-create a DUPLICATE. Only one confirmed gone above is acted on.
+                        if (link.externalId !in goneLinkIds) {
+                            Log.d(TAG, "Link $providerId:${link.externalId} for ${playlist.id} absent from fetch but not confirmed gone — keeping link, skipping push")
                             continue
                         }
-                        val stillExists = try {
-                            provider.remotePlaylistExists(link.externalId)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (e: Exception) {
-                            true
-                        }
-                        if (stillExists) {
-                            // Partial fetch / transient: keep the live link, skip
-                            // this push cycle (don't clear, don't re-create).
-                            Log.d(TAG, "Link $providerId:${link.externalId} for ${playlist.id} absent from fetch but probe says EXISTS — keeping link, skipping push")
-                            continue
-                        }
-                        // Confirmed gone (404): DETACH this dead mirror instead of
-                        // re-creating it, so the chip disappears (both platforms) and
-                        // this loop won't recreate it; the user re-enables via the
-                        // Sync menu if they want it back. Seed the new override from
-                        // the playlist's EFFECTIVE channels (override ?: links) —
-                        // override-aware ON PURPOSE: it preserves the user's existing
-                        // allowlist and never re-enables a provider they turned off
-                        // (it may legitimately go empty when the dead mirror was the
-                        // only enabled provider). Drop the link + N-way token FIRST,
-                        // then write the override: if the write throws, the next sync
-                        // still sees the dropped link rather than an override masking
-                        // an orphan.
-                        val effective = getPlaylistMirrors(playlist.id).keys.toSet()
-                        syncPlaylistLinkDao.deleteForLink(playlist.id, providerId)
-                        syncPlaylistNwayDao.deleteForLink(playlist.id, providerId)
-                        settingsStore.setPlaylistChannels(
-                            playlist.id,
-                            DeadMirrorReconcile.overrideAfterDetach(effective, providerId),
-                        )
+                        // Confirmed gone: DETACH this dead mirror instead of re-creating
+                        // it, so the chip disappears (both platforms) and this loop won't
+                        // recreate it; the user re-enables it in the Sync menu.
+                        detachMirror(playlist.id, providerId)
                         Log.w(TAG, "dead-mirror detach: '${playlist.name}' $providerId mirror ${link.externalId} confirmed 404 — channel override excludes $providerId, link dropped")
                         continue
                     }
@@ -3688,13 +3664,9 @@ class SyncEngine constructor(
                 // directly. For other providers, the link table is
                 // authoritative (per Decision 5).
                 if (providerId == SpotifySyncProvider.PROVIDER_ID) {
-                    playlistDao.update(playlist.copy(
-                        spotifyId = externalId,
-                        snapshotId = snapshotId,
-                        locallyModified = false,
-                    ))
+                    updateAfterPush(playlist) { it.copy(spotifyId = externalId, snapshotId = snapshotId) }
                 } else {
-                    playlistDao.update(playlist.copy(locallyModified = false))
+                    updateAfterPush(playlist) { it }
                 }
                 syncSourceDao.insert(SyncSource(
                     itemId = playlist.id,
@@ -4047,6 +4019,7 @@ class SyncEngine constructor(
                 Log.w(TAG, "pushPlaylist: no link for ${playlist.id} on ${provider.id}; skip")
                 return
             }
+            val readAt = currentTimeMillis()
             val rawTracks = playlistTrackDao.getByPlaylistIdSync(playlist.id)
             // Hydrate provider-specific IDs for tracks lacking them — see
             // [hydrateMissingTrackIds] for rationale. Same pattern as the
@@ -4067,16 +4040,9 @@ class SyncEngine constructor(
             // (per Decision 5). For other providers, only the link's
             // snapshot column is the source of truth.
             if (provider.id == SpotifySyncProvider.PROVIDER_ID) {
-                playlistDao.update(playlist.copy(
-                    snapshotId = snapshotId ?: playlist.snapshotId,
-                    trackCount = tracks.size,
-                    locallyModified = false,
-                ))
+                updateAfterPush(playlist) { it.copy(snapshotId = snapshotId ?: it.snapshotId) }
             } else {
-                playlistDao.update(playlist.copy(
-                    trackCount = tracks.size,
-                    locallyModified = false,
-                ))
+                updateAfterPush(playlist) { it }
             }
             if (snapshotId != null) {
                 syncPlaylistLinkDao.upsertWithSnapshot(
@@ -4087,9 +4053,10 @@ class SyncEngine constructor(
                 )
             }
 
+            // As of the tracks that were sent: an edit saved since is still unsent.
             val source = syncSourceDao.get(playlist.id, "playlist", provider.id)
             if (source != null) {
-                syncSourceDao.insert(source.copy(syncedAt = currentTimeMillis()))
+                syncSourceDao.insert(source.copy(syncedAt = readAt))
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -4098,6 +4065,18 @@ class SyncEngine constructor(
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push playlist ${playlist.name} to ${provider.id} — continuing sync", e)
         }
+    }
+
+    /**
+     * Save a playlist after a push: [change] on the row as it is NOW, with the flag
+     * cleared. [pushed] is the row the push read, possibly minutes ago: saving that
+     * one back would undo an edit made since, and its time, which is how the next
+     * sync knows about it. Such an edit keeps the flag.
+     */
+    private suspend fun updateAfterPush(pushed: Playlist, change: (Playlist) -> Playlist) {
+        val current = playlistDao.getById(pushed.id) ?: return
+        val editedSince = current.lastModified > pushed.lastModified
+        playlistDao.update(change(current).copy(locallyModified = editedSince && current.locallyModified))
     }
 
     private suspend fun pullPlaylist(
@@ -4109,6 +4088,14 @@ class SyncEngine constructor(
         // (use update, not insert/REPLACE, because REPLACE does DELETE+INSERT
         // which CASCADE-deletes playlist_tracks)
         val tracks = provider.fetchPlaylistTracks(remote.spotifyId)
+
+        // Edited here while the tracks were loading: leave it, snapshot included, and
+        // the next sync sends the edit (desktop's `keepEditsMadeDuringPull`, #693).
+        val current = playlistDao.getById(localPlaylist.id) ?: return
+        if (current.lastModified != localPlaylist.lastModified) {
+            Log.d(TAG, "pullPlaylist: '${localPlaylist.name}' was edited during the pull; keeping the edit")
+            return
+        }
 
         // Empty-remote safety net: if the provider returned 0 tracks
         // AND we currently have non-zero tracks locally, treat the
@@ -4201,7 +4188,7 @@ class SyncEngine constructor(
 
         val source = syncSourceDao.get(localPlaylist.id, "playlist", provider.id)
         if (source != null) {
-            syncSourceDao.insert(source.copy(syncedAt = currentTimeMillis()))
+            syncSourceDao.insert(source.copy(syncedAt = now))
         }
     }
 

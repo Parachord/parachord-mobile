@@ -171,19 +171,18 @@ interface SyncProvider {
     suspend fun deletePlaylist(externalPlaylistId: String): DeleteResult
 
     /**
-     * Does the remote playlist still exist? Used to self-heal a dead mirror link
-     * (clear it so the next sync recreates). Default true — only a provider that can
-     * cheaply + DEFINITIVELY confirm deletion (a 404 on the playlist itself) overrides.
+     * Whether a remote playlist exists, is gone, or the service couldn't say.
      *
-     * SAFETY: an implementation MUST return false ONLY when it has a definitive
-     * signal that the playlist RESOURCE is gone (a 404 on a GET of the playlist
-     * itself). It must return true — never false — on any transient error, any
-     * ambiguous signal (e.g. a 404 on the playlist's `/tracks` sub-resource, which
-     * Apple Music also returns for valid-but-empty playlists), or any thrown
-     * exception. A wrongly-cleared link recreates a still-live remote as a
-     * duplicate, so bias hard toward "exists".
+     * [RemotePresence.Gone] ONLY on a definitive signal that the playlist RESOURCE
+     * is gone (a 404 on a GET of the playlist itself, never of its `/tracks`, which
+     * Apple Music also answers for valid but empty playlists).
+     * [RemotePresence.Exists] ONLY when the service served the playlist. Everything
+     * else (an error, a rate limit, no sign-in, a provider that can't check) is
+     * [RemotePresence.Unknown]. Even a Gone is only a report: an outage can answer
+     * 404 for every playlist, so callers act on it only through
+     * [DeadMirrorReconcile.confirmedGone], which needs a listed playlist to answer.
      */
-    suspend fun remotePlaylistExists(externalPlaylistId: String): Boolean = true
+    suspend fun remotePlaylistPresence(externalPlaylistId: String): RemotePresence = RemotePresence.Unknown
 
     /**
      * Fetch one playlist by id, in [fetchPlaylists]' shape. Used for a

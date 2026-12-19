@@ -211,7 +211,6 @@ class NwaySourceAuthorityTest {
         override suspend fun getPlaylistSnapshotId(externalPlaylistId: String): String? = null
         override suspend fun updatePlaylistDetails(externalPlaylistId: String, name: String?, description: String?) {}
         override suspend fun deletePlaylist(externalPlaylistId: String): DeleteResult = DeleteResult.Success
-        override suspend fun remotePlaylistExists(externalPlaylistId: String): Boolean = true
     }
 
     private class FakeSyncSettings(private val enabled: Set<String>) : SyncSettingsProvider {

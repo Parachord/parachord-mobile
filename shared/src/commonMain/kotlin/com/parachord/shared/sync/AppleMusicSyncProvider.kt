@@ -265,7 +265,7 @@ class AppleMusicSyncProvider(
         // page after the first page, while `next` said there was more, throws.
         // Only a 404 on the first page is an empty playlist: that's how Apple
         // answers `/tracks` for a valid playlist with no tracks (see
-        // [remotePlaylistExists]).
+        // [remotePlaylistPresence]).
         val all = mutableListOf<com.parachord.shared.model.PlaylistTrack>()
         var offset = 0
         while (true) {
@@ -624,29 +624,21 @@ class AppleMusicSyncProvider(
         }
     }
 
-    override suspend fun remotePlaylistExists(externalPlaylistId: String): Boolean {
+    override suspend fun remotePlaylistPresence(externalPlaylistId: String): RemotePresence {
         delay(INTER_REQUEST_DELAY_MS)
         return try {
-            // 200 ⇒ the playlist resource is present.
             api.getLibraryPlaylistWithTracks(externalPlaylistId)
-            true
+            RemotePresence.Exists
         } catch (e: AmHttpException) {
-            if (e.status == 404) {
-                Log.w(TAG, "remotePlaylistExists: AM playlist $externalPlaylistId GET returned 404 — resource is GONE")
-                false
-            } else {
-                // Any non-404 status is NOT proof of deletion (could be transient,
-                // auth, or throttle). Conservative: keep the link.
-                Log.w(TAG, "remotePlaylistExists: AM playlist $externalPlaylistId GET HTTP ${e.status} (not 404) — assuming exists")
-                true
-            }
+            // Any other status (throttle, auth, a server error) says nothing either way.
+            Log.w(TAG, "remotePlaylistPresence: AM playlist $externalPlaylistId GET returned HTTP ${e.status}")
+            if (e.status == 404) RemotePresence.Gone else RemotePresence.Unknown
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Reauth, network, decode — anything other than a definitive 404.
-            // Never return false; never let this throw.
-            Log.w(TAG, "remotePlaylistExists: AM playlist $externalPlaylistId GET threw — assuming exists", e)
-            true
+            // Reauth, network, decode. Never let this throw.
+            Log.w(TAG, "remotePlaylistPresence: AM playlist $externalPlaylistId GET threw", e)
+            RemotePresence.Unknown
         }
     }
 

@@ -169,23 +169,22 @@ class ListenBrainzSyncProvider(
 
     /**
      * Dead-mirror self-heal probe. Without this override LB inherits the
-     * default `= true`, so a deleted-on-LB mirror's 404 (the SiriusXMU case)
+     * default `Unknown`, so a deleted-on-LB mirror's 404 (the SiriusXMU case)
      * never clears its link → the playlist 404s on every sync forever and the
      * LB mirror is permanently broken.
      *
      * MUST authenticate: our pushed playlists are PRIVATE, and an unauth GET of
      * a private playlist 404s even though it exists — clearing on that would
      * recreate every mirror as a duplicate (the flood class). With no token we
-     * cannot authenticate the probe, so we conservatively assume the playlist
-     * exists rather than risk a false-clear.
+     * cannot authenticate the probe, so it can't tell.
      */
-    override suspend fun remotePlaylistExists(externalPlaylistId: String): Boolean {
+    override suspend fun remotePlaylistPresence(externalPlaylistId: String): RemotePresence {
         val token = settingsStore.getListenBrainzToken()
         if (token.isNullOrBlank()) {
-            Log.w(TAG, "remotePlaylistExists($externalPlaylistId): no LB token — assuming exists (no self-heal without auth)")
-            return true
+            Log.w(TAG, "remotePlaylistPresence($externalPlaylistId): no LB token — can't tell (no self-heal without auth)")
+            return RemotePresence.Unknown
         }
-        return client.playlistExists(externalPlaylistId, token)
+        return client.playlistPresence(externalPlaylistId, token)
     }
 
     override suspend fun createPlaylist(

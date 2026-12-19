@@ -21,6 +21,7 @@ import com.parachord.shared.sync.PlaylistSyncMode
 import com.parachord.shared.sync.ProviderFeatures
 import com.parachord.shared.sync.ProviderPlaylistSelection
 import com.parachord.shared.sync.RemoteCreated
+import com.parachord.shared.sync.RemotePresence
 import com.parachord.shared.sync.SnapshotKind
 import com.parachord.shared.sync.SpotifySyncProvider
 import com.parachord.shared.sync.SyncEngine
@@ -173,26 +174,25 @@ class DeadMirrorReconcileIntegrationTest {
         assertEquals("the push loop did NOT re-create a duplicate mirror", 0, am.createCount)
     }
 
-    // ── B3 — confirmed-gone mirror on a non-local row IS removed (the deletion side fires) ──
+    // ── B3 — a playlist deleted on its source stays here, tracks and all (#693) ──
     @Test
-    fun `B3 removal — confirmed-gone mirror on a non-local row is deleted`() = runBlocking {
+    fun `B3 a playlist deleted on its source is kept here and no longer synced with it`() = runBlocking {
         val am = FakeProvider("applemusic")
         val h = Harness(listOf(am))
         h.seed("applemusic-gone", "Deleted Upstream", sourceUrl = null)
         h.seedSource("applemusic-gone", "applemusic", "gone-ext")
+        h.playlistTrackDao.insertAll(listOf(track("applemusic-gone", 0, appleMusicId = "1")))
         am.remotePlaylistsList = emptyList()
         am.goneExternalIds = setOf("gone-ext") // probe → 404
 
         h.engine.syncAll()
+        h.engine.syncAll() // and the next sync doesn't make it again there
 
-        assertNull(
-            "a non-local row whose mirror is probe-confirmed gone is removed",
-            h.playlistDao.getById("applemusic-gone"),
-        )
-        assertTrue(
-            "its sync_source is cleaned up",
-            h.syncSourceDao.getByProvider("applemusic", "playlist").isEmpty(),
-        )
+        assertNotNull("the playlist stays", h.playlistDao.getById("applemusic-gone"))
+        assertEquals("with its tracks", 1, h.playlistTrackDao.getByPlaylistIdSync("applemusic-gone").size)
+        assertNull("it's no longer synced from there", h.syncSourceDao.get("applemusic-gone", "playlist", "applemusic"))
+        assertEquals("its Apple Music icon goes", emptySet<String>(), h.settings.getPlaylistChannels("applemusic-gone"))
+        assertEquals("nothing is made on Apple Music", 0, am.createCount)
     }
 
     // ── B-mass — an implausible mass disappearance is treated as a partial fetch (floor) ──
@@ -415,6 +415,98 @@ class DeadMirrorReconcileIntegrationTest {
         assertEquals("fetchPlaylist isn't called for a push mirror", 0, am.fetchByIdCount)
     }
 
+    private companion object {
+        const val CONTROL = "control-ext"
+    }
+
+    // ── #1009: a 404 counts only while the service is answering ──
+
+    /** Every kind of mirror that a confirmed 404 acts on, all answering 404 at once. */
+    private suspend fun Harness.seedOneOfEach(am: FakeProvider) {
+        seed("applemusic-pulled", "Pulled", sourceUrl = null)
+        seedSource("applemusic-pulled", "applemusic", "pulled-ext")
+        seed("local-pushed", "Pushed", sourceUrl = null)
+        linkMirror("local-pushed", "applemusic", "pushed-ext")
+        seed("applemusic-chip", "Chip", sourceUrl = null) // its icon comes from the id alone
+        am.goneExternalIds = setOf("pulled-ext", "pushed-ext", "chip")
+    }
+
+    private suspend fun Harness.assertNothingActedOn(am: FakeProvider) {
+        assertTrue("the source row stays", syncSourceDao.getByProvider("applemusic", "playlist").any { it.itemId == "applemusic-pulled" })
+        assertNotNull("the link stays", linkDao.selectForLink("local-pushed", "applemusic"))
+        for (id in listOf("applemusic-pulled", "local-pushed", "applemusic-chip")) {
+            assertNotNull(playlistDao.getById(id))
+            assertNull("$id keeps its channels", settings.getPlaylistChannels(id))
+        }
+        assertEquals("no duplicate is made", 0, am.createCount)
+    }
+
+    @Test
+    fun `E1 outage — nothing is acted on when the listed playlist 404s too`() = runBlocking {
+        val am = FakeProvider("applemusic")
+        val h = Harness(listOf(am))
+        h.seedOneOfEach(am)
+        am.goneExternalIds += CONTROL
+
+        h.engine.syncAll()
+
+        assertTrue("the listed playlist was asked about", CONTROL in am.probed)
+        h.assertNothingActedOn(am)
+    }
+
+    @Test
+    fun `E2 outage — nothing is acted on when the service can't answer for the listed playlist`() = runBlocking {
+        val am = FakeProvider("applemusic")
+        val h = Harness(listOf(am))
+        h.seedOneOfEach(am)
+        am.unknownExternalIds = setOf(CONTROL)
+
+        h.engine.syncAll()
+
+        h.assertNothingActedOn(am)
+    }
+
+    @Test
+    fun `E3 an empty list confirms nothing`() = runBlocking {
+        val am = FakeProvider("applemusic")
+        val h = Harness(listOf(am))
+        h.seedOneOfEach(am)
+        am.listsControl = false
+
+        h.engine.syncAll()
+
+        h.assertNothingActedOn(am)
+    }
+
+    @Test
+    fun `E4 one 404 while the service is answering acts on that playlist alone`() = runBlocking {
+        val am = FakeProvider("applemusic")
+        val h = Harness(listOf(am))
+        h.seedOneOfEach(am)
+        am.goneExternalIds = setOf("pushed-ext")
+
+        h.engine.syncAll()
+
+        assertNull(h.linkDao.selectForLink("local-pushed", "applemusic"))
+        assertNotNull(h.syncSourceDao.get("applemusic-pulled", "playlist", "applemusic"))
+        assertNull(h.settings.getPlaylistChannels("applemusic-chip"))
+        assertEquals("the listed playlist is asked about last, once", listOf("pushed-ext", CONTROL), am.probed.take(2))
+        assertEquals(1, am.probed.count { it == CONTROL })
+    }
+
+    @Test
+    fun `E5 without a 404 there is no extra request`() = runBlocking {
+        val am = FakeProvider("applemusic")
+        val h = Harness(listOf(am))
+        h.seedOneOfEach(am)
+        am.goneExternalIds = emptySet()
+
+        h.engine.syncAll()
+
+        assertTrue("the missing ones were asked about", am.probed.isNotEmpty())
+        assertTrue("the listed one was not", CONTROL !in am.probed)
+    }
+
     private fun synced(localId: String, externalId: String, name: String, snapshot: String) = SyncedPlaylist(
         entity = Playlist(
             id = localId, name = name, trackCount = 1, createdAt = 1_000L, updatedAt = 1_000L,
@@ -532,8 +624,14 @@ class DeadMirrorReconcileIntegrationTest {
         var fetchByIdCount = 0
             private set
 
+        /** A live playlist the service lists, which is what a 404 is checked against (#1009). */
+        var listsControl = true
+
         override suspend fun fetchPlaylists(onProgress: ((current: Int, total: Int) -> Unit)?): List<SyncedPlaylist> =
-            remotePlaylistsList
+            if (!listsControl) remotePlaylistsList else remotePlaylistsList + SyncedPlaylist(
+                entity = Playlist(id = "$id-$CONTROL", name = "Control", writable = true),
+                spotifyId = CONTROL, snapshotId = null, trackCount = 0, isOwned = true,
+            )
 
         var lastKnownName: String? = null
             private set
@@ -544,9 +642,18 @@ class DeadMirrorReconcileIntegrationTest {
             return byId[externalPlaylistId]
         }
 
-        override suspend fun remotePlaylistExists(externalPlaylistId: String): Boolean {
+        /** Ids the service can't answer for (an error, a rate limit). */
+        var unknownExternalIds: Set<String> = emptySet()
+        val probed = mutableListOf<String>()
+
+        override suspend fun remotePlaylistPresence(externalPlaylistId: String): RemotePresence {
             probeCount++
-            return externalPlaylistId !in goneExternalIds
+            probed += externalPlaylistId
+            return when (externalPlaylistId) {
+                in goneExternalIds -> RemotePresence.Gone
+                in unknownExternalIds -> RemotePresence.Unknown
+                else -> RemotePresence.Exists
+            }
         }
 
         override suspend fun fetchPlaylistTracks(externalPlaylistId: String): List<PlaylistTrack> =
