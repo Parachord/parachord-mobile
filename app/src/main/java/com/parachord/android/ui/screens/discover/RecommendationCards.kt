@@ -177,10 +177,15 @@ fun RecPlaylistCard(
     }
 }
 
-/** A weekly playlist: a 2×2 mosaic of [covers] (one fills it), label and week. */
+/**
+ * A weekly playlist: a 2×2 mosaic of [covers] (one fills it), its label and the
+ * service it came from, as desktop's. Only the newest week is on the page, so the
+ * week needs no label.
+ */
 @Composable
 fun RecWeeklyCard(
     item: RecommendationItem,
+    sourceName: String,
     covers: List<String>,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
@@ -188,11 +193,9 @@ fun RecWeeklyCard(
     /** The card's width; the cover scales with it. 140 dp in a scroller, wider in an open grid. */
     width: Dp = RecCardWidth,
 ) {
-    val weekly = item.weekly
-    val title = item.displayName
     ParachordPlaylistCard(
-        title = title,
-        lines = listOf(weekly?.weekLabel.orEmpty()),
+        title = item.displayName,
+        lines = listOf(sourceName),
         width = width,
         onOpen = onOpen,
         modifier = modifier,
@@ -378,7 +381,7 @@ private fun CardsPreview2(dark: Boolean) {
             Modifier.background(MaterialTheme.colorScheme.background).padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RecWeeklyCard(sampleWeekly, emptyList(), {}, {})
+            RecWeeklyCard(sampleWeekly, "ListenBrainz", emptyList(), {}, {})
             ListenerCard(sampleListener, "ListenBrainz", {}, {}, {})
             RecCardSkeleton(3)
             ListenerCardSkeleton()
