@@ -39,6 +39,7 @@ sealed interface CarVoiceRequest {
 const val CAR_VOICE_FOCUS_ARTIST = "vnd.android.cursor.item/artist"
 const val CAR_VOICE_FOCUS_ALBUM = "vnd.android.cursor.item/album"
 const val CAR_VOICE_FOCUS_AUDIO = "vnd.android.cursor.item/audio"
+const val CAR_VOICE_FOCUS_PLAYLIST = "vnd.android.cursor.item/playlist"
 
 private val BY_SPLIT = Regex("""^(.+?)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
 
@@ -48,6 +49,7 @@ fun carVoiceRequest(
     artist: String?,
     album: String?,
     title: String?,
+    playlist: String? = null,
 ): CarVoiceRequest {
     val q = query?.trim().orEmpty()
     val a = artist?.trim()?.ifEmpty { null }
@@ -57,6 +59,8 @@ fun carVoiceRequest(
         CAR_VOICE_FOCUS_ARTIST -> if (a != null) return CarVoiceRequest.Artist(a)
         CAR_VOICE_FOCUS_ALBUM -> if (al != null) return CarVoiceRequest.Album(al, a)
         CAR_VOICE_FOCUS_AUDIO -> if (t != null) return CarVoiceRequest.Track(t, a)
+        CAR_VOICE_FOCUS_PLAYLIST -> (playlist?.trim()?.ifEmpty { null } ?: q.ifEmpty { null })
+            ?.let { return CarVoiceRequest.Playlist(it) }
     }
     if (q.isEmpty()) {
         return when {
@@ -78,6 +82,13 @@ private val PLAYLIST_WORDS = Regex("""^(?:(?:my|the)\s+)?(.+?)\s+playlist$""", R
 fun carVoicePlaylistName(words: String): String? =
     PLAYLIST_WORDS.matchEntire(words.trim())?.groupValues?.get(1)?.trim()
         ?.takeUnless { it.lowercase() == "my" || it.lowercase() == "the" }
+
+private val PLAYLIST_LEAD = Regex("""^(?:my|the)\s+""", RegexOption.IGNORE_CASE)
+private val PLAYLIST_TAIL = Regex("""\s+playlist$""", RegexOption.IGNORE_CASE)
+
+/** A playlist's name without the "my", "the" and "playlist" a request loses, so "My Jams" still answers to "jams". */
+private fun playlistKey(name: String): String =
+    normalizeStr(name.trim().replace(PLAYLIST_LEAD, "").replace(PLAYLIST_TAIL, "")).ifEmpty { normalizeStr(name) }
 
 /** The kind of music Siri heard; [UNKNOWN] for most requests, even "play Radiohead". */
 enum class SiriMediaKind { UNKNOWN, SONG, ALBUM, ARTIST, PLAYLIST }
@@ -161,6 +172,9 @@ const val CAR_VOICE_START_WAIT_MS = 20_000L
 
 /** How long the search itself may take; no answer is "not ready", not "not found". */
 const val CAR_VOICE_SEARCH_WAIT_MS = 8_000L
+
+/** One slow service is left out of a voice search, inside [CAR_VOICE_SEARCH_WAIT_MS]. */
+const val CAR_VOICE_SOURCE_WAIT_MS = 6_500L
 
 /**
  * The whole request, search to top songs: two searches (a guessed "X by Y" that
@@ -318,11 +332,15 @@ class CarVoice(
         is CarVoiceRequest.Words -> findWords(request.query)
     }
 
-    /** The playlist of that exact name, ignoring case and punctuation. A failed read counts as none. */
+    /**
+     * The playlist of that name, ignoring case and punctuation, else the one whose
+     * name differs only by [playlistKey]'s words. A failed read counts as none.
+     */
     private suspend fun findPlaylist(name: String): CarVoiceMatch? {
         val key = normalizeStr(name).ifEmpty { return null }
-        return boundedOrNull(topSongsWaitMs) { playlists() }
-            ?.firstOrNull { normalizeStr(it.name) == key }
+        val all = boundedOrNull(topSongsWaitMs) { playlists() }.orEmpty()
+        val loose = playlistKey(name)
+        return (all.firstOrNull { normalizeStr(it.name) == key } ?: all.firstOrNull { playlistKey(it.name) == loose })
             ?.let { CarVoiceMatch(CarVoiceKind.PLAYLIST, it.name, playlistId = it.id) }
     }
 

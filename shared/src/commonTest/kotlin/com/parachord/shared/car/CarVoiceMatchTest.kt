@@ -5,6 +5,7 @@ import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.playback.PlaybackContext
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,6 +77,41 @@ class CarVoiceMatchTest {
         assertEquals(CarVoiceMatchAnswer.NotFound, voice.match(CarVoiceRequest.Playlist("gym")))
         // Names with no letters or digits all normalize to nothing, so they never match.
         assertEquals(CarVoiceMatchAnswer.NotFound, voice.match(CarVoiceRequest.Playlist("!!")))
+    }
+
+    @Test
+    fun `my and the and playlist in a playlist's own name don't hide it`() = runTest {
+        suspend fun find(words: String, vararg names: String) = voice(unrelated, playlists = lists(*names)).match(said(words))
+            .let { (it as? CarVoiceMatchAnswer.Found)?.match?.playlistId }
+        assertEquals("id-Workout Playlist", find("my workout playlist", "Workout Playlist"))
+        assertEquals("id-My Jams", find("my jams playlist", "My Jams"))
+        assertEquals("id-The Commute", find("my commute playlist", "The Commute"))
+        // Siri drops the same words itself.
+        val siri = voice(playlists = lists("My Jams Playlist")).found(CarVoiceRequest.Playlist("jams"))
+        assertEquals("id-My Jams Playlist", siri.playlistId)
+        // The exact name wins, and a name that is only those words keeps them.
+        assertEquals("id-Jams", find("jams playlist", "My Jams", "Jams"))
+        assertEquals("id-My Playlist", find("my my playlist playlist", "The Playlist", "My Playlist"))
+    }
+
+    @Test
+    fun `a search that hangs still leaves time for a playlist`() = runTest {
+        val voice = CarVoice(
+            search = { _, _ -> awaitCancellation() }, artistTopSongs = { null }, album = { _, _ -> null },
+            songs = { emptyList() }, playlists = lists("Road Trip"), playlistPlay = { null },
+            searchWaitMs = SIRI_SEARCH_WAIT_MS, answerWaitMs = SIRI_FIND_WAIT_MS,
+        )
+        assertEquals("id-Road Trip", voice.found(said("road trip")).playlistId)
+        assertEquals(CarVoiceMatchAnswer.NotReady, voice.match(said("radiohead")))
+    }
+
+    @Test
+    fun `Android's playlist focus asks for a playlist`() {
+        fun heard(query: String?, playlist: String?) =
+            carVoiceRequest(query, CAR_VOICE_FOCUS_PLAYLIST, null, null, null, playlist = playlist)
+        assertEquals(CarVoiceRequest.Playlist("Gym"), heard("gym", "Gym"))
+        assertEquals(CarVoiceRequest.Playlist("daily brew"), heard("daily brew", null))
+        assertEquals(CarVoiceRequest.Resume, heard(" ", null))
     }
 
     @Test

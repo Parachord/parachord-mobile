@@ -108,8 +108,8 @@ What Siri sends (seen on the iPad):
 - **Voice test of the finished build, 2026-12-19 (iPad, iPadOS 27.2.1).** All worked: an
   artist, "X by Y", an album, "my X playlist", "play Parachord" while playing and while
   paused, "shuffle X", "play X next", a made-up name (a miss), with the iPad locked, and
-  with the app closed. Siri's player often showed no artist: the answer now carries the
-  playing track (`nowPlayingInfo`).
+  with the app closed. Siri's own player shows the title and cover but no artist.
+  Sending the track with the answer, and sending it before the answer, changed nothing.
 - **Siri AI.** Whether it still uses this route isn't known. Try it when J is off the
   waitlist.
 - **Locked phone.** SoundCloud and Bandcamp need a phone window. With none, the

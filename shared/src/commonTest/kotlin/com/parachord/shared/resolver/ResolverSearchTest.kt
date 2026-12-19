@@ -7,9 +7,11 @@ import com.parachord.shared.api.SpTrack
 import com.parachord.shared.api.SpPaginated
 import com.parachord.shared.metadata.TrackSearchResult
 import com.parachord.shared.plugin.PluginManager
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -66,6 +68,35 @@ class ResolverSearchTest {
 
         assertEquals(ResolverSearch.DEFAULT_LIMIT, results.size)
         assertTrue(results.all { it.provider == "spotify" })
+    }
+
+    @Test
+    fun `a source past its wait is left out and the others still answer`() = runTest {
+        pluginAnswers = { id, q -> if (id == "bandcamp") awaitCancellation() else rows(id, q, 2) }
+
+        val results = search().search("IDLES", limit = 50, sourceWaitMs = 1_000)
+
+        assertEquals(setOf("spotify", "applemusic", "soundcloud", "localfiles"), results.map { it.provider }.toSet())
+        assertEquals(1_000, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `with a wait no service answering is a failure — not an empty answer`() = runTest {
+        natives["spotify"] = { error("offline") }
+        natives["applemusic"] = { null }
+        natives["localfiles"] = { emptyList() }
+        pluginAnswers = { _, _ -> error("offline") }
+
+        assertFailsWith<IllegalStateException> { search().search("IDLES", sourceWaitMs = 1_000) }
+        // The chat's search, which sets no wait, still gets an empty answer.
+        assertEquals(emptyList(), search().search("IDLES"))
+        // One service that answered with nothing is an answer.
+        pluginAnswers = { id, _ -> if (id == "soundcloud") emptyList() else error("offline") }
+        assertEquals(emptyList(), search().search("IDLES", sourceWaitMs = 1_000))
+        // So are the person's own files.
+        pluginAnswers = { _, _ -> error("offline") }
+        natives["localfiles"] = { q -> rows("localfiles", q, 1) }
+        assertEquals(1, search().search("IDLES", sourceWaitMs = 1_000).size)
     }
 
     @Test

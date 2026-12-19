@@ -29,3 +29,9 @@ fun siriShuffled(request: CarPlayRequest, shuffle: Boolean): CarPlayRequest =
 
 /** Siri gives up after about 10 seconds, and starting the app may take 4 of them. */
 const val SIRI_FIND_WAIT_MS = 5_000L
+
+/** Under [SIRI_FIND_WAIT_MS], so a search that hangs leaves time to look for a playlist. */
+const val SIRI_SEARCH_WAIT_MS = 4_500L
+
+/** One slow service is left out rather than holding up the ones that answered. */
+const val SIRI_SOURCE_WAIT_MS = 3_500L

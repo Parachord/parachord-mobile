@@ -1628,7 +1628,9 @@ val androidModule = module {
         val resolverSearch: com.parachord.shared.resolver.ResolverSearch = get()
         val catalogQueues = get<com.parachord.shared.playback.CatalogQueues>()
         com.parachord.shared.car.CarVoice(
-            search = { query, limit -> resolverSearch.search(query, limit) },
+            search = { query, limit ->
+                resolverSearch.search(query, limit, sourceWaitMs = com.parachord.shared.car.CAR_VOICE_SOURCE_WAIT_MS)
+            },
             artistTopSongs = { name -> catalogQueues.artistPlay(name) },
             album = { title, artist -> catalogQueues.album(title, artist) },
             songs = { get<com.parachord.shared.library.CollectionRepository>().awaitSongs() },

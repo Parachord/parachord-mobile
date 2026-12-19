@@ -2349,13 +2349,15 @@ class IosContainer private constructor() {
 
     private val carVoice by lazy {
         com.parachord.shared.car.CarVoice(
-            search = { query, limit -> resolverSearch.search(query, limit) },
+            search = { query, limit ->
+                resolverSearch.search(query, limit, sourceWaitMs = com.parachord.shared.car.SIRI_SOURCE_WAIT_MS)
+            },
             artistTopSongs = { name -> catalogQueues.artistPlay(name) },
             album = { title, artist -> catalogQueues.album(title, artist) },
             songs = { collectionRepository.awaitSongs() },
             playlists = { playlistDao.getAllSync() },
             playlistPlay = { id -> carBrowse.playRequest(com.parachord.shared.car.CarIds.playlistPlay(id)) },
-            searchWaitMs = com.parachord.shared.car.SIRI_FIND_WAIT_MS,
+            searchWaitMs = com.parachord.shared.car.SIRI_SEARCH_WAIT_MS,
             answerWaitMs = com.parachord.shared.car.SIRI_FIND_WAIT_MS,
         )
     }

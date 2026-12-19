@@ -796,6 +796,8 @@ class PlaybackService : MediaLibraryService() {
             artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST),
             album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
             title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
+            // MediaStore.EXTRA_MEDIA_PLAYLIST, deprecated with its table but still the contract's name.
+            playlist = extras?.getString("android.intent.extra.playlist"),
         )
         // Start-up (the controller, the plug-in host) has its own cap, outside the
         // search's clock: a cold car is "not ready", never "not found".

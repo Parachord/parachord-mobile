@@ -71,12 +71,16 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
             var progress = Progress.working
             Task { @MainActor in progress = await self.play(intent) }
             func hasSound() -> Bool { progress == .starting && coordinator.isPlaying && !coordinator.isStarting }
+            func wait(_ ms: Int) async {
+                try? await Task.sleep(for: .milliseconds(ms))
+                if progress == .starting, coordinator.startFailed { progress = .failed }
+            }
 
             // Answer once there's sound: iOS suspends an app Siri launched right
             // after the answer, unless it's playing or held awake.
             while progress != .queued, progress != .failed, !hasSound(),
                   Date().timeIntervalSince(began) < Self.answerWithin {
-                try? await Task.sleep(for: .milliseconds(100))
+                await wait(100)
             }
             NSLog("SIRI answering \(progress) after \(Int(Date().timeIntervalSince(began) * 1000)) ms, sound \(hasSound())")
             let code: INPlayMediaIntentResponseCode = switch progress {
@@ -86,16 +90,13 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
             }
             let response = INPlayMediaIntentResponse(code: code, userActivity: nil)
             if progress == .starting {
-                // Siri's own player shows this; without it, an artist or a playlist
-                // request shows no artist for the track that started.
-                coordinator.publishNowPlaying()
                 response.nowPlayingInfo = Self.nowPlayingInfo(coordinator.currentTrack)
             }
             completion(response)
 
             while progress == .working || (progress == .starting && !hasSound()),
                   Date().timeIntervalSince(began) < Self.holdFor {
-                try? await Task.sleep(for: .milliseconds(250))
+                await wait(250)
             }
             hold.end()
         }
