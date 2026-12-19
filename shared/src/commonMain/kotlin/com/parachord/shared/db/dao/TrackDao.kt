@@ -3,7 +3,6 @@ package com.parachord.shared.db.dao
 import com.parachord.shared.search.LibraryTrackSearch
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
-import app.cash.sqldelight.coroutines.mapToOneOrNull
 import app.cash.sqldelight.db.SqlDriver
 import com.parachord.shared.db.ParachordDb
 import com.parachord.shared.db.Tracks
@@ -56,10 +55,19 @@ class TrackDao(private val db: ParachordDb, private val driver: SqlDriver) {
             withContext(Dispatchers.Default) { LibraryTrackSearch.search(rows.map { it.toTrack() }, query) }
         }
 
-    fun existsByTitleAndArtist(title: String, artist: String): Flow<Boolean> =
-        queries.existsByTitleAndArtist(title, artist).asFlow()
-            .mapToOneOrNull(Dispatchers.Default)
-            .map { it ?: false }
+    private fun collectionSongsQuery() = queries.collectionSongs { id, title, artist, album, duration, resolver, isrc ->
+        Track(id = id, title = title, artist = artist, album = album, duration = duration, resolver = resolver, isrc = isrc)
+    }
+
+    /** The collection's songs, oldest first, with only the fields
+     *  [com.parachord.shared.library.SavedSongs] compares; [getById] has the full row. */
+    fun collectionSongs(): Flow<List<Track>> =
+        collectionSongsQuery().asFlow().mapToList(Dispatchers.Default)
+
+    /** [collectionSongs], once. */
+    suspend fun collectionSongsOnce(): List<Track> = withContext(Dispatchers.Default) {
+        collectionSongsQuery().executeAsList()
+    }
 
     /* ---- Suspend one-shot reads ---- */
 
@@ -81,16 +89,10 @@ class TrackDao(private val db: ParachordDb, private val driver: SqlDriver) {
         queries.getRecentSync(limit.toLong()).executeAsList().map { it.toTrack() }
     }
 
-    /** Case-insensitive title+artist lookup — the same match [existsByTitleAndArtist]
-     *  uses, so a row this finds is the one that lit the "in collection" heart. */
+    /** Case-insensitive title+artist lookup. Not the heart's: that's
+     *  [com.parachord.shared.library.SavedSongs]. */
     suspend fun getByTitleAndArtist(title: String, artist: String): Track? = withContext(Dispatchers.Default) {
         queries.getByTitleAndArtist(title, artist).executeAsOneOrNull()?.toTrack()
-    }
-
-    /** The collection row (not a library-only local file) for this title and
-     *  artist: the one whose heart [existsByTitleAndArtist] lights (#705). */
-    suspend fun getCollectionByTitleAndArtist(title: String, artist: String): Track? = withContext(Dispatchers.Default) {
-        queries.getCollectionByTitleAndArtist(title, artist).executeAsOneOrNull()?.toTrack()
     }
 
     /** Puts a row in the collection (a love) or takes a local file back to library-only (#705). */

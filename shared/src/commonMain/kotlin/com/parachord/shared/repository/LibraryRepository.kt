@@ -19,9 +19,14 @@ import com.parachord.shared.sync.SyncEngine
 import com.parachord.shared.sync.TrackTombstoneService
 import com.parachord.shared.library.CollectionLibrary
 import com.parachord.shared.library.HiddenLocalAlbums
+import com.parachord.shared.library.SavedSongs
 import com.parachord.shared.store.KvStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /**
  * Library repository — Room/SQLDelight CRUD for tracks, albums, artists,
@@ -150,11 +155,21 @@ class LibraryRepository(
      * sync paths, MediaScanner local-file scans, or any automated import —
      * those should call [addTrack] directly so they don't generate phantom
      * loves on tracks the user never touched.
+     *
+     * A song that's already saved, from whatever release ([SavedSongs]), stops
+     * here, before any service is told (#1013, desktop parachord#1240): liking
+     * the single too would bring it back as a second row at the next sync.
      */
     suspend fun addToCollection(track: Track) {
-        val existing = trackDao.getById(track.id)?.takeIf { it.inCollection }
-            ?: trackDao.getCollectionByTitleAndArtist(track.title, track.artist)
-        val row = collectionTrack(track, existing, currentTimeMillis())
+        val saved = SavedSongs.find(trackDao.collectionSongsOnce(), track)
+        if (saved != null) {
+            // The Collection can list an unloved file beside a saved copy from
+            // another album. Its heart is its own, and the love was already sent.
+            val own = trackDao.getById(track.id)
+            if (own != null && !own.inCollection) trackDao.setInCollection(own.id, true)
+            return
+        }
+        val row = collectionTrack(track, currentTimeMillis())
         // Written directly, not through addTrack: addTrack keeps an existing
         // row's addedAt, which for a scanned local file is its scan date (#705).
         trackDao.insert(row)
@@ -290,9 +305,11 @@ class LibraryRepository(
     /** Backfill lastModified from updatedAt for playlists synced before tracking. */
     suspend fun backfillPlaylistLastModified() = playlistDao.backfillLastModified()
 
-    /** Reactive check whether a track exists in collection by title+artist. */
-    fun isTrackInCollection(title: String, artist: String): Flow<Boolean> =
-        trackDao.existsByTitleAndArtist(title, artist)
+    /** Whether the heart is on for [track], live: it's saved, from whatever release ([SavedSongs], #1013). */
+    fun isTrackInCollection(track: Track): Flow<Boolean> =
+        trackDao.collectionSongs()
+            .map { saved -> withContext(Dispatchers.Default) { SavedSongs.find(saved, track) != null } }
+            .distinctUntilChanged()
 
     /** Reactive check whether an artist exists in collection by name. */
     fun isArtistInCollection(name: String): Flow<Boolean> =
@@ -367,18 +384,28 @@ class LibraryRepository(
     }
 
     /**
-     * Remove [track] from the collection, sync-aware. [track] may be an
+     * Unlove [track], sync-aware: every saved copy of the song goes, so the
+     * heart is off after ([SavedSongs.copies], #1013). [track] may be an
      * ephemeral row (weekly playlist, now-playing, search result) whose id is
-     * not the library row's, so resolve the library row first — by id, then by
-     * the same title+artist match [isTrackInCollection] uses. Deleting the
-     * ephemeral row would match nothing, and [SyncEngine.onTrackRemoved] keys
-     * its sync sources + tombstones on the library row's id.
+     * not the library row's, so resolve the library rows first, by the match
+     * [isTrackInCollection] uses. Deleting the ephemeral row would match
+     * nothing, and [SyncEngine.onTrackRemoved] keys its sync sources +
+     * tombstones on the library row's id.
      * Returns false when no library row matched.
      */
     suspend fun removeFromCollection(track: Track): Boolean {
-        val existing = trackDao.getById(track.id)?.takeIf { it.inCollection }
-            ?: trackDao.getCollectionByTitleAndArtist(track.title, track.artist)
-            ?: return false
+        val copies = SavedSongs.copies(trackDao.collectionSongsOnce(), track)
+        copies.forEach { removeCollectionRow(it) }
+        return copies.isNotEmpty()
+    }
+
+    /**
+     * Remove one row from the Collection list: only that row, never the song's
+     * other saved copies (desktop's `oneRow`). Returns false when it isn't a
+     * saved row (or went with a copy already removed).
+     */
+    suspend fun removeCollectionRow(track: Track): Boolean {
+        val existing = trackDao.getById(track.id)?.takeIf { it.inCollection } ?: return false
         lovedTrackRemoved(existing)
         if (isScannedLocalFile(existing)) {
             // The file stays in the local library; only the love goes (#705).
@@ -635,15 +662,14 @@ class LibraryRepository(
 }
 
 /**
- * The row [LibraryRepository.addToCollection] writes. A track already in the
- * collection ([existing], by id or title+artist) keeps the date it was added;
- * a new one is dated [nowMs], as desktop's `addTrackToCollection` does
+ * The row [LibraryRepository.addToCollection] writes, dated [nowMs], as
+ * desktop's `addTrackToCollection` does
  * (`addedAt: Date.now()`). A playing or queued track carries `addedAt = 0`, so
  * keeping its own value dated new loves 1970 and sank them to the bottom of
  * the collection and Recent Loves, which sort newest first.
  */
-internal fun collectionTrack(track: Track, existing: Track?, nowMs: Long): Track =
-    track.copy(addedAt = existing?.addedAt ?: nowMs, inCollection = true)
+internal fun collectionTrack(track: Track, nowMs: Long): Track =
+    track.copy(addedAt = nowMs, inCollection = true)
 
 /** The collection's loves (#705): every track row but local files the user never hearted. */
 fun lovedTracks(tracks: List<Track>): List<Track> = tracks.filter { it.inCollection }

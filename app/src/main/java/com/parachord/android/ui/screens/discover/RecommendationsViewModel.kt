@@ -270,8 +270,8 @@ class RecommendationsViewModel(
     }
 
     /** Whether a song is loved, read when its menu opens. */
-    suspend fun isTrackInCollection(title: String, artist: String): Boolean =
-        try { libraryRepository.isTrackInCollection(title, artist).first() } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+    suspend fun isTrackInCollection(track: TrackEntity): Boolean =
+        try { libraryRepository.isTrackInCollection(track).first() } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
 
     fun toggleTrackCollection(track: TrackEntity, isInCollection: Boolean) {
         viewModelScope.launch {

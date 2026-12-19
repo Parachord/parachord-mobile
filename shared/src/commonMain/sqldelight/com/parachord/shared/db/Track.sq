@@ -41,11 +41,9 @@ SELECT * FROM tracks WHERE id IN ?;
 getByAlbumId:
 SELECT * FROM tracks WHERE albumId = ? ORDER BY title;
 
-existsByTitleAndArtist:
-SELECT COUNT(*) > 0 FROM tracks WHERE LOWER(title) = LOWER(?) AND LOWER(artist) = LOWER(?) AND inCollection = 1;
-
-getCollectionByTitleAndArtist:
-SELECT * FROM tracks WHERE LOWER(title) = LOWER(?) AND LOWER(artist) = LOWER(?) AND inCollection = 1 LIMIT 1;
+-- Every love, with only what tells one song from another (SavedSongs, #1013).
+collectionSongs:
+SELECT id, title, artist, album, duration, resolver, isrc FROM tracks WHERE inCollection = 1 ORDER BY addedAt, id;
 
 setInCollection:
 UPDATE tracks SET inCollection = ? WHERE id = ?;
