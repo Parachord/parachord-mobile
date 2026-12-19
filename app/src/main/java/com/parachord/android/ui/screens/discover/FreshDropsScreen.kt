@@ -9,7 +9,10 @@ import com.parachord.shared.ui.UiMessages
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.parachord.android.ui.components.AlbumMenuTarget
+import com.parachord.android.ui.components.CatalogAlbumMenu
 import com.parachord.android.ui.components.hapticClickable
+import com.parachord.android.ui.components.hapticCombinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,12 +90,20 @@ fun FreshDropsScreen(
     val filterType by viewModel.filterType.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     var searchOpen by remember { mutableStateOf(false) }
+    var albumMenu by remember { mutableStateOf<AlbumMenuTarget?>(null) }
 
     // Auto-refresh when returning to this screen if cache is stale
     LifecycleResumeEffect(Unit) {
         viewModel.refreshIfStale()
         onPauseOrDispose { }
     }
+
+    CatalogAlbumMenu(
+        target = albumMenu,
+        onDismiss = { albumMenu = null },
+        onNavigateToAlbum = onNavigateToAlbum,
+        onNavigateToArtist = onNavigateToArtist,
+    )
 
     Column(modifier = modifier.fillMaxSize()) {
         PageHero(
@@ -194,6 +205,9 @@ fun FreshDropsScreen(
                         },
                         onArtistClick = { release ->
                             onNavigateToArtist(release.artist)
+                        },
+                        onReleaseLongClick = { release ->
+                            albumMenu = AlbumMenuTarget(release.title, release.artist, release.albumArt)
                         },
                     )
                 }
@@ -320,6 +334,7 @@ private fun ReleaseList(
     releases: List<FreshDrop>,
     onReleaseClick: (FreshDrop) -> Unit,
     onArtistClick: (FreshDrop) -> Unit,
+    onReleaseLongClick: (FreshDrop) -> Unit,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(vertical = 8.dp),
@@ -329,6 +344,7 @@ private fun ReleaseList(
                 release = release,
                 onReleaseClick = { onReleaseClick(release) },
                 onArtistClick = { onArtistClick(release) },
+                onLongClick = { onReleaseLongClick(release) },
             )
         }
     }
@@ -339,11 +355,12 @@ private fun FreshDropRow(
     release: FreshDrop,
     onReleaseClick: () -> Unit,
     onArtistClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .hapticClickable(onClick = onReleaseClick)
+            .hapticCombinedClickable(onClick = onReleaseClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         AlbumArtCard(

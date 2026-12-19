@@ -124,7 +124,9 @@ Every album card across the app supports long-press context menus via the shared
 
 Pass `null` for any action that isn't applicable in a given context (the menu item is hidden).
 
-**Screens with album context menus:** LibraryScreen, HomeScreen (Albums you might love, the Fresh Drops / Critical Darlings / Pop of the Tops halves), ArtistScreen (discography), HistoryScreen (top albums), FriendDetailScreen (top albums), PopOfTheTopsScreen (chart albums).
+**Screens with album context menus:** LibraryScreen, HomeScreen (Albums you might love, the Fresh Drops / Critical Darlings / Pop of the Tops halves), ArtistScreen (discography), HistoryScreen (top albums), FriendDetailScreen (top albums), PopOfTheTopsScreen (chart albums), RecommendationsScreen (recommended albums), CriticalDarlingsScreen and FreshDropsScreen (their rows).
+
+**A new screen whose albums are known only by name uses `CatalogAlbumMenu`** (`ui/components/CatalogAlbumMenu.kt`): it wires the whole menu (play, queue, collection, share) through its own ViewModel, so the screen only keeps which album is open (`AlbumMenuTarget`) and passes its two navigation callbacks. Critical Darlings and Fresh Drops use it; iOS's counterpart is `pcAlbumContextMenu`.
 
 ## Artist Context Menus
 
