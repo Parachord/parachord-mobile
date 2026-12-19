@@ -1632,6 +1632,10 @@ val androidModule = module {
             artistTopSongs = { name -> catalogQueues.artistPlay(name) },
             album = { title, artist -> catalogQueues.album(title, artist) },
             songs = { get<com.parachord.shared.library.CollectionRepository>().awaitSongs() },
+            playlists = { get<PlaylistDao>().getAllSync() },
+            playlistPlay = { id ->
+                get<com.parachord.shared.car.CarBrowse>().playRequest(com.parachord.shared.car.CarIds.playlistPlay(id))
+            },
         )
     }
 

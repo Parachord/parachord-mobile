@@ -30,6 +30,8 @@ class CarVoiceTest {
         artistTopSongs = { top },
         album = { _, _ -> album },
         songs = { songs },
+        playlists = { emptyList() },
+        playlistPlay = { null },
     )
 
     @Test
@@ -160,6 +162,8 @@ class CarVoiceTest {
             artistTopSongs = { null },
             album = { _, _ -> null },
             songs = { emptyList() },
+            playlists = { emptyList() },
+            playlistPlay = { null },
         )
         assertEquals(CarVoiceAnswer.NotReady, slow.answer(CarVoiceRequest.Words("radiohead")))
     }
@@ -176,6 +180,8 @@ class CarVoiceTest {
             artistTopSongs = { null },
             album = { _, _ -> null },
             songs = { emptyList() },
+            playlists = { emptyList() },
+            playlistPlay = { null },
         )
         assertEquals(CarVoiceAnswer.NotReady, broken.answer(CarVoiceRequest.Words("x")))
     }
@@ -188,6 +194,8 @@ class CarVoiceTest {
             artistTopSongs = { delay(CAR_TOP_TRACKS_WAIT_MS * 10); queue("Late") },
             album = { _, _ -> null },
             songs = { songs },
+            playlists = { emptyList() },
+            playlistPlay = { null },
         )
         val play = slowTop.play(CarVoiceRequest.Artist("Radiohead"))
         assertEquals(listOf("Mine"), play?.tracks?.map { it.title })
@@ -213,6 +221,8 @@ class CarVoiceTest {
             artistTopSongs = { error("musicbrainz down") },
             album = { _, _ -> null },
             songs = { songs },
+            playlists = { emptyList() },
+            playlistPlay = { null },
         )
         assertEquals(listOf("Mine"), broken.play(CarVoiceRequest.Artist("Radiohead"))?.tracks?.map { it.title })
     }
@@ -224,6 +234,8 @@ class CarVoiceTest {
             artistTopSongs = { null },
             album = { _, _ -> null },
             songs = { emptyList() },
+            playlists = { emptyList() },
+            playlistPlay = { null },
             searchWaitMs = 1_000,
             answerWaitMs = 1_500,
         )

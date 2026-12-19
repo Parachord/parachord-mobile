@@ -1,0 +1,178 @@
+package com.parachord.shared.car
+
+import com.parachord.shared.metadata.TrackSearchResult
+import com.parachord.shared.model.Playlist
+import com.parachord.shared.model.Track
+import com.parachord.shared.playback.CatalogQueue
+import com.parachord.shared.playback.PlaybackContext
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+
+/** What a voice request means, before and after Siri holds on to it (#932). */
+class CarVoiceMatchTest {
+    private val creep = TrackSearchResult(
+        title = "Creep", artist = "Radiohead", album = "Pablo Honey", duration = 238_000L,
+        artworkUrl = "https://x/a.jpg", spotifyId = "sp1", mbid = "mb1",
+    )
+    private val unrelated = listOf(TrackSearchResult(title = "Unrelated", artist = "Nobody", album = "Elsewhere"))
+    private val offline: suspend (String, Int) -> List<TrackSearchResult> = { _, _ -> error("offline") }
+
+    private fun queue(vararg titles: String) = CatalogQueue(
+        titles.map { Track(id = it, title = it, artist = "A") }, PlaybackContext(type = "album", name = "A"),
+    )
+
+    private fun voice(
+        results: List<TrackSearchResult> = emptyList(),
+        search: suspend (String, Int) -> List<TrackSearchResult> = { _, _ -> results },
+        top: CatalogQueue? = null,
+        album: CatalogQueue? = null,
+        playlists: suspend () -> List<Playlist> = { emptyList() },
+    ) = CarVoice(
+        search = search,
+        artistTopSongs = { top },
+        album = { _, _ -> album },
+        songs = { emptyList() },
+        playlists = playlists,
+        playlistPlay = { id -> CarPlayRequest(listOf(Track(id = "in-$id", title = "In $id", artist = "A")), 0, null) },
+    )
+
+    private fun lists(vararg names: String): suspend () -> List<Playlist> =
+        { names.map { Playlist(id = "id-$it", name = it) } }
+
+    private suspend fun CarVoice.found(request: CarVoiceRequest): CarVoiceMatch =
+        assertIs<CarVoiceMatchAnswer.Found>(match(request)).match
+
+    private fun said(words: String) = carVoiceRequest(words, null, null, null, null)
+
+    @Test
+    fun `words naming a playlist give its name`() {
+        assertEquals("Road Trip", carVoicePlaylistName("my Road Trip playlist"))
+        assertEquals("1989", carVoicePlaylistName("the 1989 Playlist"))
+        assertNull(carVoicePlaylistName("Road Trip"))
+        assertNull(carVoicePlaylistName("my playlist"))
+        assertNull(carVoicePlaylistName("playlist"))
+    }
+
+    @Test
+    fun `a named playlist plays without searching`() = runTest {
+        val voice = voice(search = offline, playlists = lists("Other", "Road Trip!"))
+        val match = voice.found(said("my road trip playlist"))
+        assertEquals(CarVoiceKind.PLAYLIST to "id-Road Trip!", match.kind to match.playlistId)
+        assertEquals(listOf("In id-Road Trip!"), voice.play(match)?.tracks?.map { it.title })
+        // "Songs by Dad playlist" is read as "X by Y" first; the words still name a playlist.
+        assertEquals(
+            CarVoiceKind.PLAYLIST,
+            voice(search = offline, playlists = lists("Songs by Dad")).found(said("my Songs by Dad playlist")).kind,
+        )
+    }
+
+    @Test
+    fun `a playlist asked for as one is found or is a miss`() = runTest {
+        val voice = voice(unrelated, playlists = lists("Daily Brew", "🔥"))
+        assertEquals("id-Daily Brew", voice.found(CarVoiceRequest.Playlist("daily brew")).playlistId)
+        assertEquals(CarVoiceMatchAnswer.NotFound, voice.match(CarVoiceRequest.Playlist("gym")))
+        // Names with no letters or digits all normalize to nothing, so they never match.
+        assertEquals(CarVoiceMatchAnswer.NotFound, voice.match(CarVoiceRequest.Playlist("!!")))
+    }
+
+    @Test
+    fun `an album beats a playlist of the same name`() = runTest {
+        val results = listOf(TrackSearchResult(title = "Style", artist = "Taylor Swift", album = "1989"))
+        val match = voice(results, album = queue("Style"), playlists = lists("1989")).found(said("1989"))
+        assertEquals(CarVoiceKind.ALBUM to "Taylor Swift", match.kind to match.artist)
+    }
+
+    @Test
+    fun `a playlist is used when nothing matches exactly`() = runTest {
+        assertEquals(CarVoiceKind.PLAYLIST, voice(unrelated, playlists = lists("Road Trip")).found(said("road trip")).kind)
+        assertEquals(CarVoiceKind.PLAYLIST, voice(playlists = lists("Road Trip")).found(said("road trip")).kind)
+    }
+
+    @Test
+    fun `offline a playlist still plays by its bare name`() = runTest {
+        val voice = voice(search = offline, playlists = lists("Road Trip"))
+        assertEquals(CarVoiceKind.PLAYLIST, voice.found(said("road trip")).kind)
+        assertEquals(CarVoiceMatchAnswer.NotReady, voice.match(said("radiohead")))
+    }
+
+    @Test
+    fun `a playlist that is not there is not found`() = runTest {
+        assertEquals(CarVoiceMatchAnswer.NotFound, voice(unrelated).match(said("my gym playlist")))
+    }
+
+    @Test
+    fun `a failed playlist read counts as none`() = runTest {
+        val voice = voice(unrelated, playlists = { error("db") })
+        assertEquals("Unrelated", voice.found(said("something else")).title)
+    }
+
+    @Test
+    fun `an artist with nothing plays the song instead`() = runTest {
+        val voice = voice(listOf(creep))
+        val match = voice.found(said("radiohead"))
+        assertEquals(CarVoiceKind.ARTIST, match.kind)
+        assertEquals(listOf("Creep"), voice.play(match)?.tracks?.map { it.title })
+    }
+
+    @Test
+    fun `an album by its artist plays the album when no song has that name`() = runTest {
+        val results = listOf(TrackSearchResult(title = "Airbag", artist = "Radiohead", album = "OK Computer"))
+        val voice = voice(results, album = queue("Airbag", "Lucky"))
+        val match = voice.found(CarVoiceRequest.Track("ok computer", "Radiohead"))
+        assertEquals(CarVoiceKind.ALBUM, match.kind)
+        assertEquals(2, voice.play(match)?.tracks?.size)
+        assertEquals(CarVoiceMatchAnswer.NotFound, voice.match(CarVoiceRequest.Track("ok computer", "Someone Else")))
+    }
+
+    @Test
+    fun `a song plays from its id without searching`() = runTest {
+        val id = carVoiceMatchId(voice(listOf(creep)).found(said("creep")))
+        val play = voice(search = offline).play(carVoiceMatchOrNull(id)!!)
+        assertEquals(listOf(carVoiceTrack(creep)), play?.tracks)
+    }
+
+    @Test
+    fun `a match survives its id`() {
+        val song = CarVoiceMatch(
+            CarVoiceKind.SONG, "He said \"hi\" | 👋", artist = "千と千尋", album = "A", durationMs = 1L,
+            artworkUrl = "u", spotifyId = "s", recordingMbid = "m",
+        )
+        val matches = CarVoiceKind.entries.map { CarVoiceMatch(it, "千と千尋") } + song +
+            CarVoiceMatch(CarVoiceKind.PLAYLIST, "Mix", playlistId = "p") +
+            CarVoiceMatch(CarVoiceKind.ARTIST, "X", fallback = CarVoiceMatch(CarVoiceKind.ALBUM, "X", fallback = song))
+        matches.forEach { assertEquals(it, carVoiceMatchOrNull(carVoiceMatchId(it))) }
+    }
+
+    @Test
+    fun `an unreadable id is null`() {
+        listOf("", "{", "artist:x").forEach { assertNull(carVoiceMatchOrNull(it)) }
+    }
+
+    private fun siri(
+        name: String? = null, artist: String? = null, album: String? = null, kind: SiriMediaKind = SiriMediaKind.UNKNOWN,
+    ) = siriVoiceRequest(name, artist, album, kind, appName = "Parachord")
+
+    @Test
+    fun `siri's fields become a request`() {
+        assertEquals(CarVoiceRequest.Words("Radiohead"), siri("Radiohead"))
+        assertEquals(CarVoiceRequest.Track("Karma police", "Radiohead"), siri("Karma police", "Radiohead"))
+        assertEquals(CarVoiceRequest.Album("OK Computer", "Radiohead"), siri("OK Computer", "Radiohead", kind = SiriMediaKind.ALBUM))
+        assertEquals(CarVoiceRequest.Album("OK Computer", "Radiohead"), siri(artist = "Radiohead", album = "OK Computer"))
+        assertEquals(CarVoiceRequest.Artist("Radiohead"), siri(artist = "Radiohead"))
+        assertEquals(CarVoiceRequest.Artist("Parachord"), siri("Parachord", kind = SiriMediaKind.ARTIST))
+        assertEquals(CarVoiceRequest.Playlist("daily brew"), siri("daily brew", kind = SiriMediaKind.PLAYLIST))
+        assertEquals(CarVoiceRequest.Track("Parachord", "X"), siri("Parachord", "X"))
+        // A song with no artist may still only be words.
+        assertEquals(CarVoiceRequest.Track("Creep", null, "Creep"), siri("Creep", kind = SiriMediaKind.SONG))
+    }
+
+    @Test
+    fun `siri naming the app or nothing just plays`() {
+        assertEquals(CarVoiceRequest.Resume, siri("parachord"))
+        assertEquals(CarVoiceRequest.Resume, siri())
+        assertEquals(CarVoiceRequest.Resume, siri("  "))
+    }
+}

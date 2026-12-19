@@ -1,17 +1,20 @@
 package com.parachord.shared.car
 
 import com.parachord.shared.metadata.TrackSearchResult
+import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.resolver.normalizeStr
 import com.parachord.shared.resolver.selectBestMatch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /**
  * "Hey Google, play X on Parachord" (Android) and Siri's play intent (iOS):
  * what was asked for, and what it plays. Both platforms read their voice
- * request into [carVoiceRequest] and play [CarVoice.play]'s answer through
+ * request into a [CarVoiceRequest] and play [CarVoice.play]'s answer through
  * the same path as a browse tap.
  */
 sealed interface CarVoiceRequest {
@@ -25,7 +28,10 @@ sealed interface CarVoiceRequest {
      */
     data class Track(val title: String, val artist: String?, val query: String? = null) : CarVoiceRequest
 
-    /** Anything else said: an artist, an album or a song, found by searching. */
+    /** One of the user's own playlists, asked for as a playlist. */
+    data class Playlist(val name: String) : CarVoiceRequest
+
+    /** Anything else said: an artist, an album, a song or a playlist, found by searching. */
     data class Words(val query: String) : CarVoiceRequest
 }
 
@@ -64,6 +70,87 @@ fun carVoiceRequest(
         return CarVoiceRequest.Track(m.groupValues[1].trim(), m.groupValues[2].trim(), q)
     }
     return CarVoiceRequest.Words(q)
+}
+
+private val PLAYLIST_WORDS = Regex("""^(?:(?:my|the)\s+)?(.+?)\s+playlist$""", RegexOption.IGNORE_CASE)
+
+/** "my Road Trip playlist" → "Road Trip"; null when the words don't end in "playlist" or name nothing. */
+fun carVoicePlaylistName(words: String): String? =
+    PLAYLIST_WORDS.matchEntire(words.trim())?.groupValues?.get(1)?.trim()
+        ?.takeUnless { it.lowercase() == "my" || it.lowercase() == "the" }
+
+/** The kind of music Siri heard; [UNKNOWN] for most requests, even "play Radiohead". */
+enum class SiriMediaKind { UNKNOWN, SONG, ALBUM, ARTIST, PLAYLIST }
+
+/**
+ * Siri's fields as a request. Siri splits "Karma Police by Radiohead" itself, and
+ * sends "play Parachord" as a search for [appName], which means "just play".
+ */
+fun siriVoiceRequest(
+    name: String?,
+    artist: String?,
+    album: String?,
+    kind: SiriMediaKind,
+    appName: String,
+): CarVoiceRequest {
+    val n = name?.trim()?.ifEmpty { null }
+    val a = artist?.trim()?.ifEmpty { null }
+    val al = album?.trim()?.ifEmpty { null }
+    if (n == null) return carVoiceRequest(null, null, a, al, null)
+    return when (kind) {
+        SiriMediaKind.PLAYLIST -> CarVoiceRequest.Playlist(n)
+        SiriMediaKind.ARTIST -> CarVoiceRequest.Artist(a ?: n)
+        SiriMediaKind.ALBUM -> CarVoiceRequest.Album(n, a)
+        SiriMediaKind.SONG -> CarVoiceRequest.Track(n, a, if (a == null) n else null)
+        SiriMediaKind.UNKNOWN -> when {
+            a != null -> CarVoiceRequest.Track(n, a)
+            normalizeStr(n) == normalizeStr(appName) -> CarVoiceRequest.Resume
+            else -> carVoiceRequest(n, null, null, null, null)
+        }
+    }
+}
+
+/** What a voice request turned out to mean. */
+enum class CarVoiceKind { ARTIST, ALBUM, SONG, PLAYLIST, RESUME, COLLECTION_RADIO }
+
+/**
+ * What the words mean, with all [CarVoice.play] needs. Siri holds it between
+ * finding and playing as [carVoiceMatchId], so a song carries its own details
+ * rather than being searched for twice.
+ */
+@Serializable
+data class CarVoiceMatch(
+    val kind: CarVoiceKind,
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val playlistId: String? = null,
+    val durationMs: Long? = null,
+    val artworkUrl: String? = null,
+    val spotifyId: String? = null,
+    val recordingMbid: String? = null,
+    /** Played when this has nothing to play: an artist's album, then the song. */
+    val fallback: CarVoiceMatch? = null,
+)
+
+private val matchJson = Json { ignoreUnknownKeys = true }
+
+fun carVoiceMatchId(match: CarVoiceMatch): String = matchJson.encodeToString(CarVoiceMatch.serializer(), match)
+
+/** The match an id holds, or null for anything unreadable. */
+fun carVoiceMatchOrNull(id: String): CarVoiceMatch? = try {
+    matchJson.decodeFromString(CarVoiceMatch.serializer(), id)
+} catch (e: IllegalArgumentException) {
+    null
+}
+
+/** What finding the music came to. */
+sealed interface CarVoiceMatchAnswer {
+    data class Found(val match: CarVoiceMatch) : CarVoiceMatchAnswer
+    data object NotFound : CarVoiceMatchAnswer
+
+    /** The app couldn't answer yet (offline, slow). */
+    data object NotReady : CarVoiceMatchAnswer
 }
 
 /**
@@ -122,11 +209,42 @@ fun carVoiceTrack(r: TrackSearchResult): Track = Track(
     recordingMbid = r.mbid,
 )
 
+private fun songMatch(r: TrackSearchResult) = CarVoiceMatch(
+    kind = CarVoiceKind.SONG,
+    title = r.title,
+    artist = r.artist,
+    album = r.album,
+    durationMs = r.duration,
+    artworkUrl = r.artworkUrl,
+    spotifyId = r.spotifyId,
+    recordingMbid = r.mbid,
+)
+
+private fun songTrack(m: CarVoiceMatch): Track = carVoiceTrack(
+    TrackSearchResult(
+        title = m.title,
+        artist = m.artist.orEmpty(),
+        album = m.album,
+        duration = m.durationMs,
+        artworkUrl = m.artworkUrl,
+        spotifyId = m.spotifyId,
+        mbid = m.recordingMbid,
+    ),
+)
+
+/**
+ * Finds what a voice request means ([match]), then plays it ([play]). Android runs
+ * both at once ([answer]); Siri asks for each in turn.
+ */
 class CarVoice(
     private val search: suspend (String, Int) -> List<TrackSearchResult>,
     private val artistTopSongs: suspend (String) -> CatalogQueue?,
     private val album: suspend (String, String) -> CatalogQueue?,
     private val songs: suspend () -> List<Track>,
+    /** The user's playlists, for "play my X playlist". */
+    private val playlists: suspend () -> List<Playlist>,
+    /** A playlist's tracks, by its id. */
+    private val playlistPlay: suspend (String) -> CarPlayRequest?,
     private val searchWaitMs: Long = CAR_VOICE_SEARCH_WAIT_MS,
     private val topSongsWaitMs: Long = CAR_TOP_TRACKS_WAIT_MS,
     private val answerWaitMs: Long = CAR_VOICE_ANSWER_WAIT_MS,
@@ -164,14 +282,48 @@ class CarVoice(
         null
     }
 
+    /** What [request] means, for a caller that plays it later. [CarVoiceRequest.Resume] is the caller's to answer. */
+    @Throws(Throwable::class)
+    suspend fun match(request: CarVoiceRequest): CarVoiceMatchAnswer = try {
+        withTimeoutOrNull(answerWaitMs) {
+            find(request)?.let { CarVoiceMatchAnswer.Found(it) } ?: CarVoiceMatchAnswer.NotFound
+        } ?: CarVoiceMatchAnswer.NotReady
+    } catch (e: NotReadyException) {
+        CarVoiceMatchAnswer.NotReady
+    }
+
     /** What to play, or null for [CarVoiceRequest.Resume] and when nothing was found. */
     @Throws(Throwable::class)
-    suspend fun play(request: CarVoiceRequest): CarPlayRequest? = when (request) {
+    suspend fun play(request: CarVoiceRequest): CarPlayRequest? = find(request)?.let { play(it) }
+
+    /** What a match plays, or null when it has nothing (and for the two kinds the caller plays itself). */
+    @Throws(Throwable::class)
+    suspend fun play(match: CarVoiceMatch): CarPlayRequest? {
+        val own = when (match.kind) {
+            CarVoiceKind.ARTIST -> artist(match.title)
+            CarVoiceKind.ALBUM -> queueOf(boundedOrNull(topSongsWaitMs) { album(match.title, match.artist.orEmpty()) })
+            CarVoiceKind.SONG -> CarPlayRequest(listOf(songTrack(match)), 0, null)
+            CarVoiceKind.PLAYLIST -> match.playlistId?.let { id -> boundedOrNull(topSongsWaitMs) { playlistPlay(id) } }
+            CarVoiceKind.RESUME, CarVoiceKind.COLLECTION_RADIO -> null
+        }
+        return own ?: match.fallback?.let { play(it) }
+    }
+
+    private suspend fun find(request: CarVoiceRequest): CarVoiceMatch? = when (request) {
         CarVoiceRequest.Resume -> null
-        is CarVoiceRequest.Artist -> artist(request.name)
-        is CarVoiceRequest.Album -> albumPlay(request.title, request.artist)
-        is CarVoiceRequest.Track -> track(request.title, request.artist, request.query)
-        is CarVoiceRequest.Words -> words(request.query)
+        is CarVoiceRequest.Artist -> CarVoiceMatch(CarVoiceKind.ARTIST, request.name)
+        is CarVoiceRequest.Album -> findAlbum(request.title, request.artist)
+        is CarVoiceRequest.Track -> findTrack(request.title, request.artist, request.query)
+        is CarVoiceRequest.Playlist -> findPlaylist(request.name)
+        is CarVoiceRequest.Words -> findWords(request.query)
+    }
+
+    /** The playlist of that exact name, ignoring case and punctuation. A failed read counts as none. */
+    private suspend fun findPlaylist(name: String): CarVoiceMatch? {
+        val key = normalizeStr(name).ifEmpty { return null }
+        return boundedOrNull(topSongsWaitMs) { playlists() }
+            ?.firstOrNull { normalizeStr(it.name) == key }
+            ?.let { CarVoiceMatch(CarVoiceKind.PLAYLIST, it.name, playlistId = it.id) }
     }
 
     private fun queueOf(q: CatalogQueue?): CarPlayRequest? =
@@ -184,37 +336,51 @@ class CarVoice(
         return own.takeIf { it.isNotEmpty() }?.let { CarPlayRequest(it, 0, null) }
     }
 
-    private suspend fun albumPlay(title: String, artist: String?): CarPlayRequest? {
+    private suspend fun findAlbum(title: String, artist: String?): CarVoiceMatch? {
         val owner = artist ?: searchBounded(title, SEARCH_LIMIT)
             .firstOrNull { it.album != null && normalizeStr(it.album) == normalizeStr(title) }?.artist
             ?: return null
-        return queueOf(boundedOrNull(topSongsWaitMs) { album(title, owner) })
+        return CarVoiceMatch(CarVoiceKind.ALBUM, title, artist = owner)
     }
 
-    private suspend fun track(title: String, artist: String?, query: String?): CarPlayRequest? {
+    private suspend fun findTrack(title: String, artist: String?, query: String?): CarVoiceMatch? {
+        // "Songs by Dad playlist" reads as "X by Y", but names a playlist.
+        query?.let { carVoicePlaylistName(it) }?.let { findPlaylist(it) }?.let { return it }
         val results = searchBounded(listOfNotNull(artist, title).joinToString(" "), SEARCH_LIMIT)
-        val best = selectBestMatch(results, title, artist.orEmpty(), titleOf = { it.title }, artistOf = { it.artist })
-            // Never the first result (#520). A guessed "X by Y" ("Stand by Me") is
-            // searched as the words said.
-            ?: return query?.let { words(it) }
-        return CarPlayRequest(listOf(carVoiceTrack(best)), 0, null)
+        selectBestMatch(results, title, artist.orEmpty(), titleOf = { it.title }, artistOf = { it.artist })
+            ?.let { return songMatch(it) }
+        // "OK Computer by Radiohead": no such song, but an album of theirs.
+        if (artist != null) {
+            results.firstOrNull { it.album != null && normalizeStr(it.album) == normalizeStr(title) && normalizeStr(it.artist) == normalizeStr(artist) }
+                ?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.album!!, artist = it.artist) }
+        }
+        // Never the first result (#520). A guessed "X by Y" ("Stand by Me") is
+        // searched as the words said.
+        return query?.let { findWords(it) }
     }
 
-    private suspend fun words(query: String): CarPlayRequest? {
-        val results = searchBounded(query, SEARCH_LIMIT)
-        if (results.isEmpty()) return null
+    private suspend fun findWords(query: String): CarVoiceMatch? {
+        val playlistName = carVoicePlaylistName(query)
+        playlistName?.let { findPlaylist(it) }?.let { return it }
+        val results = try {
+            searchBounded(query, SEARCH_LIMIT)
+        } catch (e: NotReadyException) {
+            return findPlaylist(query) ?: throw e
+        }
         val key = normalizeStr(query)
         if (key.isNotEmpty()) {
-            results.firstOrNull { normalizeStr(it.artist) == key }?.let { hit ->
-                artist(hit.artist)?.let { return it }
-            }
-            results.firstOrNull { it.album != null && normalizeStr(it.album) == key }?.let { hit ->
-                queueOf(boundedOrNull(topSongsWaitMs) { album(hit.album!!, hit.artist) })?.let { return it }
-            }
+            // A song whose title is the words, before the search's own first result.
+            val titled = results.firstOrNull { normalizeStr(it.title) == key }?.let { songMatch(it) }
+            val song = titled ?: results.firstOrNull()?.let { songMatch(it) }
+            val ofAlbum = results.firstOrNull { it.album != null && normalizeStr(it.album) == key }
+                ?.let { CarVoiceMatch(CarVoiceKind.ALBUM, it.album!!, artist = it.artist, fallback = song) }
+            results.firstOrNull { normalizeStr(it.artist) == key }
+                ?.let { return CarVoiceMatch(CarVoiceKind.ARTIST, it.artist, fallback = ofAlbum ?: song) }
+            (ofAlbum ?: titled)?.let { return it }
         }
-        // A song whose title is the words, before the search's own first result.
-        val track = results.firstOrNull { key.isNotEmpty() && normalizeStr(it.title) == key } ?: results.first()
-        return CarPlayRequest(listOf(carVoiceTrack(track)), 0, null)
+        findPlaylist(query)?.let { return it }
+        // A playlist the user doesn't have is a miss, never some other song.
+        return if (playlistName != null) null else results.firstOrNull()?.let { songMatch(it) }
     }
 
     private companion object {
