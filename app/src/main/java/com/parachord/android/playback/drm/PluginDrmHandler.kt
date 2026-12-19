@@ -178,7 +178,7 @@ class PluginDrmHandler(
     private suspend fun sourceFor(track: TrackEntity, resolverId: String): ResolvedSource? {
         trackResolverCache.awaitLoaded()
         return trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
-            ?.filter { it.resolver == resolverId && !it.noMatch }
+            ?.filter { it.resolver == resolverId && !it.noMatch && !it.purchaseOnly }
             ?.maxByOrNull { if (it.pluginFields != null) 1 else 0 }
     }
 

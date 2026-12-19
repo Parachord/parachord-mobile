@@ -10,7 +10,8 @@ data class ResolverBadge(val resolver: String, val confidence: Double) {
  * Which resolver badges a track row shows, and how (#592). One rule for both
  * apps, as desktop's list views draw them (`app.js` badge rows):
  *
- * - **Only sources that can play:** not `noMatch`, at or above
+ * - **Only sources that can play:** not `noMatch`, not buy-only
+ *   ([ResolvedSource.purchaseOnly], #727), at or above
  *   [ResolverScoring.MIN_CONFIDENCE_THRESHOLD] (a wrong-song match would show a
  *   badge for a service that won't play it), and from a resolver the user has
  *   on: in the active list when there is one (an empty list means all), and
@@ -30,9 +31,13 @@ object ResolverBadges {
 
     fun isDimmed(confidence: Double): Boolean = confidence <= DIM_AT_OR_BELOW
 
-    /** A source that could play: matched, and at or above the confidence floor. */
+    /**
+     * A source that could play: matched, streamable (a buy-only one is found but
+     * never plays, #727), and at or above the confidence floor. The one rule for
+     * "playable", as desktop's `isPlayableSource`.
+     */
     fun isPlayable(source: ResolvedSource): Boolean =
-        !source.noMatch && (source.confidence ?: 0.0) >= ResolverScoring.MIN_CONFIDENCE_THRESHOLD
+        !source.noMatch && !source.purchaseOnly && (source.confidence ?: 0.0) >= ResolverScoring.MIN_CONFIDENCE_THRESHOLD
 
     /** Whether any source could play the track (a row with none is greyed out). */
     fun hasPlayableSource(sources: List<ResolvedSource>): Boolean = sources.any(::isPlayable)

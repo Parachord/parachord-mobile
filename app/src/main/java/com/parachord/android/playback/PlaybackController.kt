@@ -3816,7 +3816,10 @@ class PlaybackController constructor(
 
     /** [track] routed to the best of [cachedSources] in the user's order, carrying its ISRC. */
     private suspend fun routeBySources(track: TrackEntity, cachedSources: List<com.parachord.shared.resolver.ResolvedSource>): TrackEntity {
-        val best = resolverScoring.selectBest(cachedSources) ?: return track
+        // Nothing can play: a track whose own source is buy-only must not still
+        // route to it (shared, #727).
+        val best = resolverScoring.selectBest(cachedSources)
+            ?: return com.parachord.shared.resolver.SourceReselection.withoutPurchaseOnlyRoute(track, cachedSources)
 
         // Attach the played source's ISRC for the MBID fallback even when the
         // resolver is unchanged — ISRC is never persisted on the track row, so

@@ -53,6 +53,7 @@ object ScrobblePluginDispatch {
                 putJsonObject(resolver) {
                     source.confidence?.let { put("confidence", it) }
                     if (source.noMatch) put("noMatch", true)
+                    source.streamable?.let { put("streamable", it) }
                     source.spotifyId?.let { put("spotifyId", it) }
                     source.spotifyUri?.let { put("spotifyUri", it) }
                     source.appleMusicId?.let { put("appleMusicId", it) }

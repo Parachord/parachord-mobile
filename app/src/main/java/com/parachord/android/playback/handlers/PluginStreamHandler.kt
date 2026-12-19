@@ -176,7 +176,7 @@ class PluginStreamHandler(
         val plugin = pluginManager.drmPlainStreamPlugin(resolverId) ?: return null
         trackResolverCache.awaitLoaded()
         val source = trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
-            ?.filter { it.resolver == resolverId && !it.noMatch }
+            ?.filter { it.resolver == resolverId && !it.noMatch && !it.purchaseOnly }
             ?.maxByOrNull { if (it.pluginFields != null) 1 else 0 }
         val trackJson = com.parachord.shared.playback.pluginStreamTrackJson(
             trackId = track.id, title = track.title, artist = track.artist, album = track.album,
@@ -236,7 +236,7 @@ class PluginStreamHandler(
     private suspend fun cachedSourceFor(track: TrackEntity, resolver: String): ResolvedSource? {
         trackResolverCache.awaitLoaded()
         return trackResolverCache.trackSources.value[trackKey(track.title, track.artist)]
-            ?.filter { it.resolver == resolver && !it.noMatch && pluginTrackIdOf(it, resolver) != null }
+            ?.filter { it.resolver == resolver && !it.noMatch && !it.purchaseOnly && pluginTrackIdOf(it, resolver) != null }
             ?.maxByOrNull { if (it.pluginFields != null) 1 else 0 }
     }
 

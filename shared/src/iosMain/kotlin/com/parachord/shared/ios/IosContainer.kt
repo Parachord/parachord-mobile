@@ -4505,7 +4505,7 @@ class IosContainer private constructor() {
     /** [sources] with [fresh] in its plug-in's place, re-ranked (#980); Swift's cache replace uses it. */
     @Throws(Throwable::class)
     suspend fun replacedSources(sources: List<ResolvedSource>, fresh: ResolvedSource): List<ResolvedSource> =
-        iosReplacedSources(sources, fresh) { resolverScoring.selectRanked(it, null) }
+        iosReplacedSources(sources, fresh) { resolverScoring.rankFound(it, null) }
 
     /** The settings message for [resolverId] (a 401/403 from its stream: a wrong password). */
     fun pluginSettingsMessage(resolverId: String): String =
@@ -5141,6 +5141,7 @@ class IosContainer private constructor() {
             playsThroughStreamUrl = { playsThroughStreamUrl(it) || playsThroughFairPlay(it) },
             // A plugin that couldn't be asked throws, so it's retried (#873).
             requireLoaded = { pluginManager.requireLoaded(it) },
+            confirmSources = { id, tracks -> pluginManager.confirmSources(id, tracks) },
         )
     }
 
@@ -5495,10 +5496,18 @@ class IosContainer private constructor() {
     suspend fun resolveSingleResolver(resolverId: String, artist: String, title: String, album: String?): ResolvedSource? =
         resolverCoordinator.resolveSingle(resolverId, artist, title, album)
 
-    /** Re-rank merged sources (best first) after an additive merge (#1). */
+    /**
+     * Re-rank merged sources (best first) after an additive merge (#1). Buy-only
+     * ones stay, last (#727), since the cache stores this: a play drops them
+     * ([playableSources]).
+     */
     @Throws(Throwable::class)
     suspend fun rankSources(sources: List<ResolvedSource>): List<ResolvedSource> =
-        resolverScoring.selectRanked(sources, null)
+        resolverScoring.rankFound(sources, null)
+
+    /** [sources] a play may route: without the buy-only ones (#727). */
+    fun playableSources(sources: List<ResolvedSource>): List<ResolvedSource> =
+        sources.filterNot { it.purchaseOnly }
 
     /**
      * Serialize / deserialize the persistent resolver-ID cache (Swift

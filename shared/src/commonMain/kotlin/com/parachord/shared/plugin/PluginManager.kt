@@ -136,6 +136,8 @@ class PluginManager constructor(
          * presence, like [hasDrmPair].
          */
         val hasStreamUrl: Boolean = false,
+        /** The plugin implements `confirmSources(tracks, config)`, a check of the one result the app picked (#1007). */
+        val hasConfirmSources: Boolean = false,
         /** The manifest's `loves` field, validated (#861, desktop's `loveDescriptor`); null when it isn't one. */
         val loves: com.parachord.shared.loves.LoveDescriptor? = null,
         /** The plugin implements `loveTrack(track, config)`. */
@@ -584,6 +586,26 @@ class PluginManager constructor(
                 "return await r.resolve('$artistEsc', '$titleEsc', $albumEsc, r.config || {}); })()",
             attempts = LOOKUP_POLL_ATTEMPTS,
             throwOnFailure = true,
+        )
+    }
+
+    /**
+     * The plugin's optional `confirmSources(tracks, config)` (#1007, desktop
+     * parachord#1740): [tracksJson] is a list holding the one result the app
+     * picked, in the plugin's own shape, and the answer is that list checked.
+     * Null when the plugin has none, threw, or didn't answer in time; only
+     * [com.parachord.shared.resolver.confirmPick] should read it.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    suspend fun confirmSources(resolverId: String, tracksJson: String): String? {
+        if (plugins.value.none { it.id == resolverId && it.hasConfirmSources }) return null
+        val tracks = decodedJsonExpression(Base64.encode(tracksJson.encodeToByteArray()))
+        return pollAsync(
+            "cfs",
+            "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
+                "if (!r || typeof r.confirmSources !== 'function') return null; " +
+                "return await r.confirmSources($tracks, r.config || {}); })()",
+            attempts = (com.parachord.shared.resolver.CONFIRM_BUDGET_MS / LOOKUP_POLL_INTERVAL_MS).toInt(),
         )
     }
 
@@ -1314,11 +1336,7 @@ class PluginManager constructor(
      */
     @OptIn(ExperimentalEncodingApi::class)
     private fun aiPluginCall(pluginId: String, method: String, argsJson: String): String {
-        // atob answers a byte-per-char string, so it is decoded as UTF-8 before
-        // JSON.parse: a Cyrillic prompt or an accented title must survive intact.
-        val b64 = Base64.encode(argsJson.encodeToByteArray())
-        val decoded = "JSON.parse(decodeURIComponent(atob('$b64').split('').map(" +
-            "function(c){return '%'+('0'+c.charCodeAt(0).toString(16)).slice(-2)}).join('')))"
+        val decoded = decodedJsonExpression(Base64.encode(argsJson.encodeToByteArray()))
         return "await (async()=>{try{" +
             "var r=window.__resolverLoader.getResolver('${escapeForJs(pluginId)}');" +
             "if(!r||typeof r.$method!=='function')throw new Error('$method not available');" +
@@ -1326,6 +1344,15 @@ class PluginManager constructor(
             "return r.$method.apply(r,a);" +
             "}catch(e){throw new Error((e&&e.notReady?'notReady:':'')+(e&&e.message||e))}})()"
     }
+
+    /**
+     * The JS expression for the JSON document Base64-encoded in [b64]. atob
+     * answers a byte-per-char string, so it is decoded as UTF-8 before
+     * JSON.parse: a Cyrillic prompt or an accented title must survive intact.
+     */
+    private fun decodedJsonExpression(b64: String): String =
+        "JSON.parse(decodeURIComponent(atob('$b64').split('').map(" +
+            "function(c){return '%'+('0'+c.charCodeAt(0).toString(16)).slice(-2)}).join('')))"
 
     /** A JSON document for [aiPluginCall]'s argument list; anything unreadable is an empty object. */
     private fun jsonArg(raw: String): JsonElement =
@@ -1464,6 +1491,7 @@ class PluginManager constructor(
                     it.containsKey("getPlaybackManifest") && it.containsKey("relayLicense")
                 } == true,
                 hasStreamUrl = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("getStreamUrl") == true,
+                hasConfirmSources = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("confirmSources") == true,
                 loves = com.parachord.shared.loves.loveDescriptor(axe.loves),
                 hasLoveTrack = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("loveTrack") == true,
                 hasLovedPage = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("getLovedPage") == true,

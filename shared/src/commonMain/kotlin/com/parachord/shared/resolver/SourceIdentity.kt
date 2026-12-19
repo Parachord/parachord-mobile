@@ -37,9 +37,9 @@ fun replacesSavedSource(saved: ResolvedSource?, update: ResolvedSource?): Boolea
     return identity.isNotEmpty() && sourceIdentity(saved) != identity
 }
 
-/** The answer to play after a dead source, only when it is a found source other than [failed]. */
+/** The answer to play after a dead source, only when it is a source that streams (#727) other than [failed]. */
 fun recoveredStreamSource(failed: ResolvedSource?, answered: ResolvedSource?): ResolvedSource? {
-    if (answered == null || answered.noMatch) return null
+    if (answered == null || answered.noMatch || answered.purchaseOnly) return null
     val identity = sourceIdentity(answered)
     if (identity.isEmpty() || identity == sourceIdentity(failed)) return null
     return answered

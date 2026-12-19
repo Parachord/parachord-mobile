@@ -2724,7 +2724,7 @@ final class QueuePlaybackCoordinator {
     @MainActor func switchResolver(_ resolver: String) {
         guard let t = currentTrack,
               let srcs = resolverCache.cached(artist: t.artist, title: t.title, album: t.album),
-              srcs.contains(where: { $0.resolver == resolver && !$0.noMatch })
+              srcs.contains(where: { $0.resolver == resolver && !$0.noMatch && !$0.purchaseOnly })
         else { return }
         // Android parity (switchSource → playTrackInternal(switched, skipReselect=true)):
         // restart the song from 0:00 on the picked source via the shared play path,
@@ -3409,7 +3409,7 @@ final class QueuePlaybackCoordinator {
             // Play can't loop on a source that's gone.
             var forced = forcedResolver
             if let f = forced, fromLoadOnPlay,
-               !(cachedEntry ?? []).contains(where: { $0.resolver == f && !$0.noMatch }) {
+               !(cachedEntry ?? []).contains(where: { $0.resolver == f && !$0.noMatch && !$0.purchaseOnly }) {
                 NSLog("QUEUE '%@': picked source %@ is gone; re-selecting", track.title, f)
                 forced = nil
                 latestStart?.pickedResolver = nil
@@ -3528,6 +3528,10 @@ final class QueuePlaybackCoordinator {
             if let excluded = excludingResolver {
                 ranked = ranked?.filter { $0.resolver != excluded }
             }
+            // Everything found, for the scrobbler's links; a buy-only source
+            // (#727) is one of them but never plays.
+            let found = ranked ?? []
+            ranked = container.playableSources(sources: found)
             // The sources this play routes: a dead plug-in source after a
             // player error is found here when the cache doesn't hold it (#980).
             if latestStart?.request == request { latestStart?.sources = ranked ?? [] }
@@ -3648,7 +3652,7 @@ final class QueuePlaybackCoordinator {
                 // Hand the full resolved-source set to the scrobbler (off-main) so the
                 // native Achordion submit sends EVERY high-confidence per-service link
                 // (incl. Bandcamp), not just the flat-field trio (#276).
-                container.updateScrobbleSources(trackId: track.id, sources: ranked ?? [])
+                container.updateScrobbleSources(trackId: track.id, sources: found)
                 // A local file with no other source: find its others once (#769).
                 resolverCache.fillLocalPlay(artist: track.artist, title: track.title, album: track.album,
                                             playedResolver: playedResolver, isrc: track.isrc,
