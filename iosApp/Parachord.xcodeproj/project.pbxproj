@@ -76,6 +76,7 @@
 		AA00000000000000000009A2 /* HomeGettingStarted.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000009A1 /* HomeGettingStarted.swift */; };
 		AA0000000000000000000BA1 /* BackupSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000BA0 /* BackupSettingsView.swift */; };
 		D15217E9E8816973635D7FB5 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C24958C1C47BFB3FDAA151C /* ShareViewController.swift */; };
+		EA89A86EBA892DEE1076E4F0 /* SiriKitPlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE770583292A2DBF3BFE4DD /* SiriKitPlay.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -103,6 +104,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0DE770583292A2DBF3BFE4DD /* SiriKitPlay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiriKitPlay.swift; sourceTree = "<group>"; };
 		2E936BFC5826AA7B9EA5035E /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		2FCE2D3A94FE039C9D389915 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 		34983F3C533B4BE8CADDD38C /* CarArtwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarArtwork.swift; sourceTree = "<group>"; };
@@ -327,6 +329,7 @@
 			children = (
 				73A4DA7360BA9F469081ABC3 /* SiriEntities.swift */,
 				B96055894958034D01DDAABE /* SiriPlay.swift */,
+				0DE770583292A2DBF3BFE4DD /* SiriKitPlay.swift */,
 			);
 			name = Siri;
 			path = Siri;
@@ -544,6 +547,7 @@
 				AA0000000000000000000113 /* CarNowPlaying.swift in Sources */,
 				A06301361CFE0D53012CCD35 /* SiriEntities.swift in Sources */,
 				1039B6E544EDE1CFE7A171D3 /* SiriPlay.swift in Sources */,
+				EA89A86EBA892DEE1076E4F0 /* SiriKitPlay.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

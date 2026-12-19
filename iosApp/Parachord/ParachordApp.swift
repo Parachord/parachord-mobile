@@ -3,6 +3,8 @@ import Shared
 
 @main
 struct ParachordApp: App {
+    @UIApplicationDelegateAdaptor(SiriAppDelegate.self) private var siriDelegate
+
     // NOTE: deliberately NO container init() work. Touching IosContainer.companion.shared
     // here forced Koin + plugin-host init SYNCHRONOUSLY before SwiftUI could
     // commit its first frame, so the system's (white) launch screen lingered for
