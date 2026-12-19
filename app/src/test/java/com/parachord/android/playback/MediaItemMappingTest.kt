@@ -66,7 +66,7 @@ class MediaItemMappingTest {
         val extras = item.mediaMetadata.extras!!
         assertEquals(1L, extras.getLong(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
+            "android.resource://$pkg/drawable/ic_car_fmt_quality_atmos",
             extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
@@ -95,7 +95,7 @@ class MediaItemMappingTest {
         val extras = item.mediaMetadata.extras!!
         assertEquals(1L, extras.getLong(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_spatial_audio_large",
+            "android.resource://$pkg/drawable/ic_car_fmt_quality_spatial",
             extras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
@@ -114,10 +114,10 @@ class MediaItemMappingTest {
         val pkg = "com.parachord.android.debug"
         val track = Track(id = "t", title = "T", artist = "A", album = "B")
         for ((fmt, quality, expectedSmall) in listOf(
+            Triple(com.parachord.shared.car.CarAudioFormat.TIER_UHD, "uhd", "android.resource://$pkg/drawable/ic_car_fmt_small_uhd"),
             Triple(com.parachord.shared.car.CarAudioFormat.TIER_HD, "hd", "android.resource://$pkg/drawable/ic_car_fmt_small_hd"),
-            Triple(com.parachord.shared.car.CarAudioFormat.TIER_HIGH, "high", null),
-            Triple(com.parachord.shared.car.CarAudioFormat.TIER_STANDARD, "standard", null),
-            Triple(com.parachord.shared.car.CarAudioFormat.TIER_SAVER, "saver", null),
+            Triple(com.parachord.shared.car.CarAudioFormat.TIER_STANDARD, "sd", "android.resource://$pkg/drawable/ic_car_fmt_small_sd"),
+            Triple(com.parachord.shared.car.CarAudioFormat.TIER_SAVER, "ld", "android.resource://$pkg/drawable/ic_car_fmt_small_ld"),
         )) {
             val item = track.toAutoMediaItem(audioFormat = fmt, packageName = pkg)
             val extras = item.mediaMetadata.extras!!
@@ -139,24 +139,24 @@ class MediaItemMappingTest {
         val hasDrawable: (String) -> Boolean = { name -> carFormatDrawableExists(ctx.resources, pkg, name) }
         val track = Track(id = "t", title = "T", artist = "A", album = "B")
 
-        val amazonHd = track.toAutoMediaItem(
+        val amazonUhd = track.toAutoMediaItem(
             carFormat = com.parachord.shared.car.carNowPlayingFormatFor(
                 "amazonmusic",
-                com.parachord.shared.car.CarAudioFormat.TIER_HD,
+                com.parachord.shared.car.CarAudioFormat.TIER_UHD,
                 hasDrawable,
             ),
             packageName = pkg,
             hasFormatDrawable = hasDrawable,
         )
-        val hdExtras = amazonHd.mediaMetadata.extras!!
-        assertEquals(false, hdExtras.containsKey(KEY_IMMERSIVE_AUDIO))
+        val uhdExtras = amazonUhd.mediaMetadata.extras!!
+        assertEquals(false, uhdExtras.containsKey(KEY_IMMERSIVE_AUDIO))
         assertEquals(
-            "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_hd",
-            hdExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
+            "android.resource://$pkg/drawable/ic_car_fmt_amazonmusic_uhd",
+            uhdExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI),
         )
         assertEquals(
             "android.resource://$pkg/drawable/ic_auto_source_amazonmusic",
-            hdExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
+            uhdExtras.getString(KEY_CONTENT_FORMAT_TINTABLE_SMALL_ICON_URI),
         )
 
         val amazonAtmos = track.toAutoMediaItem(

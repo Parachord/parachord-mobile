@@ -1732,8 +1732,8 @@ who else sets it: Apple Music "Set in iOS Settings" (MusicKit's
 `playback_quality`), Spotify "Set in the Spotify app", SoundCloud and Bandcamp
 "Set by its player", Subsonic "Set by your server", local files "Plays the file
 as it is". iOS has no Settings › Playback Quality section and no plugin DRM
-engine, so nothing follows the tier and Now Playing shows no quality chip; the
-chip's rule (`qualityLabelFor`) is shared for when one lands.
+engine, so nothing follows the tier and Now Playing shows no format badge yet; the
+classification and label/badge rules (`carAudioFormatFor` / `CarAudioFormat`) are shared for when one lands.
 
 ## Plug-ins played through getStreamUrl (Subsonic, Amazon's purchases, #670)
 

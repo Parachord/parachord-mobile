@@ -64,21 +64,32 @@ data class PlaybackState(
      */
     val pendingSourcePick: com.parachord.shared.resolver.PendingSourcePick? = null,
     /**
-     * Now Playing's quality chip ("Dolby Atmos", "Lossless"): what the
-     * service's ExoPlayer actually selected for a plugin DRM session (shared
-     * `qualityLabelFor`, using `carAudioFormatFor`'s Atmos rule so plain 5.1
-     * E-AC-3 isn't labeled Atmos). Null for anything else, or a lossy stereo pick.
-     */
-    val playingQualityLabel: String? = null,
-    /**
-     * Classified audio format for the active ExoPlayer track. Spatial formats
-     * (`DOLBY_ATMOS`, `IMMERSIVE_OTHER`) are carried as Android Auto / AAOS
-     * Now Playing metadata extras (`KEY_IMMERSIVE_AUDIO` and Spatial Audio
-     * icons), while non-spatial `DOLBY_AUDIO` and `NONE` emit no extras.
+     * Classified audio format for the active ExoPlayer track, shared across
+     * Car Now Playing (`ContentFormatView` + `KEY_IMMERSIVE_AUDIO`) and Phone
+     * Now Playing (label + graphical badge).
      */
     val playingAudioFormat: com.parachord.shared.car.CarAudioFormat =
         com.parachord.shared.car.CarAudioFormat.NONE,
+    /** ExoPlayer `currentMediaItem?.mediaId` that produced [playingAudioFormat]. */
+    val playingAudioFormatMediaId: String? = null,
+    /** True while an external engine (Spotify, Apple Music, SoundCloud, Bandcamp) is driving playback. */
+    val isExternalPlayback: Boolean = false,
 )
+
+/**
+ * Active audio format for Phone Now Playing display, gated by the same shared
+ * [com.parachord.shared.car.effectiveCarAudioFormat] rules as the car so a
+ * previous track's format never leaks during start, source switch, or external playback.
+ */
+val PlaybackState.effectiveAudioFormat: com.parachord.shared.car.CarAudioFormat
+    get() = com.parachord.shared.car.effectiveCarAudioFormat(
+        playingFormat = playingAudioFormat,
+        currentTrackId = currentTrack?.id,
+        playerMediaId = playingAudioFormatMediaId,
+        isStartingPlay = isStartingPlay,
+        hasPendingSourcePick = pendingSourcePick != null,
+        isExternalPlayback = isExternalPlayback,
+    )
 
 /** The play buttons' spinner: the engine is buffering, or a play is still starting. */
 val PlaybackState.showsLoading: Boolean

@@ -4,10 +4,10 @@ import com.parachord.shared.plugin.PluginManager
 
 /**
  * Which services follow Settings › General › Playback Quality, what each music
- * plug-in's sheet says about its quality, the General section's copy, Apple
- * Music's MusicKit bitrate and Now Playing's quality label. Desktop's rules
- * (`settings-page.js` Playback Quality section, `musickit-web.js setQuality`,
- * `widevine-quality.js`), in desktop's words. Pure.
+ * plug-in's sheet says about its quality, the General section's copy, and Apple
+ * Music's MusicKit bitrate. Desktop's rules (`settings-page.js` Playback
+ * Quality section, `musickit-web.js setQuality`, `widevine-quality.js`), in
+ * desktop's words. Pure.
  */
 
 /** The app a rule is asked for: iOS has no Widevine engine and its Apple Music ignores the tier. */
@@ -47,23 +47,44 @@ data class DeviceAudioCapabilities(
 fun PlaybackQualitySettings.forDevice(device: DeviceAudioCapabilities): PlaybackQualitySettings =
     if (spatial && !device.canPlayAtmos) copy(spatial = false) else this
 
-/** Desktop's Settings labels for the tiers. */
-val PlaybackQualityTier.settingsLabel: String
+/** Human-readable tier name shown alongside the graphical badge in Settings and used for accessibility descriptions. */
+val PlaybackQualityTier.title: String
     get() = when (this) {
-        PlaybackQualityTier.MAX -> "HD (best available, lossless where playable)"
-        PlaybackQualityTier.HIGH -> "High (up to 500 kbps)"
-        PlaybackQualityTier.STANDARD -> "Standard (up to 200 kbps)"
-        PlaybackQualityTier.SAVER -> "Data saver (up to 100 kbps)"
+        PlaybackQualityTier.MAX -> "Ultra"
+        PlaybackQualityTier.HIGH -> "High"
+        PlaybackQualityTier.STANDARD -> "Standard"
+        PlaybackQualityTier.SAVER -> "Low"
     }
 
-/** The same label as a plug-in sheet's summary ("HD: best available, lossless where playable"). */
-val PlaybackQualityTier.summaryLabel: String
+/** Short graphical badge code paired with [title] across Settings, Phone, and Car. */
+val PlaybackQualityTier.badgeCode: String
     get() = when (this) {
-        PlaybackQualityTier.MAX -> "HD: best available, lossless where playable"
-        PlaybackQualityTier.HIGH -> "High: up to 500 kbps"
-        PlaybackQualityTier.STANDARD -> "Standard: up to 200 kbps"
-        PlaybackQualityTier.SAVER -> "Data saver: up to 100 kbps"
+        PlaybackQualityTier.MAX -> "UHD"
+        PlaybackQualityTier.HIGH -> "HD"
+        PlaybackQualityTier.STANDARD -> "SD"
+        PlaybackQualityTier.SAVER -> "LD"
     }
+
+/** Quality-only graphical badge drawable name for this tier (`ic_car_fmt_quality_<badge>`). */
+val PlaybackQualityTier.badgeIconName: String
+    get() = "ic_car_fmt_quality_${badgeCode.lowercase()}"
+
+/** Bandwidth / lossless detail for this tier in Settings. */
+val PlaybackQualityTier.settingsDescription: String
+    get() = when (this) {
+        PlaybackQualityTier.MAX -> "best available, lossless where playable"
+        PlaybackQualityTier.HIGH -> "up to 500 kbps"
+        PlaybackQualityTier.STANDARD -> "up to 200 kbps"
+        PlaybackQualityTier.SAVER -> "up to 100 kbps"
+    }
+
+/** Settings labels for the tiers. */
+val PlaybackQualityTier.settingsLabel: String
+    get() = "$title ($settingsDescription)"
+
+/** The same label as a plug-in sheet's summary ("Ultra: best available, lossless where playable"). */
+val PlaybackQualityTier.summaryLabel: String
+    get() = "$title: $settingsDescription"
 
 /** The quality line in a music plug-in's settings sheet. */
 sealed class PlaybackQualityLine {
@@ -149,7 +170,7 @@ data class PlaybackQualityCopy(
     companion object {
         const val ADJUST_BODY = "Lowers quality when your connection is slow, never above the level you chose."
         const val ATMOS_BODY =
-            "Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is HD."
+            "Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Ultra."
         /**
          * Added under the Atmos switch while nothing here can play Dolby Atmos (no
          * decoder in the phone, and the current output doesn't take it undecoded).
@@ -194,7 +215,7 @@ data class PlaybackQualityCopy(
 
 /**
  * Apple Music's MusicKit JS bitrate for a tier (desktop's
- * `musicKitBitrateForQuality`): MusicKit has two, so Data saver is its
+ * `musicKitBitrateForQuality`): MusicKit has two, so Low is its
  * standard bitrate and every other tier its high one.
  */
 object MusicKitQuality {
@@ -204,38 +225,6 @@ object MusicKitQuality {
     fun bitrateFor(tier: PlaybackQualityTier?): Int =
         if (tier == PlaybackQualityTier.SAVER) STANDARD_KBPS else HIGH_KBPS
 }
-
-/**
- * Now Playing's quality label for what the player actually picked: "Dolby
- * Atmos" when [isSpatial] is true (explicit Dolby Atmos `ec+3` / `ac-4`,
- * not generic spatial formats like MPEG-H), "Lossless" for any lossless codec
- * family ([CodecFamilies.LOSSLESS]), else nothing. Callers with raw stream
- * codec/MIME strings should prefer [qualityLabelFor] so Now Playing and the
- * car apply the same Atmos and lossless rules.
- */
-fun qualityLabel(codecFamily: String?, isSpatial: Boolean): String? = when {
-    isSpatial -> DOLBY_ATMOS_LABEL
-    codecFamily in CodecFamilies.LOSSLESS -> "Lossless"
-    else -> null
-}
-
-/**
- * Now Playing's quality label from a track's codecs string and sample MIME
- * type: "Dolby Atmos" only for explicit E-AC-3 JOC or AC-4 (never plain 5.1
- * E-AC-3), "Lossless" for lossless codecs/MIMEs ([CodecFamilies.LOSSLESS]),
- * else null.
- *
- * Shared so Phone Now Playing and Car Now Playing apply the exact same Atmos
- * and lossless rules.
- */
-fun qualityLabelFor(codecs: String?, sampleMimeType: String?): String? =
-    qualityLabel(
-        codecFamily = codecFamilyOf(codecs, sampleMimeType),
-        isSpatial = isDolbyAtmosStream(codecs, sampleMimeType),
-    )
-
-/** [qualityLabel]'s name for a Dolby Atmos mix. */
-const val DOLBY_ATMOS_LABEL = "Dolby Atmos"
 
 private val KNOWN_CODEC_FAMILIES: Set<String> =
     CodecFamilies.PLAYABLE +

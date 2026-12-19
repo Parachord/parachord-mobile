@@ -175,7 +175,7 @@ internal fun isImmersiveOtherStream(codecs: String?, sampleMimeType: String?): B
 /**
  * Classify a playing stream into the Settings [PlaybackQualityTier] it falls in:
  * - spatial / Dolby surround (Atmos, MPEG-H, AC-3, plain E-AC-3) → null (handled separately, never a tier);
- * - lossless ([CodecFamilies.LOSSLESS] via shared [codecFamilyOf]) → [PlaybackQualityTier.MAX] (`HD`);
+ * - lossless ([CodecFamilies.LOSSLESS] via shared [codecFamilyOf]) → [PlaybackQualityTier.MAX] (`UHD`);
  * - lossy stream with a known positive [bitrate] → lowest tier whose [PlaybackQualityTier.ceilingBps]
  *   holds [bitrate] (`SAVER` ≤ 100 kbps, `STANDARD` ≤ 200 kbps, `HIGH` ≤ 500 kbps, `MAX` > 500 kbps);
  * - unknown bitrate or unknown format → null (no badge).

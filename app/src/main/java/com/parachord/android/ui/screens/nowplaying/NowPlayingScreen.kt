@@ -61,7 +61,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -79,6 +78,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import com.parachord.android.data.db.entity.FriendEntity
 import com.parachord.android.playback.effectiveArtwork
+import com.parachord.android.playback.effectiveAudioFormat
+import com.parachord.android.ui.components.AudioFormatBadge
 import com.parachord.android.ui.components.hapticClickable
 import com.parachord.android.ui.components.rememberHapticClick
 import com.parachord.android.resolver.trackKey
@@ -532,7 +533,11 @@ fun NowPlayingScreen(
                         } else Modifier,
                     )
 
-                    // Resolver source dropdown — shows current source with option to switch
+                    // Resolver source dropdown — shows current source icon, active
+                    // audio format badge (`UHD`, `HD`, `SD`, `LD`, `ATMOS`, `SPATIAL`),
+                    // and option to switch sources without adding an extra text line.
+                    val format = playbackState.effectiveAudioFormat
+                    val formatIcon = format.badgeIconName
                     if (track?.resolver != null) {
                         Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 16.dp))
                         val key = trackKey(track.title, track.artist)
@@ -544,22 +549,17 @@ fun NowPlayingScreen(
                             ) ?: track.resolver!!,
                             availableSources = sources,
                             onSwitchSource = { resolver -> viewModel.switchSource(resolver) },
+                            qualityBadgeIconName = formatIcon,
+                            qualityBadgeContentDescription = format.displayLabel,
                         )
-                        // What the player actually selected for a plugin DRM
-                        // stream ("Dolby Atmos", "Lossless"); nothing otherwise.
-                        playbackState.playingQualityLabel?.let { label ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PlayerTextSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .border(1.dp, PlayerTextSecondary.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
+                    } else if (formatIcon != null) {
+                        Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 16.dp))
+                        AudioFormatBadge(
+                            iconName = formatIcon,
+                            tint = PlayerTextSecondary,
+                            badgeHeight = 24.dp,
+                            contentDescription = format.displayLabel,
+                        )
                     }
                 }
 

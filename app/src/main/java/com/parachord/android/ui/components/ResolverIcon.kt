@@ -227,6 +227,8 @@ fun resolverDisplayName(resolver: String): String =
  * @param currentResolver The resolver currently playing this track
  * @param availableSources All resolved sources for this track (from TrackResolverCache)
  * @param onSwitchSource Called with the resolver ID when the user picks a different source
+ * @param qualityBadgeIconName Optional `ic_car_fmt_quality_*` drawable name shown beside the source icon
+ * @param qualityBadgeContentDescription Optional accessibility label for the quality badge
  */
 @Composable
 fun ResolverSourceDropdown(
@@ -234,6 +236,8 @@ fun ResolverSourceDropdown(
     availableSources: List<com.parachord.android.resolver.ResolvedSource>,
     onSwitchSource: (String) -> Unit,
     modifier: Modifier = Modifier,
+    qualityBadgeIconName: String? = null,
+    qualityBadgeContentDescription: String? = null,
 ) {
     val resolverOrder = LocalResolverOrder.current
     val notPlaying = com.parachord.android.ui.theme.LocalNotPlaying.current
@@ -251,7 +255,7 @@ fun ResolverSourceDropdown(
     )
 
     Box(modifier = modifier) {
-        // Trigger button: resolver icon + optional chevron
+        // Trigger button: resolver icon + optional quality badge + optional chevron
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -268,6 +272,15 @@ fun ResolverSourceDropdown(
                 ),
         ) {
             ResolverIconSquare(resolver = currentResolver, size = 24.dp)
+            if (qualityBadgeIconName != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                AudioFormatBadge(
+                    iconName = qualityBadgeIconName,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    badgeHeight = 24.dp,
+                    contentDescription = qualityBadgeContentDescription,
+                )
+            }
             if (hasMultipleSources) {
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(

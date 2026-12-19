@@ -128,7 +128,7 @@ class MusicKitWebBridge constructor(
 
     /**
      * Apple Music follows Settings › General › Playback Quality, as on
-     * desktop (`musickit-web.js setQuality`): Data saver is MusicKit's
+     * desktop (`musickit-web.js setQuality`): Low is MusicKit's
      * standard bitrate, every other level its high one (shared
      * [com.parachord.shared.playback.drm.MusicKitQuality]). Applied after
      * every configure ([configureOrFailure]) and whenever the setting

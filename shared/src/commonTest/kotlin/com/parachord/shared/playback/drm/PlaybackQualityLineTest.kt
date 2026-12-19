@@ -26,7 +26,7 @@ class PlaybackQualityLineTest {
     @Test
     fun `a widevine plugin follows with the tier and adjust`() {
         assertEquals(
-            PlaybackQualityLine.Follows("HD: best available, lossless where playable · Adjust to your connection"),
+            PlaybackQualityLine.Follows("Ultra: best available, lossless where playable · Adjust to your connection"),
             line(amazon),
         )
         assertEquals(
@@ -38,8 +38,8 @@ class PlaybackQualityLineTest {
     @Test
     fun `atmos shows only when it is on and the device can decode it`() {
         val s = PlaybackQualitySettings(PlaybackQualityTier.SAVER, adaptive = false, spatial = true)
-        assertEquals(PlaybackQualityLine.Follows("Data saver: up to 100 kbps · Dolby Atmos when available"), line(amazon, s = s, d = atmos))
-        assertEquals(PlaybackQualityLine.Follows("Data saver: up to 100 kbps"), line(amazon, s = s, d = noAtmos))
+        assertEquals(PlaybackQualityLine.Follows("Low: up to 100 kbps · Dolby Atmos when available"), line(amazon, s = s, d = atmos))
+        assertEquals(PlaybackQualityLine.Follows("Low: up to 100 kbps"), line(amazon, s = s, d = noAtmos))
     }
 
     @Test
@@ -98,15 +98,30 @@ class PlaybackQualityLineTest {
         assertEquals("Amazon Music and Apple Music use these settings. Other services choose their own quality.", copy.description)
         assertTrue(copy.adjustHint.startsWith("Amazon Music only. Lowers quality"))
         assertEquals(
-            "Amazon Music only. Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is HD.",
+            "Amazon Music only. Plays a track’s Dolby Atmos mix when there is one, instead of lossless FLAC when quality is Ultra.",
             copy.atmosHint,
         )
     }
 
     @Test
-    fun `settings and summary labels rename top tier to HD`() {
-        assertEquals("HD (best available, lossless where playable)", PlaybackQualityTier.MAX.settingsLabel)
-        assertEquals("HD: best available, lossless where playable", PlaybackQualityTier.MAX.summaryLabel)
+    fun `settings badge and summary labels use Ultra and Low`() {
+        assertEquals("Ultra", PlaybackQualityTier.MAX.title)
+        assertEquals("UHD", PlaybackQualityTier.MAX.badgeCode)
+        assertEquals("ic_car_fmt_quality_uhd", PlaybackQualityTier.MAX.badgeIconName)
+        assertEquals("Ultra (best available, lossless where playable)", PlaybackQualityTier.MAX.settingsLabel)
+        assertEquals("Ultra: best available, lossless where playable", PlaybackQualityTier.MAX.summaryLabel)
+
+        assertEquals("High", PlaybackQualityTier.HIGH.title)
+        assertEquals("HD", PlaybackQualityTier.HIGH.badgeCode)
+        assertEquals("ic_car_fmt_quality_hd", PlaybackQualityTier.HIGH.badgeIconName)
+
+        assertEquals("Standard", PlaybackQualityTier.STANDARD.title)
+        assertEquals("SD", PlaybackQualityTier.STANDARD.badgeCode)
+        assertEquals("ic_car_fmt_quality_sd", PlaybackQualityTier.STANDARD.badgeIconName)
+
+        assertEquals("Low", PlaybackQualityTier.SAVER.title)
+        assertEquals("LD", PlaybackQualityTier.SAVER.badgeCode)
+        assertEquals("ic_car_fmt_quality_ld", PlaybackQualityTier.SAVER.badgeIconName)
     }
 
     @Test
@@ -130,25 +145,11 @@ class PlaybackQualityLineTest {
     }
 
     @Test
-    fun `musickit plays data saver at its standard bitrate and every other tier high`() {
+    fun `musickit plays low at its standard bitrate and every other tier high`() {
         assertEquals(64, MusicKitQuality.bitrateFor(PlaybackQualityTier.SAVER))
         for (t in listOf(PlaybackQualityTier.STANDARD, PlaybackQualityTier.HIGH, PlaybackQualityTier.MAX, null)) {
             assertEquals(256, MusicKitQuality.bitrateFor(t))
         }
-    }
-
-    @Test
-    fun `the label names atmos and lossless only`() {
-        assertEquals("Dolby Atmos", qualityLabel(CodecFamilies.EC3, isSpatial = true))
-        assertNull(qualityLabel(CodecFamilies.EC3, isSpatial = false))
-        assertNull(qualityLabel(CodecFamilies.AC4, isSpatial = false))
-        assertNull(qualityLabel(CodecFamilies.MPEGH, isSpatial = false))
-        assertEquals("Lossless", qualityLabel(CodecFamilies.FLAC, isSpatial = false))
-        assertEquals("Lossless", qualityLabel(CodecFamilies.ALAC, isSpatial = false))
-        assertEquals("Lossless", qualityLabel(CodecFamilies.PCM, isSpatial = false))
-        assertNull(qualityLabel(CodecFamilies.OPUS, isSpatial = false))
-        assertNull(qualityLabel(CodecFamilies.AAC, isSpatial = false))
-        assertNull(qualityLabel(null, isSpatial = false))
     }
 
     @Test
@@ -186,41 +187,5 @@ class PlaybackQualityLineTest {
             "$hint This phone can’t play Dolby Atmos by itself. It plays when connected to a car or speaker that does.",
             PlaybackQualityCopy.atmosHintFor(hint, DeviceAudioCapabilities()),
         )
-    }
-
-    @Test
-    fun `qualityLabelFor matches the car Atmos rule and keeps Lossless for lossless codecs`() {
-        // Explicit E-AC-3 JOC and AC-4 classify as Dolby Atmos.
-        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec+3", "audio/eac3-joc"))
-        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec+3", null))
-        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ec-3", "audio/eac3-joc"))
-        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor(null, "audio/eac3-joc"))
-        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ac-4", "audio/ac4"))
-        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor("ac-4.02.02.00", null))
-        assertEquals(DOLBY_ATMOS_LABEL, qualityLabelFor(null, "audio/ac4"))
-
-        // Plain 5.1 E-AC-3 without JOC, AC-3, and MPEG-H are not Dolby Atmos.
-        assertNull(qualityLabelFor("ec-3", "audio/eac3"))
-        assertNull(qualityLabelFor("ec-3", null))
-        assertNull(qualityLabelFor(null, "audio/eac3"))
-        assertNull(qualityLabelFor("ac-3", "audio/ac3"))
-        assertNull(qualityLabelFor("mha1.0x0e", "audio/mha1"))
-        assertNull(qualityLabelFor("mhm1", "audio/mhm1"))
-
-        // FLAC and other lossless codecs/MIMEs emit Lossless; lossy stereo and unknown formats emit no chip.
-        assertEquals("Lossless", qualityLabelFor("flac", "audio/flac"))
-        assertEquals("Lossless", qualityLabelFor("flac", null))
-        assertEquals("Lossless", qualityLabelFor(null, "audio/flac"))
-        assertEquals("Lossless", qualityLabelFor("alac", "audio/alac"))
-        assertEquals("Lossless", qualityLabelFor("pcm_s24le", "audio/wav"))
-        assertEquals("Lossless", qualityLabelFor(null, "audio/dsf"))
-        assertEquals("Lossless", qualityLabelFor("mlp", "audio/true-hd"))
-        assertEquals("Lossless", qualityLabelFor(" ", "audio/flac"))
-        assertEquals("Lossless", qualityLabelFor(" flac ", "audio/flac"))
-        assertEquals("Lossless", qualityLabelFor("avc1.640028, flac", "audio/flac"))
-        assertEquals("Lossless", qualityLabelFor(null, " AUDIO/FLAC "))
-        assertNull(qualityLabelFor("opus", "audio/opus"))
-        assertNull(qualityLabelFor("mp4a.40.2", "audio/mp4a-latm"))
-        assertNull(qualityLabelFor(null, null))
     }
 }
