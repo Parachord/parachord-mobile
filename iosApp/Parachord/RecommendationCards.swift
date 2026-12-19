@@ -103,7 +103,7 @@ struct RecWeeklyCard: View {
     let onPlay: () -> Void
 
     var body: some View {
-        PCPlaylistCard(title: item.weeklyLabel ?? item.name, lines: [item.weeklyWeekLabel ?? ""],
+        PCPlaylistCard(title: item.name, lines: [item.weeklyWeekLabel ?? ""],
                        width: width, onOpen: onOpen, onPlay: onPlay) { side in
             PCCoverMosaic(covers: covers).frame(width: side, height: side).background(PC.bgInset)
         }

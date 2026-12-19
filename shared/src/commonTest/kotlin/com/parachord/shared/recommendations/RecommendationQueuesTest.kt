@@ -311,7 +311,7 @@ class RecommendationQueuesTest {
             RecommendationItem(
                 id = "w",
                 type = RecommendationType.PLAYLIST,
-                name = "W",
+                name = "This Week",
                 weekly = WeeklyInfo(id = "wk", contextType = "weekly-exploration", label = "W", weekLabel = "This Week"),
             ),
         )

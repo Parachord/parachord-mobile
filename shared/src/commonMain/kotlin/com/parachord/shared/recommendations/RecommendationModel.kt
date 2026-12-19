@@ -89,7 +89,13 @@ data class RecommendationItem(
     val derived: Boolean = false,
     /** The item's position in its row's blend. */
     val blendIndex: Int? = null,
-)
+) {
+    /**
+     * The name to show. A weekly playlist's [name] is only its week ("This Week"),
+     * which says nothing alone, so it goes by its label, "Weekly Exploration" (#1018).
+     */
+    val displayName: String get() = weekly?.label?.takeIf { it.isNotBlank() } ?: name
+}
 
 /** One section of a provider's answer. No [title] is the generic-bucket shape. */
 @Serializable

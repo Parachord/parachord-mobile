@@ -239,7 +239,7 @@ suspend fun recommendationItemPlay(
                 emptyList()
             }
             if (tracks.isEmpty()) {
-                RecommendationPlay.Message(RecommendationCopy.couldntLoad(item.name))
+                RecommendationPlay.Message(RecommendationCopy.couldntLoad(item.displayName))
             } else {
                 RecommendationPlay.Play(CatalogQueue(tracks, weeklyContext(weekly)))
             }
