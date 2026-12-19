@@ -1,6 +1,6 @@
 # Ask Shuffleupagus from the car's search (#996)
 
-Status: waiting for approval.
+Status: approved.
 
 ## Why
 
