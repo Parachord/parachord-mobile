@@ -33,7 +33,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import com.parachord.android.ui.theme.serviceColor
 import com.parachord.android.ui.theme.serviceColorOrNull
+import com.parachord.shared.ui.icons.ServiceMarkRules
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.res.painterResource
@@ -135,8 +137,11 @@ fun ResolverIconSquare(
     }
 
     // Desktop's logo for the service (shared ServiceLogos, generated from
-    // brand-logos.js), white on its colour square.
-    val iconVector = remember(resolver) { serviceLogoVector(resolver.lowercase()) } ?: return
+    // brand-logos.js), white on its colour square, else the Music icon, a little
+    // smaller (shared ServiceMarkRules, #952): never an empty square.
+    val iconVector = remember(resolver) { serviceMarkVector(resolver) }
+    val fallbackScale = if (ServiceMarkRules.hasLogo(resolver)) 1f
+        else ServiceMarkRules.FALLBACK_SHARE / ServiceMarkRules.LOGO_SHARE
 
     if (showBackground) {
         Box(
@@ -144,13 +149,13 @@ fun ResolverIconSquare(
                 .size(size)
                 .clip(RoundedCornerShape(4.dp))
                 .alpha(iconAlpha)
-                .background(bgColor ?: return),
+                .background(serviceColor(resolver)),
             contentAlignment = Alignment.Center,
         ) {
             Image(
                 painter = rememberVectorPainter(iconVector),
                 contentDescription = resolver,
-                modifier = Modifier.size(size * 0.65f),
+                modifier = Modifier.size(size * 0.65f * fallbackScale),
             )
         }
     } else {
@@ -158,7 +163,7 @@ fun ResolverIconSquare(
         Image(
             painter = rememberVectorPainter(iconVector),
             contentDescription = resolver,
-            modifier = modifier.size(size).alpha(iconAlpha),
+            modifier = modifier.size(size * fallbackScale).alpha(iconAlpha),
         )
     }
 }

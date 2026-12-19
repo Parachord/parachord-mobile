@@ -361,8 +361,8 @@ struct PCIcon: View {
 }
 
 /// A service's logo: desktop's image for a bitmap one (SoundCloud,
-/// Subsonic), else its vector logo from the shared `ServiceLogos`. Nil-safe:
-/// draws nothing for a service with no logo.
+/// Subsonic), else its vector logo from the shared `ServiceLogos`, else the
+/// Music icon (shared `ServiceMarkRules`, #952), so it's never blank.
 struct PCServiceLogo: View {
     let serviceId: String
     var tint: Color = .white
@@ -373,15 +373,30 @@ struct PCServiceLogo: View {
             Image("ServiceLogoSoundcloud").resizable().scaledToFit()
         } else if id == "subsonic" {
             Image("ServiceLogoSubsonic").resizable().scaledToFit()
-        } else if let spec = ServiceLogos.shared.badgeOrLarge(serviceId: id) {
-            PCIconCanvas(spec: spec, tint: tint)
+        } else {
+            PCIconCanvas(spec: ServiceMarkRules.shared.specOrFallback(serviceId: id), tint: tint)
         }
     }
+}
 
-    /// Whether a logo exists for the service (else callers show its initial).
-    static func has(_ serviceId: String) -> Bool {
-        let id = serviceId.lowercased()
-        return id == "soundcloud" || id == "subsonic" || ServiceLogos.shared.badgeOrLarge(serviceId: id) != nil
+/// A service's mark on its colour, as desktop's `ServiceMark`: Settings' plug-in
+/// tiles and Home's setup tiles. Sizes come from the shared `ServiceMarkRules`.
+/// `color` is the plug-in's manifest colour when the caller has it.
+struct PCServiceMark: View {
+    let serviceId: String
+    var color: Color? = nil
+    let size: CGFloat
+    var radius: CGFloat = CGFloat(DesignTokens.shared.RADIUS_BUTTON)
+
+    var body: some View {
+        let mark = size * CGFloat(ServiceMarkRules.shared.share(serviceId: serviceId))
+        ZStack {
+            color ?? ResolverColor.solid(serviceId)
+            PCServiceLogo(serviceId: serviceId).frame(width: mark, height: mark)
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 

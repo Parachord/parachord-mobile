@@ -143,11 +143,13 @@ Mobile draws desktop's icons for everything that's Parachord's own, and the plat
 - `ServiceLogos.large(id)`: the large logo, used for Settings tiles and the meta services (`SERVICE_LOGOS`).
 - `ServiceLogos.badgeOrLarge(id)`: the badge logo, else the large one.
 
+**A service with no logo draws the Music icon on its colour**, never an empty square or a letter (desktop's `ServiceMark`, #952). The shared `ServiceMarkRules` decides that and the mark's size on its square: a logo at 22/36, a wide one (Libre.fm) at 30/36, the Music icon at half.
+
 Never edit the generated file. Change the icon on desktop, then run `node scripts/sync-desktop-icons.js <desktop checkout> origin/main`. With a ref it reads that ref through `git show`, whatever the checkout has checked out.
 
 The shared `SvgPath` turns each path into move / line / cubic / close commands, so the platforms only draw:
-- **Android:** `ParachordIcon(AppIcon.X, contentDescription)`, and `serviceLogoVector(id)` for a logo.
-- **iOS:** `PCIcon(icon: .x)`, and `PCServiceLogo(serviceId:)` for a logo.
+- **Android:** `ParachordIcon(AppIcon.X, contentDescription)`, `serviceLogoVector(id)` for a logo, and `serviceMarkVector(id)` for a logo or its fallback (`ResolverIconSquare` and the plug-in tiles draw it).
+- **iOS:** `PCIcon(icon: .x)`, `PCServiceLogo(serviceId:)` for a logo or its fallback, and `PCServiceMark` for the mark on its colour (Settings' and Home's tiles).
 
 Two logos are bitmaps (`ServiceLogos.BITMAPS`: SoundCloud, Subsonic). Each app bundles desktop's image for them: Android `drawable-nodpi`, iOS `ServiceLogoSoundcloud` / `ServiceLogoSubsonic` in the asset catalog.
 
@@ -196,7 +198,7 @@ Each of these is one shared component per platform. A screen uses it; it never r
 | Empty / error state | `StateSpec`, `UiMessages` | `EmptyState`, `ErrorState` | `PCEmptyState`, `PCErrorState` |
 | Track menu | `TrackMenu` | `TrackContextMenu` | `pcTrackContextMenu` |
 | Album / artist menu | — | `AlbumContextMenu`, `ArtistContextMenu` | `Interactions.swift` |
-| Icon / service logo | `AppIcon`, `ServiceColors` | `ParachordIcon`, `serviceLogoVector` | `PCIcon`, `PCServiceLogo` |
+| Icon / service logo | `AppIcon`, `ServiceColors`, `ServiceMarkRules` | `ParachordIcon`, `serviceLogoVector`, `serviceMarkVector` | `PCIcon`, `PCServiceLogo`, `PCServiceMark` |
 
 ### SectionHeader (desktop `section-header.js`, #1370)
 Android `SectionHeader`, iOS `PCSectionHeader`; sizes in the shared `SectionHeaderSpec`.

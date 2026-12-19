@@ -46,12 +46,12 @@ import com.parachord.android.ui.components.ParachordBadge
 import com.parachord.android.ui.components.ParachordIcon
 import com.parachord.shared.ui.BadgeTone
 import com.parachord.android.ui.components.ResolverIconSquare
-import com.parachord.android.ui.components.serviceLogoVector
+import com.parachord.android.ui.components.serviceMarkVector
 import com.parachord.android.ui.theme.serviceColorOrNull
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import com.parachord.shared.ui.icons.ServiceLogos
+import com.parachord.shared.ui.icons.ServiceMarkRules
 import com.parachord.shared.home.SYNC_LIBRARY_SETTINGS_TAB
 import com.parachord.shared.home.playlistTileDescription
 import com.parachord.shared.home.playlistTileTitle
@@ -462,8 +462,8 @@ private fun Tile(
 
 /**
  * A service's logo on its own colour (desktop `ServiceMark`): the plug-in's
- * colour, else the neutral fill; its logo in white (a wide one, Libre.fm's
- * wordmark, at 30 dp), else the Music icon.
+ * colour, else the neutral fill; its logo in white, else the Music icon, sized
+ * by the shared [ServiceMarkRules].
  */
 @Composable
 private fun ServiceMark(id: String) {
@@ -474,22 +474,16 @@ private fun ServiceMark(id: String) {
         Box(Modifier.size(MarkSize).clip(MarkShape)) { ResolverIconSquare(resolver = id, size = MarkSize) }
         return
     }
-    val spec = remember(key) { ServiceLogos.badgeOrLarge(key) }
-    val logo = remember(key) { serviceLogoVector(key, OnFill) }
+    val mark = remember(key) { serviceMarkVector(key, OnFill) }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(MarkSize).clip(MarkShape).background(color ?: FillNeutral),
     ) {
-        if (logo != null && spec != null) {
-            val wide = spec.height > 0f && spec.width / spec.height > 1.5f
-            Image(
-                painter = rememberVectorPainter(logo),
-                contentDescription = null,
-                modifier = Modifier.size(if (wide) 30.dp else 22.dp),
-            )
-        } else {
-            ParachordIcon(AppIcon.Music, contentDescription = null, size = 18.dp, tint = OnFill)
-        }
+        Image(
+            painter = rememberVectorPainter(mark),
+            contentDescription = null,
+            modifier = Modifier.size(MarkSize * ServiceMarkRules.share(key)),
+        )
     }
 }
 

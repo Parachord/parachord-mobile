@@ -5,8 +5,10 @@ import com.parachord.shared.ui.icons.PathCommand.CubicTo
 import com.parachord.shared.ui.icons.PathCommand.LineTo
 import com.parachord.shared.ui.icons.PathCommand.MoveTo
 import kotlin.math.abs
+import com.parachord.shared.ui.ServiceColors
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -86,5 +88,31 @@ class IconSetTest {
         assertTrue(ServiceLogos.spec("wikipedia")!!.parts.single().d.startsWith("M12.09 13.119"))
         assertTrue("l.136.046 2.411-4.81" in ServiceLogos.spec("wikipedia")!!.parts.single().d)
         assertTrue("soundcloud" in ServiceLogos.BITMAPS && "subsonic" in ServiceLogos.BITMAPS)
+    }
+
+    private fun paths(spec: IconSpec) = spec.parts.map { it.d }
+
+    @Test
+    fun aServiceWithNoLogoDrawsTheMusicIcon() {
+        assertFalse(ServiceMarkRules.hasLogo("someones-plugin"))
+        assertEquals(paths(AppIcon.Music.spec), paths(ServiceMarkRules.specOrFallback("someones-plugin")))
+        assertEquals(0.5f, ServiceMarkRules.share("someones-plugin"))
+    }
+
+    @Test
+    fun aServicesLogoIsDrawnAtDesktopsSizes() {
+        assertTrue(ServiceMarkRules.hasLogo("CustomLLM"))
+        assertEquals(paths(ServiceLogos.large("customllm")!!), paths(ServiceMarkRules.specOrFallback("CustomLLM")))
+        assertTrue(ServiceLogos.large("customllm")!!.parts.first().evenOdd, "the AI letters are cut out")
+        assertEquals(22f / 36f, ServiceMarkRules.share("spotify"))
+        assertEquals(22f / 36f, ServiceMarkRules.share("SoundCloud"), "a bitmap logo")
+        assertEquals(30f / 36f, ServiceMarkRules.share("librefm"), "a wordmark")
+    }
+
+    /** A plug-in we know the colour of has a logo; add it on desktop, then sync. */
+    @Test
+    fun everyKnownServiceHasALogoExceptTheseOnes() {
+        val without = ServiceColors.FALLBACK.keys.filterNot { ServiceMarkRules.hasLogo(it) }
+        assertEquals(listOf("qobuz"), without)
     }
 }

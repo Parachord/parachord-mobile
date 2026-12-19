@@ -13,7 +13,7 @@ import Shared
 // desktop's `SourceIconButton`, #760); elsewhere it's display-only. Each square is
 // the service's colour (its plugin manifest's, shared `ServiceColors`) with
 // desktop's logo on it in white (shared `ServiceLogos`, `PCServiceLogo`); a
-// service with no logo shows its initial.
+// service with no logo shows the Music icon (shared `ServiceMarkRules`).
 
 struct ResolverIconSquare: View {
     let resolver: String
@@ -22,16 +22,10 @@ struct ResolverIconSquare: View {
 
     // The plugin manifest colour (shared ServiceColors), as Android.
     private var color: Color { ResolverColor.solid(resolver) }
-    private var glyph: String {
-        switch resolver.lowercased() {
-        case "applemusic": return "A"
-        case "soundcloud": return "S"
-        case "spotify":    return "S"
-        case "bandcamp":   return "B"
-        case "youtube":    return "Y"
-        case "localfiles": return "L"
-        default:           return resolver.prefix(1).uppercased()
-        }
+    /// The logo's share of the square; the fallback icon is a little smaller (shared `ServiceMarkRules`).
+    private var markShare: CGFloat {
+        let rules = ServiceMarkRules.shared
+        return rules.hasLogo(serviceId: resolver) ? 0.65 : 0.65 * CGFloat(rules.FALLBACK_SHARE / rules.LOGO_SHARE)
     }
 
     var body: some View {
@@ -43,11 +37,7 @@ struct ResolverIconSquare: View {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(color)
                     .overlay {
-                        if PCServiceLogo.has(resolver) {
-                            PCServiceLogo(serviceId: resolver).padding(size * 0.175)
-                        } else {
-                            Text(glyph).font(.system(size: size * 0.55, weight: .bold)).foregroundStyle(.white)
-                        }
+                        PCServiceLogo(serviceId: resolver).frame(width: size * markShare, height: size * markShare)
                     }
             }
         }

@@ -230,24 +230,9 @@ struct HomeGettingStartedView: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    /// A service's logo on its own colour (desktop `ServiceMark`); a wide one (Libre.fm's wordmark) at 30.
+    /// A service's logo on its own colour (desktop `ServiceMark`).
     private func serviceMark(_ id: String) -> some View {
-        let spec = ServiceLogos.shared.badgeOrLarge(serviceId: id.lowercased())
-        let wide = spec.map { $0.height > 0 && $0.width / $0.height > 1.5 } ?? false
-        let bitmap = id.lowercased() == "soundcloud" || id.lowercased() == "subsonic"
-        return ZStack {
-            ResolverColor.solid(id)
-            if bitmap {
-                PCServiceLogo(serviceId: id).padding(7)
-            } else if spec != nil {
-                PCServiceLogo(serviceId: id).frame(width: wide ? 30 : 22, height: wide ? 30 : 22)
-            } else {
-                PCIcon(icon: .music, size: 18, tint: PC.onAccent)
-            }
-        }
-        .frame(width: 36, height: 36)
-        .clipShape(RoundedRectangle(cornerRadius: gsMarkRadius, style: .continuous))
-        .accessibilityHidden(true)
+        PCServiceMark(serviceId: id, size: 36, radius: gsMarkRadius)
     }
 
     private func iconMark(_ icon: AppIcon, _ fill: Color) -> some View {

@@ -24,6 +24,7 @@ import com.parachord.shared.ui.icons.AppIcon
 import com.parachord.shared.ui.icons.IconSpec
 import com.parachord.shared.ui.icons.PathCommand
 import com.parachord.shared.ui.icons.ServiceLogos
+import com.parachord.shared.ui.icons.ServiceMarkRules
 
 /**
  * An icon from desktop's icon set (the shared [AppIcon], generated from
@@ -55,6 +56,10 @@ fun ParachordIcon(
  */
 fun serviceLogoVector(serviceId: String, tint: Color = Color.White): ImageVector? =
     ServiceLogos.badgeOrLarge(serviceId)?.toImageVector("logo-$serviceId", tint)
+
+/** What's drawn for a service on its colour: its logo, else the Music icon (shared [ServiceMarkRules]). */
+fun serviceMarkVector(serviceId: String, tint: Color = Color.White): ImageVector =
+    ServiceMarkRules.specOrFallback(serviceId).toImageVector("mark-$serviceId", tint)
 
 /** An [IconSpec] as a Compose vector: tinted parts in [tint], fixed ones in their colour. */
 fun IconSpec.toImageVector(name: String, tint: Color): ImageVector {
