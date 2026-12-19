@@ -10,7 +10,10 @@ import com.parachord.shared.ui.UiMessages
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.parachord.android.ui.components.AlbumMenuTarget
+import com.parachord.android.ui.components.CatalogAlbumMenu
 import com.parachord.android.ui.components.hapticClickable
+import com.parachord.android.ui.components.hapticCombinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,6 +86,7 @@ fun CriticalDarlingsScreen(
     val sortMode by viewModel.sortMode.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     var searchOpen by remember { mutableStateOf(false) }
+    var albumMenu by remember { mutableStateOf<AlbumMenuTarget?>(null) }
     var sortDropdownOpen by remember { mutableStateOf(false) }
 
     // Auto-refresh when returning to this screen if cache is stale
@@ -90,6 +94,13 @@ fun CriticalDarlingsScreen(
         viewModel.refreshIfStale()
         onPauseOrDispose { }
     }
+
+    CatalogAlbumMenu(
+        target = albumMenu,
+        onDismiss = { albumMenu = null },
+        onNavigateToAlbum = onNavigateToAlbum,
+        onNavigateToArtist = onNavigateToArtist,
+    )
 
     Column(modifier = modifier.fillMaxSize()) {
         PageHero(
@@ -195,6 +206,7 @@ fun CriticalDarlingsScreen(
                         albums = displayAlbums,
                         onAlbumClick = { album -> onNavigateToAlbum(album.title, album.artist) },
                         onArtistClick = { album -> onNavigateToArtist(album.artist) },
+                        onAlbumLongClick = { album -> albumMenu = AlbumMenuTarget(album.title, album.artist, album.albumArt) },
                     )
                 }
             }
@@ -347,6 +359,7 @@ private fun AlbumList(
     albums: List<CriticsPickAlbum>,
     onAlbumClick: (CriticsPickAlbum) -> Unit,
     onArtistClick: (CriticsPickAlbum) -> Unit,
+    onAlbumLongClick: (CriticsPickAlbum) -> Unit,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(vertical = 8.dp),
@@ -356,6 +369,7 @@ private fun AlbumList(
                 album = album,
                 onAlbumClick = { onAlbumClick(album) },
                 onArtistClick = { onArtistClick(album) },
+                onLongClick = { onAlbumLongClick(album) },
             )
         }
     }
@@ -366,11 +380,12 @@ private fun CriticsPickRow(
     album: CriticsPickAlbum,
     onAlbumClick: () -> Unit,
     onArtistClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .hapticClickable(onClick = onAlbumClick)
+            .hapticCombinedClickable(onClick = onAlbumClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         AlbumArtCard(

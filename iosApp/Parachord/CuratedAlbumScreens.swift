@@ -273,9 +273,36 @@ final class CriticalDarlingsModel {
     }
 }
 
+/// The artist line of a row whose own tap opens the album: a tap on the name
+/// opens the artist (Android's `CriticsPickRow`). "Various Artists" has no page.
+private struct CuratedArtistLink: View {
+    let artist: String
+    let open: () -> Void
+
+    var body: some View {
+        let name = Text(artist).font(.system(size: 13)).foregroundStyle(PC.fg2).lineLimit(1)
+        if pcHasArtistPage(artist) {
+            // A gesture, not a nested Button: VoiceOver leaves a button inside the
+            // row's link out of the row's label, so the artist would go unread.
+            // Its way to the artist is the menu's Go to Artist.
+            name.highPriorityGesture(TapGesture().onEnded { open() })
+        } else {
+            name
+        }
+    }
+}
+
+private extension FreshDrop {
+    /// Android's list key for the same row.
+    var rowKey: String { "\(artist)|\(title)" }
+}
+
 struct CriticalDarlingsScreen: View {
     @State private var model = CriticalDarlingsModel.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(QueuePlaybackCoordinator.self) private var coordinator
+    @State private var navArtist: String?
+    @State private var navAlbum: PCAlbumRef?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -300,6 +327,10 @@ struct CriticalDarlingsScreen: View {
                             row(album)
                         }
                         .buttonStyle(.plain)
+                        .pcAlbumContextMenu(title: album.title, artist: album.artist, artworkUrl: album.albumArt,
+                            coordinator: coordinator,
+                            onGoToAlbum: { navAlbum = PCAlbumRef(title: album.title, artist: album.artist) },
+                            onGoToArtist: { navArtist = album.artist })
                         Divider().padding(.leading, 104)
                     }
                 }
@@ -307,6 +338,8 @@ struct CriticalDarlingsScreen: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $navArtist) { ArtistScreen(artistName: $0) }
+        .navigationDestination(item: $navAlbum) { AlbumScreen(title: $0.title, artist: $0.artist) }
         .task { await model.load() }
     }
 
@@ -373,7 +406,7 @@ struct CriticalDarlingsScreen: View {
             pcCover(album.albumArt, seed: album.title + album.artist, size: 80, radius: 8, artist: album.artist, album: album.title)
             VStack(alignment: .leading, spacing: 3) {
                 Text(album.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(PC.fg1).lineLimit(2)
-                Text(album.artist).font(.system(size: 13)).foregroundStyle(PC.fg2).lineLimit(1)
+                CuratedArtistLink(artist: album.artist) { navArtist = album.artist }
                 if !album.blurb.isEmpty {
                     // Android shows the full synopsis — no maxLines/truncation.
                     Text(album.blurb).font(.system(size: 12)).foregroundStyle(PC.fg3).padding(.top, 2)
@@ -437,6 +470,9 @@ struct FreshDropsScreen: View {
     @State private var search = ""
     @State private var searchOpen = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(QueuePlaybackCoordinator.self) private var coordinator
+    @State private var navArtist: String?
+    @State private var navAlbum: PCAlbumRef?
 
     private var filtered: [FreshDrop] {
         let q = search.lowercased()
@@ -463,11 +499,17 @@ struct FreshDropsScreen: View {
                                          : filter != "all" ? UiMessages.shared.freshDropsFilterEmpty(type: filter)
                                          : UiMessages.shared.FRESH_DROPS_EMPTY)
                         }
-                        ForEach(Array(filtered.enumerated()), id: \.offset) { _, drop in
+                        // By release, not position: the list grows while it loads, and a
+                        // row's taps and menu must stay on its own release.
+                        ForEach(filtered, id: \.rowKey) { drop in
                             NavigationLink(value: PCRoute.album(title: drop.title, artist: drop.artist)) {
                                 row(drop)
                             }
                             .buttonStyle(.plain)
+                            .pcAlbumContextMenu(title: drop.title, artist: drop.artist, artworkUrl: drop.albumArt,
+                                coordinator: coordinator,
+                                onGoToAlbum: { navAlbum = PCAlbumRef(title: drop.title, artist: drop.artist) },
+                                onGoToArtist: { navArtist = drop.artist })
                             Divider().padding(.leading, 112)
                         }
                     } header: {
@@ -478,6 +520,8 @@ struct FreshDropsScreen: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $navArtist) { ArtistScreen(artistName: $0) }
+        .navigationDestination(item: $navAlbum) { AlbumScreen(title: $0.title, artist: $0.artist) }
         .task { await model.load() }
     }
 
@@ -531,7 +575,7 @@ struct FreshDropsScreen: View {
             pcCover(drop.albumArt, seed: drop.title + drop.artist, size: 80, radius: 8, artist: drop.artist, album: drop.title)
             VStack(alignment: .leading, spacing: 3) {
                 Text(drop.title).font(.system(size: 15, weight: .medium)).foregroundStyle(PC.fg1).lineLimit(1)
-                Text(drop.artist).font(.system(size: 13)).foregroundStyle(PC.fg2).lineLimit(1)
+                CuratedArtistLink(artist: drop.artist) { navArtist = drop.artist }
                 HStack(spacing: 8) {
                     // The shared release badge (desktop's .release-badge).
                     PCReleaseBadge(type: drop.releaseType)

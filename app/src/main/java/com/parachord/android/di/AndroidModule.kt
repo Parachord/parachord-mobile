@@ -46,6 +46,7 @@ import com.parachord.android.playback.scrobbler.*
 import com.parachord.android.playlist.HostedPlaylistPoller
 import com.parachord.android.playlist.HostedPlaylistScheduler
 import com.parachord.android.playlist.PlaylistImportManager
+import com.parachord.android.ui.components.CatalogAlbumMenuViewModel
 import com.parachord.android.ui.screens.playlists.ServicePlaylistViewModel
 import com.parachord.android.plugin.PluginManager
 import com.parachord.android.plugin.PluginSyncService
@@ -1950,6 +1951,7 @@ val androidModule = module {
     viewModelOf(::RecommendationsViewModel)
     viewModelOf(::FreshDropsViewModel)
     viewModelOf(::CriticalDarlingsViewModel)
+    viewModelOf(::CatalogAlbumMenuViewModel)
     viewModelOf(::PopOfTheTopsViewModel)
     viewModelOf(::ConcertsViewModel)
     viewModelOf(::SyncViewModel)
