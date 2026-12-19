@@ -1,6 +1,7 @@
 package com.parachord.shared.home
 
 import com.parachord.shared.deeplink.ResolvedProtocolPlay
+import com.parachord.shared.model.Track
 import com.parachord.shared.recommendations.servicePlaylistTracks
 import com.parachord.shared.repository.RecommendationProvider
 import kotlinx.serialization.Serializable
@@ -273,10 +274,23 @@ suspend fun historyMixMosaicCovers(
     resolve: suspend (String) -> ResolvedProtocolPlay?,
 ): List<String> {
     val play = resolve(mix.url) ?: throw IllegalStateException("No playlist found for history mix ${mix.id}")
-    val tracks = servicePlaylistTracks(play).map { CoverTrack(it.artist, it.album, it.artworkUrl) }
-    val report = lookupPlaylistCoversReport(tracks, albumArt, artistImage)
-    if (report.covers.isEmpty() && report.lookupFailed) {
-        throw IllegalStateException("Cover lookups failed for history mix ${mix.id}")
-    }
+    return playlistCoversOrThrow("history mix ${mix.id}", servicePlaylistTracks(play), albumArt, artistImage)
+}
+
+/**
+ * Up to four covers for [tracks] ([lookupPlaylistCoversReport]). It throws when
+ * none came back because a lookup failed, so the caller can ask again; an empty
+ * answer from lookups that all answered is final. [what] names the playlist.
+ */
+internal suspend fun playlistCoversOrThrow(
+    what: String,
+    tracks: List<Track>,
+    albumArt: suspend (album: String, artist: String) -> String?,
+    artistImage: suspend (artist: String) -> String?,
+): List<String> {
+    val report = lookupPlaylistCoversReport(
+        tracks.map { CoverTrack(it.artist, it.album, it.artworkUrl) }, albumArt, artistImage,
+    )
+    if (report.covers.isEmpty() && report.lookupFailed) throw IllegalStateException("Cover lookups failed for $what")
     return report.covers
 }

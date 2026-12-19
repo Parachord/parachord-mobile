@@ -32,6 +32,7 @@ import com.parachord.shared.home.halfCardArtKey
 import com.parachord.shared.home.jumpTilesArt
 import com.parachord.shared.home.jumpTileKey
 import com.parachord.shared.home.jumpTileContext
+import com.parachord.shared.home.unsavedPlaylistArt
 import com.parachord.shared.metadata.ImageEnrichmentService
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -73,6 +74,7 @@ class HomeViewModel(
     private val collectionRepository: com.parachord.shared.library.CollectionRepository,
     private val weeklyPlaylistsRepository: com.parachord.shared.repository.WeeklyPlaylistsRepository,
     private val queueManager: com.parachord.shared.playback.QueueManager,
+    private val metadataService: MetadataService,
 ) : ViewModel() {
 
     private companion object {
@@ -86,10 +88,23 @@ class HomeViewModel(
 
     // ── Jump back in art ─────────────────────────────────────────────
 
-    /** Covers looked up for album tiles that came without one (shared rule, both apps). */
-    private val artLookup = JumpTileArtLookup(viewModelScope) { album, artist ->
-        imageEnrichmentService.lookupAlbumArt(album, artist)
-    }
+    /** Art looked up for album and unsaved playlist tiles that came without any (shared rule, both apps). */
+    private val artLookup = JumpTileArtLookup(
+        viewModelScope,
+        unsavedArt = { context ->
+            unsavedPlaylistArt(
+                context,
+                albumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
+                artistImage = { artist -> metadataService.getArtistImage(artist) },
+                weeklyTracks = ::weeklyTracks,
+                resolve = { providerPlaylistResolver.resolve(it) },
+            )
+        },
+    ) { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) }
+
+    /** A ListenBrainz weekly playlist's tracks by its id, for the unsaved weekly tile: its play and its art. */
+    private suspend fun weeklyTracks(id: String): List<TrackEntity> =
+        com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
 
     private val loves = sources.collectionTracks
         .map { recentLoves(it, HOME_RECENT_LOVES) }
@@ -103,7 +118,7 @@ class HomeViewModel(
     ) { tiles, loves, found -> jumpTilesArt(tiles, loves, found) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** A tile came on screen: an album tile with no cover looks one up ([JumpTileArtLookup]). */
+    /** A tile came on screen: an album or unsaved playlist tile with no art looks it up ([JumpTileArtLookup]). */
     fun tileShown(tile: JumpTile) {
         artLookup.shown(tile, tileArt.value[jumpTileKey(tile)] ?: JumpTileArt())
     }
@@ -191,9 +206,7 @@ class HomeViewModel(
         mixTracks = { url -> providerPlaylistResolver.resolve(url)?.let { servicePlaylistTracks(it) }.orEmpty() },
         catalogQueues = catalogQueues,
         collectionRadio = { carBrowse.playRequest(CarIds.COLLECTION_RADIO) },
-        weeklyTracks = { id ->
-            com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
-        },
+        weeklyTracks = ::weeklyTracks,
         shuffleOn = { queueManager.shuffleEnabled },
     )
 

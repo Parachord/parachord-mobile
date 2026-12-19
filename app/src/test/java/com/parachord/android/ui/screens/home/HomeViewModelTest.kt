@@ -5,19 +5,28 @@ import com.parachord.android.data.repository.LibraryRepository
 import com.parachord.android.playback.PlaybackController
 import com.parachord.shared.ai.AiAlbumSuggestion
 import com.parachord.shared.api.Announcement
+import com.parachord.shared.api.LbPlaylistTrack
 import com.parachord.shared.car.CarBrowse
 import com.parachord.shared.car.CarIds
 import com.parachord.shared.car.CarPlayRequest
+import com.parachord.shared.deeplink.ProtocolTrack
 import com.parachord.shared.deeplink.ProviderPlaylistResolver
+import com.parachord.shared.deeplink.ResolvedProtocolPlay
 import com.parachord.shared.home.GettingStartedState
 import com.parachord.shared.home.HomeFeed
 import com.parachord.shared.home.HomeRecsLoad
 import com.parachord.shared.home.HomeSources
+import com.parachord.shared.home.JumpTile
+import com.parachord.shared.home.JumpTileArt
+import com.parachord.shared.home.RecentContext
+import com.parachord.shared.home.WEEKLY_JAM_CONTEXT
+import com.parachord.shared.home.jumpTileKey
 import com.parachord.shared.metadata.ImageEnrichmentService
 import com.parachord.shared.model.ChartAlbum
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.PlaybackContext
+import com.parachord.shared.playback.SERVICE_PLAYLIST_CONTEXT
 import com.parachord.shared.plugin.PluginManager.PluginInfo
 import com.parachord.shared.recommendations.RecommendationPageSection
 import com.parachord.shared.repository.AnnouncementsRepository
@@ -26,6 +35,7 @@ import com.parachord.shared.repository.CriticsPickAlbum
 import com.parachord.shared.repository.FreshDrop
 import com.parachord.shared.repository.HistoryMixesState
 import com.parachord.shared.repository.RecommendationsRepository
+import com.parachord.shared.repository.WeeklyPlaylistsRepository
 import com.parachord.shared.settings.SettingsStore
 import io.mockk.coEvery
 import io.mockk.every
@@ -35,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -61,6 +72,7 @@ class HomeViewModelTest {
         override val playlists: Flow<List<Playlist>> = MutableStateFlow(emptyList())
         override val collectionTracks: Flow<List<Track>> = MutableStateFlow(tracks)
         override val hasCollection: Flow<Boolean> = MutableStateFlow(tracks.isNotEmpty())
+        override val recentContexts = MutableStateFlow<List<RecentContext>>(emptyList())
         override val playingContext: Flow<PlaybackContext?> = MutableStateFlow(null)
         override val isPlaying: Flow<Boolean> = MutableStateFlow(false)
         override val announcements: Flow<List<Announcement>> = MutableStateFlow(emptyList())
@@ -93,6 +105,8 @@ class HomeViewModelTest {
             .set(it, mockk<com.parachord.shared.playback.QueueManager>(relaxed = true))
     }
     private val carBrowse = mockk<CarBrowse>()
+    private val playlistResolver = mockk<ProviderPlaylistResolver>(relaxed = true)
+    private val weeklyPlaylists = mockk<WeeklyPlaylistsRepository>(relaxed = true)
 
     private fun vm(sources: HomeSources): HomeViewModel {
         val settings = mockk<SettingsStore>(relaxed = true)
@@ -109,13 +123,14 @@ class HomeViewModelTest {
             playbackController = controller,
             catalogQueues = CatalogQueues(mockk<MetadataService>(relaxed = true), collectionSongs = { emptyList() }),
             carBrowse = carBrowse,
-            providerPlaylistResolver = mockk<ProviderPlaylistResolver>(relaxed = true),
+            providerPlaylistResolver = playlistResolver,
             announcementsRepository = mockk<AnnouncementsRepository>(relaxed = true),
             imageEnrichmentService = mockk<ImageEnrichmentService>(relaxed = true),
             recommendationsRepository = mockk<RecommendationsRepository>(relaxed = true),
             collectionRepository = mockk(relaxed = true),
-            weeklyPlaylistsRepository = mockk(relaxed = true),
+            weeklyPlaylistsRepository = weeklyPlaylists,
             queueManager = mockk(relaxed = true),
+            metadataService = mockk(relaxed = true),
         )
     }
 
@@ -158,5 +173,39 @@ class HomeViewModelTest {
         assertEquals(1, sources.recsLoads)
         assertEquals(1, sources.mixLoads)
         assertEquals(2, sources.feedLoads)
+    }
+
+    /** The art Home shows for the unsaved playlist last played as [context], once its tile came on screen. */
+    private suspend fun kotlinx.coroutines.test.TestScope.unsavedTileArt(context: PlaybackContext): JumpTileArt {
+        val sources = FakeSources()
+        sources.recentContexts.value =
+            listOf(RecentContext("${context.type}:${context.id}", context, sources.nowMs() - 1_000, 3, emptyList()))
+        val vm = vm(sources)
+        advanceUntilIdle()
+        val tile = vm.state.value.tiles.single { it is JumpTile.UnsavedPlaylist }
+        vm.tileShown(tile)
+        advanceUntilIdle()
+        return vm.tileArt.first { it.isNotEmpty() }.getValue(jumpTileKey(tile))
+    }
+
+    @Test
+    fun `an unsaved weekly playlist tile shows a mosaic of its tracks' covers`() = runTest(dispatcher) {
+        coEvery { weeklyPlaylists.loadPlaylistTracks("lb-1") } returns
+            (1..4).map { LbPlaylistTrack(id = "$it", title = "T$it", artist = "A$it", album = "Al$it", albumArt = "art$it") }
+        assertEquals(
+            JumpTileArt(mosaic = listOf("art1", "art2", "art3", "art4")),
+            unsavedTileArt(PlaybackContext(WEEKLY_JAM_CONTEXT, "Weekly Jams", "lb-1")),
+        )
+    }
+
+    @Test
+    fun `an unsaved service playlist tile shows the cover its link has`() = runTest(dispatcher) {
+        val url = "https://example.com/pl"
+        coEvery { playlistResolver.resolve(url) } returns
+            ResolvedProtocolPlay("Road Trip", listOf(ProtocolTrack("A", "T")), albumArt = "own")
+        assertEquals(
+            JumpTileArt(imageUrl = "own"),
+            unsavedTileArt(PlaybackContext(SERVICE_PLAYLIST_CONTEXT, "Road Trip", url)),
+        )
     }
 }
