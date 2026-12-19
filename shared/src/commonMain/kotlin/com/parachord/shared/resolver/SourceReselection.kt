@@ -103,6 +103,18 @@ object SourceReselection {
             .distinctBy { it.resolver }
     }
 
+    /**
+     * [track] without the route to a resolver whose only source in [sources] is
+     * buy-only (#727), for when none of them can play: its stored `resolver` and
+     * URL would otherwise still send it to a track the service won't stream.
+     * Unchanged when its own resolver has a source that can play, or none.
+     */
+    fun withoutPurchaseOnlyRoute(track: Track, sources: List<ResolvedSource>): Track {
+        val own = sources.filter { it.resolver == track.resolver && !it.noMatch }
+        if (own.isEmpty() || own.any { !it.purchaseOnly }) return track
+        return track.copy(resolver = null, sourceType = null, sourceUrl = null)
+    }
+
     /** The source a manual switch to [resolver] plays: its best one that can play, or null. */
     fun sourceForSwitch(sources: List<ResolvedSource>, resolver: String): ResolvedSource? =
         sources.filter { it.resolver == resolver && ResolverBadges.isPlayable(it) }

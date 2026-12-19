@@ -44,11 +44,12 @@ class IosResolverCoordinator(
         targetMbid: String? = null,
     ): List<ResolvedSource> = resolveSourcesReport(
         artist, title, album, spotifyId, appleMusicId, targetIsrc, targetMbid,
-    ).sources
+    ).sources.filterNot { it.purchaseOnly }
 
     /**
      * [resolveSources], also saying which resolvers were asked and which
-     * couldn't answer (#566), for `IosTrackResolverCache`.
+     * couldn't answer (#566), for `IosTrackResolverCache`. Its sources include
+     * buy-only ones, last (#727), so the cache keeps them as found.
      */
     @Throws(Throwable::class)
     suspend fun resolveSourcesReport(

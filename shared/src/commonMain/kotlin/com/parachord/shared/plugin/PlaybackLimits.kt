@@ -140,8 +140,8 @@ fun signedOutIds(limits: Map<String, PlaybackLimit?>): List<String> =
 
 /**
  * The signed-out plug-in a track could play from (desktop's no-source branch,
- * #1624): the first, in [order], of [sources]' playable ones (not a miss, at
- * or above the floor) whose resolver is in [signedOut]. Null when none is.
+ * #1624): the first, in [order], of [sources]' playable ones
+ * ([com.parachord.shared.resolver.ResolverBadges.isPlayable]) whose resolver is in [signedOut]. Null when none is.
  */
 fun signedOutSourceResolver(
     sources: List<com.parachord.shared.resolver.ResolvedSource>,
@@ -150,7 +150,7 @@ fun signedOutSourceResolver(
 ): String? {
     if (signedOut.isEmpty()) return null
     val ids = sources.asSequence()
-        .filter { !it.noMatch && (it.confidence ?: 0.0) >= com.parachord.shared.resolver.ResolverScoring.MIN_CONFIDENCE_THRESHOLD && it.resolver in signedOut }
+        .filter { com.parachord.shared.resolver.ResolverBadges.isPlayable(it) && it.resolver in signedOut }
         .map { it.resolver }
         .distinct()
         .toList()

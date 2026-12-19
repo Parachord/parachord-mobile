@@ -281,6 +281,9 @@ class AndroidResolverRuntime constructor(
         targetIsrc: String? = null,
         targetMbid: String? = null,
     ): ResolvedSource? = try {
+        // Loading the plug-ins (a cold start) isn't part of how long this one took.
+        pluginManager.ensureInitialized()
+        val askedAt = com.parachord.shared.platform.currentTimeMillis()
         val answerJson = pluginManager.resolve(
             resolverId,
             targetArtist ?: "",
@@ -293,7 +296,16 @@ class AndroidResolverRuntime constructor(
         Log.d(TAG, "Plugin resolve($resolverId) raw result: ${answerJson?.take(200)}")
         // One track or a list; null when the answer holds nothing that is the
         // track asked for.
-        val resultJson = pickResolveAnswer(answerJson, targetTitle, targetArtist, album, targetIsrc, targetMbid)
+        val pickJson = pickResolveAnswer(answerJson, targetTitle, targetArtist, album, targetIsrc, targetMbid)
+        // The plug-in may check that one pick (shared, #1007); everything below
+        // reads the checked track.
+        val resultJson = pickJson?.let { pick ->
+            com.parachord.shared.resolver.confirmPick(
+                pick,
+                resolveTookMs = com.parachord.shared.platform.currentTimeMillis() - askedAt,
+                readable = { runCatching { json.decodeFromString<AxeResolveResult>(it) }.isSuccess },
+            ) { pluginManager.confirmSources(resolverId, it) }
+        }
         if (resultJson == null && answerJson != null) {
             // A plug-in's own pick is only a candidate: say why it was refused,
             // as desktop does, so a plug-in's rule can be told from the gate's.
@@ -351,6 +363,7 @@ class AndroidResolverRuntime constructor(
                 matchedArtist = result.artist,
                 matchedDurationMs = result.duration?.takeIf { it > 0 }?.times(1000),
                 artworkUrl = result.albumArt,
+                streamable = com.parachord.shared.resolver.pluginStreamable(resultJson),
                 pluginFields = pluginFields,
             )
         }

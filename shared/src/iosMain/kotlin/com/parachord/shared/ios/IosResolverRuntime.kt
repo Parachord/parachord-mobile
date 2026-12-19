@@ -72,6 +72,11 @@ class IosResolverRuntime(
      * coordinator record the plugin as failed, so it's asked again.
      */
     private val requireLoaded: (String) -> Unit = {},
+    /**
+     * A plugin's optional `confirmSources` on the one result the app picked
+     * (`PluginManager.confirmSources`, #1007); null when it has none.
+     */
+    private val confirmSources: suspend (resolverId: String, tracksJson: String) -> String? = { _, _ -> null },
 ) : ResolverRuntime {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -197,6 +202,7 @@ class IosResolverRuntime(
         // couldn't answer, never "found nothing" (#873).
         requireLoaded(resolverId)
         val key = "res_${callCounter++}"
+        val askedAt = com.parachord.shared.platform.currentTimeMillis()
         val a = artist.jsEsc()
         val t = title.jsEsc()
         val alb = if (album != null) "'${album.jsEsc()}'" else "null"
@@ -235,13 +241,20 @@ class IosResolverRuntime(
                 // the target's album and identity breaking ties (mobile #719).
                 // What follows runs on the chosen candidate, so the id and URL
                 // extraction is the same either way.
-                val chosen = pickResolveAnswer(raw, title, artist, album, targetIsrc, targetMbid)
-                if (chosen == null) {
+                val picked = pickResolveAnswer(raw, title, artist, album, targetIsrc, targetMbid)
+                if (picked == null) {
                     // A plug-in's own pick is only a candidate: say why it was
                     // refused, as desktop does.
                     Log.w("IosResolverRuntime", "$resolverId answered but nothing in it is '$title' by '$artist'")
                     return null
                 }
+                // The plug-in may check that one pick (shared, #1007); everything
+                // below reads the checked track.
+                val chosen = com.parachord.shared.resolver.confirmPick(
+                    picked,
+                    resolveTookMs = com.parachord.shared.platform.currentTimeMillis() - askedAt,
+                    readable = { runCatching { json.decodeFromString<AxeResolveResult>(it) }.isSuccess },
+                ) { confirmSources(resolverId, it) }
                 val parsed = json.decodeFromString<AxeResolveResult>(chosen)
 
                 // ID-based resolvers (Apple Music, Spotify) return NO top-level
@@ -303,6 +316,7 @@ class IosResolverRuntime(
                     matchedArtist = parsed.artist,
                     matchedDurationMs = parsed.duration,
                     artworkUrl = parsed.albumArt,
+                    streamable = com.parachord.shared.resolver.pluginStreamable(chosen),
                 )
             }
         }

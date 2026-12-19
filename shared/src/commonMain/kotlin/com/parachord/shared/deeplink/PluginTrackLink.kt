@@ -89,6 +89,7 @@ object PluginTrackLink {
                 matchedArtist = artist,
                 matchedDurationMs = durationMs,
                 artworkUrl = artworkUrl,
+                streamable = com.parachord.shared.resolver.pluginStreamable(meta.toString()),
             )
         } else {
             null

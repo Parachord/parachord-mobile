@@ -98,7 +98,8 @@ object ResolverRetry {
      * rescanned gave the track a new id, and the old one no longer plays).
      * Otherwise the existing source stays (a stored-id hint for Spotify, Apple
      * Music or SoundCloud is the track's own id) and only takes the retry's
-     * artwork if it had none. Nothing is removed: a retry that misses or fails
+     * artwork if it had none, and whether it streams when the retry says
+     * (#727). Nothing is removed: a retry that misses or fails
      * leaves the existing sources as they were.
      */
     fun merge(existing: List<ResolvedSource>, retried: ResolveReport): List<ResolvedSource> {
@@ -108,6 +109,11 @@ object ResolverRetry {
             when {
                 fresh == null -> source
                 source.resolver !in STORED_ID_RESOLVERS && replacesSavedSource(source, fresh) -> fresh
+                // The same track, now bought or no longer streamable (#727). A retry
+                // that didn't say leaves what was known.
+                fresh.streamable != null && fresh.streamable != source.streamable &&
+                    sourceIdentity(fresh) == sourceIdentity(source) ->
+                    source.copy(streamable = fresh.streamable, artworkUrl = source.artworkUrl ?: fresh.artworkUrl)
                 source.artworkUrl == null && fresh.artworkUrl != null -> source.copy(artworkUrl = fresh.artworkUrl)
                 else -> source
             }

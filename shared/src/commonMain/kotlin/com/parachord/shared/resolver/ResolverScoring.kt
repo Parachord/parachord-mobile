@@ -56,8 +56,8 @@ class ResolverScoring constructor(
 
     /**
      * Rank sources via the desktop app's priority-first, confidence-second
-     * scoring: drop sources below [MIN_CONFIDENCE_THRESHOLD] and inactive
-     * resolvers, then sort by resolver priority (lower index wins), confidence
+     * scoring: drop sources below [MIN_CONFIDENCE_THRESHOLD], buy-only ones
+     * ([ResolvedSource.purchaseOnly], #727) and inactive resolvers, then sort by resolver priority (lower index wins), confidence
      * descending as the tiebreaker. A [preferredResolver] jumps to the front.
      *
      * Returns the full ranked list so callers that need availability-based
@@ -67,6 +67,23 @@ class ResolverScoring constructor(
     suspend fun selectRanked(
         sources: List<ResolvedSource>,
         preferredResolver: String? = null,
+    ): List<ResolvedSource> = rank(sources.filterNot { it.purchaseOnly }, preferredResolver)
+
+    /**
+     * [selectRanked] plus the buy-only sources, ranked the same way and last
+     * (#727). For a list that is *kept* (iOS's resolver cache stores its ranked
+     * sources): a buy-only track was found, so dropping it would read as a miss
+     * and ask its plug-in again. Never play from this list unfiltered.
+     */
+    suspend fun rankFound(
+        sources: List<ResolvedSource>,
+        preferredResolver: String? = null,
+    ): List<ResolvedSource> =
+        selectRanked(sources, preferredResolver) + rank(sources.filter { it.purchaseOnly }, preferredResolver)
+
+    private suspend fun rank(
+        sources: List<ResolvedSource>,
+        preferredResolver: String?,
     ): List<ResolvedSource> {
         if (sources.isEmpty()) return emptyList()
 

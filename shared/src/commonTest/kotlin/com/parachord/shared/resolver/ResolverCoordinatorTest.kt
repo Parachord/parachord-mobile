@@ -404,6 +404,27 @@ class ResolverCoordinatorTest {
         assertEquals(setOf("applemusic"), out.map { it.resolver }.toSet()) // spotify hint filtered out
     }
 
+    @Test
+    fun aBuyOnlySource_isFoundInTheReport_lastAndNotMissed_andNeverInThePlayableList() = runTest {
+        // #727: the sweep still asks the others, and iOS's cache keeps it as found.
+        val runtime = FakeRuntime(
+            nativeResolverIds = emptySet(),
+            axes = mapOf(
+                "bandcamp" to source("bandcamp", "Clover", "Tundra 212").copy(streamable = false),
+                "youtube" to source("youtube", "Clover", "Tundra 212"),
+            ),
+        )
+        val coord = coordinator(runtime, plugins = listOf(plugin("bandcamp"), plugin("youtube")))
+
+        val report = coord.resolveRankedWithHintsReport("q", targetTitle = "Clover", targetArtist = "Tundra 212")
+        assertEquals(listOf("youtube", "bandcamp"), report.sources.map { it.resolver })
+        assertFalse("bandcamp" in report.missed)
+        assertFalse("bandcamp" in report.failed)
+
+        val playable = coord.resolveRankedWithHints("q", targetTitle = "Clover", targetArtist = "Tundra 212")
+        assertEquals(listOf("youtube"), playable.map { it.resolver })
+    }
+
     // --- #566: a resolver that couldn't answer is not one with no match ---
 
     @Test

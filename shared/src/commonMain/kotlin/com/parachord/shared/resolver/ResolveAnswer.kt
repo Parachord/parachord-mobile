@@ -1,5 +1,8 @@
 package com.parachord.shared.resolver
 
+import com.parachord.shared.platform.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -103,6 +106,59 @@ private fun pickFromAnswer(
     ) ?: return null
     return best.toString()
 }
+
+/** A resolve that took longer than this isn't followed by a [confirmPick] (desktop's `CONFIRM_START_BY_MS`). */
+const val CONFIRM_START_BY_MS = 5_000L
+
+/** How long a plug-in's `confirmSources` may take (desktop's `CONFIRM_BUDGET_MS`). */
+const val CONFIRM_BUDGET_MS = 3_000L
+
+/**
+ * [pickJson], the one candidate [pickResolveAnswer] chose, after its plug-in had
+ * a chance to check it (#1007, desktop parachord#1740). A service's search can't
+ * always say what its track page does (Bandcamp's doesn't say a track is
+ * buy-only), and checking every result would be a request each, so the app picks
+ * first and the plug-in confirms that one.
+ *
+ * [ask] is the plug-in's optional `confirmSources(tracks, config)`, handed a list
+ * holding only the pick, as JSON; null when the plug-in has none. The answer's
+ * first entry is laid over the pick (`{ ...pick, ...answer[0] }`), so it adds or
+ * corrects fields and loses none. It never chooses another candidate.
+ *
+ * **A check that fails changes nothing.** No `confirmSources`, a throw, no answer
+ * in [CONFIRM_BUDGET_MS], an answer that isn't a list, is empty or doesn't start
+ * with an object, or one that leaves the track unreadable ([readable]): the pick
+ * stands as it was. It is never a miss, and never a resolver that couldn't
+ * answer (#566). Not started when the resolve took over [CONFIRM_START_BY_MS].
+ */
+suspend fun confirmPick(
+    pickJson: String,
+    resolveTookMs: Long,
+    readable: (String) -> Boolean = { true },
+    ask: suspend (tracksJson: String) -> String?,
+): String {
+    if (resolveTookMs > CONFIRM_START_BY_MS) return pickJson
+    return try {
+        val answer = withTimeoutOrNull(CONFIRM_BUDGET_MS) { ask("[$pickJson]") }
+        mergeConfirmedPick(pickJson, answer).takeIf { it == pickJson || readable(it) } ?: pickJson
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // The type only: a plug-in's message can carry a URL.
+        Log.w("ResolveAnswer", "confirmSources failed, keeping the pick: ${e::class.simpleName}")
+        pickJson
+    }
+}
+
+/** [pickJson] with the first entry of a `confirmSources` [answerJson] laid over it; [pickJson] itself when there is none. */
+internal fun mergeConfirmedPick(pickJson: String, answerJson: String?): String {
+    if (answerJson.isNullOrBlank()) return pickJson
+    val pick = parseOrNull(pickJson) as? JsonObject ?: return pickJson
+    val confirmed = (parseOrNull(answerJson) as? JsonArray)?.firstOrNull() as? JsonObject ?: return pickJson
+    return JsonObject(pick + confirmed).toString()
+}
+
+private fun parseOrNull(text: String) = runCatching { Json.parseToJsonElement(text) }.getOrNull()
 
 /** A string field of a plug-in's track, or null when it is absent, empty or not a string. */
 private fun pluginString(obj: JsonObject, key: String): String? =

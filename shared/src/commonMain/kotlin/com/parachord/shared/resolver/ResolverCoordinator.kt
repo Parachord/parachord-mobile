@@ -279,11 +279,12 @@ class ResolverCoordinator(
     ): List<ResolvedSource> = resolveRankedWithHintsReport(
         query, targetTitle, targetArtist, album, spotifyId, appleMusicId, soundcloudId,
         preferredResolver, targetIsrc, targetMbid,
-    ).sources
+    ).sources.filterNot { it.purchaseOnly }
 
     /**
      * [resolveRankedWithHints], also saying which resolvers were asked and which
      * couldn't answer (#566), for a cache that must not keep a failed answer.
+     * Its sources include buy-only ones, last (#727): a player leaves them out.
      */
     suspend fun resolveRankedWithHintsReport(
         query: String,
@@ -326,8 +327,9 @@ class ResolverCoordinator(
         )
         // Hints win for their resolver (we excluded them from the search); the
         // cascade fills every OTHER resolver. selectRanked applies the active
-        // filter + 0.60 floor + priority order to the union.
-        return cascade.copy(sources = scoring.selectRanked(hints + cascade.sources, preferredResolver))
+        // filter + 0.60 floor + priority order to the union. A buy-only source
+        // is kept, last (#727): this report is what iOS stores, and it was found.
+        return cascade.copy(sources = scoring.rankFound(hints + cascade.sources, preferredResolver))
     }
 
     /**

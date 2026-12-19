@@ -63,6 +63,14 @@ data class ResolvedSource(
     val confidence: Double? = null,
     /** Whether the resolver explicitly couldn't match this track. */
     val noMatch: Boolean = false,
+    /**
+     * Whether the service will play this track: false when the plug-in said it
+     * can't be streamed (a buy-only Bandcamp track, #727, desktop
+     * parachord#1740). Null when the plug-in didn't say, which plays. A buy-only
+     * source is still a *found* one: kept in the cache, never a miss, never a
+     * reason to ask its plug-in again. Read [purchaseOnly], not this.
+     */
+    val streamable: Boolean? = null,
     /** The title returned by the resolver's search result (for confidence scoring). */
     val matchedTitle: String? = null,
     /** The artist returned by the resolver's search result (for confidence scoring). */
@@ -104,7 +112,10 @@ data class ResolvedSource(
      * server never fires a search per track on every service.
      */
     val fromLibrary: Boolean = false,
-)
+) {
+    /** The plug-in said this can't be streamed, only bought (#727): found, but never played from. */
+    val purchaseOnly: Boolean get() = streamable == false
+}
 
 // ── Confidence Scoring ──────────────────────────────────────────────
 
@@ -579,6 +590,21 @@ fun pickTrackIsrc(topLevelIsrc: String?, sources: List<ResolvedSource>): String?
         validateIsrc(source.isrc)?.let { return it }
     }
     return null
+}
+
+/**
+ * `streamable` from a plugin result (#727). Only a literal true or false counts;
+ * anything else is as if the plug-in hadn't said, and never fails the result.
+ */
+fun pluginStreamable(resultJson: String): Boolean? = try {
+    val obj = kotlinx.serialization.json.Json.parseToJsonElement(resultJson) as? kotlinx.serialization.json.JsonObject
+    when ((obj?.get("streamable") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { !it.isString }?.content) {
+        "true" -> true
+        "false" -> false
+        else -> null
+    }
+} catch (_: Exception) {
+    null
 }
 
 /**
