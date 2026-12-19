@@ -7,15 +7,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import com.parachord.shared.platform.Log
 import android.util.LruCache
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ErrorResult
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.parachord.android.playback.PlaybackController
 import com.parachord.android.playback.PlaybackStateHolder
 import com.parachord.android.playback.effectiveArtwork
 import com.parachord.android.playback.effectiveTrack
 import com.parachord.android.resolver.TrackResolverCache
+import com.parachord.android.ui.components.retryBrokenAlbumArt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,8 +29,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.URL
 
 /**
  * Observes [PlaybackStateHolder] and pushes updates to the mini player widget.
@@ -56,8 +59,8 @@ class MiniPlayerWidgetUpdater constructor(
     private var observeJob: Job? = null
     private var artworkFetchJob: Job? = null
 
-    /** Simple in-memory cache for decoded artwork bitmaps keyed by URL. */
-    private val artworkCache = LruCache<String, Bitmap>(5)
+    /** Drawn placeholders by name; covers are cached by the app's image loader. */
+    private val placeholderCache = LruCache<String, Bitmap>(5)
     /** The cover URL and placeholder name the shown artwork is for. */
     private var lastArtworkKey: Pair<String?, String>? = null
 
@@ -127,7 +130,11 @@ class MiniPlayerWidgetUpdater constructor(
                     lastArtworkBitmap = if (track == null) null else placeholder(placeholderName)
                     if (key != null && artworkUrl != null) {
                         artworkFetchJob = scope.launch {
-                            val bitmap = fetchArtwork(artworkUrl) ?: return@launch
+                            val bitmap = widgetCover(
+                                artworkUrl,
+                                load = ::loadCover,
+                                replacement = { retryBrokenAlbumArt(it, artist, track?.album) },
+                            ) ?: return@launch
                             // Only apply if this is still the current artwork
                             if (lastArtworkKey == key) {
                                 lastArtworkBitmap = bitmap
@@ -179,47 +186,28 @@ class MiniPlayerWidgetUpdater constructor(
 
     /** The app's placeholder for [name] at the widget's art size (48dp). */
     private fun placeholder(name: String): Bitmap {
-        val cacheKey = "placeholder:$name"
-        artworkCache.get(cacheKey)?.let { return it }
+        placeholderCache.get(name)?.let { return it }
         val density = context.resources.displayMetrics.density
         // The mini player's initials are 35% of the art size, in sp.
         val fontPx = 48f * 0.35f * context.resources.displayMetrics.scaledDensity
         return widgetArtPlaceholder(name, (48 * density).toInt(), fontPx)
-            .also { artworkCache.put(cacheKey, it) }
+            .also { placeholderCache.put(name, it) }
     }
 
-    private suspend fun fetchArtwork(url: String): Bitmap? = withContext(Dispatchers.IO) {
-        // Check cache first
-        artworkCache.get(url)?.let { return@withContext it }
-
-        try {
-            // Local files' covers are content:// (MediaStore album art) or
-            // file:// (embedded art) addresses, which URL can't open.
-            val uri = android.net.Uri.parse(url)
-            val stream = when (uri.scheme?.lowercase()) {
-                "content", "file", "android.resource" -> context.contentResolver.openInputStream(uri)
-                else -> URL(url).openConnection().apply {
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                }.getInputStream()
-            } ?: return@withContext null
-            val original = stream.use { BitmapFactory.decodeStream(it) }
-
-            // Scale down for widget display (48dp ~ 144px at xxxhdpi)
-            val scaled = if (original != null && (original.width > 200 || original.height > 200)) {
-                Bitmap.createScaledBitmap(original, 144, 144, true).also {
-                    if (it !== original) original.recycle()
-                }
-            } else {
-                original
-            }
-
-            scaled?.let { artworkCache.put(url, it) }
-            scaled
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to fetch widget artwork: $url", e)
-            null
-        }
+    /**
+     * The cover at [url] through the app's image loader, so one the app has
+     * already shown comes from its cache, or null when it can't be loaded.
+     */
+    private suspend fun loadCover(url: String): Bitmap? {
+        val result = context.imageLoader.execute(
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(144) // 48dp at xxxhdpi
+                .allowHardware(false) // a widget's bitmap is sent to the launcher
+                .build(),
+        )
+        if (result is ErrorResult) Log.w(TAG, "Couldn't load the widget's cover: ${result.throwable.message}")
+        return (result as? SuccessResult)?.drawable?.toBitmap()
     }
 }
 
