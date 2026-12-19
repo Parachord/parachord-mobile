@@ -26,8 +26,8 @@ sealed class RecommendationPageBlock {
         val view: RowView,
         val expanded: Boolean,
     ) : RecommendationPageBlock() {
-        /** The row's header: its own title, else its section's. */
-        val title: String get() = row.title ?: section.title
+        /** The row's header: its own title under the filter, else its section's. */
+        val title: String get() = view.title ?: section.title
         /** A category row's header is the smaller sub-header. */
         val subtitle: Boolean get() = row.category != null
     }
