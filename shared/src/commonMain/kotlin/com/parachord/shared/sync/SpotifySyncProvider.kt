@@ -528,44 +528,36 @@ class SpotifySyncProvider(
     /**
      * Catalog-search-based ID hydration (un-defers Decision D1).
      *
-     * Builds a field-qualified Spotify search query (`track:"…" artist:"…"
-     * album:"…"`) — the field qualifiers dramatically improve match
-     * precision over a plain term search. Filters to playable tracks
-     * (`isPlayable != false`) so users don't end up with greyed-out
-     * Spotify rows. Confidence-gated against
-     * [com.parachord.shared.resolver.MIN_CONFIDENCE_THRESHOLD] using
-     * [com.parachord.shared.resolver.scoreConfidence] — under the floor
-     * we return null and the caller skips the track rather than pushing a
-     * wrong-song mirror.
+     * Searches by title and artist (`track:"…" artist:"…"`), as desktop does.
+     * The album stays out of the query: Spotify may spell it differently, and it
+     * is only a tie-break, never a reason to miss the track. [pickLookupMatch]
+     * chooses among the playable results (`isPlayable != false`, so users don't
+     * end up with greyed-out rows); null when none of them is the track, and the
+     * caller skips it rather than pushing a wrong-song mirror.
      */
     override suspend fun searchForTrackId(title: String, artist: String, album: String?, isrc: String?): String? {
         val q = buildString {
             append("track:\""); append(title); append('"')
             append(" artist:\""); append(artist); append('"')
-            if (!album.isNullOrBlank()) {
-                append(" album:\""); append(album); append('"')
-            }
         }
         return try {
             val response = withRetry {
-                spotifyClient.search(query = q, type = "track", limit = 5, throwOnServerError = true)
+                // 10 is the most Spotify allows; fewer can leave out the copy on
+                // the album asked for.
+                spotifyClient.search(query = q, type = "track", limit = 10, throwOnServerError = true)
             }
-            val items = response.tracks?.items.orEmpty()
-            val candidate = items.firstOrNull { it.isPlayable != false } ?: return null
-            val candidateId = candidate.id ?: return null
-            val confidence = com.parachord.shared.resolver.scoreConfidence(
-                targetTitle = title,
-                targetArtist = artist,
-                matchedTitle = candidate.name,
-                matchedArtist = candidate.artistName,
+            val playable = response.tracks?.items.orEmpty().filter { it.id != null && it.isPlayable != false }
+            val match = pickLookupMatch(
+                playable, title, artist, album, isrc,
+                titleOf = { it.name },
+                artistOf = { it.artistName },
+                albumOf = { it.album?.name },
+                isrcOf = { it.externalIds?.isrc },
             )
-            if (confidence < com.parachord.shared.resolver.ResolverScoring.MIN_CONFIDENCE_THRESHOLD) {
-                Log.d(TAG, "searchForTrackId: low-confidence match for '$title' by " +
-                    "'$artist' (got '${candidate.name}' by '${candidate.artistName}', " +
-                    "conf=$confidence) — skipping")
-                return null
+            if (match == null) {
+                Log.d(TAG, "searchForTrackId: none of ${playable.size} results is '$title' by '$artist' — skipping")
             }
-            "spotify:track:$candidateId"
+            match?.let { "spotify:track:${it.id}" }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
