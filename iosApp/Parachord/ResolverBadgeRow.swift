@@ -76,7 +76,7 @@ struct ResolverBadgeRow: View {
 
     var body: some View {
         HStack(spacing: CGFloat(TrackRowRules.shared.SOURCE_ICON_GAP)) {
-            ForEach(Array(visible.enumerated()), id: \.offset) { _, badge in
+            ForEach(visible, id: \.resolver) { badge in
                 if let onTap {
                     Button { onTap(badge.resolver) } label: {
                         ResolverIconSquare(resolver: badge.resolver, size: size, confidence: badge.confidence)
@@ -180,7 +180,9 @@ struct PCTrackRow: View {
 
 /// A track row's source icon column (#760): `ResolverPrefs.sourceColumnWidth`
 /// wide, the icons at its right edge (right up against the duration), two
-/// shimmer squares while the row resolves, nothing when nothing can play.
+/// shimmer squares while the row resolves, nothing when nothing can play. When
+/// the sources change, the icons slide to their new places and new ones fade in
+/// (`TrackRowRules.SOURCE_MOVE_MS`, desktop's standard easing).
 struct PCTrackRowSources: View {
     let sources: [ResolvedSource]?
     var resolving = false
@@ -190,6 +192,12 @@ struct PCTrackRowSources: View {
     var shownIcons = 0
     var size = CGFloat(TrackRowRules.shared.SOURCE_ICON)
     var onPlaySource: ((String) -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// What the column shows: the icons slide only when this changes.
+    private var shows: [String] {
+        (sources ?? []).map(\.resolver) + ["\(looking)", "\(shownIcons)", "\(resolving)"]
+    }
 
     var body: some View {
         HStack(spacing: CGFloat(TrackRowRules.shared.SOURCE_ICON_GAP)) {
@@ -205,6 +213,8 @@ struct PCTrackRowSources: View {
             }
         }
         .frame(width: ResolverPrefs.shared.sourceColumnWidth, alignment: .trailing)
+        .animation(reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: Double(TrackRowRules.shared.SOURCE_MOVE_MS) / 1000),
+                   value: shows)
         .clipped()
     }
 

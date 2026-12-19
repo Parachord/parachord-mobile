@@ -113,9 +113,9 @@ Resolver badges in the UI must reflect match confidence, matching the desktop's 
 
 2. **Dim low-confidence icons.** Sources with confidence ≤ 0.80 render at 60% opacity (`alpha 0.6`). Full-confidence matches (> 0.80) render at full opacity. This gives users a visual signal about match quality.
 
-3. **Sort by priority, then confidence.** `ResolverIconRow` sorts icons by user-configured resolver priority first (left-to-right), then by confidence descending within the same priority tier. The icon that appears first is the one that will actually play.
+3. **Sort by priority, then confidence.** `TrackRowSources` sorts icons by user-configured resolver priority first (left-to-right), then by confidence descending within the same priority tier. The icon that appears first is the one that will actually play.
 
-4. **Pass confidences through the full chain.** Every path from resolution to UI must carry confidence scores: `ResolvedSource.confidence` → `RecommendedTrack.resolverConfidences` (or `TrackResolverCache.trackResolverConfidences`) → `TrackRow(resolverConfidences=...)` → `ResolverIconRow(confidences=...)` → `ResolverIconSquare(confidence=...)`.
+4. **Pass confidences through the full chain.** Every path from resolution to UI must carry confidence scores: `ResolvedSource.confidence` → `RecommendedTrack.resolverConfidences` (or `TrackResolverCache.trackResolverConfidences`) → `TrackRow(resolverConfidences=...)` → `TrackRowSources(confidences=...)` → `ResolverIconSquare(confidence=...)`.
 
 **Example:** "Clover" by Tundra 212 — streaming resolvers return wrong-song results (0.50 confidence, filtered out). Local files has an exact match (0.95 confidence, shown at full opacity). The user sees only the local files icon and tapping plays the correct local file.
 

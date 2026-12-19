@@ -41,7 +41,6 @@ import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.playback.PlaybackContext
 import com.parachord.android.resolver.trackKey
 import com.parachord.android.ui.components.AlbumArtCard
-import com.parachord.android.ui.components.ResolverIconRow
 import com.parachord.android.ui.components.TrackRowDuration
 import com.parachord.android.ui.components.TrackRowSources
 import com.parachord.android.ui.theme.PlayerSurface
@@ -276,11 +275,13 @@ private fun QueueTrackRow(
             val resolvers = trackResolvers[key] ?: track.availableResolvers(resolverOrder)
             Spacer(modifier = Modifier.width(8.dp))
             Box(modifier = Modifier.graphicsLayer { alpha = dimAlpha }) {
-                TrackRowSources(
-                    resolvers = resolvers,
-                    confidences = trackResolverConfidences[key],
-                    resolving = false,
-                )
+                androidx.compose.runtime.key(key) {
+                    TrackRowSources(
+                        resolvers = resolvers,
+                        confidences = trackResolverConfidences[key],
+                        resolving = false,
+                    )
+                }
             }
             TrackRowDuration(
                 label = com.parachord.shared.ui.TrackRowRules.formatDuration(

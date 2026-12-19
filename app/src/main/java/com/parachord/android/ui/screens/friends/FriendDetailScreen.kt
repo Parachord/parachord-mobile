@@ -74,7 +74,6 @@ import com.parachord.android.ui.components.AlbumArtCard
 import com.parachord.android.ui.components.ParachordAlbumCard
 import com.parachord.android.ui.components.ShimmerTrackRow
 import com.parachord.android.ui.components.SwipeableTabLayout
-import com.parachord.android.ui.components.ResolverIconRow
 import com.parachord.android.ui.components.TrackRow
 import com.parachord.android.ui.components.FilterChips
 import com.parachord.android.ui.components.FilterChipItem

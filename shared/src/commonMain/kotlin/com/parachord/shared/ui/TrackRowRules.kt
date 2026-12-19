@@ -139,6 +139,25 @@ object TrackRowRules {
     }
 
     /**
+     * How long an icon takes to slide to a new place, or to fade in, when a
+     * row's sources change, in ms: desktop's `--motion-base`, on its
+     * `--ease-standard` (0.4, 0, 0.2, 1).
+     */
+    const val SOURCE_MOVE_MS = 200
+
+    /**
+     * The left edge, in dp / pt, of the [index]th of [count] icons and squares
+     * in a source column [columnWidth] wide: the last one ends at the column's
+     * right edge. More than the column holds start at its left edge instead, so
+     * the ones cut off are the user's last choices, never the first.
+     */
+    fun sourceX(index: Int, count: Int, columnWidth: Int): Int {
+        val slot = SOURCE_ICON + SOURCE_ICON_GAP
+        val total = count * slot - SOURCE_ICON_GAP
+        return (columnWidth - total).coerceAtLeast(0) + index * slot
+    }
+
+    /**
      * How many services a full lookup asks: the user's playback services in
      * their [order], those in [active] when it lists any, less the ones
      * [disabled] or [notPlaying]. Desktop's `enabledResolvers.length`; the

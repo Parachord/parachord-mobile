@@ -168,52 +168,29 @@ fun ResolverIconSquare(
     }
 }
 
-/**
- * Row of resolver icon squares for a track.
- * Shows all available resolvers as small colored squares.
- *
- * @param confidences Optional map of resolver → confidence (0.0–1.0).
- *   Resolvers with confidence ≤ 0.8 are dimmed to match the desktop.
- */
+/** [resolvers] in the order a row shows them: the user's order first, then confidence, highest first (as desktop). */
 @Composable
-fun ResolverIconRow(
-    resolvers: List<String>,
-    size: Dp = 20.dp,
-    confidences: Map<String, Float>? = null,
-    modifier: Modifier = Modifier,
-    /** Plays that source (desktop's `SourceIconButton`); null draws plain icons. */
-    onIconClick: ((String) -> Unit)? = null,
-) {
-    if (resolvers.isEmpty()) return
-    val resolverOrder = LocalResolverOrder.current
-    // Sort by priority first, then confidence descending (matching desktop).
-    // This ensures the highest-scoring resolver (the one that will actually play)
-    // appears first when priority is the same.
-    val sorted = if (resolverOrder.isNotEmpty()) {
-        resolvers.sortedWith(compareBy<String> { r ->
-            resolverOrder.indexOf(r).let { if (it == -1) resolverOrder.size else it }
-        }.thenByDescending { r -> confidences?.get(r) ?: 1f })
-    } else {
-        resolvers.sortedByDescending { r -> confidences?.get(r) ?: 1f }
-    }
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        sorted.forEachIndexed { index, resolver ->
-            if (index > 0) Spacer(modifier = Modifier.width(com.parachord.shared.ui.TrackRowRules.SOURCE_ICON_GAP.dp))
-            ResolverIconSquare(
-                resolver = resolver,
-                size = size,
-                confidence = confidences?.get(resolver) ?: 1f,
-                modifier = if (onIconClick != null) {
-                    Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClickLabel = "Play from ${resolverDisplayName(resolver)}") { onIconClick(resolver) }
-                } else Modifier,
-            )
-        }
-    }
+internal fun sourcesInOrder(resolvers: List<String>, confidences: Map<String, Float>?): List<String> {
+    val order = LocalResolverOrder.current
+    return resolvers.distinct().sortedWith(
+        compareBy<String> { r -> order.indexOf(r).let { if (it == -1) order.size else it } }
+            .thenByDescending { r -> confidences?.get(r) ?: 1f },
+    )
+}
+
+/** One source icon of a track row; [onClick] plays that source (desktop's `SourceIconButton`), null draws a plain icon. */
+@Composable
+internal fun SourceIcon(resolver: String, size: Dp, confidence: Float, onClick: (() -> Unit)?) {
+    ResolverIconSquare(
+        resolver = resolver,
+        size = size,
+        confidence = confidence,
+        modifier = if (onClick != null) {
+            Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .clickable(onClickLabel = "Play from ${resolverDisplayName(resolver)}", onClick = onClick)
+        } else Modifier,
+    )
 }
 
 /** Human-readable display names for resolvers. */
