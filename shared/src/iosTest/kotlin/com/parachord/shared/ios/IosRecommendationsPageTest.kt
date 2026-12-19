@@ -121,10 +121,11 @@ class IosRecommendationsPageTest {
         val linked = item("Mix", RecommendationType.PLAYLIST, source = "spotify", url = "https://open.spotify.com/playlist/x")
         val playlists = RecommendationPageSection(
             RecommendationType.PLAYLIST, "Playlists",
-            listOf(row("type:playlist", RecommendationType.PLAYLIST, listOf(item("Jams", RecommendationType.PLAYLIST, source = "listenbrainz", weekly = weekly), linked))),
+            listOf(row("type:playlist", RecommendationType.PLAYLIST, listOf(item("This week", RecommendationType.PLAYLIST, source = "listenbrainz", weekly = weekly), linked))),
         )
         val items = iosRecommendationsPage(page(playlists), null, emptySet(), today).blocks.single().items
         val w = items[0]
+        assertEquals("Weekly Jams", w.name) // never the week alone (#1018)
         assertEquals("mbid-1", w.weeklyId)
         assertEquals("weekly-jam", w.weeklyContextType)
         assertEquals("Weekly Jams", w.weeklyLabel)

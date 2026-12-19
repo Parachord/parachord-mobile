@@ -326,7 +326,11 @@ class CarForYouTest {
             override suspend fun collectionRadioTracks() = owned
             override fun toTrack(row: com.parachord.shared.model.PlaylistTrack): Track = Track(id = "t", title = "", artist = "")
         }
-        val weekly = RecommendationItem(type = RecommendationType.PLAYLIST, id = "p", name = "Weekly Jams")
+        // As the ListenBrainz plug-in sends it: named by its week, its label beside it (#1018).
+        val weekly = RecommendationItem(
+            type = RecommendationType.PLAYLIST, id = "p", name = "This Week",
+            weekly = com.parachord.shared.recommendations.WeeklyInfo("p", "weekly-exploration", "Weekly Exploration", "This Week"),
+        )
         val state = page(
             section(
                 RecommendationType.ALBUM, "Albums",
@@ -359,6 +363,7 @@ class CarForYouTest {
         val tiles = b.children(CarIds.RECOMMENDATIONS).filter { it.kind == CarItemKind.RECOMMENDATION }
         assertEquals(4, tiles.size)
         assertTrue(tiles.all { it.isBrowsable && !it.isPlayable })
+        assertEquals("Weekly Exploration", tiles.single { it.id == CarIds.forYouItem("PLAYLIST", "p") }.title)
         // A car that cached a tile's id finds it opening too.
         val notOwned = CarIds.forYouItem("ALBUM", "n")
         assertTrue(b.item(notOwned)!!.isBrowsable)

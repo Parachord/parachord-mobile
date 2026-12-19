@@ -225,7 +225,7 @@ internal fun iosRecItem(item: RecommendationItem, today: LocalDate): IosRecItem 
 internal fun iosRecItem(item: RecommendationItem, row: RecommendationRow?, today: LocalDate) = IosRecItem(
     id = item.id,
     type = item.type.wire,
-    name = item.name,
+    name = item.displayName,
     artist = item.artist,
     imageUrl = item.imageUrl,
     url = item.url,

@@ -1801,7 +1801,7 @@ class CarBrowse(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            return CarTap.Say(com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(entry.item.name))
+            return CarTap.Say(com.parachord.shared.recommendations.RecommendationCopy.couldntLoad(entry.item.displayName))
         }
         return when (answer) {
             is com.parachord.shared.recommendations.RecommendationPlay.Play ->
@@ -2223,7 +2223,7 @@ class CarBrowse(
         val item = entry.item
         return CarItem(
             id = id,
-            title = item.name,
+            title = item.displayName,
             subtitle = carForYouSubtitle(item),
             artworkUrl = art ?: item.imageUrl,
             album = if (item.type == RecommendationType.ALBUM) item.name else null,

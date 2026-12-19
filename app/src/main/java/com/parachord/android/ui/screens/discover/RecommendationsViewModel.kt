@@ -169,7 +169,7 @@ class RecommendationsViewModel(
         if (item.weekly == null) return
         withItemQueue(item, announceLoading = false) { q ->
             playbackController.playQueue(q.tracks, startIndex = com.parachord.shared.playback.PLAY_ALL_START, context = q.context)
-            say(RecommendationCopy.playing(item.name))
+            say(RecommendationCopy.playing(item.displayName))
         }
     }
 

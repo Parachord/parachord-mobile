@@ -189,7 +189,7 @@ fun RecWeeklyCard(
     width: Dp = RecCardWidth,
 ) {
     val weekly = item.weekly
-    val title = weekly?.label ?: item.name
+    val title = item.displayName
     ParachordPlaylistCard(
         title = title,
         lines = listOf(weekly?.weekLabel.orEmpty()),
