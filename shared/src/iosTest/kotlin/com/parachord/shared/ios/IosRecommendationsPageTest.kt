@@ -121,7 +121,7 @@ class IosRecommendationsPageTest {
         val linked = item("Mix", RecommendationType.PLAYLIST, source = "spotify", url = "https://open.spotify.com/playlist/x")
         val playlists = RecommendationPageSection(
             RecommendationType.PLAYLIST, "Playlists",
-            listOf(row("type:playlist", RecommendationType.PLAYLIST, listOf(item("This week", RecommendationType.PLAYLIST, source = "listenbrainz", weekly = weekly), linked))),
+            listOf(row("type:playlist", RecommendationType.PLAYLIST, listOf(item("This week", RecommendationType.PLAYLIST, source = "listenbrainz", weekly = weekly), linked), sources = listOf(PageSource("listenbrainz", "ListenBrainz")))),
         )
         val items = iosRecommendationsPage(page(playlists), null, emptySet(), today).blocks.single().items
         val w = items[0]
@@ -129,7 +129,7 @@ class IosRecommendationsPageTest {
         assertEquals("mbid-1", w.weeklyId)
         assertEquals("weekly-jam", w.weeklyContextType)
         assertEquals("Weekly Jams", w.weeklyLabel)
-        assertEquals("This week", w.weeklyWeekLabel)
+        assertEquals("ListenBrainz", w.sourceName) // the card's second line, as desktop's
         assertFalse(w.opensView)
         assertNull(items[1].weeklyId)
         assertTrue(items[1].opensView)

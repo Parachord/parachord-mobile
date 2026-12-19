@@ -739,6 +739,7 @@ private fun CardFor(item: RecommendationItem, row: RecommendationRow, cards: Car
                 RecWeeklyCard(
                     width = width,
                     item = item,
+                    sourceName = itemSourceName(item, row),
                     covers = covers,
                     onOpen = { cards.onNavigateToWeekly(weekly.id, weekly.contextType) },
                     onPlay = { vm.playWeekly(item) },

@@ -94,7 +94,8 @@ struct RecPlaylistCard: View {
     }
 }
 
-/// A weekly playlist: a 2×2 mosaic of `covers` (one fills it), label and week.
+/// A weekly playlist: a 2×2 mosaic of `covers` (one fills it), its label and the service it came
+/// from, as desktop's. Only the newest week is on the page, so the week needs no label.
 struct RecWeeklyCard: View {
     let item: IosRecItem
     let covers: [String]
@@ -103,7 +104,7 @@ struct RecWeeklyCard: View {
     let onPlay: () -> Void
 
     var body: some View {
-        PCPlaylistCard(title: item.name, lines: [item.weeklyWeekLabel ?? ""],
+        PCPlaylistCard(title: item.name, lines: [item.sourceName],
                        width: width, onOpen: onOpen, onPlay: onPlay) { side in
             PCCoverMosaic(covers: covers).frame(width: side, height: side).background(PC.bgInset)
         }
@@ -225,7 +226,7 @@ private func sampleItem(_ type: String, name: String, coming: String? = nil) -> 
     IosRecItem(id: name, type: type, name: name, artist: "Some Artist", imageUrl: nil, url: nil,
                year: "2026", comingLabel: coming, sourceName: "Spotify",
                weeklyId: "w1", weeklyContextType: "weekly-jams", weeklyLabel: "Weekly Jams",
-               weeklyWeekLabel: "Week of Nov 16", opensView: true, trackId: nil, reasonBadge: nil)
+               opensView: true, trackId: nil, reasonBadge: nil)
 }
 
 private let sampleListener = IosRecListener(

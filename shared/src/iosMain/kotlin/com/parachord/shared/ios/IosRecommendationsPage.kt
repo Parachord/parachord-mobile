@@ -114,7 +114,6 @@ data class IosRecItem(
     val weeklyId: String?,
     val weeklyContextType: String?,
     val weeklyLabel: String?,
-    val weeklyWeekLabel: String?,
     /** A (non-weekly) playlist with a link: a tap opens its view; otherwise a tap plays it. */
     val opensView: Boolean,
     /** A song's track id as it plays (for the now-playing highlight); null for other types. */
@@ -235,7 +234,6 @@ internal fun iosRecItem(item: RecommendationItem, row: RecommendationRow?, today
     weeklyId = item.weekly?.id,
     weeklyContextType = item.weekly?.contextType,
     weeklyLabel = item.weekly?.label,
-    weeklyWeekLabel = item.weekly?.weekLabel,
     opensView = playlistTapOpensView(item),
     trackId = recommendedSongTrack(item)?.id,
     reasonBadge = com.parachord.shared.home.albumReasonBadge(item),
