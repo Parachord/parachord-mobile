@@ -2338,10 +2338,8 @@ class CarBrowse(
  * tracks, then "Refreshed 2h ago" — Home's playlist card, as one line.
  */
 fun carPlaylistSubtitle(p: Playlist, nowMs: Long): String? {
-    // A playlist with no date (an old row with neither change nor creation
-    // time) says who made it instead of "Refreshed 56y ago".
-    if (com.parachord.shared.home.playlistFreshness(p) <= 0L) return p.ownerName
-    val refreshed = com.parachord.shared.home.playlistSubtitle(p, nowMs).refreshed
+    // A playlist whose tracks never changed says who made it.
+    val refreshed = com.parachord.shared.home.playlistSubtitle(p, nowMs).refreshed ?: return p.ownerName
     val badge = com.parachord.shared.home.changeBadge(p, nowMs)
     return if (badge != null) "$badge · $refreshed" else refreshed
 }

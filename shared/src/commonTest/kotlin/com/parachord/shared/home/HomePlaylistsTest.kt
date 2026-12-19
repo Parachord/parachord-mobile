@@ -105,4 +105,11 @@ class HomePlaylistsTest {
         assertEquals(PlaylistSubtitle("Refreshed 2h ago"), s)
         assertEquals(PlaylistSubtitle("Refreshed 3d ago"), playlistSubtitle(pl(changed = now - 3 * day), now))
     }
+
+    @Test
+    fun aPlaylistThatNeverChangedHasNoRefreshedLine() {
+        // Never a time from lastModified or createdAt (#796).
+        assertEquals(PlaylistSubtitle(null), playlistSubtitle(pl(modified = now - day, created = now - day), now))
+        assertEquals(PlaylistSubtitle(null), playlistSubtitle(pl(changed = 0, created = now - day), now))
+    }
 }

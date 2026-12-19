@@ -58,8 +58,9 @@ fun freshChangeLine(p: Playlist, nowMs: Long, tz: TimeZone = TimeZone.currentSys
     return "${p.name} picked up $n new ${if (n == 1) "track" else "tracks"} ${whenPhrase(p.tracksChangedAt!!, nowMs, tz)}"
 }
 
-/** A playlist card's line under its name: "Refreshed 2h ago". */
-data class PlaylistSubtitle(val refreshed: String)
+/** A playlist card's line under its name: "Refreshed 2h ago", or null when its tracks never changed. */
+data class PlaylistSubtitle(val refreshed: String?)
 
+/** Only `tracksChangedAt` makes a line, as on desktop: a creation date is not a refresh. */
 fun playlistSubtitle(p: Playlist, nowMs: Long): PlaylistSubtitle =
-    PlaylistSubtitle("Refreshed ${TimeAgo.ago(playlistFreshness(p), nowMs)}")
+    PlaylistSubtitle(p.tracksChangedAt?.takeIf { it > 0L }?.let { "Refreshed ${TimeAgo.ago(it, nowMs)}" })

@@ -204,7 +204,7 @@ private fun PlaylistCard(
     val playlist = card.playlist
     ParachordPlaylistCard(
         title = playlist.name,
-        lines = listOf(card.subtitle.refreshed),
+        lines = listOf(card.subtitle.refreshed.orEmpty()),
         width = width,
         onOpen = { onOpen(playlist) },
         onPlay = { onPlay(playlist) },
