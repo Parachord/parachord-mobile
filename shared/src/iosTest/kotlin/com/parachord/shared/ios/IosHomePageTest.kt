@@ -71,6 +71,7 @@ class IosHomePageTest {
         override val playlists = MutableStateFlow<List<Playlist>>(emptyList())
         override val collectionTracks = MutableStateFlow<List<Track>>(emptyList())
         override val hasCollection = MutableStateFlow(true)
+        override val recentContexts = MutableStateFlow<List<RecentContext>>(emptyList())
         override val playingContext = MutableStateFlow<PlaybackContext?>(null)
         override val isPlaying = MutableStateFlow(false)
         override val announcements = MutableStateFlow<List<Announcement>>(emptyList())
@@ -135,12 +136,16 @@ class IosHomePageTest {
         collectionRadio = { null as CarPlayRequest? },
     )
 
-    private fun session(scope: CoroutineScope, src: FakeSources, q: HomeQueues = queues()) = IosHomeSession(
+    private fun session(
+        scope: CoroutineScope, src: FakeSources, q: HomeQueues = queues(),
+        unsavedArt: suspend (PlaybackContext) -> JumpTileArt = { JumpTileArt() },
+    ) = IosHomeSession(
         sources = src,
         settings = settings(),
         queues = q,
         parentScope = scope,
         lookupAlbumArt = { _, _ -> null },
+        unsavedPlaylistArt = unsavedArt,
         albumCardShown = {},
         dismissAnnouncement = {},
         ctaClicked = {},
@@ -199,6 +204,24 @@ class IosHomePageTest {
         assertEquals(JUMP_KIND_SERVICE_PLAYLIST, t.kind)
         assertEquals("https://example.com/pl", t.targetUrl)
         assertEquals("Road Trip", t.targetName)
+    }
+
+    @Test
+    fun `an unsaved playlist tile that came on screen shows the mosaic found for it`(): TestResult = homeTest { scope ->
+        val src = FakeSources()
+        val ctx = PlaybackContext(WEEKLY_JAM_CONTEXT, "Weekly Jams", "lb-1")
+        src.recentContexts.value = listOf(RecentContext("weekly-jam:lb-1", ctx, src.now - 1_000, 3, emptyList()))
+        val covers = listOf("a", "b", "c", "d")
+        val asked = mutableListOf<PlaybackContext>()
+        val s = session(scope, src, unsavedArt = { asked += it; JumpTileArt(mosaic = covers) })
+        advanceUntilIdle()
+        val t = s.watch().first().tiles.single { it.kind == JUMP_KIND_UNSAVED_WEEKLY }
+        assertEquals(emptyList(), t.mosaic)
+        s.tileShown(t.key)
+        advanceUntilIdle()
+        val page = s.watch().first { p -> p.tiles.any { it.mosaic.isNotEmpty() } }
+        assertEquals(covers, page.tiles.single { it.kind == JUMP_KIND_UNSAVED_WEEKLY }.mosaic)
+        assertEquals(listOf(ctx), asked)
     }
 
     @Test

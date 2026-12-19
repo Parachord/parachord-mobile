@@ -2984,6 +2984,10 @@ class IosContainer private constructor() {
         )
     }
 
+    /** A ListenBrainz weekly playlist's tracks by its id, for Home's unsaved weekly tile: its play and its art. */
+    private suspend fun homeWeeklyTracks(id: String): List<com.parachord.shared.model.Track> =
+        com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
+
     /** What each Home tap plays (shared with Android's view model). */
     private val homeQueues: com.parachord.shared.home.HomeQueues by lazy {
         com.parachord.shared.home.HomeQueues(
@@ -3004,7 +3008,7 @@ class IosContainer private constructor() {
             catalogQueues = catalogQueues,
             collectionRadio = { carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO) },
             weeklyTracks = { id ->
-                com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
+                homeWeeklyTracks(id)
             },
             // Swift owns the QueueManager; it arrives with startRecentContexts. Off until then.
             shuffleOn = { homeQueueManager?.shuffleEnabled ?: false },
@@ -3025,6 +3029,15 @@ class IosContainer private constructor() {
             queues = homeQueues,
             parentScope = appScope,
             lookupAlbumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
+            unsavedPlaylistArt = { context ->
+                com.parachord.shared.home.unsavedPlaylistArt(
+                    context,
+                    albumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
+                    artistImage = { artist -> metadataService.getArtistImage(artist) },
+                    weeklyTracks = ::homeWeeklyTracks,
+                    resolve = { providerPlaylistResolver.resolve(it) },
+                )
+            },
             albumCardShown = { recommendationsRepository.cardShown(it) },
             dismissAnnouncement = { announcementsRepository.dismiss(it) },
             ctaClicked = { announcementsRepository.trackCtaClick(it) },

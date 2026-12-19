@@ -478,8 +478,9 @@ fun jumpTileKey(tile: JumpTile): String = when (tile) {
  * four loved albums when all four have covers ([lovesMosaicAlbums]), else the
  * newest love's cover; the album behind the latest love from a love on that
  * album ([loves] are the newest first); a mix's image, else its mosaic; an
- * unsaved playlist has none here. An empty answer for an album means the
- * platform looks the cover up; otherwise it draws its placeholder.
+ * unsaved playlist has none here. An empty answer for an album or an unsaved
+ * playlist is looked up as the tile shows ([JumpTileArtLookup]); otherwise the
+ * platform draws its placeholder.
  */
 fun jumpTileArt(tile: JumpTile, loves: List<Track>): JumpTileArt {
     fun clean(u: String?) = u?.trim()?.takeIf { it.isNotEmpty() }

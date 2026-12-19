@@ -600,6 +600,8 @@ class IosHomeSession internal constructor(
     private val queues: HomeQueues,
     parentScope: CoroutineScope,
     lookupAlbumArt: suspend (album: String, artist: String) -> String?,
+    /** An unsaved playlist tile's cover or mosaic (shared `unsavedPlaylistArt`). */
+    unsavedPlaylistArt: suspend (PlaybackContext) -> JumpTileArt,
     /** `RecommendationsRepository.cardShown`: the album's release date and missing cover. */
     private val albumCardShown: (RecommendationItem) -> Unit,
     private val dismissAnnouncement: suspend (id: String) -> Unit,
@@ -618,7 +620,7 @@ class IosHomeSession internal constructor(
 
     private val session = HomeSession(sources, settings, scope)
 
-    private val tileArtLookup = JumpTileArtLookup(scope, lookupAlbumArt)
+    private val tileArtLookup = JumpTileArtLookup(scope, unsavedPlaylistArt, lookupAlbumArt)
     private val halfArtLookup = ShownAlbumArtLookup(scope, lookupAlbumArt)
     private val pickedStep = MutableStateFlow<String?>(null)
 
@@ -680,7 +682,7 @@ class IosHomeSession internal constructor(
 
     // ── Art ──────────────────────────────────────────────────────────
 
-    /** A Jump back in tile came on screen: an album tile with no cover looks one up. */
+    /** A Jump back in tile came on screen: an album or unsaved playlist tile with no art looks it up. */
     fun tileShown(key: String) {
         val tile = state.tiles.firstOrNull { jumpTileKey(it) == key } ?: return
         tileArtLookup.shown(tile, tileArt.value[key] ?: JumpTileArt())
