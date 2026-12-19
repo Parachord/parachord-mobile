@@ -19,7 +19,6 @@ struct PCService: Identifiable {
     let id: String
     let name: String
     let color: UInt32
-    let icon: String
     enum Kind { case resolver, meta, concert }
     let kind: Kind
 }
@@ -48,28 +47,28 @@ func pcParseHex(_ hex: String) -> UInt32 {
 /// (shared `ServiceColors`), never copied here.
 enum PCServices {
     static let resolvers: [PCService] = [
-        .init(id: "spotify", name: "Spotify", color: ResolverColor.hex("spotify"), icon: "music.note", kind: .resolver),
-        .init(id: "applemusic", name: "Apple Music", color: ResolverColor.hex("applemusic"), icon: "music.note", kind: .resolver),
-        .init(id: "bandcamp", name: "Bandcamp", color: ResolverColor.hex("bandcamp"), icon: "music.note", kind: .resolver),
-        .init(id: "soundcloud", name: "SoundCloud", color: ResolverColor.hex("soundcloud"), icon: "cloud", kind: .resolver),
-        .init(id: "localfiles", name: "Local Files", color: ResolverColor.hex("localfiles"), icon: "internaldrive", kind: .resolver),
+        .init(id: "spotify", name: "Spotify", color: ResolverColor.hex("spotify"), kind: .resolver),
+        .init(id: "applemusic", name: "Apple Music", color: ResolverColor.hex("applemusic"), kind: .resolver),
+        .init(id: "bandcamp", name: "Bandcamp", color: ResolverColor.hex("bandcamp"), kind: .resolver),
+        .init(id: "soundcloud", name: "SoundCloud", color: ResolverColor.hex("soundcloud"), kind: .resolver),
+        .init(id: "localfiles", name: "Local Files", color: ResolverColor.hex("localfiles"), kind: .resolver),
         // Its own server (#670): set up in its sheet's field editor; drawn with its logo (the yellow submarine).
-        .init(id: "subsonic", name: "Subsonic", color: ResolverColor.hex("subsonic"), icon: "server.rack", kind: .resolver),
+        .init(id: "subsonic", name: "Subsonic", color: ResolverColor.hex("subsonic"), kind: .resolver),
     ]
     static let meta: [PCService] = [
-        .init(id: "lastfm", name: "Last.fm", color: ResolverColor.hex("lastfm"), icon: "waveform", kind: .meta),
-        .init(id: "listenbrainz", name: "ListenBrainz", color: ResolverColor.hex("listenbrainz"), icon: "waveform", kind: .meta),
-        .init(id: "librefm", name: "Libre.fm", color: ResolverColor.hex("librefm"), icon: "waveform", kind: .meta),
-        .init(id: "discogs", name: "Discogs", color: ResolverColor.hex("discogs"), icon: "opticaldisc", kind: .meta),
-        .init(id: "chatgpt", name: "ChatGPT", color: ResolverColor.hex("chatgpt"), icon: "sparkles", kind: .meta),
-        .init(id: "claude", name: "Claude", color: ResolverColor.hex("claude"), icon: "sparkles", kind: .meta),
-        .init(id: "gemini", name: "Gemini", color: ResolverColor.hex("gemini"), icon: "sparkles", kind: .meta),
+        .init(id: "lastfm", name: "Last.fm", color: ResolverColor.hex("lastfm"), kind: .meta),
+        .init(id: "listenbrainz", name: "ListenBrainz", color: ResolverColor.hex("listenbrainz"), kind: .meta),
+        .init(id: "librefm", name: "Libre.fm", color: ResolverColor.hex("librefm"), kind: .meta),
+        .init(id: "discogs", name: "Discogs", color: ResolverColor.hex("discogs"), kind: .meta),
+        .init(id: "chatgpt", name: "ChatGPT", color: ResolverColor.hex("chatgpt"), kind: .meta),
+        .init(id: "claude", name: "Claude", color: ResolverColor.hex("claude"), kind: .meta),
+        .init(id: "gemini", name: "Gemini", color: ResolverColor.hex("gemini"), kind: .meta),
     ]
     static let concerts: [PCService] = [
-        .init(id: "ticketmaster", name: "Ticketmaster", color: ResolverColor.hex("ticketmaster"), icon: "ticket", kind: .concert),
-        .init(id: "seatgeek", name: "SeatGeek", color: ResolverColor.hex("seatgeek"), icon: "ticket", kind: .concert),
-        .init(id: "bandsintown", name: "Bandsintown", color: ResolverColor.hex("bandsintown"), icon: "ticket", kind: .concert),
-        .init(id: "songkick", name: "Songkick", color: ResolverColor.hex("songkick"), icon: "ticket", kind: .concert),
+        .init(id: "ticketmaster", name: "Ticketmaster", color: ResolverColor.hex("ticketmaster"), kind: .concert),
+        .init(id: "seatgeek", name: "SeatGeek", color: ResolverColor.hex("seatgeek"), kind: .concert),
+        .init(id: "bandsintown", name: "Bandsintown", color: ResolverColor.hex("bandsintown"), kind: .concert),
+        .init(id: "songkick", name: "Songkick", color: ResolverColor.hex("songkick"), kind: .concert),
     ]
     static let all = resolvers + meta + concerts
     static func find(_ id: String) -> PCService? { all.first { $0.id == id } }
@@ -407,12 +406,11 @@ final class SettingsViewModel {
 
     /// The services to render for a category — built from the LIVE loaded plugins,
     /// using the PCServices catalog for rich presentation when available and
-    /// synthesizing a tile (axe name/color, generic icon) for uncataloged ones.
+    /// synthesizing a tile (axe name/color) for uncataloged ones.
     func displayServices(_ kind: PCService.Kind) -> [PCService] {
         loadedPlugins.filter { $0.kind == kind }.map { p in
             PCServices.find(p.id)
-                ?? PCService(id: p.id, name: p.name, color: pcParseHex(p.colorHex),
-                             icon: "puzzlepiece.extension.fill", kind: kind)
+                ?? PCService(id: p.id, name: p.name, color: pcParseHex(p.colorHex), kind: kind)
         }
     }
     enum SyncState: Equatable { case idle, syncing, done(String), failed }
@@ -1173,17 +1171,7 @@ private struct PlugInsTab: View {
             .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8)
     }
     private func tileIcon(_ svc: PCService, size: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-            .fill(Color(uiColor: UIColor(hex: svc.color)))
-            .frame(width: size, height: size)
-            .overlay {
-                // Desktop's logo where there is one (Subsonic's yellow submarine), as Android's tiles.
-                if svc.id == "subsonic" {
-                    PCServiceLogo(serviceId: svc.id).padding(size * 0.12)
-                } else {
-                    Image(systemName: svc.icon).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
-                }
-            }
+        PCServiceMark(serviceId: svc.id, color: pcToken(Int32(svc.color)), size: size, radius: size * 0.22)
     }
 }
 
@@ -1370,9 +1358,7 @@ private struct PluginConfigSheet: View {
             Form {
                 Section {
                     HStack(spacing: 12) {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(uiColor: UIColor(hex: service.color)))
-                            .frame(width: 52, height: 52)
-                            .overlay(Image(systemName: service.icon).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white))
+                        PCServiceMark(serviceId: service.id, color: pcToken(Int32(service.color)), size: 52, radius: 12)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(service.name).font(.system(size: 18, weight: .semibold))
                             Text(model.isConnected(service.id) ? "Connected" : "Not connected")
