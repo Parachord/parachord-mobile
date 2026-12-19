@@ -28,12 +28,39 @@ struct ResolveRequest: Hashable {
     /// cascade). nil for ID-less content. NOT part of `key` (the cache is keyed
     /// by artist/title/album, so a hinted and un-hinted request share one entry).
     let spotifyId: String?
+    /// The same for an Apple Music catalog ID.
+    let appleMusicId: String?
 
-    init(artist: String, title: String, album: String?, spotifyId: String? = nil) {
+    init(artist: String, title: String, album: String?, spotifyId: String? = nil, appleMusicId: String? = nil) {
         self.artist = artist
         self.title = title
         self.album = album
         self.spotifyId = spotifyId
+        self.appleMusicId = appleMusicId
+    }
+
+    /// A stored track, with the IDs it carries.
+    @MainActor init(track: Track) {
+        self.init(artist: track.artist, title: track.title, album: track.album, known: track.knownIds,
+                  complete: track.artworkUrl != nil && (track.duration?.int64Value ?? 0) > 0)
+    }
+
+    @MainActor init(playlistTrack t: PlaylistTrack) {
+        self.init(artist: t.trackArtist, title: t.trackTitle, album: t.trackAlbum, known: t.knownIds,
+                  complete: t.trackArtworkUrl != nil && (t.trackDuration?.int64Value ?? 0) > 0)
+    }
+
+    /// A known ID is used in place of a search, whose answer also carries a cover
+    /// and a length: a track missing either ([complete] false) is searched for, as
+    /// is one on a service the user can't play from.
+    @MainActor private init(artist: String, title: String, album: String?, known: KnownIds, complete: Bool) {
+        self.init(artist: artist, title: title, album: album,
+                  spotifyId: complete && Self.plays("spotify") ? known.spotifyId : nil,
+                  appleMusicId: complete && Self.plays("applemusic") ? known.appleMusicId : nil)
+    }
+
+    @MainActor private static func plays(_ service: String) -> Bool {
+        ResolverPrefs.shared.playbackServices.contains(service)
     }
 
     var key: String {
@@ -544,7 +571,7 @@ final class IosTrackResolverCache {
                     // #211: pass the metadata-known Spotify ID so the resolver emits
                     // it directly instead of re-searching Spotify per row. (Kotlin
                     // default args don't bridge to Swift — pass appleMusicId explicitly.)
-                    spotifyId: item.req.spotifyId, appleMusicId: nil,
+                    spotifyId: item.req.spotifyId, appleMusicId: item.req.appleMusicId,
                     // The row request carries no recording identity; name-only
                     // scoring here. Play time passes the track's ISRC/MBID (#402).
                     targetIsrc: nil, targetMbid: nil)

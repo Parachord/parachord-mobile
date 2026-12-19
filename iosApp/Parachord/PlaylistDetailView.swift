@@ -1262,7 +1262,7 @@ struct SavedPlaylistDetailView: View {
                     ForEach(Array(zip(model.tracks, model.entities).enumerated()), id: \.offset) { i, pair in
                         let (t, entity) = pair
                         trackRow(t, index: i) { coordinator.setQueue(model.entities, startIndex: i, context: ctx) }
-                        .onAppear { resolverCache.resolve(ResolveRequest(artist: t.trackArtist, title: t.trackTitle, album: t.trackAlbum), order: i) }
+                        .onAppear { resolverCache.resolve(ResolveRequest(playlistTrack: t), order: i) }
                         .onDisappear { IosTrackResolverCache.shared.leave(artist: t.trackArtist, title: t.trackTitle) }
                         .pcTrackContextMenu(
                             entity, coordinator: coordinator,
@@ -1278,7 +1278,7 @@ struct SavedPlaylistDetailView: View {
 
     /// The shared track row (#760).
     private func trackRow(_ t: PlaylistTrack, index: Int, onTap: @escaping () -> Void) -> some View {
-        PCTrackRow(title: t.trackTitle, artist: t.trackArtist, album: t.trackAlbum,
+        PCTrackRow(title: t.trackTitle, artist: t.trackArtist, album: t.trackAlbum, known: t.knownIds,
                    artworkUrl: t.trackArtworkUrl,
                    subtitle: t.trackAlbum.map { "\(t.trackArtist) · \($0)" } ?? t.trackArtist,
                    number: index + 1,

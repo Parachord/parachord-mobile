@@ -72,6 +72,7 @@ import com.parachord.android.ui.components.AlbumArtCard
 import com.parachord.android.ui.components.ParachordAlbumCard
 import com.parachord.android.ui.components.SwipeableTabLayout
 import com.parachord.android.ui.components.TrackRow
+import com.parachord.shared.resolver.knownIds
 
 private val OrangeAccent = Color(0xFFF97316)
 
@@ -508,6 +509,7 @@ private fun SongsTab(
                         artworkUrl = song.artworkUrl,
                         trackNumber = song.rank,
                         resolvers = trackResolvers[key]?.ifEmpty { null },
+                        known = song.knownIds,
                         resolverConfidences = trackResolverConfidences[key],
                         onClick = { onSongClick(song, songs) },
                         onPlaySource = rememberPlayFromSource()(song.title, song.artist) { onSongClick(song, songs) },

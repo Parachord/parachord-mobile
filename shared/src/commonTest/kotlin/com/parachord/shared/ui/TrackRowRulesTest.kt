@@ -144,6 +144,13 @@ class TrackRowRulesTest {
     }
 
     @Test
+    fun `icons move one by one — the side they move to first`() {
+        fun delays(right: Boolean) = (0..2).map { TrackRowRules.sourceMoveDelayMs(it, count = 3, right = right) }
+        assertEquals(listOf(120, 60, 0), delays(right = true))
+        assertEquals(listOf(0, 60, 120), delays(right = false))
+    }
+
+    @Test
     fun `more icons than fit keep the user's first choices`() {
         val two = TrackRowRules.sourceColumnWidth(2) // 44
         assertEquals(listOf(0, 24, 48), (0..2).map { TrackRowRules.sourceX(it, count = 3, columnWidth = two) })

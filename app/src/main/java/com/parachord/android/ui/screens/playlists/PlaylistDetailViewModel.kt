@@ -14,7 +14,6 @@ import com.parachord.android.data.db.entity.PlaylistTrackEntity
 import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.data.metadata.ImageEnrichmentService
 import com.parachord.android.data.repository.LibraryRepository
-import com.parachord.android.data.store.SettingsStore
 import com.parachord.android.playback.PlaybackContext
 import com.parachord.android.playback.PlaybackController
 import com.parachord.android.resolver.PlaylistTrackInfo
@@ -39,7 +38,6 @@ class PlaylistDetailViewModel constructor(
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val playbackStateHolder: com.parachord.android.playback.PlaybackStateHolder,
-    private val settingsStore: SettingsStore,
     private val trackResolverCache: TrackResolverCache,
     private val spotifySyncProvider: SpotifySyncProvider,
     private val imageEnrichmentService: ImageEnrichmentService,
@@ -52,10 +50,6 @@ class PlaylistDetailViewModel constructor(
     companion object {
         private const val TAG = "PlaylistDetailVM"
     }
-
-    /** User-configured resolver priority order, used to sort resolver icons on track rows. */
-    val resolverOrder: StateFlow<List<String>> = settingsStore.getResolverOrderFlow()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val playlistId: String = savedStateHandle["playlistId"] ?: ""
 

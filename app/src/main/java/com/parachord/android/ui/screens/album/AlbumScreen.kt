@@ -76,6 +76,7 @@ import com.parachord.android.ui.components.TrackContextInfo
 import com.parachord.android.ui.components.TrackContextMenuHost
 import com.parachord.android.ui.components.TrackRow
 import com.parachord.android.ui.components.rememberTrackContextMenuState
+import com.parachord.shared.resolver.knownIds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -335,6 +336,7 @@ fun AlbumScreen(
                             trackNumber = index + 1,
                             isPlaying = nowPlayingTitle == track.title,
                             resolvers = trackResolvers["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"]?.ifEmpty { null },
+                            known = track.knownIds,
                             resolverConfidences = trackResolverConfidences["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"],
                             onClick = { viewModel.playTrack(index) },
                             onPlaySource = rememberPlayFromSource()(track.title, track.artist) { viewModel.playTrack(index) },

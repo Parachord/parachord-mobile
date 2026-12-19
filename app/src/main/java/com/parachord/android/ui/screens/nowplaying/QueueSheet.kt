@@ -47,6 +47,7 @@ import com.parachord.android.ui.theme.PlayerSurface
 import com.parachord.android.ui.theme.PlayerTextPrimary
 import com.parachord.android.ui.theme.PlayerTextSecondary
 import com.parachord.android.ui.theme.PurpleDark
+import com.parachord.shared.resolver.knownIds
 
 /**
  * Queue sheet content displayed below the now-playing controls.
@@ -64,7 +65,6 @@ fun QueueSheet(
     /** Starts resolving a row while it's on screen; the job is cancelled when the row leaves. */
     onTrackVisible: (TrackEntity) -> Job? = { null },
     /** User-configured resolver priority order for sorting resolver icons. */
-    resolverOrder: List<String> = emptyList(),
     /** Resolver names from the full resolver pipeline, keyed by "title|artist". */
     trackResolvers: Map<String, List<String>> = emptyMap(),
     /** Resolver confidence scores keyed by "title|artist", then by resolver name. */
@@ -166,7 +166,6 @@ fun QueueSheet(
                         track = track,
                         index = index,
                         suspended = queueSuspended,
-                        resolverOrder = resolverOrder,
                         trackResolvers = trackResolvers,
                         trackResolverConfidences = trackResolverConfidences,
                         trackArtwork = trackArtwork,
@@ -184,7 +183,6 @@ private fun QueueTrackRow(
     track: TrackEntity,
     index: Int,
     suspended: Boolean,
-    resolverOrder: List<String> = emptyList(),
     trackResolvers: Map<String, List<String>> = emptyMap(),
     trackResolverConfidences: Map<String, Map<String, Float>> = emptyMap(),
     trackArtwork: Map<String, String> = emptyMap(),
@@ -272,7 +270,7 @@ private fun QueueTrackRow(
             // drawer and every track row (#760): the icons right-aligned in a
             // column one icon per playable service wide, against the duration.
             val key = "${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"
-            val resolvers = trackResolvers[key] ?: track.availableResolvers(resolverOrder)
+            val resolvers = trackResolvers[key].orEmpty().ifEmpty { com.parachord.android.ui.components.knownSources(track.knownIds) }
             Spacer(modifier = Modifier.width(8.dp))
             Box(modifier = Modifier.graphicsLayer { alpha = dimAlpha }) {
                 androidx.compose.runtime.key(key) {

@@ -123,6 +123,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Switch
 import com.parachord.shared.sync.CollectionSyncCopy
+import com.parachord.shared.resolver.knownIds
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -172,7 +173,6 @@ fun CollectionScreen(
     val loveSyncRows by syncViewModel.loveSyncRows.collectAsStateWithLifecycle()
     val contextMenuState = rememberTrackContextMenuState()
     val allPlaylists by viewModel.playlists.collectAsStateWithLifecycle()
-    val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
     val trackResolvers by viewModel.trackResolvers.collectAsStateWithLifecycle()
     val trackResolverConfidences by viewModel.trackResolverConfidences.collectAsStateWithLifecycle()
     val resolvingKeys by viewModel.resolvingKeys.collectAsStateWithLifecycle()
@@ -461,8 +461,8 @@ fun CollectionScreen(
                                         artist = track.artist,
                                         artworkUrl = track.artworkUrl,
                                         album = track.album,
-                                        resolvers = trackResolvers["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"]
-                                            ?: track.availableResolvers(resolverOrder),
+                                        resolvers = trackResolvers["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"],
+                                        known = track.knownIds,
                                         resolverConfidences = trackResolverConfidences["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"],
                                         resolving = resolvingKeys.contains("${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"),
                                         duration = track.duration,

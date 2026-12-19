@@ -37,10 +37,6 @@ class NowPlayingViewModel constructor(
 
     val playbackState: StateFlow<PlaybackState> = playbackStateHolder.state
 
-    /** User-configured resolver priority order, used to sort resolver icons on track rows. */
-    val resolverOrder: StateFlow<List<String>> = settingsStore.getResolverOrderFlow()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     val playlists: StateFlow<List<PlaylistEntity>> =
         libraryRepository.getAllPlaylists()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

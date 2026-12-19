@@ -342,6 +342,7 @@ fun ParachordApp() {
         CompositionLocalProvider(
             LocalResolverOrder provides resolverOrder,
             com.parachord.android.ui.theme.LocalNotPlaying provides notPlaying,
+            com.parachord.android.ui.theme.LocalPlaybackResolvers provides playbackResolvers,
             com.parachord.android.ui.theme.LocalSourceColumnWidth provides sourceColumnWidth,
             com.parachord.android.ui.theme.LocalTrackRowCache provides trackRowCache,
         ) {

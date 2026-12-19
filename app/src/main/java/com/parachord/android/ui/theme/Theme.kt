@@ -138,6 +138,9 @@ class TrackRowCache(
 
 val LocalTrackRowCache = staticCompositionLocalOf<TrackRowCache?> { null }
 
+/** The services the user can play from (`HomeSources.playbackResolvers`), provided at the app root. */
+val LocalPlaybackResolvers = staticCompositionLocalOf { emptyList<String>() }
+
 val LocalSourceColumnWidth = staticCompositionLocalOf {
     androidx.compose.ui.unit.Dp(com.parachord.shared.ui.TrackRowRules.SOURCE_COLUMN_MAX.toFloat())
 }

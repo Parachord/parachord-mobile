@@ -145,6 +145,17 @@ object TrackRowRules {
      */
     const val SOURCE_MOVE_MS = 200
 
+    /** How long after the one before it each icon in a row starts to move or fade in, in ms. */
+    const val SOURCE_STAGGER_MS = 60
+
+    /**
+     * How long the [index]th of [count] icons and squares waits before it moves,
+     * in ms, so they go one by one rather than as a block. The one at the side
+     * they move to goes first ([right], else left), so none runs over another.
+     */
+    fun sourceMoveDelayMs(index: Int, count: Int, right: Boolean): Int =
+        (if (right) count - 1 - index else index).coerceAtLeast(0) * SOURCE_STAGGER_MS
+
     /**
      * The left edge, in dp / pt, of the [index]th of [count] icons and squares
      * in a source column [columnWidth] wide: the last one ends at the column's

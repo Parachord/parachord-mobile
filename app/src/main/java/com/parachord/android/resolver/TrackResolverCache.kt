@@ -1019,7 +1019,7 @@ class TrackResolverCache constructor(
     private suspend fun backfillResolverIds(track: TrackEntity, sources: List<ResolvedSource>) {
         // Only backfill IDs from sources above the confidence threshold.
         // Wrong-song results (0.50 confidence) must not pollute the DB,
-        // otherwise availableResolvers() will show badges for wrong matches.
+        // otherwise a row's known matches (KnownIds) would show icons for wrong matches.
         val validSources = sources.filter {
             (it.confidence ?: 0.0) >= ResolverScoring.MIN_CONFIDENCE_THRESHOLD
         }

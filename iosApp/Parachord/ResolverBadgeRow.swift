@@ -9,7 +9,7 @@ import Shared
 // is the shared `ResolverBadges` rule (#592; docs/agents/resolvers-and-metadata.md "Resolver Badge
 // Display"); the leftmost square is the source that will actually play.
 //
-// In a track row each square plays that source (`ResolverBadgeRow.onTap`,
+// In a track row each square plays that source (`PCTrackRowSources.onPlaySource`,
 // desktop's `SourceIconButton`, #760); elsewhere it's display-only. Each square is
 // the service's colour (its plugin manifest's, shared `ServiceColors`) with
 // desktop's logo on it in white (shared `ServiceLogos`, `PCServiceLogo`); a
@@ -47,51 +47,23 @@ struct ResolverIconSquare: View {
     }
 }
 
-struct ResolverBadgeRow: View {
-    let sources: [ResolvedSource]
-    var size: CGFloat = 18
-    /// Plays that source (desktop's `SourceIconButton`, #760); nil draws plain icons.
-    var onTap: ((String) -> Void)? = nil
-
-    // Fallback when the user has no explicit order yet (matches
-    // ResolverScoring.CANONICAL_RESOLVER_ORDER).
-    private static let canonical = ["spotify", "applemusic", "bandcamp", "soundcloud", "localfiles", "subsonic", "youtube"]
-
-    /// The badges, by the shared rule (`ResolverBadges`, #592, Android's and
-    /// desktop's): playable sources only, from resolvers the user has on, one
-    /// per resolver, in the user's order (canonical when there's none).
-    /// Reading ResolverPrefs.shared here makes the row re-sort reactively when
-    /// the user reorders or enables resolvers in Settings.
-    private var visible: [ResolverBadge] {
-        let userOrder = ResolverPrefs.shared.order
-        return ResolverBadges.shared.badges(
-            sources: sources,
-            order: userOrder.isEmpty ? Self.canonical : userOrder,
-            active: Array(ResolverPrefs.shared.active),
-            disabled: Array(ResolverPrefs.shared.disabled),
-            notPlaying: Array(ResolverPrefs.shared.notPlaying))
-    }
-
-    @State private var shown = false
-
-    var body: some View {
-        HStack(spacing: CGFloat(TrackRowRules.shared.SOURCE_ICON_GAP)) {
-            ForEach(visible, id: \.resolver) { badge in
-                if let onTap {
-                    Button { onTap(badge.resolver) } label: {
-                        ResolverIconSquare(resolver: badge.resolver, size: size, confidence: badge.confidence)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Play from \(PlaybackMessagesKt.resolverDisplayName(resolver: badge.resolver))")
-                } else {
-                    ResolverIconSquare(resolver: badge.resolver, size: size, confidence: badge.confidence)
-                }
-            }
-        }
-        // Fade the badges IN when resolution lands instead of hard-popping in.
-        .opacity(shown ? 1 : 0)
-        .onAppear { withAnimation(.easeInOut(duration: 0.3)) { shown = true } }
-    }
+/// The badges for [sources], by the shared rule (`ResolverBadges`, #592,
+/// Android's and desktop's): playable sources only, from resolvers the user has
+/// on, one per resolver, in the user's order. Reading `ResolverPrefs.shared`
+/// here redraws the row when the user reorders or enables resolvers in Settings.
+/// With none of them, the ones [known] gives: the matches the track came with,
+/// shown at once while its services are asked (shared `KnownIds`).
+@MainActor
+func pcResolverBadges(_ sources: [ResolvedSource]?, known: KnownIds? = nil) -> [ResolverBadge] {
+    let prefs = ResolverPrefs.shared
+    // No explicit order yet: ResolverScoring.CANONICAL_RESOLVER_ORDER.
+    let order = prefs.order.isEmpty
+        ? ["spotify", "applemusic", "bandcamp", "soundcloud", "localfiles", "subsonic", "youtube"] : prefs.order
+    let found = sources.map {
+        ResolverBadges.shared.badges(sources: $0, order: order, active: Array(prefs.active),
+                                     disabled: Array(prefs.disabled), notPlaying: Array(prefs.notPlaying))
+    } ?? []
+    return known?.orResolved(resolved: found, order: order, playback: prefs.playbackServices) ?? found
 }
 
 // MARK: - PCTrackRow (#760): the one track row every list draws
@@ -110,6 +82,8 @@ struct PCTrackRow: View {
     let title: String
     let artist: String
     var album: String? = nil
+    /// The matches the track came with: shown at once, until its resolve answers.
+    var known: KnownIds? = nil
     var artworkUrl: String? = nil
     /// The line under the title, when it isn't just the artist.
     var subtitle: String? = nil
@@ -132,7 +106,8 @@ struct PCTrackRow: View {
     var body: some View {
         let sources = cache.cached(artist: artist, title: title, album: album)
         let resolving = sources == nil && cache.isResolving(artist: artist, title: title, album: album)
-        let state = TrackRowRules.shared.state(sources: sources, badges: badges(sources))
+        let badges = pcResolverBadges(sources, known: known)
+        let state = TrackRowRules.shared.state(sources: sources, badges: badges)
         let order = ResolverPrefs.shared.order
         let length = TrackRowRules.shared.durationLabel(
             trackDurationMs: durationMs.map { KotlinLong(value: $0) }, sources: sources, order: order)
@@ -153,10 +128,11 @@ struct PCTrackRow: View {
             if let cell {
                 Text(cell).font(.system(size: 11)).foregroundStyle(cellAccent ? PC.accent : PC.fg3).lineLimit(1)
             }
-            PCTrackRowSources(sources: state == .playable ? sources : nil, resolving: resolving,
+            PCTrackRowSources(badges: badges, resolving: resolving,
                               looking: cache.lookingCount(artist: artist, title: title, album: album),
-                              shownIcons: state == .playable ? badges(sources).count : 0,
                               onPlaySource: onPlaySource)
+                // A row reused for another track shows its icons in place.
+                .id("\(title)\u{1}\(artist)")
             if showDuration { PCTrackRowDuration(label: length) }
         }
         .opacity(state.dimmed ? CGFloat(TrackRowRules.shared.UNPLAYABLE_ALPHA) : 1)
@@ -165,66 +141,106 @@ struct PCTrackRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(onTap != nil ? .isButton : [])
     }
-
-    private func badges(_ sources: [ResolvedSource]?) -> [ResolverBadge] {
-        guard let sources else { return [] }
-        let userOrder = ResolverPrefs.shared.order
-        return ResolverBadges.shared.badges(
-            sources: sources,
-            order: userOrder.isEmpty ? ["spotify", "applemusic", "bandcamp", "soundcloud", "localfiles", "youtube"] : userOrder,
-            active: Array(ResolverPrefs.shared.active),
-            disabled: Array(ResolverPrefs.shared.disabled),
-            notPlaying: Array(ResolverPrefs.shared.notPlaying))
-    }
 }
 
 /// A track row's source icon column (#760): `ResolverPrefs.sourceColumnWidth`
-/// wide, the icons at its right edge (right up against the duration), two
-/// shimmer squares while the row resolves, nothing when nothing can play. When
-/// the sources change, the icons slide to their new places and new ones fade in
-/// (`TrackRowRules.SOURCE_MOVE_MS`, desktop's standard easing).
+/// wide, the icons at its right edge (right up against the duration), then a
+/// grey square per service still being asked (at most three), two shimmer
+/// squares while the row resolves with nothing yet, nothing when nothing can
+/// play. When the sources change, icons and squares slide to their new places
+/// one after another and new icons fade in (`PCSourceSlot`); a row drawn for
+/// the first time shows them in place.
 struct PCTrackRowSources: View {
-    let sources: [ResolvedSource]?
+    let badges: [ResolverBadge]
     var resolving = false
     /// Services still being asked (#922): a grey square each after the icons, at most three.
     var looking = 0
-    /// How many icons the row shows: the squares never take more than the room they leave.
-    var shownIcons = 0
     var size = CGFloat(TrackRowRules.shared.SOURCE_ICON)
+    /// Plays that source (desktop's `SourceIconButton`, #760); nil draws plain icons.
     var onPlaySource: ((String) -> Void)? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drawn = false
 
-    /// What the column shows: the icons slide only when this changes.
-    private var shows: [String] {
-        (sources ?? []).map(\.resolver) + ["\(looking)", "\(shownIcons)", "\(resolving)"]
+    private var squares: Int {
+        if badges.isEmpty { return resolving ? 2 : 0 }
+        // Desktop's "still looking" placeholders (parachord#1704).
+        return Int(TrackRowRules.shared.lookingSquares(
+            looking: Int32(looking), shownIcons: Int32(badges.count),
+            columnWidth: Int32(ResolverPrefs.shared.sourceColumnWidth)))
     }
 
     var body: some View {
-        HStack(spacing: CGFloat(TrackRowRules.shared.SOURCE_ICON_GAP)) {
-            if let sources, !sources.isEmpty {
-                ResolverBadgeRow(sources: sources, size: size, onTap: onPlaySource)
-                // Desktop's "still looking" placeholders (parachord#1704).
-                let squares = Int(TrackRowRules.shared.lookingSquares(
-                    looking: Int32(looking), shownIcons: Int32(shownIcons),
-                    columnWidth: Int32(ResolverPrefs.shared.sourceColumnWidth)))
-                if squares > 0 { shimmer(squares, label: TrackRowRules.shared.FINDING_MORE_SOURCES) }
-            } else if resolving {
-                shimmer(2, label: TrackRowRules.shared.FINDING_SOURCES)
+        let squares = squares
+        let count = badges.count + squares
+        let label = badges.isEmpty ? TrackRowRules.shared.FINDING_SOURCES : TrackRowRules.shared.FINDING_MORE_SOURCES
+        ZStack(alignment: .leading) {
+            ForEach(Array(badges.enumerated()), id: \.element.resolver) { index, badge in
+                PCSourceSlot(index: index, count: count, fadeIn: drawn) { icon(badge) }
+            }
+            // Counted from the right, so the squares that stay don't move.
+            ForEach(0..<squares, id: \.self) { fromRight in
+                PCSourceSlot(index: count - 1 - fromRight, count: count, fadeIn: false) {
+                    PCSkeletonBox(width: size, height: size, radius: 4)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(label)
+                        .accessibilityHidden(fromRight != squares - 1)
+                }
             }
         }
-        .frame(width: ResolverPrefs.shared.sourceColumnWidth, alignment: .trailing)
-        .animation(reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: Double(TrackRowRules.shared.SOURCE_MOVE_MS) / 1000),
-                   value: shows)
+        .frame(width: ResolverPrefs.shared.sourceColumnWidth, height: size, alignment: .leading)
         .clipped()
+        .onAppear { drawn = true }
     }
 
-    /// [count] skeleton squares in the icon's size and gap, read out as one element.
-    private func shimmer(_ count: Int, label: String) -> some View {
-        HStack(spacing: CGFloat(TrackRowRules.shared.SOURCE_ICON_GAP)) {
-            ForEach(0..<count, id: \.self) { _ in PCSkeletonBox(width: size, height: size, radius: 4) }
+    @ViewBuilder private func icon(_ badge: ResolverBadge) -> some View {
+        let square = ResolverIconSquare(resolver: badge.resolver, size: size, confidence: badge.confidence)
+        if let onPlaySource {
+            Button { onPlaySource(badge.resolver) } label: { square }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play from \(PlaybackMessagesKt.resolverDisplayName(resolver: badge.resolver))")
+        } else {
+            square
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
+    }
+}
+
+/// An icon or square at the [index]th of [count] places in the source column.
+/// It moves there by itself when its place changes, one after another (shared
+/// `TrackRowRules.sourceMoveDelayMs`), never as a block with the others.
+/// Desktop's standard easing; in place at once with Reduce Motion.
+private struct PCSourceSlot<Content: View>: View {
+    let index: Int
+    let count: Int
+    let fadeIn: Bool
+    @ViewBuilder let content: Content
+    @State private var x: CGFloat?
+    @State private var opacity: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var target: CGFloat {
+        CGFloat(TrackRowRules.shared.sourceX(index: Int32(index), count: Int32(count),
+                                             columnWidth: Int32(ResolverPrefs.shared.sourceColumnWidth)))
+    }
+
+    private func ease(right: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
+        let rules = TrackRowRules.shared
+        let delay = rules.sourceMoveDelayMs(index: Int32(index), count: Int32(count), right: right)
+        return .timingCurve(0.4, 0, 0.2, 1, duration: Double(rules.SOURCE_MOVE_MS) / 1000).delay(Double(delay) / 1000)
+    }
+
+    var body: some View {
+        content
+            .opacity(opacity ?? (fadeIn ? 0 : 1))
+            .offset(x: x ?? target)
+            .onAppear {
+                if x == nil { x = target }
+                guard opacity == nil else { return }
+                opacity = fadeIn ? 0 : 1
+                if fadeIn { withAnimation(ease(right: false)) { opacity = 1 } }
+            }
+            .onChange(of: target) { old, new in
+                withAnimation(ease(right: new > old)) { x = new }
+            }
     }
 }
 
@@ -250,7 +266,7 @@ struct PCTrackRowSkeleton: View {
                 PCSkeletonBox(width: 110, height: 11, radius: 4)
             }
             Spacer(minLength: 0)
-            PCTrackRowSources(sources: nil, resolving: true)
+            PCTrackRowSources(badges: [], resolving: true)
             if showDuration {
                 HStack { Spacer(minLength: 0); PCSkeletonBox(width: 28, height: 11, radius: 4) }
                     .frame(width: CGFloat(TrackRowRules.shared.DURATION_COLUMN))
@@ -276,7 +292,7 @@ func pcPlayFromSource(_ coordinator: QueuePlaybackCoordinator, title: String, ar
 //
 // iOS equivalent of Android's `LocalResolverOrder` CompositionLocal + the
 // active-resolver set. Kept live from the shared SettingsStore flows so
-// ResolverBadgeRow re-sorts reactively (#4) and resolver enable/disable can
+// every row's icons re-sort reactively (#4) and resolver enable/disable can
 // drive additive re-resolution (#1). Lives here (not its own file) to avoid
 // Xcode project-file surgery.
 @Observable
@@ -292,9 +308,11 @@ final class ResolverPrefs {
     /// On but not playing (shared `notPlayingIds`, #707): a plan that can't
     /// play, or "Play from X" off. Still searched; never badged, picked or numbered.
     var notPlaying: Set<String> = []
-    /// How many services the user can play from (Home's `playbackResolvers`,
-    /// desktop's): sizes every track row's source icon column (#760).
-    var playbackServiceCount: Int = 0
+    /// The services the user can play from (Home's `playbackResolvers`,
+    /// desktop's): their count sizes every track row's source icon column (#760),
+    /// and a track's stored match shows only for one of them.
+    var playbackServiceCount: Int { playbackServices.count }
+    var playbackServices: [String] = []
     /// The width of every `PCTrackRow`'s icon column, in points (shared
     /// `TrackRowRules.sourceColumnWidth`, desktop's `--source-col`).
     var sourceColumnWidth: CGFloat {
@@ -321,7 +339,7 @@ final class ResolverPrefs {
             else if let set = v as? Set<String> { self?.disabled = set }
         })
         subs.append(watcher.watch(flow: container.homeSources.playbackResolvers) { [weak self] v in
-            if let list = v as? [String] { self?.playbackServiceCount = list.count }
+            if let list = v as? [String] { self?.playbackServices = list }
         })
         subs.append(watcher.watch(flow: container.pluginStatusStore.notPlaying) { [weak self] v in
             if let list = v as? [String] { self?.notPlaying = Set(list) }

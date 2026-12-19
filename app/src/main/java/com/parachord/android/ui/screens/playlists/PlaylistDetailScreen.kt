@@ -93,6 +93,7 @@ import com.parachord.android.ui.components.TrackContextInfo
 import com.parachord.android.ui.components.TrackContextMenuHost
 import com.parachord.android.ui.components.TrackRow
 import com.parachord.android.ui.components.rememberTrackContextMenuState
+import com.parachord.shared.resolver.knownIds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,7 +113,6 @@ fun PlaylistDetailScreen(
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val allPlaylists by viewModel.allPlaylists.collectAsStateWithLifecycle()
     val nowPlayingTitle by viewModel.nowPlayingTitle.collectAsStateWithLifecycle()
-    val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
     val trackResolvers by viewModel.trackResolvers.collectAsStateWithLifecycle()
     val trackResolverConfidences by viewModel.trackResolverConfidences.collectAsStateWithLifecycle()
 
@@ -528,8 +528,8 @@ fun PlaylistDetailScreen(
                     artist = track.trackArtist,
                     artworkUrl = track.trackArtworkUrl,
                     album = track.trackAlbum,
-                    resolvers = trackResolvers["${track.trackTitle.lowercase().trim()}|${track.trackArtist.lowercase().trim()}"]
-                        ?: track.availableResolvers(resolverOrder),
+                    resolvers = trackResolvers["${track.trackTitle.lowercase().trim()}|${track.trackArtist.lowercase().trim()}"],
+                    known = track.knownIds,
                     resolverConfidences = trackResolverConfidences["${track.trackTitle.lowercase().trim()}|${track.trackArtist.lowercase().trim()}"],
                     duration = track.trackDuration,
                     trackNumber = index + 1,

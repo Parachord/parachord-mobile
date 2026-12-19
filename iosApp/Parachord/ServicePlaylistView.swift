@@ -61,7 +61,7 @@ final class ServicePlaylistViewModel {
 
     func resolveVisible(_ t: Track, index: Int) {
         IosTrackResolverCache.shared.resolve(
-            ResolveRequest(artist: t.artist, title: t.title, album: t.album), order: index)
+            ResolveRequest(track: t), order: index)
     }
 
     enum SaveOutcome { case saved(String), alreadySaving, failed(String?) }
@@ -196,7 +196,7 @@ struct ServicePlaylistView: View {
 
     /// The shared track row (#760).
     private func row(index: Int, track: Track, onTap: @escaping () -> Void) -> some View {
-        PCTrackRow(title: track.title, artist: track.artist, album: track.album, artworkUrl: track.artworkUrl,
+        PCTrackRow(title: track.title, artist: track.artist, album: track.album, known: track.knownIds, artworkUrl: track.artworkUrl,
                    number: index + 1,
                    isPlaying: coordinator.currentTrack?.id == track.id,
                    durationMs: track.duration?.int64Value,

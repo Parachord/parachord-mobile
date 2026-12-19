@@ -337,14 +337,14 @@ struct SearchView: View {
             model.saveHistory(type: resultType, name: resultName, artist: resultArtist, artwork: artwork)
             coordinator.setQueue(queue, startIndex: index, context: ctx)
         }
-        return PCTrackRow(title: track.title, artist: track.artist, album: track.album, artworkUrl: track.artworkUrl,
+        return PCTrackRow(title: track.title, artist: track.artist, album: track.album, known: track.knownIds, artworkUrl: track.artworkUrl,
                    subtitle: track.album.map { "\(track.artist) · \($0)" } ?? track.artist,
                    isPlaying: coordinator.currentTrack?.id == track.id,
                    durationMs: track.duration?.int64Value,
                    onPlaySource: pcPlayFromSource(coordinator, title: track.title, artist: track.artist, play: play),
                    onTap: play)
             .padding(.horizontal, 20).padding(.vertical, 8)
-        .onAppear { resolverCache.resolve(ResolveRequest(artist: track.artist, title: track.title, album: track.album), order: index) }
+        .onAppear { resolverCache.resolve(ResolveRequest(track: track), order: index) }
         .onDisappear { IosTrackResolverCache.shared.leave(artist: track.artist, title: track.title) }
         .pcTrackContextMenu(
             track, coordinator: coordinator,

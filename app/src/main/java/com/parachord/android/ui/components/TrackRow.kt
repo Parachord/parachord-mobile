@@ -2,7 +2,6 @@ package com.parachord.android.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -39,8 +38,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import com.parachord.android.resolver.trackKey
+import com.parachord.android.ui.theme.LocalPlaybackResolvers
+import com.parachord.android.ui.theme.LocalResolverOrder
 import com.parachord.android.ui.theme.LocalSourceColumnWidth
 import com.parachord.android.ui.theme.LocalTrackRowCache
+import com.parachord.shared.resolver.KnownIds
 import com.parachord.shared.ui.TrackRowRules
 
 /**
@@ -76,6 +78,8 @@ fun TrackRow(
     resolver: String? = null,
     resolvers: List<String>? = null,
     resolverConfidences: Map<String, Float>? = null,
+    /** The matches the track came with: shown at once, until its resolve answers. */
+    known: KnownIds? = null,
     /** The track's own length, in ms. */
     duration: Long? = null,
     /** The length a resolved source knows, in ms (`TrackResolverCache.trackSourceDurations`). */
@@ -108,7 +112,7 @@ fun TrackRow(
     val allResolvers = buildList {
         resolvers?.let { addAll(it) }
         if (resolver != null && !contains(resolver)) add(resolver)
-    }
+    }.ifEmpty { knownSources(known) }
     val rowCache = LocalTrackRowCache.current
     val key = trackKey(title, artist)
     val cachedBadges = rowCache?.resolvers?.value?.get(key)
@@ -212,13 +216,18 @@ fun TrackRow(
     }
 }
 
+/** The services [known] gives a row to show, in the user's order (shared [KnownIds.badges]). */
+@Composable
+internal fun knownSources(known: KnownIds?): List<String> =
+    known?.badges(LocalResolverOrder.current, LocalPlaybackResolvers.current).orEmpty().map { it.resolver }
+
 /**
  * A track row's source icon column: [LocalSourceColumnWidth] wide, the icons
  * at its right edge (right up against the duration), then a grey square per
  * service still being asked (at most three, [TrackRowRules.lookingSquares]);
  * two shimmer squares while the row resolves with nothing yet, nothing when
  * nothing can play. When the sources change, icons and squares slide to their
- * new places and new icons fade in ([TrackRowRules.SOURCE_MOVE_MS]); a row
+ * new places one after another and new icons fade in ([SourceSlot]); a row
  * drawn for the first time shows them in place.
  */
 @Composable
@@ -274,16 +283,26 @@ fun TrackRowSources(
     }
 }
 
-/** An icon or square at the [index]th of [count] places in the source column, sliding there when its place changes. */
+/**
+ * An icon or square at the [index]th of [count] places in the source column.
+ * It moves there by itself when its place changes, one after another
+ * ([TrackRowRules.sourceMoveDelayMs]), never as a block with the others.
+ */
 @Composable
 private fun SourceSlot(index: Int, count: Int, fadeIn: Boolean, content: @Composable () -> Unit) {
-    val x = TrackRowRules.sourceX(index, count, LocalSourceColumnWidth.current.value.toInt())
-    val offset = animateDpAsState(x.dp, tween(TrackRowRules.SOURCE_MOVE_MS, easing = FastOutSlowInEasing), label = "source-slot")
+    val x = TrackRowRules.sourceX(index, count, LocalSourceColumnWidth.current.value.toInt()).toFloat()
+    val offset = remember { Animatable(x) }
     val alpha = remember { Animatable(if (fadeIn) 0f else 1f) }
-    LaunchedEffect(Unit) { alpha.animateTo(1f, tween(TrackRowRules.SOURCE_MOVE_MS, easing = FastOutSlowInEasing)) }
+    fun ease(right: Boolean) = tween<Float>(
+        durationMillis = TrackRowRules.SOURCE_MOVE_MS,
+        delayMillis = TrackRowRules.sourceMoveDelayMs(index, count, right),
+        easing = FastOutSlowInEasing,
+    )
+    LaunchedEffect(x) { if (x != offset.value) offset.animateTo(x, ease(right = x > offset.value)) }
+    LaunchedEffect(Unit) { if (alpha.value < 1f) alpha.animateTo(1f, ease(right = false)) }
     Box(
         modifier = Modifier
-            .offset { IntOffset(offset.value.roundToPx(), 0) }
+            .offset { IntOffset(offset.value.dp.roundToPx(), 0) }
             .graphicsLayer { this.alpha = alpha.value },
     ) { content() }
 }
