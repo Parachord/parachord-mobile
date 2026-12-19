@@ -1,7 +1,7 @@
 # Siri plays music on Parachord (#932)
 
-Status: approved 2026-12-19; route changed the same day after the proof on an iPad,
-awaiting approval of the change.
+Status: approved 2026-12-19, with the route changed to SiriKit the same day after the
+proof on an iPad.
 
 ## Why
 
