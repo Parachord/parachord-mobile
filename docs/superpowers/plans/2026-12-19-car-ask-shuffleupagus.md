@@ -201,7 +201,7 @@ class CarMixRunner(
 ```
 
 - [ ] **Step 1: Write the failing tests**
-- `it says building then plays the mix`: messages `[MIX_BUILDING]`; played tracks from index 0, context `PlaybackContext("mix", "Shuffleupagus")`.
+- `it says building then plays the mix`: messages `[MIX_BUILDING]`; played tracks from index 0, context `PlaybackContext("shuffleupagus-mix", "Shuffleupagus")`.
 - `a failed mix says so`, `no provider says so`
 - `the same words while building are ignored`: `build` runs once. After it finishes, asking again builds again.
 - `other words replace the first mix`: only the second plays.
@@ -210,7 +210,7 @@ class CarMixRunner(
 - `cancel drops the mix`
 - `a build that throws says it failed`
 - [ ] **Step 2:** Run `./gradlew :shared:testDebugUnitTest --tests '*CarMixRunnerTest*'`. Expected: compile failure.
-- [ ] **Step 3: Implement.** Read `userActions()` at `ask` and compare right before `play`. Check that no existing screen treats context type `mix` specially; if one does, use `shuffleupagus-mix` in both the code and the test.
+- [ ] **Step 3: Implement.** Read `userActions()` at `ask` and compare right before `play`. The context type is not `mix`: that is `MIX_CONTEXT`, Home's history mixes.
 - [ ] **Step 4:** Run it again, expected PASS. Then run both full shared suites: `./gradlew :shared:testDebugUnitTest :shared:iosSimulatorArm64Test`. Expected: no failures.
 - [ ] **Step 5:** Commit: `feat(car): build one mix at a time and drop a late one (#996)`
 
