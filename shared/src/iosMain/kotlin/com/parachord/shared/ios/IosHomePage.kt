@@ -367,7 +367,7 @@ fun iosHomePage(
                 id = c.playlist.id,
                 name = c.playlist.name,
                 badge = c.badge,
-                line1 = c.subtitle.refreshed,
+                line1 = c.subtitle.refreshed.orEmpty(),
                 imageUrl = c.playlist.artworkUrl?.trim()?.takeIf { it.isNotEmpty() }?.let(playlistArt),
             )
         },

@@ -2,6 +2,10 @@ package com.parachord.shared.playback.scrobbler
 
 import com.parachord.shared.model.Track
 import com.parachord.shared.resolver.ResolvedSource
+import com.parachord.shared.resolver.parsePluginTrackUrl
+import com.parachord.shared.resolver.pluginTrackIdKey
+import com.parachord.shared.resolver.pluginTrackIdOf
+import com.parachord.shared.resolver.pluginTrackUrl
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.serialization.json.JsonObject
@@ -14,10 +18,8 @@ import kotlinx.serialization.json.putJsonObject
  * (achordion playback telemetry, the canonical consumer). Shared so iOS's JSC
  * runtime gets the same dispatch Android's WebView does (#193 follow-up).
  *
- * Android's [com.parachord.android.playback.JsScrobblePluginDispatcher] builds a
- * richer `sources` map from its resolver cache; this shared builder uses the
- * track's own resolver IDs (sufficient for achordion's `buildLinks`). Both
- * produce the desktop-shaped object documented in `assets/js/bootstrap.html`:
+ * Both apps build the payload here, each passing the sources it resolved. It's
+ * the desktop-shaped object documented in `assets/js/bootstrap.html`:
  * `id`/`title`/`artist`/`album`/`duration`(seconds)/`mbid`/`isrc`/`_activeResolver` +
  * a per-resolver `sources` map.
  */
@@ -30,8 +32,23 @@ object ScrobblePluginDispatch {
      * a music server's library source among them, #872), each with its own
      * confidence, so the played source reads as itself; then the track's own
      * IDs fill in any service they don't cover.
+     *
+     * A source carries its plug-in's own track id under `<resolverId>Id`
+     * (`subsonicId`), which Subsonic needs to report a play to the user's
+     * server (#728). The plug-in's other fields stay out: every registered
+     * plug-in receives this payload.
+     *
+     * [rowNamesPlayed]: which id is the one that played when the row's own
+     * placeholder (`subsonic:track:<id>`) and the source name different copies
+     * of the song. Android plays the row's (`PluginStreamHandler.playSourceFor`),
+     * so it passes true; iOS plays the resolved source. The other id is only a
+     * fallback.
      */
-    fun buildTrackJson(track: Track, sources: List<ResolvedSource> = emptyList()): JsonObject = buildJsonObject {
+    fun buildTrackJson(
+        track: Track,
+        sources: List<ResolvedSource> = emptyList(),
+        rowNamesPlayed: Boolean = false,
+    ): JsonObject = buildJsonObject {
         put("id", track.id)
         put("title", track.title)
         put("artist", track.artist)
@@ -49,8 +66,12 @@ object ScrobblePluginDispatch {
         putJsonObject("sources") {
             val given = LinkedHashMap<String, ResolvedSource>()
             for (source in sources) given.getOrPut(source.resolver) { source }
+            val playedRow = track.sourceUrl?.let(::parsePluginTrackUrl)?.takeIf { it.first == track.resolver }
             for ((resolver, source) in given) {
                 putJsonObject(resolver) {
+                    val rowId = playedRow?.takeIf { it.first == resolver }?.second
+                    val sourceId = pluginTrackIdOf(source, resolver)
+                    (if (rowNamesPlayed) rowId ?: sourceId else sourceId ?: rowId)?.let { put(pluginTrackIdKey(resolver), it) }
                     source.confidence?.let { put("confidence", it) }
                     if (source.noMatch) put("noMatch", true)
                     source.streamable?.let { put("streamable", it) }
@@ -61,6 +82,14 @@ object ScrobblePluginDispatch {
                     source.soundcloudUrl?.let { put("soundcloudUrl", it) }
                     source.isrc?.let { put("isrc", it) }
                     put("url", source.url)
+                }
+            }
+            if (playedRow != null && playedRow.first !in given) {
+                val (resolver, pluginId) = playedRow
+                putJsonObject(resolver) {
+                    put("confidence", 0.95)
+                    put(pluginTrackIdKey(resolver), pluginId)
+                    put("url", pluginTrackUrl(resolver, pluginId))
                 }
             }
             if ("spotify" !in given && (!track.spotifyId.isNullOrBlank() || !track.spotifyUri.isNullOrBlank())) {
@@ -95,8 +124,13 @@ object ScrobblePluginDispatch {
      * `atob` at the JS boundary. The <30s filter + per-plugin `isEnabled()`
      * gate run JS-side in `__scrobbleManagerDispatch`.
      */
-    fun dispatchScript(eventName: String, track: Track, sources: List<ResolvedSource> = emptyList()): String {
-        val json = buildTrackJson(track, sources).toString()
+    fun dispatchScript(
+        eventName: String,
+        track: Track,
+        sources: List<ResolvedSource> = emptyList(),
+        rowNamesPlayed: Boolean = false,
+    ): String {
+        val json = buildTrackJson(track, sources, rowNamesPlayed).toString()
         val b64 = Base64.encode(json.encodeToByteArray())
         val safeEvent = eventName.replace("'", "")
         return "window.__scrobbleManagerDispatch && window.__scrobbleManagerDispatch('$safeEvent', atob('$b64'))"

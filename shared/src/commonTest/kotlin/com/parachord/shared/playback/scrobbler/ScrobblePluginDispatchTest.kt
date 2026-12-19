@@ -69,4 +69,51 @@ class ScrobblePluginDispatchTest {
         // The track's own Apple Music id still fills in.
         assertTrue("applemusic" in sources)
     }
+
+    // ── The plug-in's own track id (#728) ────────────────────────────
+    // Subsonic reports a play only when it finds `sources.subsonic.subsonicId`.
+
+    private fun subsonic(id: String?, url: String = "subsonic:track:$id") = com.parachord.shared.resolver.ResolvedSource(
+        url = url, sourceType = "subsonic", resolver = "subsonic", pluginTrackId = id, confidence = 0.95,
+    )
+
+    private fun subsonicId(track: Track, sources: List<com.parachord.shared.resolver.ResolvedSource> = emptyList(), rowNamesPlayed: Boolean = false): String? =
+        ScrobblePluginDispatch.buildTrackJson(track, sources, rowNamesPlayed)["sources"]!!.jsonObject["subsonic"]
+            ?.jsonObject?.get("subsonicId")?.jsonPrimitive?.content
+
+    @Test
+    fun aPluginSourceCarriesThePluginsOwnTrackId() {
+        assertEquals("42", subsonicId(track().copy(resolver = "subsonic"), listOf(subsonic("42"))))
+    }
+
+    @Test
+    fun theIdIsReadFromThePlaceholderUrlWhenTheSourceHasNone() {
+        assertEquals("42", subsonicId(track().copy(resolver = "subsonic"), listOf(subsonic(null, "subsonic:track:42"))))
+    }
+
+    @Test
+    fun theIdIsTheCopyTheAppPlayed() {
+        // Sources are cached by title and artist, so the cached id may be
+        // another album's copy. Android plays the row's, iOS the source's.
+        val played = track().copy(resolver = "subsonic", sourceUrl = "subsonic:track:row")
+        assertEquals("row", subsonicId(played, listOf(subsonic("cached")), rowNamesPlayed = true))
+        assertEquals("cached", subsonicId(played, listOf(subsonic("cached"))))
+        // Played from somewhere else, the row's url says nothing about Subsonic's source.
+        val elsewhere = played.copy(resolver = "spotify", sourceUrl = "plex:track:9")
+        assertEquals("cached", subsonicId(elsewhere, listOf(subsonic("cached")), rowNamesPlayed = true))
+    }
+
+    @Test
+    fun thePlayedRowsIdIsSentWithNoResolvedSources() {
+        assertEquals("row", subsonicId(track().copy(resolver = "subsonic", sourceUrl = "subsonic:track:row")))
+        assertEquals(null, subsonicId(track().copy(resolver = "spotify")))
+    }
+
+    @Test
+    fun aPluginsOtherFieldsStayOut() {
+        // Every registered plug-in gets this payload: only the id goes along.
+        val source = subsonic("42").copy(pluginFields = mapOf("serverKey" to "abc"))
+        val json = ScrobblePluginDispatch.buildTrackJson(track(), listOf(source)).toString()
+        assertFalse("serverKey" in json)
+    }
 }
