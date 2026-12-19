@@ -1549,9 +1549,11 @@ at once while the page is on screen (`CarBrowseTemplates` watches the shared `on
 lead with Loved Songs. Album and artist
 pages are the same too. The rows, their order and caps, and what a tap plays all
 come from the shared `CarBrowse` (`shared/.../car/CarBrowse.kt`), which Android
-Auto renders too. The Swift side only draws it. Siri voice requests ("play X on
-Parachord") are not built yet (#932); the shared `CarVoice` rules are ready for
-it.
+Auto renders too. The Swift side only draws it. Siri ("play X on Parachord", #932)
+goes through the shared `CarVoice`, handled by `Siri/SiriKitPlay.swift` in the app
+itself (no extension): `SiriAppDelegate` only hands Siri that handler and does no
+start-up work. Siri doesn't run in the simulator's CarPlay window, so test it on a
+device. See `docs/agents/car-auto-carplay.md` → "Siri".
 
 - **Scene.** `Info.plist` declares only the CarPlay role
   (`UISceneConfigurations` → `CPTemplateApplicationSceneSessionRoleApplication`

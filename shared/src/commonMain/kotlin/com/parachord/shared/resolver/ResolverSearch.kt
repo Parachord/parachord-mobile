@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -77,30 +78,51 @@ class ResolverSearch(
     /**
      * The first [limit] results, each service's in its own order, the services
      * in the person's order. Blank queries find nothing.
+     *
+     * With [sourceWaitMs] (voice, which has to answer soon) a service that takes
+     * longer is left out, and when no service answered at all and the person's own
+     * files have nothing either, it throws: that's "couldn't look", not "no such music".
      */
-    suspend fun search(query: String, limit: Int = DEFAULT_LIMIT): List<TrackSearchResult> {
+    @Throws(IllegalStateException::class, CancellationException::class)
+    suspend fun search(query: String, limit: Int = DEFAULT_LIMIT, sourceWaitMs: Long? = null): List<TrackSearchResult> {
         if (query.isBlank() || limit <= 0) return emptyList()
         val ids = resolverIds()
         val answers = coroutineScope {
-            ids.map { id -> async { id to ask(id, query) } }.awaitAll()
+            ids.map { id ->
+                async { id to (if (sourceWaitMs == null) ask(id, query) else withTimeoutOrNull(sourceWaitMs) { ask(id, query) } ?: Answer.Failed) }
+            }.awaitAll()
         }
-        return answers.flatMap { (id, results) ->
-            results.filter { it.title.isNotBlank() }.map { it.copy(provider = id) }
-        }.take(limit)
+        val found = answers.flatMap { (id, answer) ->
+            (answer as? Answer.Found)?.results.orEmpty().filter { it.title.isNotBlank() }.map { it.copy(provider = id) }
+        }
+        if (sourceWaitMs != null && found.isEmpty()) {
+            val services = answers.filter { it.first != LOCAL_FILES }.map { it.second }
+            check(Answer.Failed !in services || services.any { it is Answer.Found }) { "no service answered" }
+        }
+        return found.take(limit)
     }
 
-    private suspend fun ask(id: String, query: String): List<TrackSearchResult> = try {
+    private sealed interface Answer {
+        data class Found(val results: List<TrackSearchResult>) : Answer
+        data object NotConnected : Answer
+        data object Failed : Answer
+    }
+
+    private suspend fun ask(id: String, query: String): Answer = try {
         val native = nativeSearchers[id]
-        if (native != null) native(query).orEmpty() else searchPlugin(id, query)
+        val results = if (native != null) native(query) else searchPlugin(id, query)
+        if (results == null) Answer.NotConnected else Answer.Found(results)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "$id couldn't search for '$query': ${e.message}")
-        emptyList()
+        // Not the query: it can be what someone said out loud.
+        Log.w(TAG, "$id couldn't search: ${e.message}")
+        Answer.Failed
     }
 
     companion object {
         private const val TAG = "ResolverSearch"
+        private const val LOCAL_FILES = "localfiles"
 
         /** Desktop's `search` tool keeps 10 by default. */
         const val DEFAULT_LIMIT = 10

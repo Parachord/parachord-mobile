@@ -2452,6 +2452,10 @@ final class QueuePlaybackCoordinator {
     /// primary coordinator has one (MPRemoteCommandCenter is process-wide).
     @ObservationIgnored private var nowPlaying: NowPlayingPublisher?
 
+    /// The current track's start failed and it waits for Play: nothing is coming.
+    var startFailed: Bool { !isStarting && !isPlaying && loadOnPlayTarget?.why == .failed }
+
+
     /// True from the moment a track is tapped until its engine starts (resolve
     /// + route can take a beat). The mini-player shows a spinner so the tap
     /// feels responsive instead of the play/pause glyph lagging behind.
@@ -3314,14 +3318,18 @@ final class QueuePlaybackCoordinator {
     }
 
     /// Insert a track right after the current one (context-menu "Play Next").
-    func playNext(_ track: Track) {
-        queueManager.insertNext(tracks: [track])
+    func playNext(_ track: Track) { playNext([track]) }
+
+    func playNext(_ tracks: [Track]) {
+        queueManager.insertNext(tracks: tracks)
         syncSnapshot()
     }
 
     /// Append a track to the end of the queue (context-menu "Add to Queue").
-    func addToQueue(_ track: Track) {
-        queueManager.addToQueue(tracks: [track])
+    func addToQueue(_ track: Track) { addToQueue([track]) }
+
+    func addToQueue(_ tracks: [Track]) {
+        queueManager.addToQueue(tracks: tracks)
         syncSnapshot()
     }
 

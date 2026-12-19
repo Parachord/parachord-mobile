@@ -65,6 +65,16 @@
 	<string>$(LASTFM_SHARED_SECRET)</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Parachord uses Apple Music to play tracks resolved to the Apple Music catalog.</string>
+	<key>INIntentsSupported</key>
+	<array>
+		<string>INPlayMediaIntent</string>
+	</array>
+	<key>INSupportedMediaCategories</key>
+	<array>
+		<string>INMediaCategoryMusic</string>
+	</array>
+	<key>NSSiriUsageDescription</key>
+	<string>Ask Siri to play music in Parachord.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Parachord uses your location to find concerts near you.</string>
 	<key>UIApplicationSceneManifest</key>
