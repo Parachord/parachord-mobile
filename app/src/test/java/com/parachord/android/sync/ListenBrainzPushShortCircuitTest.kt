@@ -590,8 +590,11 @@ class ListenBrainzPushShortCircuitTest {
         assertEquals(1, h.provider.replaceCalls.size)
 
         // Flag the row modified without touching its tracks.
+        // Stamped after the push, not by the clock: the push needs a strictly later
+        // edit, and both can land in the same millisecond.
         val current = h.playlistDao.getById("local-0")!!
-        h.playlistDao.update(current.copy(locallyModified = true, lastModified = System.currentTimeMillis()))
+        val sentAt = h.linkDao.selectForLink("local-0", ListenBrainzSyncProvider.PROVIDER_ID)!!.syncedAt
+        h.playlistDao.update(current.copy(locallyModified = true, lastModified = sentAt + 1))
 
         h.engine.syncAll()
 
