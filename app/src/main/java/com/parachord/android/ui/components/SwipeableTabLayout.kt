@@ -40,8 +40,11 @@ fun SwipeableTabLayout(
     val scope = rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(requestedPage) {
         if (requestedPage != null) {
-            pagerState.animateScrollToPage(requestedPage)
-            onPageRequestHandled()
+            try {
+                pagerState.animateScrollToPage(requestedPage)
+            } finally {
+                onPageRequestHandled()
+            }
         }
     }
 

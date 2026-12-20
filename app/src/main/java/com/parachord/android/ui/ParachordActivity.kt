@@ -60,6 +60,10 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.parachord.android.auth.OAuthManager
+import com.parachord.android.car.CarActivityMode
+import com.parachord.android.car.carActivityMode
+import com.parachord.android.car.shouldFinishAfterVoiceSearch
+import com.parachord.android.car.shouldForwardNonAuthDeepLink
 import com.parachord.android.deeplink.DeepLinkNavEvent
 import com.parachord.android.deeplink.DeepLinkViewModel
 import com.parachord.android.deeplink.LaunchIntentPolicy
@@ -80,6 +84,7 @@ import com.parachord.android.ui.components.ParachordIcon
 import com.parachord.android.ui.navigation.BottomNavItem
 import com.parachord.android.ui.navigation.ParachordNavHost
 import com.parachord.android.ui.navigation.Routes
+import com.parachord.android.ui.screens.settings.SettingsScreen
 import com.parachord.android.ui.theme.LocalResolverOrder
 import com.parachord.android.ui.theme.ParachordTheme
 import com.parachord.shared.ui.LayoutRules
@@ -96,11 +101,13 @@ import kotlinx.coroutines.launch
  *
  * On a phone the launcher `<activity-alias>` `.ui.MainActivity` ends up here (via
  * [com.parachord.android.car.CarLaunchActivity]), so existing home-screen
- * shortcuts keep working. On a car that alias opens the car's Media Center instead,
- * and this activity is reached from Media Center's gear
- * (`ACTION_APPLICATION_PREFERENCES`) — the only use a driving-time media app may
- * make of its own activities, and only while parked (no `distractionOptimized`,
- * so AAOS blocks starting it while driving).
+ * shortcuts keep working. On a car that alias opens the car's Media Center instead
+ * (and Play's `automotiveRelease` bundle strips the alias altogether), and this
+ * activity is reached from Media Center's gear (`ACTION_APPLICATION_PREFERENCES`)
+ * in [CarActivityMode.SETTINGS_ONLY] — rendering only [SettingsScreen] and sign-in
+ * flows while parked (no `distractionOptimized`, so AAOS blocks starting it while
+ * driving, and [com.parachord.android.car.CarDrivingExitGuard] finishes it if
+ * driving starts).
  */
 class ParachordActivity : ComponentActivity() {
 
@@ -110,6 +117,10 @@ class ParachordActivity : ComponentActivity() {
     private val settingsStore: SettingsStore by inject()
     private val announcementsRepository: com.parachord.shared.repository.AnnouncementsRepository by inject()
     private val backgroundSweeper: com.parachord.android.resolver.BackgroundResolveSweeper by inject()
+
+    private val activityMode: CarActivityMode by lazy(LazyThreadSafetyMode.NONE) {
+        carActivityMode(packageManager.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE))
+    }
 
     /** Pending deep link URI stored for the composable to process. */
     internal val pendingDeepLink = MutableStateFlow<Uri?>(null)
@@ -140,9 +151,14 @@ class ParachordActivity : ComponentActivity() {
         ) {
             handleDeepLink(intent)
         }
+        if (isFinishing) return
         requestNotificationPermissionIfNeeded()
+        val mode = activityMode
         setContent {
-            ParachordApp()
+            ParachordApp(
+                mode = mode,
+                onClose = { finish() },
+            )
         }
     }
 
@@ -254,15 +270,18 @@ class ParachordActivity : ComponentActivity() {
             // media session, which is unaffected.
             if (lockedLinkNotifier.isLocked()) {
                 lockedLinkNotifier.notifyUnlockToPlayVoice(intent)
-                return
+            } else {
+                startService(
+                    Intent(this, com.parachord.android.playback.PlaybackService::class.java).apply {
+                        action = com.parachord.android.playback.PlaybackService.ACTION_VOICE_SEARCH
+                        putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_QUERY, intent.getStringExtra(android.app.SearchManager.QUERY) ?: "")
+                        putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_EXTRAS, intent.extras)
+                    }
+                )
             }
-            startService(
-                Intent(this, com.parachord.android.playback.PlaybackService::class.java).apply {
-                    action = com.parachord.android.playback.PlaybackService.ACTION_VOICE_SEARCH
-                    putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_QUERY, intent.getStringExtra(android.app.SearchManager.QUERY) ?: "")
-                    putExtra(com.parachord.android.playback.PlaybackService.EXTRA_VOICE_EXTRAS, intent.extras)
-                }
-            )
+            if (shouldFinishAfterVoiceSearch(activityMode)) {
+                finish()
+            }
             return
         }
         val uri = resolveLaunchUri(intent) ?: return
@@ -273,6 +292,7 @@ class ParachordActivity : ComponentActivity() {
             }
             return
         }
+        if (!shouldForwardNonAuthDeepLink(activityMode)) return
         // Store for the composable-scoped ViewModel to process
         pendingDeepLink.value = uri
     }
@@ -313,7 +333,10 @@ class ParachordActivity : ComponentActivity() {
 }
 
 @Composable
-fun ParachordApp() {
+internal fun ParachordApp(
+    mode: CarActivityMode = CarActivityMode.FULL_APP,
+    onClose: () -> Unit = {},
+) {
     val mainViewModel: MainViewModel = koinViewModel()
     val themeMode by mainViewModel.themeMode.collectAsStateWithLifecycle()
     val darkTheme = when (themeMode) {
@@ -346,32 +369,32 @@ fun ParachordApp() {
             com.parachord.android.ui.theme.LocalSourceColumnWidth provides sourceColumnWidth,
             com.parachord.android.ui.theme.LocalTrackRowCache provides trackRowCache,
         ) {
-            ParachordAppContent(mainViewModel)
+            when (mode) {
+                CarActivityMode.SETTINGS_ONLY -> ParachordCarSettingsContent(
+                    mainViewModel = mainViewModel,
+                    onBack = onClose,
+                )
+                CarActivityMode.FULL_APP -> ParachordAppContent(mainViewModel)
+            }
         }
     }
 }
 
+private data class ParachordSnackbarHosts(
+    val playback: androidx.compose.material3.SnackbarHostState,
+    val status: androidx.compose.material3.SnackbarHostState,
+)
+
+/**
+ * Shared activity-level overlays (toasts, notice snackbars, Spotify device
+ * picker, and plugin sign-in prompt) used by both the phone shell and the
+ * AAOS parked Settings-only host.
+ */
 @Composable
-private fun ParachordAppContent(mainViewModel: MainViewModel) {
-    val navController = rememberNavController()
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = navBackStackEntry?.destination
-
-    val fullScreenRoutes = setOf(Routes.NOW_PLAYING, Routes.CHAT)
-    val showBottomBar = currentDestination?.route !in fullScreenRoutes
-
-    val playbackState by mainViewModel.playbackState.collectAsStateWithLifecycle()
-    val trackArtwork by mainViewModel.trackArtwork.collectAsStateWithLifecycle()
-    val currentTrack = playbackState.currentTrack
-    val isCurrentTrackFavorited by mainViewModel.isCurrentTrackFavorited.collectAsStateWithLifecycle()
-    val isCurrentArtistOnTour by mainViewModel.isOnTour.collectAsStateWithLifecycle()
-    val isOnline by mainViewModel.isOnline.collectAsStateWithLifecycle()
-    val friends by mainViewModel.friends.collectAsStateWithLifecycle()
-    val listenAlongFriend by mainViewModel.listenAlongFriend.collectAsStateWithLifecycle()
-    val listenAlongSuspendedQueue by mainViewModel.listenAlongSuspendedQueue.collectAsStateWithLifecycle()
-    val listenAlongCanAdvance by mainViewModel.listenAlongFriendIsAhead.collectAsStateWithLifecycle()
-
-    // Observe toast events from ViewModel (listen-along notifications, etc.)
+private fun rememberParachordActivityOverlays(
+    mainViewModel: MainViewModel,
+    onOpenPluginSettings: (String) -> Unit,
+): ParachordSnackbarHosts {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         mainViewModel.toastEvents.collect { message ->
@@ -381,7 +404,7 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
 
     // Playback messages with an action ("Open in SoundCloud" for a track its
     // widget won't play).
-    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val playbackSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     // Messages raised while no screen showed (a playlist whose source is gone,
     // found by the background worker, #872): shown straight in the snackbar
     // while the activity is started, and removed only once shown (shared
@@ -392,13 +415,13 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
     LaunchedEffect(noticeLifecycle) {
         noticeLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             pendingNotices.deliver { message ->
-                snackbarHostState.showSnackbar(message = message, withDismissAction = true)
+                playbackSnackbarHostState.showSnackbar(message = message, withDismissAction = true)
             }
         }
     }
     LaunchedEffect(Unit) {
         mainViewModel.playbackNotices.collect { notice ->
-            val result = snackbarHostState.showSnackbar(
+            val result = playbackSnackbarHostState.showSnackbar(
                 message = notice.message,
                 actionLabel = notice.actionLabel,
                 withDismissAction = notice.actionLabel == null,
@@ -440,9 +463,124 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
         )
         mainViewModel.dismissStatusNotice(notice)
         if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-            navController.navigate(Routes.settings(notice.pluginId)) { launchSingleTop = true }
+            onOpenPluginSettings(notice.pluginId)
         }
     }
+
+    // Spotify device picker dialog (matches desktop's device picker)
+    val devicePickerRequest by mainViewModel.spotifyDevicePickerRequest.collectAsStateWithLifecycle()
+    devicePickerRequest?.let { request ->
+        SpotifyDevicePickerDialog(
+            devices = request.devices,
+            onDeviceSelected = { mainViewModel.onSpotifyDevicePicked(it) },
+            onDismiss = { mainViewModel.onSpotifyDevicePicked(null) },
+        )
+    }
+
+    // "Sign in to X?" after a not-signed-in refusal (#775).
+    com.parachord.android.ui.components.PluginSignInPromptDialog()
+
+    // How a playlist link updates, asked before it's imported (#689) — also
+    // triggered from SettingsScreen's server plugin playlist import (#872).
+    val pendingImportAsk by mainViewModel.pendingImportAsk.collectAsStateWithLifecycle()
+    pendingImportAsk?.let { ask ->
+        com.parachord.android.ui.components.PlaylistImportQuestionDialog(
+            question = ask.question,
+            onImport = { mode -> mainViewModel.answerImportAsk(mode) },
+            onCancel = { mainViewModel.cancelImportAsk() },
+        )
+    }
+
+    return remember(playbackSnackbarHostState, statusSnackbarHostState) {
+        ParachordSnackbarHosts(
+            playback = playbackSnackbarHostState,
+            status = statusSnackbarHostState,
+        )
+    }
+}
+
+/**
+ * Android Automotive OS parked surface ([CarActivityMode.SETTINGS_ONLY]).
+ *
+ * Hosts only [SettingsScreen] (Plug-Ins, Sync, General, About, Backup) and
+ * sign-in/setup overlays — no bottom nav bar, mini player, Now Playing,
+ * navigation drawer, edge swipes, or phone browsing routes — to comply with
+ * Google Play's AAOS Parked Experiences guideline (PE-1).
+ */
+@Composable
+private fun ParachordCarSettingsContent(
+    mainViewModel: MainViewModel,
+    onBack: () -> Unit,
+) {
+    val isOnline by mainViewModel.isOnline.collectAsStateWithLifecycle()
+    var requestedPluginId by remember { mutableStateOf<String?>(null) }
+    var requestedTab by remember { mutableStateOf<Int?>(null) }
+
+    val snackbarHosts = rememberParachordActivityOverlays(
+        mainViewModel = mainViewModel,
+        onOpenPluginSettings = { pluginId -> requestedPluginId = pluginId },
+    )
+
+    // Switch back to Plug-Ins tab when Apple Music sign-in is required.
+    LaunchedEffect(Unit) {
+        mainViewModel.navigateToSettings.collect {
+            requestedTab = 0
+        }
+    }
+
+    Scaffold(
+        snackbarHost = {
+            Column {
+                androidx.compose.material3.SnackbarHost(snackbarHosts.status)
+                androidx.compose.material3.SnackbarHost(snackbarHosts.playback)
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            NetworkBanner(isOnline = isOnline)
+            SettingsScreen(
+                modifier = Modifier.weight(1f),
+                requestedPluginId = requestedPluginId,
+                onRequestedPluginHandled = { requestedPluginId = null },
+                requestedTab = requestedTab,
+                onRequestedTabHandled = { requestedTab = null },
+                onBack = onBack,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ParachordAppContent(mainViewModel: MainViewModel) {
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+
+    val fullScreenRoutes = setOf(Routes.NOW_PLAYING, Routes.CHAT)
+    val showBottomBar = currentDestination?.route !in fullScreenRoutes
+
+    val playbackState by mainViewModel.playbackState.collectAsStateWithLifecycle()
+    val trackArtwork by mainViewModel.trackArtwork.collectAsStateWithLifecycle()
+    val currentTrack = playbackState.currentTrack
+    val isCurrentTrackFavorited by mainViewModel.isCurrentTrackFavorited.collectAsStateWithLifecycle()
+    val isCurrentArtistOnTour by mainViewModel.isOnTour.collectAsStateWithLifecycle()
+    val isOnline by mainViewModel.isOnline.collectAsStateWithLifecycle()
+    val friends by mainViewModel.friends.collectAsStateWithLifecycle()
+    val listenAlongFriend by mainViewModel.listenAlongFriend.collectAsStateWithLifecycle()
+    val listenAlongSuspendedQueue by mainViewModel.listenAlongSuspendedQueue.collectAsStateWithLifecycle()
+    val listenAlongCanAdvance by mainViewModel.listenAlongFriendIsAhead.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val snackbarHosts = rememberParachordActivityOverlays(
+        mainViewModel = mainViewModel,
+        onOpenPluginSettings = { pluginId ->
+            navController.navigate(Routes.settings(pluginId)) { launchSingleTop = true }
+        },
+    )
 
     // Navigate to Settings when Apple Music sign-in is required
     LaunchedEffect(Unit) {
@@ -530,19 +668,6 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
         )
     }
 
-    // Spotify device picker dialog (matches desktop's device picker)
-    val devicePickerRequest by mainViewModel.spotifyDevicePickerRequest.collectAsStateWithLifecycle()
-    devicePickerRequest?.let { request ->
-        SpotifyDevicePickerDialog(
-            devices = request.devices,
-            onDeviceSelected = { mainViewModel.onSpotifyDevicePicked(it) },
-            onDismiss = { mainViewModel.onSpotifyDevicePicked(null) },
-        )
-    }
-
-    // "Sign in to X?" after a not-signed-in refusal (#775).
-    com.parachord.android.ui.components.PluginSignInPromptDialog()
-
     var showActionOverlay by rememberSaveable { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showImportPlaylistDialog by remember { mutableStateOf(false) }
@@ -558,16 +683,6 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
                     launchSingleTop = true
                 }
             },
-        )
-    }
-
-    // How a playlist link updates, asked before it's imported (#689).
-    val pendingImportAsk by mainViewModel.pendingImportAsk.collectAsStateWithLifecycle()
-    pendingImportAsk?.let { ask ->
-        com.parachord.android.ui.components.PlaylistImportQuestionDialog(
-            question = ask.question,
-            onImport = { mode -> mainViewModel.answerImportAsk(mode) },
-            onCancel = { mainViewModel.cancelImportAsk() },
         )
     }
 
@@ -659,8 +774,8 @@ private fun ParachordAppContent(mainViewModel: MainViewModel) {
             Scaffold(
                 snackbarHost = {
                     Column {
-                        androidx.compose.material3.SnackbarHost(statusSnackbarHostState)
-                        androidx.compose.material3.SnackbarHost(snackbarHostState)
+                        androidx.compose.material3.SnackbarHost(snackbarHosts.status)
+                        androidx.compose.material3.SnackbarHost(snackbarHosts.playback)
                     }
                 },
                 bottomBar = {
