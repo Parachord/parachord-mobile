@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -256,10 +257,32 @@ fun SettingsScreen(
     initialPluginId: String? = null,
     /** A tab to open on arrival (`settings?tab=<name>`, a [com.parachord.shared.settings.SettingsTab] name). */
     initialTab: String? = null,
+    /** One-shot request to open a plugin's sheet while Settings is already mounted (e.g. AAOS). */
+    requestedPluginId: String? = null,
+    onRequestedPluginHandled: () -> Unit = {},
+    /** One-shot request to switch tabs while Settings is already mounted (e.g. AAOS). */
+    requestedTab: Int? = null,
+    onRequestedTabHandled: () -> Unit = {},
+    /** Optional Back action in the TopAppBar (used on AAOS to return to Media Center). */
+    onBack: (() -> Unit)? = null,
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
     // Cleared once its sheet opens, so swiping back to Plug-Ins doesn't reopen it.
     var pendingPluginId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialPluginId) }
+    // A plug-in sheet's quality line opens General's Playback Quality, and external
+    // requests (AAOS snackbar actions / Apple Music sign-in) can jump tabs too.
+    var tabRequest by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(requestedPluginId) {
+        val id = requestedPluginId ?: return@LaunchedEffect
+        pendingPluginId = id
+        tabRequest = 0
+        onRequestedPluginHandled()
+    }
+    LaunchedEffect(requestedTab) {
+        val tab = requestedTab ?: return@LaunchedEffect
+        tabRequest = tab
+        onRequestedTabHandled()
+    }
     // Surface one-shot Settings messages (e.g. a failed Apple Music connect).
     // Without this, a failed Connect leaves the user staring at an unchanged
     // screen with no idea anything happened.
@@ -323,6 +346,16 @@ fun SettingsScreen(
                     ),
                 )
             },
+            navigationIcon = {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                }
+            },
             windowInsets = WindowInsets(0),
         )
 
@@ -354,8 +387,6 @@ fun SettingsScreen(
             on.sortedBy { rank(it.resolverId) }.map { VolumeRow(it.resolverId, it.name, it.shared?.capabilities) }
         }
 
-        // A plug-in sheet's quality line opens General's Playback Quality.
-        var tabRequest by remember { mutableStateOf<Int?>(null) }
         SwipeableTabLayout(
             tabs = listOf("Plug-Ins", "Sync", "General", "About", "Backup"),
             initialPage = settingsTabIndex(initialTab),

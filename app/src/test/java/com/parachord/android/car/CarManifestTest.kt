@@ -120,6 +120,19 @@ class CarManifestTest {
         )
     }
 
+    @Test
+    fun `no activity declares distractionOptimized`() {
+        for (file in listOf(main, automotive)) {
+            val doc = parse(file)
+            assertFalse(
+                "${file.path} must not declare distractionOptimized (PE-1 parked-only requirement)",
+                doc.elements("meta-data").any {
+                    it.androidAttr("name") == "distractionOptimized"
+                },
+            )
+        }
+    }
+
     private companion object {
         const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
         const val TOOLS_NS = "http://schemas.android.com/tools"
