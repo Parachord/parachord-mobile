@@ -27,6 +27,8 @@ data class ChartSong(
     val source: String = "",
     val mbid: String? = null,
     val spotifyId: String? = null,
+    /** The Apple Music catalog id, on Apple's own chart. */
+    val appleMusicId: String? = null,
 )
 
 data class ChartCountry(

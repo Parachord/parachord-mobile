@@ -155,6 +155,7 @@ class ChartsRepository(
                     rank = i + 1,
                     source = "apple",
                     url = item.url,
+                    appleMusicId = item.id,
                 )
             } ?: emptyList()
             if (songs.isNotEmpty()) cacheMutex.withLock { songsCache[cacheKey] = songs to currentTimeMillis(); saveDisk() }

@@ -240,7 +240,7 @@ struct PopOfTheTopsScreen: View {
                 // through the end of the shown (filtered) list.
                 let play = { coordinator.setQueue(visible.map(\.1), startIndex: index,
                                                   context: PlaybackContext(type: "charts", name: "Top Songs", id: nil)) }
-                PCTrackRow(title: song.title, artist: song.artist, album: song.album, artworkUrl: song.artworkUrl,
+                PCTrackRow(title: song.title, artist: song.artist, album: song.album, known: song.knownIds, artworkUrl: song.artworkUrl,
                            number: song.rank > 0 ? Int(song.rank) : index + 1,
                            isPlaying: coordinator.currentTrack?.id == entity.id,
                            onPlaySource: pcPlayFromSource(coordinator, title: song.title, artist: song.artist, play: play),

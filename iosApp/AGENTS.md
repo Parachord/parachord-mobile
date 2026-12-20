@@ -1821,7 +1821,7 @@ shared; iOS supplies AVPlayer and the sheet.
   reference, no pbxproj entry per file); `BundledPluginCopiesTest` fails if the
   two apps' bundles differ. Its `minAppVersion.ios` is 0.3.0, iOS's
   `MARKETING_VERSION` since this change. Its logo is `ServiceLogoSubsonic`;
-  `ResolverBadgeRow`'s fallback order puts it after `localfiles`.
+  `pcResolverBadges`' fallback order puts it after `localfiles`.
 - **`IosAVPlayer` is `@Observable`.** Now Playing reads its time, length and
   play state through the coordinator; #387 had moved the attribute onto
   `IosVolumeOffsets` (inserted between it and the class), so every AVPlayer

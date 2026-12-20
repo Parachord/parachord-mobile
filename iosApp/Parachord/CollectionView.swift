@@ -409,13 +409,13 @@ struct CollectionView: View {
                 // The shared track row (#760).
                 let play = { coordinator.setQueue(items, startIndex: i,
                                                   context: PlaybackContext(type: HomeModelKt.COLLECTION_CONTEXT, name: "Collection", id: nil)) }
-                PCTrackRow(title: t.title, artist: t.artist, album: t.album, artworkUrl: t.artworkUrl,
+                PCTrackRow(title: t.title, artist: t.artist, album: t.album, known: t.knownIds, artworkUrl: t.artworkUrl,
                            isPlaying: coordinator.currentTrack?.id == t.id,
                            durationMs: t.duration?.int64Value,
                            onPlaySource: pcPlayFromSource(coordinator, title: t.title, artist: t.artist, play: play),
                            onTap: play)
                     .padding(.horizontal, 20).padding(.vertical, 8)
-                .onAppear { resolverCache.resolve(ResolveRequest(artist: t.artist, title: t.title, album: t.album), order: i) }
+                .onAppear { resolverCache.resolve(ResolveRequest(track: t), order: i) }
                 .onDisappear { IosTrackResolverCache.shared.leave(artist: t.artist, title: t.title) }
                 .pcTrackContextMenu(t, coordinator: coordinator,
                     onGoToArtist: { path.append(.artist(t.artist)) },

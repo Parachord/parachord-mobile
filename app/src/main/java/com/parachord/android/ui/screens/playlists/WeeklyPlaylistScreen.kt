@@ -54,6 +54,7 @@ import com.parachord.android.ui.components.TrackContextInfo
 import com.parachord.android.ui.components.TrackContextMenuHost
 import com.parachord.android.ui.components.TrackRow
 import com.parachord.android.ui.components.rememberTrackContextMenuState
+import com.parachord.shared.resolver.knownIds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,6 +210,7 @@ fun WeeklyPlaylistScreen(
                         artist = track.artist,
                         artworkUrl = track.artworkUrl,
                         resolvers = trackResolvers[resolverKey],
+                        known = track.knownIds,
                         duration = track.duration,
                         trackNumber = index + 1,
                         isPlaying = nowPlayingTitle == track.title,

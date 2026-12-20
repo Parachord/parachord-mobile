@@ -87,23 +87,4 @@ data class Track(
     val trackNumber: Int? = null,
     /** A local file's year tag (#713); null when unknown. */
     val year: Int? = null,
-) {
-    /**
-     * Derive all available resolvers from stored IDs.
-     * Returns resolver names for which this track has a usable ID,
-     * sorted by the provided resolver order (user-configured priority).
-     */
-    fun availableResolvers(resolverOrder: List<String> = emptyList()): List<String> {
-        val available = buildList {
-            if (!spotifyId.isNullOrBlank() || !spotifyUri.isNullOrBlank()) add("spotify")
-            if (!appleMusicId.isNullOrBlank()) add("applemusic")
-            if (!soundcloudId.isNullOrBlank()) add("soundcloud")
-            if (resolver != null && !contains(resolver)) add(resolver)
-        }
-        if (resolverOrder.isEmpty()) return available
-        return available.sortedBy { r ->
-            val idx = resolverOrder.indexOf(r)
-            if (idx == -1) resolverOrder.size else idx
-        }
-    }
-}
+)

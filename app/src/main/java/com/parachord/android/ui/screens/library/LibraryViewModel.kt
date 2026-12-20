@@ -98,10 +98,6 @@ class LibraryViewModel constructor(
     val playlists: StateFlow<List<PlaylistEntity>> = repository.getAllPlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** User-configured resolver priority order, used to sort resolver icons on track rows. */
-    val resolverOrder: StateFlow<List<String>> = settingsStore.getResolverOrderFlow()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     /**
      * Whether ListenBrainz is authorized (token present). Gates the LB row in
      * the sync-provider picker — LB auth lives in Settings → Scrobblers, not

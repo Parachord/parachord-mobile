@@ -1,11 +1,15 @@
 package com.parachord.android.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -14,21 +18,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import com.parachord.android.resolver.trackKey
+import com.parachord.android.ui.theme.LocalPlaybackResolvers
+import com.parachord.android.ui.theme.LocalResolverOrder
 import com.parachord.android.ui.theme.LocalSourceColumnWidth
 import com.parachord.android.ui.theme.LocalTrackRowCache
+import com.parachord.shared.resolver.KnownIds
 import com.parachord.shared.ui.TrackRowRules
 
 /**
@@ -64,6 +78,8 @@ fun TrackRow(
     resolver: String? = null,
     resolvers: List<String>? = null,
     resolverConfidences: Map<String, Float>? = null,
+    /** The matches the track came with: shown at once, until its resolve answers. */
+    known: KnownIds? = null,
     /** The track's own length, in ms. */
     duration: Long? = null,
     /** The length a resolved source knows, in ms (`TrackResolverCache.trackSourceDurations`). */
@@ -96,7 +112,7 @@ fun TrackRow(
     val allResolvers = buildList {
         resolvers?.let { addAll(it) }
         if (resolver != null && !contains(resolver)) add(resolver)
-    }
+    }.ifEmpty { knownSources(known) }
     val rowCache = LocalTrackRowCache.current
     val key = trackKey(title, artist)
     val cachedBadges = rowCache?.resolvers?.value?.get(key)
@@ -183,13 +199,16 @@ fun TrackRow(
         }
 
         Spacer(modifier = Modifier.width(8.dp))
-        TrackRowSources(
-            resolvers = allResolvers,
-            confidences = resolverConfidences,
-            resolving = resolving,
-            looking = looking,
-            onPlaySource = onPlaySource,
-        )
+        // Keyed by track: a row reused for another one shows its icons in place.
+        key(key) {
+            TrackRowSources(
+                resolvers = allResolvers,
+                confidences = resolverConfidences,
+                resolving = resolving,
+                looking = looking,
+                onPlaySource = onPlaySource,
+            )
+        }
 
         if (showDuration) {
             TrackRowDuration(TrackRowRules.formatDuration(TrackRowRules.pickDurationMs(duration, sourceLength)))
@@ -197,12 +216,19 @@ fun TrackRow(
     }
 }
 
+/** The services [known] gives a row to show, in the user's order (shared [KnownIds.badges]). */
+@Composable
+internal fun knownSources(known: KnownIds?): List<String> =
+    known?.badges(LocalResolverOrder.current, LocalPlaybackResolvers.current).orEmpty().map { it.resolver }
+
 /**
  * A track row's source icon column: [LocalSourceColumnWidth] wide, the icons
  * at its right edge (right up against the duration), then a grey square per
  * service still being asked (at most three, [TrackRowRules.lookingSquares]);
  * two shimmer squares while the row resolves with nothing yet, nothing when
- * nothing can play.
+ * nothing can play. When the sources change, icons and squares slide to their
+ * new places one after another and new icons fade in ([SourceSlot]); a row
+ * drawn for the first time shows them in place.
  */
 @Composable
 fun TrackRowSources(
@@ -213,54 +239,72 @@ fun TrackRowSources(
     looking: Int = 0,
     onPlaySource: ((String) -> Unit)? = null,
 ) {
-    Row(
-        modifier = Modifier
-            .width(LocalSourceColumnWidth.current)
-            .clipToBounds(),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (resolvers.isNotEmpty()) {
-            ResolverIconRow(
-                resolvers = resolvers,
-                size = TrackRowRules.SOURCE_ICON.dp,
-                confidences = confidences,
-                onIconClick = onPlaySource,
-            )
-            // Desktop's "still looking" placeholders (parachord#1704): a grey
-            // square per service still being asked, read out as one element.
-            val squares = TrackRowRules.lookingSquares(
-                looking,
-                shownIcons = resolvers.size,
-                columnWidth = LocalSourceColumnWidth.current.value.toInt(),
-            )
-            if (squares > 0) {
-                Spacer(modifier = Modifier.width(TrackRowRules.SOURCE_ICON_GAP.dp))
-                ShimmerSquares(squares, TrackRowRules.FINDING_MORE_SOURCES)
+    val columnWidth = LocalSourceColumnWidth.current
+    val icons = sourcesInOrder(resolvers, confidences)
+    // Desktop's "still looking" placeholders (parachord#1704): a grey square
+    // per service still being asked, read out as one element.
+    val squares = when {
+        icons.isNotEmpty() -> TrackRowRules.lookingSquares(looking, icons.size, columnWidth.value.toInt())
+        resolving -> 2
+        else -> 0
+    }
+    val count = icons.size + squares
+    var drawn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { drawn = true }
+
+    Box(modifier = Modifier.width(columnWidth).clipToBounds()) {
+        icons.forEachIndexed { index, resolver ->
+            key(resolver) {
+                SourceSlot(index, count, fadeIn = drawn) {
+                    SourceIcon(
+                        resolver = resolver,
+                        size = TrackRowRules.SOURCE_ICON.dp,
+                        confidence = confidences?.get(resolver) ?: 1f,
+                        onClick = onPlaySource?.let { play -> { play(resolver) } },
+                    )
+                }
             }
-        } else if (resolving) {
-            ShimmerSquares(2, TrackRowRules.FINDING_SOURCES)
+        }
+        repeat(squares) { i ->
+            // Counted from the right, so the squares that stay don't move.
+            key(squares - i) {
+                val label = if (icons.isEmpty()) TrackRowRules.FINDING_SOURCES else TrackRowRules.FINDING_MORE_SOURCES
+                SourceSlot(icons.size + i, count, fadeIn = false) {
+                    Box(
+                        modifier = Modifier
+                            .size(TrackRowRules.SOURCE_ICON.dp)
+                            .clearAndSetSemantics { if (i == 0) contentDescription = label }
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(shimmerBrush()),
+                    )
+                }
+            }
         }
     }
 }
 
-/** [count] shimmer squares in the source icon's size and gap, read out as [label]. */
+/**
+ * An icon or square at the [index]th of [count] places in the source column.
+ * It moves there by itself when its place changes, one after another
+ * ([TrackRowRules.sourceMoveDelayMs]), never as a block with the others.
+ */
 @Composable
-private fun ShimmerSquares(count: Int, label: String) {
-    Row(
-        modifier = Modifier.clearAndSetSemantics { contentDescription = label },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        repeat(count) { i ->
-            if (i > 0) Spacer(modifier = Modifier.width(TrackRowRules.SOURCE_ICON_GAP.dp))
-            Box(
-                modifier = Modifier
-                    .size(TrackRowRules.SOURCE_ICON.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(shimmerBrush()),
-            )
-        }
-    }
+private fun SourceSlot(index: Int, count: Int, fadeIn: Boolean, content: @Composable () -> Unit) {
+    val x = TrackRowRules.sourceX(index, count, LocalSourceColumnWidth.current.value.toInt()).toFloat()
+    val offset = remember { Animatable(x) }
+    val alpha = remember { Animatable(if (fadeIn) 0f else 1f) }
+    fun ease(right: Boolean) = tween<Float>(
+        durationMillis = TrackRowRules.SOURCE_MOVE_MS,
+        delayMillis = TrackRowRules.sourceMoveDelayMs(index, count, right),
+        easing = FastOutSlowInEasing,
+    )
+    LaunchedEffect(x) { if (x != offset.value) offset.animateTo(x, ease(right = x > offset.value)) }
+    LaunchedEffect(Unit) { if (alpha.value < 1f) alpha.animateTo(1f, ease(right = false)) }
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(offset.value.dp.roundToPx(), 0) }
+            .graphicsLayer { this.alpha = alpha.value },
+    ) { content() }
 }
 
 /** A track row's duration column: right-aligned, the same width in every row. */
@@ -285,7 +329,7 @@ fun TrackRowDuration(label: String, color: androidx.compose.ui.graphics.Color = 
 @Composable
 fun rememberPlayFromSource(): (title: String, artist: String, play: () -> Unit) -> (String) -> Unit {
     val controller = org.koin.compose.koinInject<com.parachord.android.playback.PlaybackController>()
-    return androidx.compose.runtime.remember(controller) {
+    return remember(controller) {
         { title, artist, play ->
             { resolver ->
                 controller.pickSourceForNextPlay(title, artist, resolver)

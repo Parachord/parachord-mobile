@@ -128,6 +128,35 @@ class TrackRowRulesTest {
     }
 
     @Test
+    fun `icons end at the column's right edge`() {
+        val five = TrackRowRules.sourceColumnWidth(5) // 116
+        assertEquals(96, TrackRowRules.sourceX(0, count = 1, columnWidth = five))
+        assertEquals(listOf(48, 72, 96), (0..2).map { TrackRowRules.sourceX(it, count = 3, columnWidth = five) })
+        assertEquals(0, TrackRowRules.sourceX(0, count = 5, columnWidth = five))
+    }
+
+    @Test
+    fun `an icon that takes a square's place moves nothing`() {
+        val five = TrackRowRules.sourceColumnWidth(5)
+        // One icon and two squares, then two icons and one square: three slots both times.
+        assertEquals(48, TrackRowRules.sourceX(0, count = 1 + 2, columnWidth = five))
+        assertEquals(48, TrackRowRules.sourceX(0, count = 2 + 1, columnWidth = five))
+    }
+
+    @Test
+    fun `icons move one by one — the side they move to first`() {
+        fun delays(right: Boolean) = (0..2).map { TrackRowRules.sourceMoveDelayMs(it, count = 3, right = right) }
+        assertEquals(listOf(120, 60, 0), delays(right = true))
+        assertEquals(listOf(0, 60, 120), delays(right = false))
+    }
+
+    @Test
+    fun `more icons than fit keep the user's first choices`() {
+        val two = TrackRowRules.sourceColumnWidth(2) // 44
+        assertEquals(listOf(0, 24, 48), (0..2).map { TrackRowRules.sourceX(it, count = 3, columnWidth = two) })
+    }
+
+    @Test
     fun `a full lookup asks the playback services the user has on`() {
         val order = listOf("spotify", "applemusic", "bandcamp", "soundcloud", "localfiles")
         assertEquals(5, TrackRowRules.servicesAsked(order, emptyList(), emptyList(), emptyList()))

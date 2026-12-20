@@ -703,7 +703,7 @@ struct PCQueuePanel: View {
                             .allowsHitTesting(false)
                             .onAppear {
                                 resolverCache.resolve(
-                                    ResolveRequest(artist: t.artist, title: t.title, album: t.album), order: idx)
+                                    ResolveRequest(track: t), order: idx)
                             }
                     }
                 }
@@ -727,7 +727,7 @@ struct PCQueuePanel: View {
                         // in and playback starts instantly from cache.
                         .onAppear {
                             resolverCache.resolve(
-                                ResolveRequest(artist: t.artist, title: t.title, album: t.album), order: idx)
+                                ResolveRequest(track: t), order: idx)
                         }
                         .pcTrackContextMenu(t, coordinator: coordinator,
                                             onRemoveFromQueue: { withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { coordinator.removeFromQueue(idx) } })
@@ -782,7 +782,8 @@ struct PCQueuePanel: View {
                 // The source icons, then the duration last, as desktop's queue
                 // drawer and every track row (#760).
                 let sources = resolverCache.cached(artist: t.artist, title: t.title, album: t.album)
-                PCTrackRowSources(sources: sources)
+                PCTrackRowSources(badges: pcResolverBadges(sources, known: t.knownIds))
+                    .id("\(t.title)\u{1}\(t.artist)")
                 PCTrackRowDuration(label: TrackRowRules.shared.durationLabel(
                     trackDurationMs: t.duration, sources: sources, order: ResolverPrefs.shared.order),
                     color: .white.opacity(0.4))

@@ -132,6 +132,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
 import org.koin.androidx.compose.koinViewModel
+import com.parachord.shared.resolver.knownIds
 
 private val CardGap = 12.dp
 private val Gutter = DesignTokens.SCREEN_GUTTER.dp
@@ -798,6 +799,7 @@ private fun SongRow(
         artist = item.artist.orEmpty(),
         artworkUrl = item.imageUrl ?: artwork(key),
         resolvers = resolvers(key),
+        known = track?.knownIds,
         resolverConfidences = confidences(key),
         duration = track?.duration,
         isPlaying = track != null && isPlaying(track),

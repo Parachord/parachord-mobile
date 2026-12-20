@@ -127,7 +127,6 @@ fun NowPlayingScreen(
     viewModel: NowPlayingViewModel = koinViewModel(),
 ) {
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-    val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
     val trackResolvers by viewModel.trackResolvers.collectAsStateWithLifecycle()
     val trackResolverConfidences by viewModel.trackResolverConfidences.collectAsStateWithLifecycle()
     val trackArtwork by viewModel.trackArtwork.collectAsStateWithLifecycle()
@@ -200,7 +199,6 @@ fun NowPlayingScreen(
                 onRemoveFromQueue = { viewModel.removeFromQueue(it) },
                 onClearQueue = { viewModel.clearQueue() },
                 onTrackVisible = viewModel::resolveVisibleQueueTrack,
-                resolverOrder = resolverOrder,
                 trackResolvers = trackResolvers,
                 trackResolverConfidences = trackResolverConfidences,
                 trackArtwork = trackArtwork,

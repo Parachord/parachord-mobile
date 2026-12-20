@@ -287,6 +287,8 @@ data class AppleChartsFeed(
 
 @Serializable
 data class AppleChartsItem(
+    /** The song's or album's Apple Music catalog id. */
+    val id: String? = null,
     val name: String = "",
     val artistName: String = "",
     @SerialName("artworkUrl100") val artworkUrl100: String? = null,

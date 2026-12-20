@@ -61,6 +61,7 @@ import com.parachord.android.ui.components.AlbumArtCard
 import com.parachord.android.ui.components.SectionHeader
 import com.parachord.android.ui.components.ShimmerTrackRow
 import com.parachord.android.ui.components.TrackRow
+import com.parachord.shared.resolver.knownIds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +87,6 @@ fun SearchScreen(
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val trackResolvers by viewModel.trackResolvers.collectAsState()
     val trackResolverConfidences by viewModel.trackResolverConfidences.collectAsStateWithLifecycle()
-    val resolverOrder by viewModel.resolverOrder.collectAsStateWithLifecycle()
 
     Column(modifier = modifier.fillMaxSize()) {
         PageHero(
@@ -146,8 +146,8 @@ fun SearchScreen(
                             artist = track.artist,
                             album = track.album,
                             artworkUrl = track.artworkUrl,
-                            resolvers = trackResolvers["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"]
-                                ?: track.availableResolvers(resolverOrder),
+                            resolvers = trackResolvers["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"],
+                            known = track.knownIds,
                             resolverConfidences = trackResolverConfidences["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"],
                             duration = track.duration,
                             onClick = {
@@ -310,6 +310,7 @@ fun SearchScreen(
                             album = track.album,
                             artworkUrl = art,
                             resolvers = trackResolvers["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"]?.ifEmpty { null },
+                            known = track.knownIds,
                             resolverConfidences = trackResolverConfidences["${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"],
                             onClick = {
                                 viewModel.saveHistoryEntry(

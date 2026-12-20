@@ -58,6 +58,7 @@ import com.parachord.shared.recommendations.RecommendationCopy
 import com.parachord.shared.ui.UiMessages
 import com.parachord.shared.ui.icons.AppIcon
 import org.koin.androidx.compose.koinViewModel
+import com.parachord.shared.resolver.knownIds
 
 private const val SKELETON_ROWS = 8
 
@@ -181,6 +182,7 @@ fun ServicePlaylistScreen(
                         artist = track.artist,
                         artworkUrl = track.artworkUrl,
                         resolvers = trackResolvers[resolverKey],
+                        known = track.knownIds,
                         duration = track.duration,
                         trackNumber = index + 1,
                         isPlaying = nowPlayingTitle == track.title,

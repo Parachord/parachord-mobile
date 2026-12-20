@@ -713,7 +713,7 @@ struct AlbumScreen: View {
             ForEach(Array((model.detail?.tracks ?? []).enumerated()), id: \.offset) { index, t in
                 // The shared track row (#760).
                 let play = { coordinator.setQueue(model.entities, startIndex: index, context: albumContext) }
-                PCTrackRow(title: t.title, artist: t.artist, album: t.album,
+                PCTrackRow(title: t.title, artist: t.artist, album: t.album, known: t.knownIds,
                            artworkUrl: t.artworkUrl ?? model.coverUrl ?? model.detail?.artworkUrl,
                            number: index + 1,
                            isPlaying: coordinator.currentTrack?.id == model.entities[safe: index]?.id,
@@ -1293,7 +1293,7 @@ struct ArtistScreen: View {
             ForEach(Array(model.topTracks.enumerated()), id: \.offset) { index, t in
                 // The shared track row (#760).
                 let play = { coordinator.setQueue(model.topEntities, startIndex: index, context: artistContext) }
-                PCTrackRow(title: t.title, artist: t.artist, album: t.album,
+                PCTrackRow(title: t.title, artist: t.artist, album: t.album, known: t.knownIds,
                            artworkUrl: topTrackArt(t), number: index + 1,
                            isPlaying: coordinator.currentTrack?.id == model.topEntities[safe: index]?.id,
                            durationMs: t.duration?.int64Value,

@@ -108,6 +108,7 @@ import com.parachord.android.data.repository.displayDate
 import com.parachord.android.data.repository.displayTime
 import com.parachord.android.data.repository.locationString
 import com.parachord.shared.model.Resource
+import com.parachord.shared.resolver.knownIds
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -637,6 +638,7 @@ private fun TopTracksTab(
                     // from Last.fm; the resolver supplies real Apple Music / Spotify art.
                     artworkUrl = trackArtwork[trackKey(track.title, track.artist)] ?: track.artworkUrl,
                     resolvers = trackResolvers[trackKey(track.title, track.artist)]?.ifEmpty { null },
+                    known = track.knownIds,
                     resolverConfidences = trackResolverConfidences[trackKey(track.title, track.artist)],
                     onClick = { onPlayTopTrack(index) },
                     onPlaySource = rememberPlayFromSource()(track.title, track.album ?: "") { onPlayTopTrack(index) },
