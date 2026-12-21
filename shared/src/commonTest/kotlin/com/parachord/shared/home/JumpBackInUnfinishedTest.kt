@@ -136,6 +136,20 @@ class JumpBackInUnfinishedTest {
         assertEquals(WEEKLY_JAM_CONTEXT, t.context.type)
     }
 
+    // Desktop titles the tile with the playlist's label (its playlist ref's title), not the
+    // queue's "This Week's Weekly Jams", which a tile cuts off after "This Week's" (#1030).
+    @Test
+    fun `a weekly tile is titled with the playlist's label — not the week`() {
+        val jams = PlaybackContext(WEEKLY_JAM_CONTEXT, "This Week's Weekly Jams", "lb-1")
+        val exploration = PlaybackContext(WEEKLY_EXPLORATION_CONTEXT, "Last Week's Weekly Exploration", "lb-2")
+        fun tile(ctx: PlaybackContext) =
+            jumpBackInTiles(playlists, emptyList(), emptyList(), ActiveContexts(), now, listOf(entry(ctx, 3, 50)))[0] as JumpTile.UnsavedPlaylist
+        assertEquals("Weekly Jams", jumpTileTitle(tile(jams)))
+        assertEquals("Weekly Exploration", jumpTileTitle(tile(exploration)))
+        // What it plays under keeps the queue's full name.
+        assertEquals(jams, jumpTileContext(tile(jams)))
+    }
+
     @Test
     fun `Weekly Jams played from its own page is its mix card's entry`() {
         val id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
