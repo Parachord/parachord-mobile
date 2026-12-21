@@ -2,11 +2,19 @@ package com.parachord.shared.car
 
 import com.parachord.shared.recommendations.RecommendationItem
 import com.parachord.shared.recommendations.RecommendationRow
+import com.parachord.shared.recommendations.RecommendationType
 import com.parachord.shared.repository.RecommendationPageState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * [CarRecommendationSource] over the phone's Recommendations repository, shared
@@ -41,17 +49,36 @@ class RepositoryCarRecommendations(
     private val weeklyCovers: com.parachord.shared.recommendations.WeeklyCovers? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
+    /** Config revision counter; changing it invalidates [lastAskMs] so a configured account triggers an immediate retry. */
+    private val configEpoch: () -> Long = { 0L },
 ) : CarRecommendationSource {
 
+    private val gateMutex = Mutex()
     private var lastAskMs: Long? = null
+    private var lastConfigEpoch: Long = configEpoch()
+
+    override val weeklyCoverUpdates: Flow<String>
+        get() = weeklyCovers?.updates ?: emptyFlow()
 
     override suspend fun page(): RecommendationPageState {
         val current = pageSnapshot()
-        val last = lastAskMs
-        if (current.sections.isEmpty() && !current.loading &&
-            (last == null || nowMs() - last >= RETRY_WINDOW_MS)
-        ) {
-            lastAskMs = nowMs()
+        val shouldLoad = gateMutex.withLock {
+            val epoch = configEpoch()
+            if (epoch != lastConfigEpoch) {
+                lastConfigEpoch = epoch
+                lastAskMs = null
+            }
+            val last = lastAskMs
+            if (current.sections.isEmpty() && !current.loading &&
+                (last == null || nowMs() - last >= RETRY_WINDOW_MS)
+            ) {
+                lastAskMs = nowMs()
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldLoad) {
             scope.launch {
                 try {
                     load()
@@ -92,3 +119,45 @@ class RepositoryCarRecommendations(
         const val RETRY_WINDOW_MS = 60_000L
     }
 }
+
+/**
+ * Car browse parents that display recommendation items: the Recommendations root
+ * tab and its three See all category folders. Both Android's `PlaybackService`
+ * and iOS's `IosContainer` notify these together when recommendations change.
+ */
+val carRecommendationParents: List<String>
+    get() = listOf(CarIds.RECOMMENDATIONS) + listOf(
+        CarSectionKeys.REC_ALBUM,
+        CarSectionKeys.REC_ARTIST,
+        CarSectionKeys.REC_PLAYLIST,
+    ).map(CarIds::seeAll)
+
+/**
+ * Stable signature of the recommendation items a car browse tree actually serves
+ * (albums, artists, and playlists — never tracks or listeners). Differs whenever
+ * any item is added, reordered, renamed, or receives artwork, even if section
+ * count stays unchanged.
+ */
+fun carRecommendationsSignature(page: RecommendationPageState): List<String> =
+    carForYouTiles(page, cap = CAR_SEE_ALL_CAP, budgeted = false)
+        .asSequence()
+        .filter { it.item.type != RecommendationType.SONG }
+        .map { (_, item) ->
+            "${item.type.name}|${item.id}|${item.displayName}|${item.imageUrl.orEmpty()}"
+        }
+        .toList()
+
+/**
+ * Emits whenever the car's Recommendations tab (or its See all folders) should be
+ * re-read: on any structural, title, order, or artwork change in [page] (after an
+ * initial empty snapshot, while still emitting if [page] is already populated or
+ * empties later), or when [weeklyCoverUpdates] lands a mosaic cover.
+ */
+fun carRecommendationRefreshSignals(
+    page: Flow<RecommendationPageState>,
+    weeklyCoverUpdates: Flow<String> = emptyFlow(),
+    debounceMs: Long = CAR_REFRESH_DEBOUNCE_MS,
+): Flow<Unit> = merge(
+    page.map(::carRecommendationsSignature).distinctUntilChanged().dropInitialEmpty(),
+    weeklyCoverUpdates.map { Unit },
+).debounceCarSignals(debounceMs)

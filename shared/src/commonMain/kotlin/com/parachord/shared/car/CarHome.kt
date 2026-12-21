@@ -2,19 +2,27 @@ package com.parachord.shared.car
 
 import com.parachord.shared.home.HOME_RECENT_LOVES
 import com.parachord.shared.home.HistoryMix
+import com.parachord.shared.home.HomeFeed
 import com.parachord.shared.home.HomeQueue
 import com.parachord.shared.home.HomeQueues
 import com.parachord.shared.home.ActiveContexts
 import com.parachord.shared.home.JumpTile
 import com.parachord.shared.home.jumpBackInTiles
+import com.parachord.shared.model.Friend
 import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.PlaybackContext
+import com.parachord.shared.repository.CriticsPickAlbum
+import com.parachord.shared.repository.FreshDrop
 import com.parachord.shared.repository.HistoryMixesState
 import com.parachord.shared.repository.recentLoves
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
@@ -145,3 +153,44 @@ class RepositoryCarHome(
     override suspend fun playAlbum(title: String, artist: String) = queues.album(title, artist)
     override suspend fun playPlaylist(id: String, name: String) = queues.playlist(id, name)
 }
+
+/**
+ * Car browse parents that display Home sections: the Home root tab and all of
+ * its See all category folders.
+ */
+val carHomeParents: List<String>
+    get() = listOf(CarIds.HOME) + listOf(
+        CarSectionKeys.HOME_JUMP,
+        CarSectionKeys.HOME_MIXES,
+        CarSectionKeys.HOME_PLAYLISTS,
+        CarSectionKeys.HOME_FRESH_DROPS,
+        CarSectionKeys.HOME_CRITICAL_DARLINGS,
+        CarSectionKeys.HOME_ON_AIR,
+    ).map(CarIds::seeAll)
+
+/**
+ * Emits whenever the car's Home tab (or its See all folders) should be re-read:
+ * on mix/mosaic changes, feed item/cover changes, or on-air friend track changes.
+ */
+fun carHomeRefreshSignals(
+    mixes: Flow<HistoryMixesState>,
+    freshDrops: Flow<HomeFeed<FreshDrop>>,
+    criticalDarlings: Flow<HomeFeed<CriticsPickAlbum>>,
+    friends: Flow<List<Friend>>,
+    debounceMs: Long = CAR_REFRESH_DEBOUNCE_MS,
+): Flow<Unit> = merge(
+    mixes.map { state ->
+        state.flat.map { m -> "${m.id}|${m.title}|${m.imageUrl.orEmpty()}|${m.mosaic.firstOrNull().orEmpty()}" }
+    }.distinctUntilChanged().dropInitialEmpty(),
+    freshDrops.map { feed ->
+        feed.items.map { a -> "${a.title}|${a.artist}|${a.albumArt.orEmpty()}" }
+    }.distinctUntilChanged().dropInitialEmpty(),
+    criticalDarlings.map { feed ->
+        feed.items.map { a -> "${a.title}|${a.artist}|${a.albumArt.orEmpty()}" }
+    }.distinctUntilChanged().dropInitialEmpty(),
+    friends.map { list ->
+        carOnAirFriends(list).map { f ->
+            "${f.id}|${f.displayName}|${f.cachedTrackName.orEmpty()}|${f.cachedTrackArtist.orEmpty()}|${f.avatarUrl.orEmpty()}"
+        }
+    }.distinctUntilChanged().dropInitialEmpty(),
+).debounceCarSignals(debounceMs)

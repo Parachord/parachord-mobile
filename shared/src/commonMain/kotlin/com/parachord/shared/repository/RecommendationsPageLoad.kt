@@ -29,3 +29,59 @@ suspend fun loadRecommendationsPage(
     }
     page(force)
 }
+
+/**
+ * Warms Recommendations, Home's history mixes, Home feeds, and friend activity
+ * on cold start so headless sessions (AAOS Media Center in `SETTINGS_ONLY` mode,
+ * Android Auto, and CarPlay) populate before any UI screen mounts.
+ *
+ * [loadHomeFeeds] and [refreshFriends] run concurrently in [background] because
+ * they do not depend on JS `.axe` plugins, while [ensurePlugins] finishes before
+ * [loadRecommendationsPage] asks plugin providers.
+ */
+suspend fun warmRecommendationsAndHome(
+    background: CoroutineScope,
+    ensurePlugins: suspend () -> Unit,
+    loadMixes: suspend (force: Boolean) -> Unit,
+    loadRecommendations: suspend (force: Boolean) -> Unit,
+    loadHomeFeeds: suspend () -> Unit = {},
+    refreshFriends: suspend () -> Unit = {},
+) {
+    background.launch {
+        try {
+            loadHomeFeeds()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("RecommendationsPageLoad", "Warm home feeds failed: ${e.message}")
+        }
+    }
+    background.launch {
+        try {
+            refreshFriends()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("RecommendationsPageLoad", "Warm friends failed: ${e.message}")
+        }
+    }
+    try {
+        ensurePlugins()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("RecommendationsPageLoad", "Plugin init failed during warm-up: ${e.message}")
+    }
+    try {
+        loadRecommendationsPage(
+            force = false,
+            background = background,
+            mixes = loadMixes,
+            page = loadRecommendations,
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("RecommendationsPageLoad", "Warm recommendations failed: ${e.message}")
+    }
+}

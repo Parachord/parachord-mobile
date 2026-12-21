@@ -161,6 +161,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -2275,6 +2276,61 @@ class IosContainer private constructor() {
     fun watchCarChildrenChanges(onChange: (String) -> Unit): Cancellable =
         FlowWatcher(appScope).watch(carChildrenChanges.changes) { id -> (id as? String)?.let(onChange) }
 
+    @Volatile
+    private var carWarmStarted = false
+
+    /**
+     * Warms Recommendations, Home mixes/feeds and friend activity on cold start
+     * (without waiting for Home or Recommendations views to open), and keeps
+     * CarPlay's browse tree in sync as results, cover art, or settings arrive.
+     */
+    fun warmCarContent() {
+        if (carWarmStarted) return
+        carWarmStarted = true
+        appScope.launch {
+            com.parachord.shared.car.carRecommendationRefreshSignals(
+                page = recommendationsRepository.page,
+                weeklyCoverUpdates = weeklyCoverLoader.updates,
+            ).collect {
+                com.parachord.shared.car.carRecommendationParents.forEach { carChildrenChanges.notify(it) }
+            }
+        }
+        appScope.launch {
+            com.parachord.shared.car.carHomeRefreshSignals(
+                mixes = historyMixesRepository.mixes,
+                freshDrops = homeSources.freshDrops,
+                criticalDarlings = homeSources.criticalDarlings,
+                friends = friendDao.getAllFriends(),
+            ).collect {
+                com.parachord.shared.car.carHomeParents.forEach { carChildrenChanges.notify(it) }
+            }
+        }
+        appScope.launch {
+            recommendationsRepository.configEpoch.drop(1).collect {
+                try {
+                    historyMixesRepository.load(force = false)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("IosContainer", "History mixes reload after config change failed: ${e.message}")
+                }
+            }
+        }
+        appScope.launch {
+            com.parachord.shared.repository.warmRecommendationsAndHome(
+                background = appScope,
+                ensurePlugins = {
+                    pluginManager.ensureInitialized()
+                    seedConfiguredPluginResolvers()
+                },
+                loadMixes = { historyMixesRepository.load(it) },
+                loadRecommendations = { recommendationsRepository.load(it) },
+                loadHomeFeeds = { homeSources.loadFeeds(force = false) },
+                refreshFriends = { friendsRepository.refreshAllActivity() },
+            )
+        }
+    }
+
     val carBrowse: com.parachord.shared.car.CarBrowse by lazy {
         com.parachord.shared.car.CarBrowse(
             // A friend's late recent or top list, or a cover found after the page was
@@ -2317,6 +2373,7 @@ class IosContainer private constructor() {
                 // Weekly cards come without a cover: their mosaic's first, as the phone draws.
                 weeklyCovers = weeklyCoverLoader,
                 load = { recommendationsRepository.load(force = false) },
+                configEpoch = { recommendationsRepository.configEpoch.value },
                 playQueue = { row, item, rowItems ->
                     com.parachord.shared.recommendations.recommendationItemPlay(
                         row = row,
@@ -2947,6 +3004,9 @@ class IosContainer private constructor() {
             images = com.parachord.shared.recommendations.RecommendationImages(
                 artistImage = { name -> enrichMetadataService.getArtistImage(name) },
                 albumArt = { title, artist -> imageEnrichmentService.lookupAlbumArt(title, artist) },
+            ),
+            runtimeConfigChanges = com.parachord.shared.repository.recommendationRuntimeConfigChanges(
+                pluginManager, pluginUserConfig, pluginStatusStore,
             ),
         )
     }

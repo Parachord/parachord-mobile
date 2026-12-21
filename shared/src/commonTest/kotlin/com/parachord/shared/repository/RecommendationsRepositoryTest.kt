@@ -3,7 +3,9 @@ package com.parachord.shared.repository
 import com.parachord.shared.ai.AiAlbumSuggestion
 import com.parachord.shared.ai.AiArtistSuggestion
 import com.parachord.shared.ai.AiRecommendations
+import com.parachord.shared.home.PlaybackLimit
 import com.parachord.shared.plugin.PluginNotReadyException
+import com.parachord.shared.plugin.PluginStatusEntry
 import com.parachord.shared.recommendations.FriendExclusions
 import com.parachord.shared.recommendations.LISTENERS_ROW_KEY
 import com.parachord.shared.recommendations.RecommendationPageSection
@@ -38,12 +40,18 @@ import kotlin.test.assertTrue
 class RecommendationsRepositoryTest {
 
     private class FakeSecureStore : SecureTokenStore {
-        override fun get(key: String): String? = null
-        override fun set(key: String, value: String) {}
-        override fun remove(key: String) {}
-        override fun contains(key: String): Boolean = false
-        override fun keys(): Set<String> = emptySet()
-        override fun observe(key: String): Flow<String?> = flowOf(null)
+        private val flows = mutableMapOf<String, kotlinx.coroutines.flow.MutableStateFlow<String?>>()
+        private fun flowFor(key: String) = flows.getOrPut(key) { kotlinx.coroutines.flow.MutableStateFlow(null) }
+        override fun get(key: String): String? = flows[key]?.value
+        override fun set(key: String, value: String) {
+            flowFor(key).value = value
+        }
+        override fun remove(key: String) {
+            flowFor(key).value = null
+        }
+        override fun contains(key: String): Boolean = get(key) != null
+        override fun keys(): Set<String> = flows.filterValues { it.value != null }.keys
+        override fun observe(key: String): Flow<String?> = flowFor(key)
     }
 
     /** Each provider answers with the next function queued for it; the last one repeats. */
@@ -111,6 +119,7 @@ class RecommendationsRepositoryTest {
         similarUsers: suspend (Boolean) -> Map<String, List<SimilarUser>> = { emptyMap() },
         canAskSimilarUsers: Boolean = true,
         friendExclusions: suspend () -> FriendExclusions = { FriendExclusions() },
+        runtimeConfigChanges: Flow<Any?> = kotlinx.coroutines.flow.emptyFlow(),
     ): Rig {
         val prefs = listOfNotNull(
             lastFm?.let { SettingsStore.LASTFM_USERNAME to it },
@@ -130,6 +139,7 @@ class RecommendationsRepositoryTest {
             friendExclusions = friendExclusions,
             nowMs = { clock.now },
             scope = backgroundScope,
+            runtimeConfigChanges = runtimeConfigChanges,
         )
         return Rig(repo, source, settings, disk, clock)
     }
@@ -878,5 +888,158 @@ class RecommendationsRepositoryTest {
         assertEquals(setOf("lfm-ann", "lb-bob"), listeners().toSet())
         assertTrue("listenbrainz" in chips())
         assertEquals(0, fetches)
+    }
+
+    @Test
+    fun `adding a username after NotConfigured load reloads recommendations and bumps configEpoch`() = runTest {
+        val source = FakeSource(listOf(LASTFM, LISTENBRAINZ))
+        source.answer("listenbrainz", { songs(song("From LB")) })
+        val r = rig(source, listenBrainz = null, isOn = { it.isMetaService })
+
+        r.repo.load()
+        runCurrent()
+        assertEquals(RecommendationsError.NotConfigured, r.repo.page.value.error)
+        assertTrue(source.asked.isEmpty())
+        assertEquals(0L, r.repo.configEpoch.value)
+
+        r.settings.setListenBrainzUsername("listener")
+        runCurrent()
+
+        assertEquals(listOf("listenbrainz"), source.asked)
+        assertEquals(listOf("From LB"), r.names())
+        assertNull(r.repo.page.value.error)
+        assertTrue(r.repo.configEpoch.value > 0L)
+    }
+
+    @Test
+    fun `runtimeConfigChanges ignores pre-load emissions and reloads after initial load`() = runTest {
+        var ready = false
+        val runtimeFlow = kotlinx.coroutines.flow.MutableStateFlow("v1")
+        val source = FakeSource(listOf(LISTENBRAINZ, am))
+        source.answer("listenbrainz", { songs(song("From LB")) })
+        source.answer("applemusic", { songs(song("From AM")) })
+        val r = rig(
+            source = source,
+            isOn = { it.id != "applemusic" || ready },
+            runtimeConfigChanges = runtimeFlow,
+        )
+
+        runtimeFlow.value = "v2"
+        runCurrent()
+        assertTrue(source.asked.isEmpty())
+        assertEquals(0L, r.repo.configEpoch.value)
+
+        r.repo.load()
+        runCurrent()
+        assertEquals(listOf("listenbrainz"), source.asked)
+
+        ready = true
+        runtimeFlow.value = "v3"
+        runCurrent()
+        assertEquals(listOf("listenbrainz", "applemusic"), source.asked)
+        assertEquals(listOf("From AM", "From LB"), r.names())
+        assertTrue(r.repo.configEpoch.value > 0L)
+    }
+
+    @Test
+    fun `adding or changing an AI provider key resets retry latch and reloads Shuffleupagus`() = runTest {
+        val source = FakeSource(listOf(LASTFM, LISTENBRAINZ))
+        source.answer("listenbrainz", { songs(song("From LB")) })
+        val picks = FakePicks(
+            hasProvider = false,
+            next = { AiRecommendations(listOf(AiAlbumSuggestion("Moon Safari", "Air", reason = "Dreamy")), emptyList()) },
+        )
+        val r = rig(source, picks = picks)
+
+        r.repo.load()
+        runCurrent()
+        assertEquals(0, picks.loads)
+
+        picks.hasProvider = true
+        r.settings.setAiProviderApiKey("chatgpt", "sk-first")
+        runCurrent()
+        assertEquals(1, picks.loads)
+
+        // Changing key inside AI_RETRY_MS still resets the retry latch when uncached.
+        picks.picks = null
+        r.settings.setAiProviderApiKey("chatgpt", "sk-second")
+        runCurrent()
+        assertEquals(2, picks.loads)
+    }
+
+    @Test
+    fun `warmRecommendationsAndHome runs ensurePlugins before recommendations and starts home work`() = runTest {
+        val events = mutableListOf<String>()
+        warmRecommendationsAndHome(
+            background = backgroundScope,
+            ensurePlugins = { events += "plugins" },
+            loadMixes = { events += "mixes:$it" },
+            loadRecommendations = { events += "recs:$it" },
+            loadHomeFeeds = { events += "feeds" },
+            refreshFriends = { events += "friends" },
+        )
+        runCurrent()
+
+        assertTrue("plugins" in events)
+        assertTrue("recs:false" in events)
+        assertTrue("mixes:false" in events)
+        assertTrue("feeds" in events)
+        assertTrue("friends" in events)
+        assertTrue(events.indexOf("plugins") < events.indexOf("recs:false"))
+        assertTrue(events.indexOf("plugins") < events.indexOf("mixes:false"))
+    }
+
+    @Test
+    fun `recommendationRuntimeConfigChanges ignores signed-out and failed status entries`() = runTest {
+        val plugins = kotlinx.coroutines.flow.MutableStateFlow(listOf("listenbrainz" to "1.0"))
+        val revisions = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        val statuses = kotlinx.coroutines.flow.MutableStateFlow<Map<String, PluginStatusEntry>>(emptyMap())
+        val emissions = mutableListOf<Triple<List<Pair<String, String?>>, Long, Map<String, String?>>>()
+
+        val collector = launch {
+            recommendationRuntimeConfigChanges(plugins, revisions, statuses).collect { emissions += it }
+        }
+        runCurrent()
+        assertEquals(1, emissions.size)
+
+        // Cold-start reads for signed-out or failed plugins should not churn config changes.
+        statuses.value = mapOf(
+            "amazonmusic" to PluginStatusEntry(signedIn = false),
+            "spotify" to PluginStatusEntry.READ_FAILED,
+        )
+        runCurrent()
+        assertEquals(1, emissions.size)
+
+        // Signing in emits; adding another failed entry does not; upgrading planKey emits.
+        val purchasesLimit = PlaybackLimit(blocked = false, planKey = "purchases", ownedOnly = true)
+        statuses.value = mapOf(
+            "amazonmusic" to PluginStatusEntry(signedIn = true, playbackLimit = purchasesLimit),
+        )
+        runCurrent()
+        assertEquals(2, emissions.size)
+        assertEquals(mapOf("amazonmusic" to "purchases"), emissions.last().third)
+
+        statuses.value = mapOf(
+            "amazonmusic" to PluginStatusEntry(signedIn = true, playbackLimit = purchasesLimit),
+            "spotify" to PluginStatusEntry.READ_FAILED,
+        )
+        runCurrent()
+        assertEquals(2, emissions.size)
+
+        statuses.value = mapOf(
+            "amazonmusic" to PluginStatusEntry(signedIn = true, playbackLimit = null),
+        )
+        runCurrent()
+        assertEquals(3, emissions.size)
+
+        revisions.value = 1L
+        runCurrent()
+        assertEquals(4, emissions.size)
+
+        plugins.value = listOf("listenbrainz" to "1.0", "spotify" to "2.0")
+        runCurrent()
+        assertEquals(5, emissions.size)
+
+        collector.cancel()
     }
 }

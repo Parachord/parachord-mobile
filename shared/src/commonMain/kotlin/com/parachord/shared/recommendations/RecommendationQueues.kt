@@ -14,8 +14,11 @@ import com.parachord.shared.resolver.validateIsrc
 import io.ktor.http.encodeURLParameter
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -100,13 +103,19 @@ class WeeklyCovers(
     private val loadArtwork: suspend (playlistId: String) -> List<String?>,
 ) {
     private val mutex = Mutex()
-    private val flows = mutableMapOf<String, MutableStateFlow<List<String>>>()
+    private val flows = MutableStateFlow<Map<String, MutableStateFlow<List<String>>>>(emptyMap())
+    private val _updates = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** Playlist id emitted whenever a load finds covers for the first time. */
+    val updates: SharedFlow<String> get() = _updates
     /** Ids loading or loaded with covers. */
     private val started = mutableSetOf<String>()
 
     /** The playlist's covers (empty until they load); starts a load unless one ran and found covers. */
     fun covers(playlistId: String): StateFlow<List<String>> {
-        val flow = flows.getOrPut(playlistId) { MutableStateFlow(emptyList()) }
+        val existing = flows.value[playlistId]
+        val flow = existing ?: flows.updateAndGet { current ->
+            if (playlistId in current) current else current + (playlistId to MutableStateFlow(emptyList()))
+        }.getValue(playlistId)
         scope.launch {
             val go = mutex.withLock { started.add(playlistId) }
             if (!go) return@launch
@@ -120,6 +129,7 @@ class WeeklyCovers(
             }
             if (found.isEmpty()) mutex.withLock { started.remove(playlistId) }
             flow.value = found
+            if (found.isNotEmpty()) _updates.tryEmit(playlistId)
         }
         return flow
     }
