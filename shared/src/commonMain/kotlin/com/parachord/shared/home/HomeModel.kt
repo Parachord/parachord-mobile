@@ -112,13 +112,22 @@ sealed class JumpTile {
     }
 }
 
-/** The title a tile prints (desktop: "Recent Loves", the album, else the item's title). */
+/**
+ * The title a tile prints (desktop: "Recent Loves", the album, else the item's title).
+ * A ListenBrainz weekly playlist goes by its label, "Weekly Jams" or "Weekly Exploration",
+ * as desktop's tile does (its playlist ref's title), not by the queue's "This Week's
+ * Weekly Jams", which a tile cuts off after the week (#1030).
+ */
 fun jumpTileTitle(tile: JumpTile): String = when (tile) {
     is JumpTile.Playlist -> tile.playlist.name
     is JumpTile.Loves -> HomeCopy.RECENT_LOVES
     is JumpTile.Album -> tile.album.album
     is JumpTile.Mix -> tile.mix.title
-    is JumpTile.UnsavedPlaylist -> tile.context.name
+    is JumpTile.UnsavedPlaylist -> when (tile.context.type) {
+        WEEKLY_JAM_CONTEXT, WEEKLY_EXPLORATION_CONTEXT ->
+            com.parachord.shared.recommendations.weeklyQueueLabel(tile.context.type)
+        else -> tile.context.name
+    }
 }
 
 /** The candidate a tile stands for, for [isActiveContext]. */
