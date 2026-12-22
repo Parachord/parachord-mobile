@@ -69,10 +69,12 @@ class RecommendationsPageLoadTest {
         assertFalse(shouldWarmCarOnLibraryRoot(gearhead, gearhead, isRecent = true))
         assertTrue(shouldWarmCarOnLibraryRoot(gearhead, gearhead, isRecent = false))
 
-        assertFalse(shouldWarmCarOnGetChildren(own, own, isRecent = false))
-        assertFalse(shouldWarmCarOnGetChildren(null, own, isRecent = false))
-        assertFalse(shouldWarmCarOnGetChildren("com.android.car.media", own, isRecent = true))
-        assertTrue(shouldWarmCarOnGetChildren("com.android.car.media", own, isRecent = false))
-        assertTrue(shouldWarmCarOnGetChildren(gearhead, own, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren(own, gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren(null, gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren("com.android.systemui", gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren("com.google.android.googlequicksearchbox", gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren("com.android.car.media", gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren(gearhead, gearhead, isRecent = true))
+        assertTrue(shouldWarmCarOnGetChildren(gearhead, gearhead, isRecent = false))
     }
 }

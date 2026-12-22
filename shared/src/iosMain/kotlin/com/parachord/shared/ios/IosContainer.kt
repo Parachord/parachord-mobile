@@ -1779,8 +1779,8 @@ class IosContainer private constructor() {
         FlowWatcher(appScope).watch(friendsRepository.getAllFriends()) { onEach((it as? List<Friend>) ?: emptyList()) }
 
     // Refresh each friend's cached now-playing (mirrors Android's friend activity
-    // refresh on the Friends tab). Fire-and-forget; failures are swallowed in the repo.
-    fun refreshFriendsActivity() { appScope.launch { runCatching { friendsRepository.refreshAllActivity() } } }
+    // refresh on the Friends tab). User-triggered refreshes bypass the 30 s cooldown.
+    fun refreshFriendsActivity() { appScope.launch { runCatching { friendsRepository.refreshAllActivity(force = true) } } }
     @Throws(Throwable::class)
     suspend fun removeFriend(friendId: String) { friendsRepository.removeFriend(friendId) }
     @Throws(Throwable::class)

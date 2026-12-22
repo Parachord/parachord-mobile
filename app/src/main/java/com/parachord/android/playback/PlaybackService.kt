@@ -1152,7 +1152,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             if (com.parachord.shared.repository.shouldWarmCarOnGetChildren(
                     browser.packageName,
-                    packageName,
+                    CarConnections.ANDROID_AUTO_PACKAGE,
                     params?.isRecent == true,
                 )
             ) {

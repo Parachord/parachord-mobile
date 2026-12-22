@@ -89,7 +89,7 @@ suspend fun warmRecommendationsAndHome(
 /**
  * Pure car/headless warm-up predicates shared so phone-only `PlaybackService`
  * launches do not trigger [warmRecommendationsAndHome] unless Android Automotive
- * OS is present or an external/car media browser connects.
+ * OS is present or Android Auto connects or browses.
  */
 fun shouldWarmCarOnServiceCreate(isAutomotive: Boolean): Boolean = isAutomotive
 
@@ -106,6 +106,6 @@ fun shouldWarmCarOnLibraryRoot(
 
 fun shouldWarmCarOnGetChildren(
     browserPackage: String?,
-    ownPackage: String?,
+    androidAutoPackage: String,
     isRecent: Boolean,
-): Boolean = !isRecent && !browserPackage.isNullOrBlank() && browserPackage != ownPackage
+): Boolean = !isRecent && browserPackage == androidAutoPackage
