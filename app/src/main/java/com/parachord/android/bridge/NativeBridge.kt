@@ -70,8 +70,9 @@ class NativeBridge(
         httpClient.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .build()
     }
 

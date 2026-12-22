@@ -137,6 +137,15 @@ class PluginStreamStartException(
     /** What the person is told (the shared `checkPluginSettingsMessage`). */
     val userMessage: String,
     cause: Throwable? = null,
+    /**
+     * True when the failure is a plugin configuration/settings problem
+     * (missing config, plain HTTP URL) rather than a transient request/reachability failure.
+     */
+    val isSettingsError: Boolean = true,
+    /** How a non-settings failure should be classified (`NETWORK` when a request failed). */
+    val failureKind: com.parachord.shared.playback.StreamFailureKind =
+        if (isSettingsError) com.parachord.shared.playback.StreamFailureKind.AUTH
+        else com.parachord.shared.playback.StreamFailureKind.NETWORK,
 ) : Exception(userMessage, cause)
 
 /**

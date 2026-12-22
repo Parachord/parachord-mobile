@@ -58,20 +58,24 @@ class PluginStreamHandler(
         // the cache (keyed by title and artist only) when the row has none
         // ([playSourceFor]).
         val play = playSourceFor(track, resolver)
-            ?: throw PluginStreamStartException(settingsMessage)
+            ?: throw PluginStreamStartException(
+                settingsMessage,
+                isSettingsError = false,
+                failureKind = com.parachord.shared.playback.StreamFailureKind.OTHER,
+            )
         val trackId = play.trackId
         val source = play.fields
 
         // A failed getStreamUrl (the plugin threw, timed out) is a resolver
-        // that couldn't answer, not a settings problem: the generic
-        // start-failed message covers it.
+        // that couldn't answer, not a settings problem: falls back to another
+        // source, or stops with the start-failed message.
         val url = try {
             pluginManager.getStreamUrl(resolver, streamTrackJson(track, resolver, trackId, source))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "getStreamUrl($resolver) failed for '${track.title}': ${e.message}")
-            throw PluginStreamStartException(settingsMessage, e)
+            throw PluginStreamStartException(settingsMessage, e, isSettingsError = false)
         } ?: throw PluginStreamStartException(settingsMessage) // not configured
 
         // HTTPS-only for now (PluginStreamUrl.isPlayable is the single place a

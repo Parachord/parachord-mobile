@@ -198,6 +198,44 @@ class ResolverCoordinatorTest {
     }
 
     @Test
+    fun resolveRankedWithHints_andReport_forwardExcludeResolvers() = runTest {
+        val runtime = FakeRuntime(
+            nativeResolverIds = setOf("applemusic", "soundcloud"),
+            natives = mapOf(
+                "applemusic" to source("applemusic", matchedTitle = "Clover", matchedArtist = "Tundra 212"),
+                "soundcloud" to source("soundcloud", matchedTitle = "Clover", matchedArtist = "Tundra 212"),
+            ),
+            axes = mapOf("subsonic" to source("subsonic", matchedTitle = "Clover", matchedArtist = "Tundra 212")),
+        )
+        val coord = coordinator(
+            runtime,
+            plugins = listOf(plugin("subsonic")),
+            spotify = { source("spotify", matchedTitle = "Clover", matchedArtist = "Tundra 212") },
+        )
+
+        val ranked = coord.resolveRankedWithHints(
+            "Tundra 212 Clover",
+            targetTitle = "Clover",
+            targetArtist = "Tundra 212",
+            excludeResolvers = setOf("subsonic", "spotify"),
+        )
+        assertEquals(setOf("applemusic", "soundcloud"), ranked.map { it.resolver }.toSet())
+        assertFalse("subsonic" in runtime.askedAxe)
+
+        runtime.askedNative.clear()
+        runtime.askedAxe.clear()
+        val report = coord.resolveRankedWithHintsReport(
+            "Tundra 212 Clover",
+            targetTitle = "Clover",
+            targetArtist = "Tundra 212",
+            excludeResolvers = setOf("subsonic"),
+        )
+        assertFalse("subsonic" in runtime.askedAxe)
+        assertTrue("spotify" in report.sources.map { it.resolver })
+        assertTrue("applemusic" in report.sources.map { it.resolver })
+    }
+
+    @Test
     fun nativeIdNotInRuntimeSet_isNeverResolved() = runTest {
         // youtube is NOT in nativeResolverIds and has no resolve-capable plugin →
         // it must never be asked as native, and never appear in output.

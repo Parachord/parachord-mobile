@@ -45,11 +45,14 @@ class StaleStreamRulesTest {
         staleStreamSourceMessage("Subsonic"),
     )
 
-    @Test fun `an HTTP status names the failure kind — gone — auth — or none`() {
+    @Test fun `an HTTP status names the failure kind — gone — auth — network — or none`() {
         assertEquals(StreamFailureKind.GONE, streamFailureKindForStatus(404))
         assertEquals(StreamFailureKind.GONE, streamFailureKindForStatus(410))
         assertEquals(StreamFailureKind.AUTH, streamFailureKindForStatus(401))
         assertEquals(StreamFailureKind.AUTH, streamFailureKindForStatus(403))
+        assertEquals(StreamFailureKind.NETWORK, streamFailureKindForStatus(502))
+        assertEquals(StreamFailureKind.NETWORK, streamFailureKindForStatus(503))
+        assertEquals(StreamFailureKind.NETWORK, streamFailureKindForStatus(504))
         assertEquals(null, streamFailureKindForStatus(500))
         assertEquals(null, streamFailureKindForStatus(200))
         assertEquals(null, streamFailureKindForStatus(0))

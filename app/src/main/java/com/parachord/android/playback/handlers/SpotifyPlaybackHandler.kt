@@ -275,8 +275,9 @@ class SpotifyPlaybackHandler constructor(
         val uri = track.spotifyUri
         if (uri == null) {
             Log.w(TAG, "No spotifyUri on track '${track.title}'")
-            _playbackError.value = "No Spotify URI for '${track.title}'"
-            return
+            val msg = "No Spotify URI for '${track.title}'"
+            _playbackError.value = msg
+            throw PlaybackStartFailedException(msg)
         }
         Log.d(TAG, "play() via Web API for '${track.title}' uri=$uri")
         _playbackError.value = null // Clear any previous error
@@ -319,6 +320,7 @@ class SpotifyPlaybackHandler constructor(
             Log.d(TAG, "play() total flow took ${System.currentTimeMillis() - flowStart}ms")
         } else {
             Log.e(TAG, "Failed to play '${track.title}' (${System.currentTimeMillis() - flowStart}ms)")
+            throw PlaybackStartFailedException(_playbackError.value ?: "Spotify playback failed")
         }
     }
 

@@ -75,9 +75,13 @@ sealed class PluginStreamOutcome {
 
 /**
  * What to do with [reply] from [resolverId]'s plugin, named [serviceName].
- * [html5Stream]: the plugin plays only through `getStreamUrl` (Subsonic), so
- * every failure is its settings, desktop's "check its settings". Otherwise it's
- * a Widevine plugin's plain stream, whose failures map as the DRM path's do
+ * [html5Stream]: the plugin plays only through `getStreamUrl` (Subsonic). An
+ * answered `null` or non-playable URL is a configuration/settings problem
+ * (`Settings`, desktop's "check its settings"); a thrown/timed-out `getStreamUrl`
+ * call (`PluginStreamReply.Failed`, unless superseded) is a request/server
+ * failure (`StartFailed` with [unreachableStreamServerMessage]), so playback
+ * falls back to other sources before reporting it. Otherwise it's a Widevine
+ * plugin's plain stream, whose failures map as the DRM path's do
  * ([pluginDrmOutcome]); a `null` means it has no stream for this track (not a
  * purchase), a refused source.
  */
@@ -88,12 +92,23 @@ fun pluginStreamOutcome(
     html5Stream: Boolean,
 ): PluginStreamOutcome {
     if (html5Stream) {
-        val url = (reply as? PluginStreamReply.Answered)?.url
-        if (url != null && PluginStreamUrl.isPlayable(url)) return PluginStreamOutcome.Play(url)
-        if (reply is PluginStreamReply.Failed && reply.error.reason == PluginDrmContract.REASON_SUPERSEDED) {
-            return PluginStreamOutcome.Superseded
+        return when (reply) {
+            is PluginStreamReply.Answered -> {
+                val url = reply.url
+                if (url != null && PluginStreamUrl.isPlayable(url)) {
+                    PluginStreamOutcome.Play(url)
+                } else {
+                    PluginStreamOutcome.Settings(checkPluginSettingsMessage(resolverId))
+                }
+            }
+            is PluginStreamReply.Failed -> {
+                if (reply.error.reason == PluginDrmContract.REASON_SUPERSEDED) {
+                    PluginStreamOutcome.Superseded
+                } else {
+                    PluginStreamOutcome.StartFailed(unreachableStreamServerMessage(serviceName))
+                }
+            }
         }
-        return PluginStreamOutcome.Settings(checkPluginSettingsMessage(resolverId))
     }
     return when (reply) {
         is PluginStreamReply.Answered -> when {

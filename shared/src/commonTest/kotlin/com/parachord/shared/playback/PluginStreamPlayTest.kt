@@ -33,13 +33,21 @@ class PluginStreamPlayTest {
     }
 
     @Test
-    fun `an html5Stream plugin's failures are its settings`() {
+    fun `an html5Stream plugin separates settings errors from failed stream requests`() {
         assertEquals(PluginStreamOutcome.Play(url), pluginStreamOutcome(PluginStreamReply.Answered(url), "subsonic", "Subsonic", true))
         val settings = PluginStreamOutcome.Settings(checkPluginSettingsMessage("subsonic"))
         assertEquals(settings, pluginStreamOutcome(PluginStreamReply.Answered(null), "subsonic", "Subsonic", true))
-        assertEquals(settings, pluginStreamOutcome(PluginStreamReply.Failed(PluginDrmError()), "subsonic", "Subsonic", true))
         // A plain-http server: https only for now.
         assertEquals(settings, pluginStreamOutcome(PluginStreamReply.Answered("http://home:4533/rest/stream"), "subsonic", "Subsonic", true))
+        // Thrown/timed-out getStreamUrl falls back and reports unreachable server if exhausted.
+        assertEquals(
+            PluginStreamOutcome.StartFailed(unreachableStreamServerMessage("Subsonic")),
+            pluginStreamOutcome(PluginStreamReply.Failed(PluginDrmError()), "subsonic", "Subsonic", true),
+        )
+        assertEquals(
+            PluginStreamOutcome.Superseded,
+            pluginStreamOutcome(PluginStreamReply.Failed(PluginDrmError(reason = "superseded")), "subsonic", "Subsonic", true),
+        )
     }
 
     @Test

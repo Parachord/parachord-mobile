@@ -497,9 +497,9 @@ there**, so several gaps only surface on iOS:
 
 `QueuePlaybackCoordinator` moves the queue through one `advance(_ trigger: AdvanceTrigger)` that follows the shared `advanceAction` (`docs/agents/playback-and-handlers.md` → "Queue advance and repeat"). `skipNext` is `advance(.nextPressed)` and a track end is `advance(.trackEnded)`; Listen Along owns an ended track first, then a spinoff pool, then the queue and repeat mode decide. The Swift `RepeatMode` enum and `originalQueue` are gone: repeat is `QueuePlaybackCoordinator.repeatMode`, of the shared `RepeatMode` type; repeat all wraps the queue through `QueueManager.wrapToStart` (so added tracks come round), and Next on the last track wraps under repeat all. Only this queue's tracks wrap: history from before a Clear queue or a new queue (`setQueue` keeps it, and puts the track it replaced on top, #605) and spinoff pool tracks stay reachable by Previous and Next but never wrap (the shared `QueueManager` keeps each track's lap flag in history, Up Next and the current track). The coordinator only reports a pool track starting (`poolTrackStarting` → shared `QueueManager.poolTrackStarted(current:)`, from `advanceSpinoff` and `beginRadio`); the shared `QueueManager` keeps the seed in the lap and the pool tracks out (`docs/agents/playback-and-handlers.md` → "Queue advance and repeat"). Unlike Android, a radio link keeps the user's queue suspended under it, so the track that was playing is its seed and the queue resumes after the station. An unplayable last track wraps too, but only when a track has played (`.played`) since the queue was set, restored or last wrapped (`playedSinceWrap`), so a queue where nothing plays stops. At the end of the queue with repeat off the cleared track goes to history (`QueueManager.pushToHistory`), so Previous goes back to it. During Listen Along the session takes the end of its own song first (`onTrackFinished`), so repeat never replays or wraps it, and repeat can't be changed (`repeatAllowed`). Don't add a Swift-side copy of any of this.
 
-A track with nothing resolved yet (no cache entry, or an empty one) plays at once from the Spotify / Apple Music IDs it carries when `IosContainer.storedIdRoute` gives sources (the shared `SourceReselection` rule, as Android's cold start, #452 / #587; empty when a service the user ranks above those IDs could play, `storedIdPlaysAtOnce`), and `IosTrackResolverCache.resolve` fills the cache in the background; otherwise `playTrack` waits for `resolveSourcesReport` as before. The Now Playing deck (`availableResolvers`) and a forced pick use `SourceReselection.switchableSources` / `sourceForSwitch`: sources that can play, one per resolver, in the user's order. A track that started from a local file with no other source asks the resolvers once per session (`IosTrackResolverCache.fillLocalPlay`, from `playTrack`'s `.played` branch, the shared `LocalPlayFill`, #769), so the deck can offer what they find; the background sweep still skips local files.
+A track with nothing resolved yet (no cache entry, or an empty one — or after filtering out resolvers in `excludingResolvers` from pre-play failures) plays at once from the Spotify / Apple Music IDs it carries when `IosContainer.storedIdRoute` gives eligible sources (the shared `SourceReselection` rule, as Android's cold start, #452 / #587; empty when a service the user ranks above those IDs could play, `storedIdPlaysAtOnce`), and `IosTrackResolverCache.resolve` fills the cache in the background; otherwise `playTrack` waits for `resolveSourcesReportExcluding` (passing `excludingResolvers`) as before. The Now Playing deck (`availableResolvers`) and a forced pick use `SourceReselection.switchableSources` / `sourceForSwitch`: sources that can play, one per resolver, in the user's order. A track that started from a local file with no other source asks the resolvers once per session (`IosTrackResolverCache.fillLocalPlay`, from `playTrack`'s `.played` branch, the shared `LocalPlayFill`, #769), so the deck can offer what they find; the background sweep still skips local files.
 
-A track with no playable source follows the shared rule, as on Android (`docs/agents/playback-and-handlers.md` → "Queue advance and repeat" → "A track with no source: one rule on both apps"): `playTrack`'s `.noPlayableSource` branch asks `noSourceFailure` (offline, or the play-time resolve couldn't answer, #566: `resolveSourcesReport`), then, after the iOS-only cases (Listen Along, Apple Music not authorized, Spotify or an embed tapped in the car), the shared `unplayableTrackOutcome`, which decides stop or skip, the message and the car's stop (`UnplayableTrackOutcome.Stop` / `.Skip`). A tapped track with no source stops for Play with `PLAY_NO_SOURCE_MESSAGE`; during an advance or a spinoff it skips through `advance(.skippedUnplayable)`. `START_FAILED` stops on the track with `PLAY_START_FAILED_MESSAGE`, advancing or not. Previous on a track no engine holds measures from its slot (`positionForPrevious`) and past 3 s restarts it without playing (`restartedFromTop`); see "Now Playing and remote commands" → "Play on a track no engine holds starts it".
+A track with no playable source or an exhausted pre-play source failure follows the shared rule, as on Android (`docs/agents/playback-and-handlers.md` → "Queue advance and repeat" → "A track with no source: one rule on both apps" and "Pre-play terminal source fallback and fast fail"): `playTrack`'s `.noPlayableSource` branch first runs one live re-resolve excluding all accumulated failed resolvers (`PlaybackRouter.onSourceTriedFailure` + `excludingResolvers`) when cached sources failed pre-play online; if nothing plays, it asks `noSourceFailure` or `terminalSourceFailure` (offline, settings errors, or resolvers that couldn't answer record `START_FAILED`; online exhausted pre-play failures record `SOURCE_FAILED`), then, after the iOS-only cases (Listen Along, Apple Music not authorized, Spotify or an embed tapped in the car), the shared `unplayableTrackOutcome`, which decides stop or skip, the message (`unreachableStreamServerMessage` / `checkPluginSettingsMessage` / `PLAY_START_FAILED_MESSAGE` / `PLAY_NO_SOURCE_MESSAGE`) and the car's stop (`UnplayableTrackOutcome.Stop` / `.Skip`). A tapped track with no source or an exhausted pre-play failure stops for Play; during an advance or a spinoff, online `NO_SOURCE`, `EMBED_REFUSED`, and `SOURCE_FAILED` skip through `advance(.skippedUnplayable)`. `START_FAILED` stops on the track, advancing or not. Previous on a track no engine holds measures from its slot (`positionForPrevious`) and past 3 s restarts it without playing (`restartedFromTop`); see "Now Playing and remote commands" → "Play on a track no engine holds starts it".
 
 ### Spinoff + Listen Along on iOS — coordinator-level, not a queue swap
 
@@ -1426,12 +1426,10 @@ reports play, pause, seek and a known duration through `onNowPlayingChanged`.
   `PlaybackRouter.avLoadTag` on the routed path), a failure from an earlier play
   is ignored, and the player reports only for the item still loaded. Without
   this, a slow URL that failed while the next track resolved left a slot on the
-  next track, and Pause then restarted it. Before it started (a dead link, a URL
-  that isn't media) it stops on the track at the position that play aimed for,
-  advancing or not; a URL that fails as it loads (`avFailedLoad`) isn't then
-  taken as played by the routed path. After it started it stops on the track
-  and Play resumes where it stopped, under the 5 s / 10 s rule. A play that
-  starts clears any slot left on its track. Both show `PLAY_START_FAILED_MESSAGE`. Airplane Mode was
+  next track, and Pause then restarted it. `startAVPlaybackWhenReady(tag:)` also bounds hung `.loading` items to ~8.1 s via `IosAVPlayer.failStalledLoad(tag:)` (`NETWORK`). Before an item started (a dead link, a hung/unreachable server, a broken file, except on a manual `deckSwitch` or 401/403 settings refusal), `avPlaybackFailed` falls through via `playTrack(..., excludingResolvers: ..., fallbackContext: ...)` to the next cached source or a live re-resolve excluding failed resolvers; if nothing else plays, `.noPlayableSource` skips while advancing online (`SOURCE_FAILED`) or stops on the track at the aimed-for position with `unreachableStreamServerMessage` / `PLAY_START_FAILED_MESSAGE`; a URL that fails as it loads (`avFailedLoad`) isn't then
+  taken as played by the routed path (unless superseded by a fallback `playTrack`). After it started it stops on the track
+  and Play resumes where it stopped, under the 5 s / 10 s rule, with `PLAY_START_FAILED_MESSAGE`. A play that
+  starts clears any slot left on its track. Airplane Mode was
   checked on an iPad for an earlier version of this (Bandcamp and SoundCloud
   sources: a tapped track and Next each stopped on their track, and Play
   started it once the network was back). The Apple Music `.failed` path, and
@@ -1750,8 +1748,7 @@ shared; iOS supplies AVPlayer and the sheet.
   or a Widevine plug-in that also implements `getStreamUrl` (iOS has no
   Widevine engine). `IosContainer.pluginStream` asks the plug-in at play time
   (`PluginManager.requestStreamUrl`, the unique-key poll) and answers an
-  `IosPluginStream`: `play` with the URL, `settings` / `startFailed` (stop on
-  the track for Play with its message; `EmbedRefusal.startFailedMessage`), or
+  `IosPluginStream`: `play` with the URL, `settings` (stops immediately without fallback with `checkPluginSettingsMessage`; `PlaybackRouter.playPluginStream` returns `.stop`), `startFailed` (falls through to other sources / live re-resolve excluding failed resolvers, stopping with `EmbedRefusal.startFailedMessage` or auto-skipping when advancing if nothing else plays), or
   `refused` (another source, else the plug-in's words; `refusedMessage`), or
   `notSignedIn`, which the router's `signInFirst(resolver, hasOther)` turns
   into the sign-in prompt when the shared `PluginSignInPrompt` would ask
@@ -1775,25 +1772,24 @@ shared; iOS supplies AVPlayer and the sheet.
 - **Failures.** A 401/403 recorded for the failed item
   (`IosAVPlayer.failedHttpStatus`, which for a plain URL only the stream
   cache's loader fills in) for an html5Stream plug-in shows
-  `checkPluginSettingsMessage`; other AVPlayer failures follow the usual
-  `avPlaybackFailed` rules.
+  `checkPluginSettingsMessage` without falling through; `pluginFetchSession` bounds `fetch` calls to 8 s request / 12 s resource and `startAVPlaybackWhenReady` bounds stalled `AVPlayerItem` loads to ~8.1 s (`failStalledLoad`), so unreachable servers fall through to other sources via `avPlaybackFailed` (`NETWORK` / `502`/`503`/`504`) and `PlaybackRouter.onSourceTriedFailure`.
 - **A dead id heals (#980).** `IosContainer.pluginStream` probes the URL
   before it plays (html5Stream only) and re-asks the plug-in once per track
   and plug-in (`docs/agents/playback-and-handlers.md` → "A dead stream source
   heals"). `avPlaybackFailed` (item not started) maps the error with
   `iosStreamFailureKind` (an HTTP status through the shared
   `streamFailureKindForStatus`): `NSURLErrorDomain -1100` is gone, and so is
-  CoreMedia's -12938 under it, AVFoundation
+  CoreMedia's -12938 under it, 502/503/504 are network (skipping stale recovery and falling through directly), AVFoundation
   -11828 / -11829 is not audio, and -11850 is not audio when no status is
   known; with no stream cache a 403 looks like a 200 XML body and re-asks once.
   A recovery saves through `setStaleSourceSaver(cache:, currentTrack:)`
   (shared `RecoveredSourceSaver`: `IosTrackResolverCache.replace`, the rows,
   the queue, then the current track; `ContentView` then calls `syncSnapshot()`
-  so Up Next and the persisted queue pick up the healed copies). The re-ask
+  so Up Next and the persisted queue pick up the healed copies). `recoverStaleStream` runs only when online for `NOT_AUDIO` / `GONE`, and carries forward `excludingResolvers` / `didLiveResolve` / `liveResolvedSources` / `fallbackContext` if recovery finds nothing. The re-ask
   finishes and saves even if the play moved on meanwhile. The attempt lasts
   for the life of the app process. `playPluginStream` returns `.next` for a
   dead source with nothing new, so the router tries the next ranked source
-  with no notice; the stale message shows only when none is left. AVPlayer
+  with no notice; the stale message shows only when none is left (and a live re-resolve excluding failed resolvers ran if needed). AVPlayer
   reaching playing clears the track's attempt. A failed deck switch keeps the playback, as for
   every source.
 - **Settings.** A plug-in whose fields the app doesn't set up itself

@@ -4607,6 +4607,18 @@ class IosContainer private constructor() {
     fun staleSourceMessage(resolverId: String): String =
         com.parachord.shared.playback.staleStreamSourceMessage(pluginName(resolverId))
 
+    /** The user-facing stop message for a pre-play terminal source failure on [resolverId]. */
+    fun terminalSourceMessage(resolverId: String?, online: Boolean, failureKind: String): String {
+        val kind = runCatching { com.parachord.shared.playback.StreamFailureKind.valueOf(failureKind) }
+            .getOrDefault(com.parachord.shared.playback.StreamFailureKind.OTHER)
+        return com.parachord.shared.playback.terminalSourceFailureMessage(
+            online = online,
+            isHtml5Stream = resolverId != null && isHtml5StreamResolver(resolverId),
+            kind = kind,
+            serviceName = resolverId?.let(::pluginName).orEmpty(),
+        )
+    }
+
     /** Whether [resolverId]'s plug-in declares `html5Stream` (its stream's 401/403 is a settings problem). */
     fun isHtml5StreamResolver(resolverId: String): Boolean = pluginManager.html5StreamPlugin(resolverId) != null
 
@@ -5381,11 +5393,30 @@ class IosContainer private constructor() {
         appleMusicId: String?,
         targetIsrc: String?,
         targetMbid: String?,
+    ): com.parachord.shared.resolver.ResolveReport = resolveSourcesReportExcluding(
+        artist, title, album, spotifyId, appleMusicId, targetIsrc, targetMbid, emptySet(),
+    )
+
+    /**
+     * Like [resolveSourcesReport], skipping resolvers in [excludeResolvers]
+     * (used during pre-play source fallback so already-failed resolvers are not
+     * re-asked and other active resolvers can answer).
+     */
+    @Throws(Throwable::class)
+    suspend fun resolveSourcesReportExcluding(
+        artist: String,
+        title: String,
+        album: String?,
+        spotifyId: String?,
+        appleMusicId: String?,
+        targetIsrc: String?,
+        targetMbid: String?,
+        excludeResolvers: Set<String>,
     ): com.parachord.shared.resolver.ResolveReport =
         resolverCoordinator.resolveSourcesReport(
             artist, title, album, spotifyId,
             appleMusicId?.takeIf { !settingsStore.getAppleMusicUserToken().isNullOrBlank() },
-            targetIsrc, targetMbid,
+            targetIsrc, targetMbid, excludeResolvers,
         )
 
     /**
