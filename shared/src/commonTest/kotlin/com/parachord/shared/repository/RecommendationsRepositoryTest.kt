@@ -4,6 +4,7 @@ import com.parachord.shared.ai.AiAlbumSuggestion
 import com.parachord.shared.ai.AiArtistSuggestion
 import com.parachord.shared.ai.AiRecommendations
 import com.parachord.shared.home.PlaybackLimit
+import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.plugin.PluginNotReadyException
 import com.parachord.shared.plugin.PluginStatusEntry
 import com.parachord.shared.recommendations.FriendExclusions
@@ -991,13 +992,21 @@ class RecommendationsRepositoryTest {
 
     @Test
     fun `recommendationRuntimeConfigChanges ignores signed-out and failed status entries`() = runTest {
-        val plugins = kotlinx.coroutines.flow.MutableStateFlow(listOf("listenbrainz" to "1.0"))
+        val lb = PluginManager.PluginInfo(id = "listenbrainz", name = "ListenBrainz", version = "1.0", type = "meta-service")
+        val amazon = PluginManager.PluginInfo(id = "amazonmusic", name = "Amazon Music", version = "1.0", type = "resolver")
+        val spotify = PluginManager.PluginInfo(id = "spotify", name = "Spotify", version = "2.0", type = "resolver")
+        val customLlm = PluginManager.PluginInfo(
+            id = "customllm", name = "Custom LLM", version = "1.0", type = "meta-service",
+            capabilities = mapOf("chat" to true),
+        )
+        val plugins = kotlinx.coroutines.flow.MutableStateFlow(listOf(lb))
         val revisions = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        val aiRevisions = kotlinx.coroutines.flow.MutableStateFlow(0L)
         val statuses = kotlinx.coroutines.flow.MutableStateFlow<Map<String, PluginStatusEntry>>(emptyMap())
-        val emissions = mutableListOf<Triple<List<Pair<String, String?>>, Long, Map<String, String?>>>()
+        val emissions = mutableListOf<RecommendationRuntimeConfig>()
 
         val collector = launch {
-            recommendationRuntimeConfigChanges(plugins, revisions, statuses).collect { emissions += it }
+            recommendationRuntimeConfigChanges(plugins, revisions, aiRevisions, statuses).collect { emissions += it }
         }
         runCurrent()
         assertEquals(1, emissions.size)
@@ -1011,13 +1020,15 @@ class RecommendationsRepositoryTest {
         assertEquals(1, emissions.size)
 
         // Signing in emits; adding another failed entry does not; upgrading planKey emits.
+        // Non-AI sign-in stays out of ai.aiSignedInPlans.
         val purchasesLimit = PlaybackLimit(blocked = false, planKey = "purchases", ownedOnly = true)
         statuses.value = mapOf(
             "amazonmusic" to PluginStatusEntry(signedIn = true, playbackLimit = purchasesLimit),
         )
         runCurrent()
         assertEquals(2, emissions.size)
-        assertEquals(mapOf("amazonmusic" to "purchases"), emissions.last().third)
+        assertEquals(mapOf("amazonmusic" to "purchases"), emissions.last().signedInPlans)
+        assertEquals(emptyMap<String, String?>(), emissions.last().ai.aiSignedInPlans)
 
         statuses.value = mapOf(
             "amazonmusic" to PluginStatusEntry(signedIn = true, playbackLimit = purchasesLimit),
@@ -1035,11 +1046,86 @@ class RecommendationsRepositoryTest {
         revisions.value = 1L
         runCurrent()
         assertEquals(4, emissions.size)
+        assertEquals(0L, emissions.last().ai.aiConfigRevision)
 
-        plugins.value = listOf("listenbrainz" to "1.0", "spotify" to "2.0")
+        aiRevisions.value = 1L
         runCurrent()
         assertEquals(5, emissions.size)
+        assertEquals(1L, emissions.last().ai.aiConfigRevision)
+
+        plugins.value = listOf(lb, amazon, spotify, customLlm)
+        runCurrent()
+        assertEquals(6, emissions.size)
+        assertEquals(listOf("customllm" to "1.0"), emissions.last().ai.aiPlugins)
 
         collector.cancel()
+    }
+
+    @Test
+    fun `non-AI runtime config changes reload providers without resetting Shuffleupagus retry latch`() = runTest {
+        val chatGpt = PluginManager.PluginInfo(
+            id = "chatgpt", name = "ChatGPT", version = "1.0", type = "meta-service",
+            capabilities = mapOf("chat" to true),
+        )
+        val plugins = kotlinx.coroutines.flow.MutableStateFlow<List<PluginManager.PluginInfo>>(emptyList())
+        val revisions = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        val aiRevisions = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        val statuses = kotlinx.coroutines.flow.MutableStateFlow<Map<String, PluginStatusEntry>>(emptyMap())
+
+        var amReady = false
+        val source = FakeSource(listOf(LISTENBRAINZ, am))
+        source.answer("listenbrainz", { songs(song("From LB")) })
+        source.answer("applemusic", { songs(song("From AM")) })
+        val picks = FakePicks(
+            hasProvider = true,
+            next = { throw IllegalStateException("AI down") },
+        )
+        val runtimeFlow = recommendationRuntimeConfigChanges(plugins, revisions, aiRevisions, statuses)
+        val r = rig(
+            source = source,
+            picks = picks,
+            isOn = { it.id != "applemusic" || amReady },
+            runtimeConfigChanges = runtimeFlow,
+        )
+
+        // Initial load asks Shuffleupagus (native key) once and sets lastAiAttemptMs.
+        r.repo.load()
+        runCurrent()
+        assertEquals(1, picks.loads)
+        assertEquals(listOf("listenbrainz"), source.asked)
+        assertEquals(0L, r.repo.configEpoch.value)
+
+        // Cold-start plugin loading finishes shortly after: bumps configEpoch and reloads providers,
+        // but must NOT clear lastAiAttemptMs or bypass AI_RETRY_MS.
+        plugins.value = listOf(chatGpt)
+        runCurrent()
+        assertEquals(1, picks.loads)
+        assertEquals(1L, r.repo.configEpoch.value)
+
+        // Non-AI plugin config save bumps configEpoch but leaves Shuffleupagus retry latch intact.
+        revisions.value = 1L
+        runCurrent()
+        assertEquals(1, picks.loads)
+        assertEquals(2L, r.repo.configEpoch.value)
+
+        // Non-AI sign-in reloads newly ready providers without retrying failing Shuffleupagus.
+        amReady = true
+        statuses.value = mapOf("amazonmusic" to PluginStatusEntry(signedIn = true))
+        runCurrent()
+        assertEquals(1, picks.loads)
+        assertEquals(3L, r.repo.configEpoch.value)
+        assertEquals(listOf("listenbrainz", "applemusic"), source.asked)
+
+        // An AI plugin config/switch bump resets the latch and retries Shuffleupagus.
+        aiRevisions.value = 1L
+        runCurrent()
+        assertEquals(2, picks.loads)
+        assertEquals(4L, r.repo.configEpoch.value)
+
+        // Updating an already-loaded AI plugin also resets the latch and retries Shuffleupagus.
+        plugins.value = listOf(chatGpt.copy(version = "1.1"))
+        runCurrent()
+        assertEquals(3, picks.loads)
+        assertEquals(5L, r.repo.configEpoch.value)
     }
 }

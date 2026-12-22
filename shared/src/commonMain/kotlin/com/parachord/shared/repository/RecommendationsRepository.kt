@@ -1,8 +1,10 @@
 package com.parachord.shared.repository
 
+import com.parachord.shared.ai.AiPluginProviders
 import com.parachord.shared.home.HomeRecsLoad
 import com.parachord.shared.platform.Log
 import com.parachord.shared.platform.currentTimeMillis
+import com.parachord.shared.plugin.PluginFields
 import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.plugin.PluginNotReadyException
 import com.parachord.shared.plugin.PluginStatusEntry
@@ -185,7 +187,6 @@ class RecommendationsRepository(
     /** When Shuffleupagus was last asked; a non-forced load doesn't ask again within [AI_RETRY_MS]. */
     private var lastAiAttemptMs: Long? = null
     private var hasAttemptedLoad = false
-    private var settingsConfigSeq = 0L
     private var lastSettingsSignature: SettingsConfigSignature? = null
     private var lastRuntimeConfig: Any? = UNINITIALIZED_RUNTIME
     /**
@@ -317,7 +318,6 @@ class RecommendationsRepository(
         val (reload, aiChanged) = mutex.withLock {
             val prev = lastSettingsSignature
             lastSettingsSignature = sig
-            settingsConfigSeq++
             if (!hasAttemptedLoad) return
             if (prev == null || prev == sig) return
             val aiDiffers = prev.ai != sig.ai
@@ -339,18 +339,25 @@ class RecommendationsRepository(
     }
 
     private suspend fun onRuntimeConfigChanged(value: Any?) {
-        val reload = mutex.withLock {
+        val (reload, aiChanged) = mutex.withLock {
             val prev = lastRuntimeConfig
             lastRuntimeConfig = value
             if (!hasAttemptedLoad) return
             if (prev === UNINITIALIZED_RUNTIME || prev == value) return
+            val aiReset = prev is RecommendationRuntimeConfig && value is RecommendationRuntimeConfig && (
+                prev.ai.aiConfigRevision != value.ai.aiConfigRevision ||
+                    prev.ai.aiSignedInPlans != value.ai.aiSignedInPlans ||
+                    (prev.ai.aiPlugins.isNotEmpty() && prev.ai.aiPlugins != value.ai.aiPlugins)
+                )
+            val aiInitialLoad = prev is RecommendationRuntimeConfig && value is RecommendationRuntimeConfig &&
+                lastAiAttemptMs == null && prev.ai.aiPlugins.isEmpty() && value.ai.aiPlugins.isNotEmpty()
+            if (aiReset) lastAiAttemptMs = null
             quiet.clear()
-            lastAiAttemptMs = null
-            true
+            true to (aiReset || aiInitialLoad)
         }
         if (reload) {
             _configEpoch.update { it + 1L }
-            maybeLoadShuffleupagus(force = false)
+            if (aiChanged) maybeLoadShuffleupagus(force = false)
             try {
                 loadProviders(force = false, join = false)
             } catch (e: CancellationException) {
@@ -472,28 +479,9 @@ class RecommendationsRepository(
 
     private suspend fun runLoad(force: Boolean): LoadOutcome {
         ensureDiskLoaded()
-        var seqBefore = mutex.withLock { settingsConfigSeq }
-        var lastFm = settingsStore.getLastFmUsername()?.takeIf { it.isNotBlank() }
-        var listenBrainz = settingsStore.getListenBrainzUsername()?.takeIf { it.isNotBlank() }
-        var settingsSig = readSettingsConfigSignature(lastFm, listenBrainz)
-        var retries = 0
-        while (retries < 3) {
-            val accepted = mutex.withLock {
-                if (seqBefore == settingsConfigSeq) {
-                    hasAttemptedLoad = true
-                    lastSettingsSignature = settingsSig
-                    true
-                } else {
-                    seqBefore = settingsConfigSeq
-                    false
-                }
-            }
-            if (accepted) break
-            retries++
-            lastFm = settingsStore.getLastFmUsername()?.takeIf { it.isNotBlank() }
-            listenBrainz = settingsStore.getListenBrainzUsername()?.takeIf { it.isNotBlank() }
-            settingsSig = readSettingsConfigSignature(lastFm, listenBrainz)
-        }
+        val lastFm = settingsStore.getLastFmUsername()?.takeIf { it.isNotBlank() }
+        val listenBrainz = settingsStore.getListenBrainzUsername()?.takeIf { it.isNotBlank() }
+        val settingsSig = readSettingsConfigSignature(lastFm, listenBrainz)
         mutex.withLock {
             hasAttemptedLoad = true
             if (lastSettingsSignature == null) lastSettingsSignature = settingsSig
@@ -953,6 +941,29 @@ class RecommendationsRepository(
 }
 
 /**
+ * Subset of runtime configuration relevant only to AI / Shuffleupagus plugins
+ * (loaded AI `.axe` plugins, their config/switch revision, and their sign-in /
+ * plan status).
+ */
+data class AiRuntimeConfig(
+    val aiPlugins: List<Pair<String, String?>>,
+    val aiConfigRevision: Long,
+    val aiSignedInPlans: Map<String, String?>,
+)
+
+/**
+ * Non-SettingsStore runtime configuration observed by [RecommendationsRepository].
+ * Keeps general plugin / sign-in changes separate from [ai] changes so non-AI
+ * updates don't clear Shuffleupagus's retry latch.
+ */
+data class RecommendationRuntimeConfig(
+    val plugins: List<Pair<String, String?>>,
+    val configRevision: Long,
+    val signedInPlans: Map<String, String?>,
+    val ai: AiRuntimeConfig,
+)
+
+/**
  * Non-SettingsStore changes that decide which recommendation providers and AI
  * plugins are configured/ready (loaded `.axe` plugins, generic `.axe` settings
  * or switches, and plugin sign-in / plan status). Passed by both Android and
@@ -962,25 +973,47 @@ fun recommendationRuntimeConfigChanges(
     pluginManager: PluginManager,
     pluginUserConfig: PluginUserConfig,
     pluginStatusStore: PluginStatusStore,
-): Flow<Triple<List<Pair<String, String?>>, Long, Map<String, String?>>> =
+): Flow<RecommendationRuntimeConfig> =
     recommendationRuntimeConfigChanges(
-        pluginVersions = pluginManager.plugins.map { list -> list.map { it.id to it.version } },
+        plugins = pluginManager.plugins,
         configRevisions = pluginUserConfig.revision,
+        aiConfigRevisions = pluginUserConfig.aiRevision,
         statuses = pluginStatusStore.statuses,
     )
 
 internal fun recommendationRuntimeConfigChanges(
-    pluginVersions: Flow<List<Pair<String, String?>>>,
+    plugins: Flow<List<PluginManager.PluginInfo>>,
     configRevisions: Flow<Long>,
+    aiConfigRevisions: Flow<Long>,
     statuses: Flow<Map<String, PluginStatusEntry>>,
-): Flow<Triple<List<Pair<String, String?>>, Long, Map<String, String?>>> = combine(
-    pluginVersions.distinctUntilChanged(),
-    configRevisions.distinctUntilChanged(),
-    statuses.map { entries ->
+): Flow<RecommendationRuntimeConfig> {
+    val pluginSnapshot = plugins.map { list ->
+        list.map { it.id to it.version } to
+            list.filter { PluginFields.isAiService(it) }.map { it.id to it.version }
+    }.distinctUntilChanged()
+    val signedIn = statuses.map { entries ->
         entries.filterValues { it.signedIn == true && !it.readFailed }
             .mapValues { (_, entry) -> entry.playbackLimit?.planKey }
-    }.distinctUntilChanged(),
-) { plugins, revision, signedInPlans -> Triple(plugins, revision, signedInPlans) }.distinctUntilChanged()
+    }.distinctUntilChanged()
+    return combine(
+        pluginSnapshot,
+        configRevisions.distinctUntilChanged(),
+        aiConfigRevisions.distinctUntilChanged(),
+        signedIn,
+    ) { (allPlugins, aiPlugins), revision, aiRevision, signedInPlans ->
+        val aiIds = aiPlugins.mapTo(HashSet()) { it.first } + AiPluginProviders.NATIVE_PROVIDER_IDS
+        RecommendationRuntimeConfig(
+            plugins = allPlugins,
+            configRevision = revision,
+            signedInPlans = signedInPlans,
+            ai = AiRuntimeConfig(
+                aiPlugins = aiPlugins,
+                aiConfigRevision = aiRevision,
+                aiSignedInPlans = signedInPlans.filterKeys { it in aiIds },
+            ),
+        )
+    }.distinctUntilChanged()
+}
 
 /** Content resolvers in the user's resolver order, then meta-services in their own order (desktop's `orderCatalogResolvers`). */
 internal fun orderRecommendationProviders(list: List<RecommendationProvider>, order: List<String>): List<RecommendationProvider> {

@@ -584,28 +584,15 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
             }
-            // Headless cold start (AAOS SETTINGS_ONLY, automotiveRelease, Android Auto):
-            // warm plugins, recommendations, history mixes, Home feeds, and friend activity
-            // without waiting for Home or Recommendations UI to mount.
-            com.parachord.shared.repository.warmRecommendationsAndHome(
-                background = serviceScope,
-                ensurePlugins = {
-                    pluginManager.ensureInitialized()
-                    serviceScope.launch {
-                        try {
-                            pluginSyncService.syncIfNeeded()
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Plugin sync failed (non-fatal): ${e.message}")
-                        }
-                    }
-                },
-                loadMixes = { mixes.load(it) },
-                loadRecommendations = { recs.load(it) },
-                loadHomeFeeds = { home.loadFeeds(force = false) },
-                refreshFriends = { friendsRepository.refreshAllActivity() },
+        }
+        // Plugins, Recommendations, mixes, feeds, and friend activity warm only
+        // when a car/headless session starts (AAOS in onCreate, Android Auto on
+        // connect/root, or an external browse) — never on phone-only launches.
+        if (com.parachord.shared.repository.shouldWarmCarOnServiceCreate(
+                packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE),
             )
+        ) {
+            ensureCarWarmStarted()
         }
 
         // Keep the heart and Spinoff in step with the playing track, the
@@ -735,6 +722,45 @@ class PlaybackService : MediaLibraryService() {
                         currentArtworkData = artworkData,
                     )
                 }
+        }
+    }
+
+    private val carWarmStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun ensureCarWarmStarted() {
+        if (!carWarmStarted.compareAndSet(false, true)) return
+        val recs: com.parachord.shared.repository.RecommendationsRepository = org.koin.java.KoinJavaComponent.get(
+            com.parachord.shared.repository.RecommendationsRepository::class.java,
+        )
+        val mixes: com.parachord.shared.repository.HistoryMixesRepository = org.koin.java.KoinJavaComponent.get(
+            com.parachord.shared.repository.HistoryMixesRepository::class.java,
+        )
+        val home: com.parachord.shared.home.HomeSources = org.koin.java.KoinJavaComponent.get(
+            com.parachord.shared.home.HomeSources::class.java,
+        )
+        serviceScope.launch {
+            // Headless cold start (AAOS SETTINGS_ONLY, automotiveRelease, Android Auto):
+            // warm plugins, recommendations, history mixes, Home feeds, and friend activity
+            // without waiting for Home or Recommendations UI to mount.
+            com.parachord.shared.repository.warmRecommendationsAndHome(
+                background = serviceScope,
+                ensurePlugins = {
+                    pluginManager.ensureInitialized()
+                    serviceScope.launch {
+                        try {
+                            pluginSyncService.syncIfNeeded()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Plugin sync failed (non-fatal): ${e.message}")
+                        }
+                    }
+                },
+                loadMixes = { mixes.load(it) },
+                loadRecommendations = { recs.load(it) },
+                loadHomeFeeds = { home.loadFeeds(force = false) },
+                refreshFriends = { friendsRepository.refreshAllActivity() },
+            )
         }
     }
 
@@ -998,6 +1024,13 @@ class PlaybackService : MediaLibraryService() {
             // Android Auto connecting: the controller's car rules
             // (CarUnplayableRun) apply while it stays connected.
             playbackController.carConnections.connected(controller.packageName, controller)
+            if (com.parachord.shared.repository.shouldWarmCarOnControllerConnect(
+                    controller.packageName,
+                    CarConnections.ANDROID_AUTO_PACKAGE,
+                )
+            ) {
+                ensureCarWarmStarted()
+            }
             val commands = EngineRepeatCommand.sessionCommandsFor(
                 controllerPackage = controller.packageName,
                 ownPackage = packageName,
@@ -1098,6 +1131,14 @@ class PlaybackService : MediaLibraryService() {
                 "Browse: root for ${browser.packageName}" +
                     (params?.let { " (recent=${it.isRecent}, offline=${it.isOffline}, suggested=${it.isSuggested})" } ?: ""),
             )
+            if (com.parachord.shared.repository.shouldWarmCarOnLibraryRoot(
+                    browser.packageName,
+                    CarConnections.ANDROID_AUTO_PACKAGE,
+                    params?.isRecent == true,
+                )
+            ) {
+                ensureCarWarmStarted()
+            }
             return Futures.immediateFuture(LibraryResult.ofItem(rootItem(), params))
         }
 
@@ -1109,6 +1150,14 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            if (com.parachord.shared.repository.shouldWarmCarOnGetChildren(
+                    browser.packageName,
+                    packageName,
+                    params?.isRecent == true,
+                )
+            ) {
+                ensureCarWarmStarted()
+            }
             return loadChildrenAsync(parentId, page, pageSize, params, browser.packageName)
         }
 

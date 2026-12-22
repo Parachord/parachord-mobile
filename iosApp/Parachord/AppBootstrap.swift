@@ -72,10 +72,6 @@ final class AppBootstrap {
         // `active_resolvers`, or the coordinator never asks it.
         try? await container.seedConfiguredPluginResolvers()
 
-        // Warm Recommendations, Home mixes/feeds and CarPlay browse observers
-        // without blocking startup so CarPlay-only launches populate on load.
-        container.warmCarContent()
-
         // The resolver order + active set mirror. Besides the badges it drives
         // the additive re-resolve when a resolver is enabled, which a CarPlay-only
         // session needs too. Idempotent.

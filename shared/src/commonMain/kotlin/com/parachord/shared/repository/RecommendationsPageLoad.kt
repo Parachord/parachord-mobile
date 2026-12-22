@@ -85,3 +85,27 @@ suspend fun warmRecommendationsAndHome(
         Log.w("RecommendationsPageLoad", "Warm recommendations failed: ${e.message}")
     }
 }
+
+/**
+ * Pure car/headless warm-up predicates shared so phone-only `PlaybackService`
+ * launches do not trigger [warmRecommendationsAndHome] unless Android Automotive
+ * OS is present or an external/car media browser connects.
+ */
+fun shouldWarmCarOnServiceCreate(isAutomotive: Boolean): Boolean = isAutomotive
+
+fun shouldWarmCarOnControllerConnect(
+    controllerPackage: String?,
+    androidAutoPackage: String,
+): Boolean = controllerPackage == androidAutoPackage
+
+fun shouldWarmCarOnLibraryRoot(
+    browserPackage: String?,
+    androidAutoPackage: String,
+    isRecent: Boolean,
+): Boolean = !isRecent && browserPackage == androidAutoPackage
+
+fun shouldWarmCarOnGetChildren(
+    browserPackage: String?,
+    ownPackage: String?,
+    isRecent: Boolean,
+): Boolean = !isRecent && !browserPackage.isNullOrBlank() && browserPackage != ownPackage

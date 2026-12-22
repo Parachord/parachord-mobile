@@ -1562,9 +1562,10 @@ device. See `docs/agents/car-auto-carplay.md` → "Siri".
   launches as before. On connect `CarPlaySceneDelegate` calls
   `CarPlaySession.shared.connected()`, starts `AppBootstrap.shared.start()` and
   sets the root list; on disconnect it calls `disconnected()`. The root is read
-  from the database and doesn't wait for the bootstrap; a tap does. `AppBootstrap`
-  calls `IosContainer.warmCarContent()` so Recommendations, Home mixes/feeds, and
-  friend activity warm on cold CarPlay-only launches and `carRecommendationRefreshSignals`
+  from the database and doesn't wait for the bootstrap; a tap does. `CarPlaySceneDelegate`
+  calls `IosContainer.warmCarContent()` after `AppBootstrap.shared.start()` while still
+  connected (never on phone-only launches) so Recommendations, Home mixes/feeds, and
+  friend activity warm on CarPlay launches and `carRecommendationRefreshSignals`
   / `carHomeRefreshSignals` feed `carChildrenChanges` whenever results, weekly mosaics,
   or Settings/plugin config updates land.
 - **Lists** (`CarBrowseTemplates`). Rows come from `IosContainer.carChildren`
