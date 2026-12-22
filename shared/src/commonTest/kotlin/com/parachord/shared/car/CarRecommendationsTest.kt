@@ -161,7 +161,7 @@ class CarRecommendationsTest {
     }
 
     @Test
-    fun `carRecommendationRefreshSignals drops initial empty snapshot and emits on populate, cover update, and clear`() = runTest {
+    fun `carRecommendationRefreshSignals drops initial empty snapshot and emits on populate then cover update then clear`() = runTest {
         val albumPage = RecommendationPageState(
             sections = listOf(
                 RecommendationPageSection(
