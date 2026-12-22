@@ -80,6 +80,8 @@ class RepositoryCarHome(
     private val loadFeeds: suspend () -> Unit = {},
     /** The started, unfinished contexts as they stand now ([com.parachord.shared.home.RecentContextsStore.entries]). */
     private val recentContexts: () -> List<com.parachord.shared.home.RecentContext> = { emptyList() },
+    /** Asks, in the background, for albums in progress from listening history ([com.parachord.shared.home.ListenedAlbumsRefresher], #1034). */
+    private val refreshListened: () -> Unit = {},
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) : CarHomeSource {
@@ -88,6 +90,7 @@ class RepositoryCarHome(
     private var lastFeedsAskMs: Long? = null
 
     override suspend fun rows(): CarHomeRows {
+        refreshListened()
         val mixes = mixesSnapshot()
         val last = lastAskMs
         if (mixes.flat.isEmpty() && !mixes.loading &&
