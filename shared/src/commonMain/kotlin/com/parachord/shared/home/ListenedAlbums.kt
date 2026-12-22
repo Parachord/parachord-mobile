@@ -32,11 +32,18 @@ object ListenedAlbums {
     private fun artist(s: String?) = AlbumCatalog.normalizeArtistName(s)
     private fun title(s: String?) = AlbumCatalog.normalizeAlbumTitle(s)
 
-    /** "A feat. B" goes with "A": one normalized name starts the other. */
+    private val FEATURING = Regex("\\s+(?:feat\\.?|ft\\.?|featuring|with)\\s+.*$", RegexOption.IGNORE_CASE)
+
+    /** The credit without its guests: "A feat. B" → "A"; "A & B" stays a duo. */
+    private fun mainCredit(name: String): String = name.replace(FEATURING, "").trim()
+
+    /** The lead name, for grouping: guests and later names in a list dropped ("A, B" → "A"). */
+    private fun lead(name: String): String = artist(mainCredit(name).substringBefore(','))
+
+    /** "A feat. B", "A feat. C" and "A, B" go with "A"; "Air" and "Airiel" don't. */
     private fun sameArtist(a: String, b: String): Boolean {
-        val x = artist(a)
-        val y = artist(b)
-        return x.isNotEmpty() && y.isNotEmpty() && (x.startsWith(y) || y.startsWith(x))
+        val x = lead(a)
+        return x.isNotEmpty() && x == lead(b)
     }
 
     private fun sameAlbum(a: HistoryListen, b: HistoryListen): Boolean =
@@ -59,8 +66,8 @@ object ListenedAlbums {
             val run = listens.subList(i, end)
             i = end
             if (run.size < MIN_LISTENS || now - first.listenedAt > RecentContexts.MAX_AGE_MS) continue
-            // The primary credit: the shortest normalized artist among the run ("A", not "A feat. B").
-            val credit = run.minBy { artist(it.artist).length }.artist
+            // The album's credit: the shortest one in the run, its guests dropped ("A", not "A feat. B").
+            val credit = run.map { mainCredit(it.artist) }.minBy { artist(it).length }
             if (!seen.add("${album(first.album)}|${artist(credit)}")) continue
             runs += AlbumRun(title = first.album!!, artist = credit, listens = run.toList())
         }
@@ -121,5 +128,15 @@ object ListenedAlbums {
         return RecentContexts.pruneRecentContexts(listOf(merged) + list.filter { it.key != remote.key }, now)
     }
 
-    private fun union(a: List<String>, b: List<String>): List<String> = a + b.filter { it !in a }
+    /**
+     * [a] plus the keys of [b] for tracks [a] doesn't have. Tracks compare by normalized title,
+     * so this device's own plays coming back from listening history under another spelling
+     * ("Song (Remastered)" / "Song") don't count twice.
+     */
+    private fun union(a: List<String>, b: List<String>): List<String> {
+        val have = a.map(::titleOf).toMutableSet()
+        return a + b.filter { have.add(titleOf(it)) }
+    }
+
+    private fun titleOf(trackKey: String): String = title(trackKey.substringAfter('|'))
 }

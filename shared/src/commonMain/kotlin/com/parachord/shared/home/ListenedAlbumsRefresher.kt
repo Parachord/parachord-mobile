@@ -28,11 +28,14 @@ class ListenedAlbumsRefresher(
 ) {
     companion object {
         const val REFRESH_INTERVAL_MS = 300_000L
+        const val MISS_RETRY_MS = 3_600_000L
         private const val TAG = "ListenedAlbums"
     }
 
     private val running = Mutex()
     private var lastAttempt: Long? = null
+    /** Albums whose track list came back empty, by `title|artist`, and when: skipped for [MISS_RETRY_MS]. */
+    private val misses = mutableMapOf<String, Long>()
 
     fun refreshInBackground() {
         scope.launch { refresh() }
@@ -45,8 +48,15 @@ class ListenedAlbumsRefresher(
             lastAttempt?.let { if (at - it < REFRESH_INTERVAL_MS) return }
             lastAttempt = at
             val h = guarded("history") { history() } ?: return
+            misses.entries.removeAll { at - it.value >= MISS_RETRY_MS }
             val entries = ListenedAlbums.candidates(h.listens, at).mapNotNull { run ->
-                val tracks = guarded("track list") { trackList(run.title, run.artist) } ?: return@mapNotNull null
+                val missKey = "${run.title}|${run.artist}"
+                if (missKey in misses) return@mapNotNull null
+                // A lookup that threw is asked again next time; one that found nothing waits an hour,
+                // so an album no service knows doesn't go back on MusicBrainz's queue every 5 minutes.
+                val tracks = guarded("track list") {
+                    trackList(run.title, run.artist).also { if (it.isNullOrEmpty()) misses[missKey] = at }
+                } ?: return@mapNotNull null
                 ListenedAlbums.entryFor(run, tracks, h.playingNow)
             }
             if (entries.isEmpty()) return

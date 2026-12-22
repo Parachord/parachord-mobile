@@ -145,4 +145,28 @@ class ListenedAlbumsTest {
         val once = la.merge(listOf(local), remote, now)
         assertEquals(once, la.merge(once, remote, now))
     }
+
+    // ── review fixes ──
+    @Test fun `two different guest credits stay in one run`() {
+        val e = assertNotNull(entry(l(4, 2, artist = "A feat. B"), l(5, 1, artist = "A feat. C")))
+        assertEquals(listOf(k(4), k(5)), e.played)
+        assertEquals("A", e.context.id)
+    }
+
+    @Test fun `a name that starts another artist's is a different artist`() {
+        assertTrue(la.candidates(history(l(2, 2, artist = "Air"), l(3, 1, artist = "Airiel")), now).isEmpty())
+    }
+
+    @Test fun `own plays under another spelling don't count twice`() {
+        val remastered = (1..10).map { TrackSearchResult(title = "Song $it (Remastered)", artist = "A", album = "Road") }
+        fun rk(n: Int) = RecentContexts.trackKey(Track(id = "", title = remastered[n - 1].title, artist = "A", album = "Road"))!!
+        val local = RecentContext(key, ctx, now - 1_000, 10, (1..5).map(::rk), rk(6), rk(7))
+        val older = RecentContext(key, ctx, now - 5_000, 10, (1..5).map(::k), k(6), k(7))
+        val newer = older.copy(lastPlayedAt = now - 500)
+        for (remote in listOf(older, newer)) {
+            val merged = la.merge(listOf(local), remote, now).single()
+            assertEquals(5, merged.played.size, "remote at ${remote.lastPlayedAt}")
+            assertTrue(!RecentContexts.isFinished(merged))
+        }
+    }
 }

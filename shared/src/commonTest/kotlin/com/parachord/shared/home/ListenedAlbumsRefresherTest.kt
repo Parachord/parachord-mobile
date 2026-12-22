@@ -111,4 +111,15 @@ class ListenedAlbumsRefresherTest {
         assertEquals("Song 4", history.playingNow?.title)
         assertNull(history.playingNow?.album?.takeIf { it.isEmpty() })
     }
+
+    @Test fun `an album that can't be found isn't looked up again for an hour`() = runTest(UnconfinedTestDispatcher()) {
+        val rig = Rig({ roadHistory }, { _, _ -> null }, backgroundScope, start)
+        rig.refresher.refresh()
+        rig.clock += ListenedAlbumsRefresher.REFRESH_INTERVAL_MS
+        rig.refresher.refresh()
+        assertEquals(1, rig.lookups)
+        rig.clock += ListenedAlbumsRefresher.MISS_RETRY_MS
+        rig.refresher.refresh()
+        assertEquals(2, rig.lookups)
+    }
 }
