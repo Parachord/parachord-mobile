@@ -18,6 +18,7 @@ import com.parachord.shared.model.Playlist
 import com.parachord.shared.model.PlaylistTrack
 import com.parachord.shared.model.Track
 import com.parachord.shared.repository.LibraryRepository
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -108,7 +109,7 @@ const val CAR_FRIEND_SECOND_SOURCE_WAIT_MS = 2_000L
  * playback service collects [changes] and notifies its media session.
  */
 class CarChildrenChanges {
-    private val flow = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    private val flow = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
     val changes: kotlinx.coroutines.flow.SharedFlow<String> get() = flow
     fun notify(parentId: String) {
         flow.tryEmit(parentId)
@@ -705,6 +706,10 @@ interface CarRecommendationSource {
      * recommendations from most providers arrive with none.
      */
     fun cardShown(item: RecommendationItem) = Unit
+
+    /** Fires with a playlist id when an async weekly mosaic cover load lands. */
+    val weeklyCoverUpdates: kotlinx.coroutines.flow.Flow<String>
+        get() = kotlinx.coroutines.flow.emptyFlow()
 }
 
 /**
@@ -813,6 +818,10 @@ class CarBrowse(
      */
     private val homeTileTap: suspend () -> CarHomeTileTap = { CarHomeTileTap.DEFAULT },
 ) {
+
+    /** Fires when async recommendation cover art loads after tiles were served (e.g., weekly mosaics). */
+    val recommendationCoverUpdates: kotlinx.coroutines.flow.Flow<String>
+        get() = recommendations?.weeklyCoverUpdates ?: kotlinx.coroutines.flow.emptyFlow()
 
     suspend fun children(parentId: String): List<CarItem> {
         CarIds.seeAllKeyOrNull(parentId)?.let { return seeAllChildren(it) }
@@ -2576,3 +2585,21 @@ fun carTabAppIcon(tab: CarTabIcon): com.parachord.shared.ui.icons.AppIcon = when
     CarTabIcon.COLLECTION -> com.parachord.shared.ui.icons.AppIcon.Library
     CarTabIcon.PLAYLISTS -> com.parachord.shared.ui.icons.AppIcon.ListMusic
 }
+
+/** How long car browse tree refresh signals coalesce bursts before notifying the host. */
+const val CAR_REFRESH_DEBOUNCE_MS = 2_000L
+
+internal fun <T> kotlinx.coroutines.flow.Flow<List<T>>.dropInitialEmpty(): kotlinx.coroutines.flow.Flow<Unit> =
+    kotlinx.coroutines.flow.flow {
+        var index = 0
+        collect { list ->
+            if (!(index == 0 && list.isEmpty())) emit(Unit)
+            index++
+        }
+    }
+
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+internal fun <T> kotlinx.coroutines.flow.Flow<T>.debounceCarSignals(
+    debounceMs: Long = CAR_REFRESH_DEBOUNCE_MS,
+): kotlinx.coroutines.flow.Flow<T> =
+    if (debounceMs > 0L) debounce(debounceMs) else this

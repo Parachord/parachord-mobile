@@ -50,12 +50,18 @@ class FriendsRepository(
     private val metadataService: MetadataService,
     private val settingsStore: SettingsStore,
     private val lastFmApiKey: String,
+    private val nowMs: () -> Long = { currentTimeMillis() },
 ) {
     companion object {
         private const val TAG = "FriendsRepository"
         /** How many top tracks Listeners' Play queues. */
         const val LISTENER_TOP_TRACKS = 10
+        /** Cooldown between full friend-activity refresh cycles so phone and car triggers don't double API calls. */
+        const val ACTIVITY_REFRESH_COOLDOWN_MS = 30_000L
     }
+
+    private val activityRefreshMutex = Mutex()
+    private var lastActivityRefreshMs: Long? = null
 
     /** All friends as a live-updating Flow. */
     fun getAllFriends(): Flow<List<Friend>> = friendDao.getAllFriends()
@@ -561,7 +567,13 @@ class FriendsRepository(
 
     /**
      * Refresh all friends' activity and update auto-pins.
-     * Called periodically (every 2 minutes) by MainViewModel.
+     * Called periodically (every 2 minutes) by MainViewModel, on iOS root/tab
+     * refreshes, and on car/headless warm-up.
+     *
+     * Guarded by [activityRefreshMutex] and a [ACTIVITY_REFRESH_COOLDOWN_MS]
+     * cooldown (bypassed when [force] is true) so concurrent or closely-spaced
+     * callers (such as phone launch followed by car connect) don't double
+     * Last.fm / ListenBrainz requests.
      *
      * Skips remaining Last.fm friends in the cycle once the rate-limit gate
      * trips or Last.fm refuses the API key (#718) — those calls would all fail
@@ -569,26 +581,33 @@ class FriendsRepository(
      * hundred coroutine launches every cycle. ListenBrainz friends are
      * unaffected (separate API + separate gate) so the loop continues for them.
      */
-    suspend fun refreshAllActivity() = withContext(Dispatchers.Default) {
-        val allFriends = friendDao.getAllFriendsSync()
-        var lastFmStopped = false
-        for (friend in allFriends) {
-            if (lastFmStopped && friend.service == "lastfm") continue
-            try {
-                refreshFriendActivityInCycle(friend)
-            } catch (e: LastFmRateLimitedException) {
-                lastFmStopped = true
-                Log.d(TAG, "Last.fm rate-limit tripped; skipping remaining Last.fm friends this cycle")
-            } catch (e: LastFmUnavailableException) {
-                lastFmStopped = true
-                Log.d(TAG, "Last.fm unavailable; skipping remaining Last.fm friends this cycle")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to refresh ${friend.username}", e)
+    suspend fun refreshAllActivity(force: Boolean = false) = withContext(Dispatchers.Default) {
+        activityRefreshMutex.withLock {
+            val last = lastActivityRefreshMs
+            if (!force && last != null && nowMs() - last < ACTIVITY_REFRESH_COOLDOWN_MS) {
+                return@withLock
             }
+            val allFriends = friendDao.getAllFriendsSync()
+            var lastFmStopped = false
+            for (friend in allFriends) {
+                if (lastFmStopped && friend.service == "lastfm") continue
+                try {
+                    refreshFriendActivityInCycle(friend)
+                } catch (e: LastFmRateLimitedException) {
+                    lastFmStopped = true
+                    Log.d(TAG, "Last.fm rate-limit tripped; skipping remaining Last.fm friends this cycle")
+                } catch (e: LastFmUnavailableException) {
+                    lastFmStopped = true
+                    Log.d(TAG, "Last.fm unavailable; skipping remaining Last.fm friends this cycle")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to refresh ${friend.username}", e)
+                }
+            }
+            updateAutoPins()
+            lastActivityRefreshMs = nowMs()
         }
-        updateAutoPins()
     }
 
     /** Write [hides] to the friend only when it changed. */

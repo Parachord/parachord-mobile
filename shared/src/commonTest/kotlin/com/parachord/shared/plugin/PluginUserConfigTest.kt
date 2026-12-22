@@ -196,4 +196,25 @@ class PluginUserConfigTest {
             assertTrue(!PluginUserConfig.usesGenericSettings(id), id)
         }
     }
+
+    @Test
+    fun `aiRevision bumps only for AI plugin config and switch writes`() = runTest {
+        val (userConfig, _, _) = config { listOf(subsonicPlugin(), customLlm()) }
+        assertEquals(0L, userConfig.revision.value)
+        assertEquals(0L, userConfig.aiRevision.value)
+
+        // Non-AI plugin writes advance revision but leave aiRevision unchanged.
+        userConfig.save("subsonic", mapOf("serverUrl" to "https://nav.example"))
+        assertEquals(1L, userConfig.revision.value)
+        assertEquals(0L, userConfig.aiRevision.value)
+
+        // AI plugin saves and enable switches advance both.
+        userConfig.save("customllm", mapOf("api" to "anthropic"))
+        assertEquals(2L, userConfig.revision.value)
+        assertEquals(1L, userConfig.aiRevision.value)
+
+        userConfig.setEnabled("customllm", true)
+        assertEquals(3L, userConfig.revision.value)
+        assertEquals(2L, userConfig.aiRevision.value)
+    }
 }

@@ -1244,6 +1244,7 @@ val androidModule = module {
                         get<com.parachord.shared.repository.WeeklyPlaylistsRepository>().loadPlaylistTracks(id).map { it.albumArt }
                     },
                     load = { recommendationsRepository.load(force = false) },
+                    configEpoch = { recommendationsRepository.configEpoch.value },
                     playQueue = { row, item, rowItems ->
                         com.parachord.shared.recommendations.recommendationItemPlay(
                                 row = row,
@@ -1338,6 +1339,9 @@ val androidModule = module {
             images = com.parachord.shared.recommendations.RecommendationImages(
                 artistImage = { name -> metadataService.getArtistImage(name) },
                 albumArt = { title, artist -> imageEnrichment.lookupAlbumArt(title, artist) },
+            ),
+            runtimeConfigChanges = com.parachord.shared.repository.recommendationRuntimeConfigChanges(
+                get(), get(), get(),
             ),
         )
     }

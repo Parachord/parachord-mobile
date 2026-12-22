@@ -122,7 +122,7 @@ class PluginUserConfig(
             configCache = null
             configGeneration++
         }
-        bumpRevision()
+        bumpRevision(pluginId)
         onConfigSaved(pluginId)
     }
 
@@ -178,7 +178,7 @@ class PluginUserConfig(
             configCache = null
             configGeneration++
         }
-        bumpRevision()
+        bumpRevision(pluginId)
         onConfigSaved(pluginId)
         configJson(pluginId)
     }
@@ -186,6 +186,7 @@ class PluginUserConfig(
     private val saveMutex = Mutex()
 
     private val _revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val _aiRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     /**
      * Bumped after every write (a field save, a patch, the AI switch), so a
@@ -194,9 +195,21 @@ class PluginUserConfig(
      */
     val revision: kotlinx.coroutines.flow.StateFlow<Long> = _revision
 
+    /**
+     * Bumped alongside [revision] only when the written plug-in is an AI service
+     * (`capabilities.chat` / `generate`) or a native AI provider, so AI-only
+     * observers (Shuffleupagus's retry latch) ignore unrelated plug-in saves.
+     */
+    val aiRevision: kotlinx.coroutines.flow.StateFlow<Long> = _aiRevision
+
+    private fun isAiPlugin(pluginId: String): Boolean =
+        pluginId in com.parachord.shared.ai.AiPluginProviders.NATIVE_PROVIDER_IDS ||
+            plugins().any { it.id == pluginId && PluginFields.isAiService(it) }
+
     /** Marks the settings as changed; called by every write above. */
-    private fun bumpRevision() {
+    private fun bumpRevision(pluginId: String) {
         _revision.value = _revision.value + 1
+        if (isAiPlugin(pluginId)) _aiRevision.value = _aiRevision.value + 1
     }
 
     /**
@@ -228,7 +241,7 @@ class PluginUserConfig(
             secureStore.set(savedKey(pluginId), saved.toString())
         }
         dropConfigCache()
-        bumpRevision()
+        bumpRevision(pluginId)
         onConfigSaved(pluginId)
     }
 
@@ -237,7 +250,7 @@ class PluginUserConfig(
         val saved = mergeConfigPatch(savedValues(pluginId), buildJsonObject { put(PluginFields.ENABLED_KEY, enabled) })
         secureStore.set(savedKey(pluginId), saved.toString())
         dropConfigCache()
-        bumpRevision()
+        bumpRevision(pluginId)
         // The running plug-in's config is written on the next plug-in call
         // (`applyResolverConfigs`, from `ensureInitialized`), as after a save.
         onConfigSaved(pluginId)

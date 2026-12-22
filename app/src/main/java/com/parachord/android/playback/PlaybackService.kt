@@ -68,7 +68,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
@@ -105,7 +104,9 @@ class PlaybackService : MediaLibraryService() {
     private val carVoice: com.parachord.shared.car.CarVoice by inject()
     private val SWALLOW_PLAY_WINDOW_MS = 1_500L
     private val pluginManager: com.parachord.shared.plugin.PluginManager by inject()
+    private val pluginSyncService: com.parachord.shared.plugin.PluginSyncService by inject()
     private val libraryRepository: com.parachord.shared.repository.LibraryRepository by inject()
+    private val friendsRepository: com.parachord.shared.repository.FriendsRepository by inject()
     private val metadataService: com.parachord.shared.metadata.MetadataService by inject()
     private val trackResolverCache: com.parachord.android.resolver.TrackResolverCache by inject()
     private val settingsStore: com.parachord.shared.settings.SettingsStore by inject()
@@ -551,20 +552,47 @@ class PlaybackService : MediaLibraryService() {
                 com.parachord.shared.db.dao.FriendDao::class.java,
             )
             launch {
-                recs.page.map { it.sections.size }
-                    .debounceForCar()
-                    .collect { mediaSession?.notifyChildrenChanged(CarIds.RECOMMENDATIONS, 50, null) }
-            }
-            kotlinx.coroutines.flow.merge(
-                mixes.mixes.map { it.flat.size },
-                home.freshDrops.map { it.items.size },
-                home.criticalDarlings.map { it.items.size },
-                friends.getAllFriends().map { list -> list.count { it.isOnAir } },
-            )
-                .debounceForCar()
-                .collect {
-                    mediaSession?.notifyChildrenChanged(CarIds.HOME, 50, null)
+                com.parachord.shared.car.carRecommendationRefreshSignals(
+                    page = recs.page,
+                    weeklyCoverUpdates = carBrowse.recommendationCoverUpdates,
+                ).collect {
+                    com.parachord.shared.car.carRecommendationParents.forEach { parent ->
+                        mediaSession?.notifyChildrenChanged(parent, Int.MAX_VALUE, null)
+                    }
                 }
+            }
+            launch {
+                com.parachord.shared.car.carHomeRefreshSignals(
+                    mixes = mixes.mixes,
+                    freshDrops = home.freshDrops,
+                    criticalDarlings = home.criticalDarlings,
+                    friends = friends.getAllFriends(),
+                ).collect {
+                    com.parachord.shared.car.carHomeParents.forEach { parent ->
+                        mediaSession?.notifyChildrenChanged(parent, Int.MAX_VALUE, null)
+                    }
+                }
+            }
+            launch {
+                recs.configEpoch.drop(1).collect {
+                    try {
+                        mixes.load(force = false)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "History mixes reload after config change failed: ${e.message}")
+                    }
+                }
+            }
+        }
+        // Plugins, Recommendations, mixes, feeds, and friend activity warm only
+        // when a car/headless session starts (AAOS in onCreate, Android Auto on
+        // connect/root, or an external browse) — never on phone-only launches.
+        if (com.parachord.shared.repository.shouldWarmCarOnServiceCreate(
+                packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE),
+            )
+        ) {
+            ensureCarWarmStarted()
         }
 
         // Keep the heart and Spinoff in step with the playing track, the
@@ -694,6 +722,45 @@ class PlaybackService : MediaLibraryService() {
                         currentArtworkData = artworkData,
                     )
                 }
+        }
+    }
+
+    private val carWarmStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun ensureCarWarmStarted() {
+        if (!carWarmStarted.compareAndSet(false, true)) return
+        val recs: com.parachord.shared.repository.RecommendationsRepository = org.koin.java.KoinJavaComponent.get(
+            com.parachord.shared.repository.RecommendationsRepository::class.java,
+        )
+        val mixes: com.parachord.shared.repository.HistoryMixesRepository = org.koin.java.KoinJavaComponent.get(
+            com.parachord.shared.repository.HistoryMixesRepository::class.java,
+        )
+        val home: com.parachord.shared.home.HomeSources = org.koin.java.KoinJavaComponent.get(
+            com.parachord.shared.home.HomeSources::class.java,
+        )
+        serviceScope.launch {
+            // Headless cold start (AAOS SETTINGS_ONLY, automotiveRelease, Android Auto):
+            // warm plugins, recommendations, history mixes, Home feeds, and friend activity
+            // without waiting for Home or Recommendations UI to mount.
+            com.parachord.shared.repository.warmRecommendationsAndHome(
+                background = serviceScope,
+                ensurePlugins = {
+                    pluginManager.ensureInitialized()
+                    serviceScope.launch {
+                        try {
+                            pluginSyncService.syncIfNeeded()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Plugin sync failed (non-fatal): ${e.message}")
+                        }
+                    }
+                },
+                loadMixes = { mixes.load(it) },
+                loadRecommendations = { recs.load(it) },
+                loadHomeFeeds = { home.loadFeeds(force = false) },
+                refreshFriends = { friendsRepository.refreshAllActivity() },
+            )
         }
     }
 
@@ -957,6 +1024,13 @@ class PlaybackService : MediaLibraryService() {
             // Android Auto connecting: the controller's car rules
             // (CarUnplayableRun) apply while it stays connected.
             playbackController.carConnections.connected(controller.packageName, controller)
+            if (com.parachord.shared.repository.shouldWarmCarOnControllerConnect(
+                    controller.packageName,
+                    CarConnections.ANDROID_AUTO_PACKAGE,
+                )
+            ) {
+                ensureCarWarmStarted()
+            }
             val commands = EngineRepeatCommand.sessionCommandsFor(
                 controllerPackage = controller.packageName,
                 ownPackage = packageName,
@@ -1057,6 +1131,14 @@ class PlaybackService : MediaLibraryService() {
                 "Browse: root for ${browser.packageName}" +
                     (params?.let { " (recent=${it.isRecent}, offline=${it.isOffline}, suggested=${it.isSuggested})" } ?: ""),
             )
+            if (com.parachord.shared.repository.shouldWarmCarOnLibraryRoot(
+                    browser.packageName,
+                    CarConnections.ANDROID_AUTO_PACKAGE,
+                    params?.isRecent == true,
+                )
+            ) {
+                ensureCarWarmStarted()
+            }
             return Futures.immediateFuture(LibraryResult.ofItem(rootItem(), params))
         }
 
@@ -1068,6 +1150,14 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            if (com.parachord.shared.repository.shouldWarmCarOnGetChildren(
+                    browser.packageName,
+                    CarConnections.ANDROID_AUTO_PACKAGE,
+                    params?.isRecent == true,
+                )
+            ) {
+                ensureCarWarmStarted()
+            }
             return loadChildrenAsync(parentId, page, pageSize, params, browser.packageName)
         }
 
@@ -3193,7 +3283,3 @@ internal fun resolvePlaceholderTitleSubtitle(
         ?: "Parachord"
     return title to subtitle
 }
-
-@OptIn(kotlinx.coroutines.FlowPreview::class)
-private fun <T> kotlinx.coroutines.flow.Flow<T>.debounceForCar(): kotlinx.coroutines.flow.Flow<T> =
-    this.debounce(2_000L)

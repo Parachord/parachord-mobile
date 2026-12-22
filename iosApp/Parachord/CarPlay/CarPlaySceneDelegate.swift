@@ -30,6 +30,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             self.browse = browse
             interfaceController.delegate = browse
 
+            // Warm Recommendations, Home mixes/feeds and CarPlay browse observers
+            // only when a CarPlay scene connects (never on phone-only launches).
+            // `CarBrowseTemplates` is already subscribed to `carChildrenChanges`.
+            Task { @MainActor in
+                await AppBootstrap.shared.start()
+                guard CarPlaySession.shared.isConnected else { return }
+                IosContainer.companion.shared.warmCarContent()
+            }
+
             // Now Playing's buttons, Up Next and alerts follow the coordinator
             // once the bootstrap (which `start()` runs) has made it.
             let nowPlaying = CarNowPlaying(interfaceController: interfaceController)

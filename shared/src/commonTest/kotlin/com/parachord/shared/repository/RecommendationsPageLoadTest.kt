@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -49,5 +50,31 @@ class RecommendationsPageLoadTest {
         loadRecommendationsPage(false, backgroundScope, mixes = { throw IllegalStateException("offline") }, page = { pageDone = true })
         runCurrent()
         assertTrue(pageDone)
+    }
+
+    @Test
+    fun `car warm-up gates trigger only on automotive or non-recent external car browse`() {
+        val gearhead = "com.google.android.projection.gearhead"
+        val own = "com.parachord.android"
+
+        assertFalse(shouldWarmCarOnServiceCreate(isAutomotive = false))
+        assertTrue(shouldWarmCarOnServiceCreate(isAutomotive = true))
+
+        assertFalse(shouldWarmCarOnControllerConnect(own, gearhead))
+        assertFalse(shouldWarmCarOnControllerConnect("com.android.bluetooth", gearhead))
+        assertTrue(shouldWarmCarOnControllerConnect(gearhead, gearhead))
+
+        assertFalse(shouldWarmCarOnLibraryRoot(own, gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnLibraryRoot("com.google.android.googlequicksearchbox", gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnLibraryRoot(gearhead, gearhead, isRecent = true))
+        assertTrue(shouldWarmCarOnLibraryRoot(gearhead, gearhead, isRecent = false))
+
+        assertFalse(shouldWarmCarOnGetChildren(own, gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren(null, gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren("com.android.systemui", gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren("com.google.android.googlequicksearchbox", gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren("com.android.car.media", gearhead, isRecent = false))
+        assertFalse(shouldWarmCarOnGetChildren(gearhead, gearhead, isRecent = true))
+        assertTrue(shouldWarmCarOnGetChildren(gearhead, gearhead, isRecent = false))
     }
 }

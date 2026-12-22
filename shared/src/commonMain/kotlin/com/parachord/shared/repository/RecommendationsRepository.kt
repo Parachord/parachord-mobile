@@ -1,9 +1,15 @@
 package com.parachord.shared.repository
 
+import com.parachord.shared.ai.AiPluginProviders
 import com.parachord.shared.home.HomeRecsLoad
 import com.parachord.shared.platform.Log
 import com.parachord.shared.platform.currentTimeMillis
+import com.parachord.shared.plugin.PluginFields
+import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.plugin.PluginNotReadyException
+import com.parachord.shared.plugin.PluginStatusEntry
+import com.parachord.shared.plugin.PluginStatusStore
+import com.parachord.shared.plugin.PluginUserConfig
 import com.parachord.shared.recommendations.EXPANSION_PAGE_CAP
 import com.parachord.shared.recommendations.ExpandedSection
 import com.parachord.shared.recommendations.FriendExclusions
@@ -41,6 +47,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -114,6 +124,8 @@ class RecommendationsRepository(
     private val scope: CoroutineScope = recommendationsBackgroundScope(),
     /** Album covers and artist photos for cards that came without one; the screens ask for the cards they show ([requestImages]). */
     val images: RecommendationImages = RecommendationImages({ null }, { _, _ -> null }),
+    /** Non-SettingsStore changes (loaded plugins, `.axe` configs, plugin sign-in status); defaults empty for tests. */
+    private val runtimeConfigChanges: Flow<Any?> = emptyFlow(),
 ) {
     companion object {
         private const val TAG = "RecommendationsRepo"
@@ -131,7 +143,28 @@ class RecommendationsRepository(
         const val AI_RETRY_MS = 30L * 60 * 1000
         /** How long [cardShown] gathers cards before asking about them. */
         const val CARD_BATCH_MS = 300L
+        private val UNINITIALIZED_RUNTIME = Any()
     }
+
+    private data class AiConfigSignature(
+        val chatGptKeyHash: Int?,
+        val claudeKeyHash: Int?,
+        val geminiKeyHash: Int?,
+        val sendListeningHistory: Boolean,
+    )
+
+    private data class SettingsConfigSignature(
+        val listenBrainz: String?,
+        val lastFm: String?,
+        val spotifyConnected: Boolean,
+        val appleMusicConnected: Boolean,
+        val soundCloudConnected: Boolean,
+        val activeResolvers: List<String>,
+        val disabledPlugins: Set<String>,
+        val disabledMetaProviders: Set<String>,
+        val resolverOrder: List<String>,
+        val ai: AiConfigSignature,
+    )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -153,6 +186,9 @@ class RecommendationsRepository(
     private var aiInFlight = false
     /** When Shuffleupagus was last asked; a non-forced load doesn't ask again within [AI_RETRY_MS]. */
     private var lastAiAttemptMs: Long? = null
+    private var hasAttemptedLoad = false
+    private var lastSettingsSignature: SettingsConfigSignature? = null
+    private var lastRuntimeConfig: Any? = UNINITIALIZED_RUNTIME
     /**
      * `recommendations_off_resolvers` as the page last applied it: null until
      * a load (or the saved answers) put something on screen, so a change
@@ -163,6 +199,10 @@ class RecommendationsRepository(
     private val _page = MutableStateFlow(RecommendationPageState())
     val page: StateFlow<RecommendationPageState> = _page.asStateFlow()
 
+    private val _configEpoch = MutableStateFlow(0L)
+    /** Increments when account, plugin, switch or AI config changes after at least one load attempt. */
+    val configEpoch: StateFlow<Long> = _configEpoch.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** One-off messages for a snackbar ("Couldn't load more from …"). */
     val messages: SharedFlow<String> get() = _messages
@@ -171,6 +211,8 @@ class RecommendationsRepository(
         scope.launch { releaseDates.changes.collect { rebuild() } }
         scope.launch { images.changes.collect { rebuild() } }
         scope.launch { settingsStore.getRecommendationsOffResolversFlow().collect { onRecommendationsOffChanged(it) } }
+        scope.launch { settingsConfigFlow().distinctUntilChanged().collect { onSettingsConfigChanged(it) } }
+        scope.launch { runtimeConfigChanges.distinctUntilChanged().collect { onRuntimeConfigChanged(it) } }
     }
 
     /**
@@ -197,12 +239,131 @@ class RecommendationsRepository(
             rebuild()
         }
         if (reload) {
+            _configEpoch.update { it + 1L }
             try {
                 loadProviders(force = false, join = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Recommendations reload after a switch failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun settingsConfigFlow(): Flow<SettingsConfigSignature> {
+        val accounts = combine(
+            settingsStore.getListenBrainzUsernameFlow().map { it?.takeIf(String::isNotBlank) },
+            settingsStore.getLastFmUsernameFlow().map { it?.takeIf(String::isNotBlank) },
+            settingsStore.getSpotifyAccessTokenFlow().map { it != null },
+            settingsStore.getAppleMusicUserTokenFlow().map { !it.isNullOrBlank() },
+            settingsStore.getSoundCloudTokenFlow().map { !it.isNullOrBlank() },
+        ) { lb, lfm, sp, am, sc ->
+            listOf(lb, lfm, sp, am, sc)
+        }
+        val gating = combine(
+            settingsStore.getActiveResolversFlow(),
+            settingsStore.getDisabledPluginsFlow(),
+            settingsStore.getDisabledMetaProvidersFlow(),
+            settingsStore.getResolverOrderFlow(),
+        ) { active, disabled, metaDisabled, order ->
+            listOf(active, disabled, metaDisabled, order)
+        }
+        val ai = combine(
+            settingsStore.getAiProviderApiKeyFlow("chatgpt").map { it?.hashCode() },
+            settingsStore.getAiProviderApiKeyFlow("claude").map { it?.hashCode() },
+            settingsStore.getAiProviderApiKeyFlow("gemini").map { it?.hashCode() },
+            settingsStore.getSendListeningHistoryFlow(),
+        ) { chatGpt, claude, gemini, sendHistory ->
+            AiConfigSignature(chatGpt, claude, gemini, sendHistory)
+        }
+        @Suppress("UNCHECKED_CAST")
+        return combine(accounts, gating, ai) { acc, gate, aiSig ->
+            SettingsConfigSignature(
+                listenBrainz = acc[0] as String?,
+                lastFm = acc[1] as String?,
+                spotifyConnected = acc[2] as Boolean,
+                appleMusicConnected = acc[3] as Boolean,
+                soundCloudConnected = acc[4] as Boolean,
+                activeResolvers = gate[0] as List<String>,
+                disabledPlugins = gate[1] as Set<String>,
+                disabledMetaProviders = gate[2] as Set<String>,
+                resolverOrder = gate[3] as List<String>,
+                ai = aiSig,
+            )
+        }
+    }
+
+    private suspend fun readSettingsConfigSignature(
+        lastFm: String?,
+        listenBrainz: String?,
+    ): SettingsConfigSignature = SettingsConfigSignature(
+        listenBrainz = listenBrainz,
+        lastFm = lastFm,
+        spotifyConnected = safely(false) { settingsStore.getSpotifyAccessToken() != null },
+        appleMusicConnected = safely(false) { !settingsStore.getAppleMusicUserToken().isNullOrBlank() },
+        soundCloudConnected = safely(false) { !settingsStore.getSoundCloudToken().isNullOrBlank() },
+        activeResolvers = safely(emptyList()) { settingsStore.getActiveResolvers() },
+        disabledPlugins = safely(emptySet()) { settingsStore.getDisabledPlugins() },
+        disabledMetaProviders = safely(emptySet()) { settingsStore.getDisabledMetaProviders() },
+        resolverOrder = safely(emptyList()) { settingsStore.getResolverOrder() },
+        ai = AiConfigSignature(
+            chatGptKeyHash = safely(null) { settingsStore.getAiProviderApiKey("chatgpt")?.hashCode() },
+            claudeKeyHash = safely(null) { settingsStore.getAiProviderApiKey("claude")?.hashCode() },
+            geminiKeyHash = safely(null) { settingsStore.getAiProviderApiKey("gemini")?.hashCode() },
+            sendListeningHistory = safely(true) { settingsStore.getSendListeningHistory() },
+        ),
+    )
+
+    private suspend fun onSettingsConfigChanged(sig: SettingsConfigSignature) {
+        val (reload, aiChanged) = mutex.withLock {
+            val prev = lastSettingsSignature
+            lastSettingsSignature = sig
+            if (!hasAttemptedLoad) return
+            if (prev == null || prev == sig) return
+            val aiDiffers = prev.ai != sig.ai
+            if (aiDiffers) lastAiAttemptMs = null
+            quiet.clear()
+            true to aiDiffers
+        }
+        if (reload) {
+            _configEpoch.update { it + 1L }
+            if (aiChanged) maybeLoadShuffleupagus(force = false)
+            try {
+                loadProviders(force = false, join = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Recommendations reload after config change failed: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun onRuntimeConfigChanged(value: Any?) {
+        val (reload, aiChanged) = mutex.withLock {
+            val prev = lastRuntimeConfig
+            lastRuntimeConfig = value
+            if (!hasAttemptedLoad) return
+            if (prev === UNINITIALIZED_RUNTIME || prev == value) return
+            val aiReset = prev is RecommendationRuntimeConfig && value is RecommendationRuntimeConfig && (
+                prev.ai.aiConfigRevision != value.ai.aiConfigRevision ||
+                    prev.ai.aiSignedInPlans != value.ai.aiSignedInPlans ||
+                    (prev.ai.aiPlugins.isNotEmpty() && prev.ai.aiPlugins != value.ai.aiPlugins)
+                )
+            val aiInitialLoad = prev is RecommendationRuntimeConfig && value is RecommendationRuntimeConfig &&
+                lastAiAttemptMs == null && prev.ai.aiPlugins.isEmpty() && value.ai.aiPlugins.isNotEmpty()
+            if (aiReset) lastAiAttemptMs = null
+            quiet.clear()
+            true to (aiReset || aiInitialLoad)
+        }
+        if (reload) {
+            _configEpoch.update { it + 1L }
+            if (aiChanged) maybeLoadShuffleupagus(force = false)
+            try {
+                loadProviders(force = false, join = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Recommendations reload after runtime change failed: ${e.message}")
             }
         }
     }
@@ -320,6 +481,11 @@ class RecommendationsRepository(
         ensureDiskLoaded()
         val lastFm = settingsStore.getLastFmUsername()?.takeIf { it.isNotBlank() }
         val listenBrainz = settingsStore.getListenBrainzUsername()?.takeIf { it.isNotBlank() }
+        val settingsSig = readSettingsConfigSignature(lastFm, listenBrainz)
+        mutex.withLock {
+            hasAttemptedLoad = true
+            if (lastSettingsSignature == null) lastSettingsSignature = settingsSig
+        }
         val hero = heroFor(listenBrainz ?: lastFm)
         val all = try {
             source.providers()
@@ -772,6 +938,81 @@ class RecommendationsRepository(
     } catch (e: Exception) {
         fallback
     }
+}
+
+/**
+ * Subset of runtime configuration relevant only to AI / Shuffleupagus plugins
+ * (loaded AI `.axe` plugins, their config/switch revision, and their sign-in /
+ * plan status).
+ */
+data class AiRuntimeConfig(
+    val aiPlugins: List<Pair<String, String?>>,
+    val aiConfigRevision: Long,
+    val aiSignedInPlans: Map<String, String?>,
+)
+
+/**
+ * Non-SettingsStore runtime configuration observed by [RecommendationsRepository].
+ * Keeps general plugin / sign-in changes separate from [ai] changes so non-AI
+ * updates don't clear Shuffleupagus's retry latch.
+ */
+data class RecommendationRuntimeConfig(
+    val plugins: List<Pair<String, String?>>,
+    val configRevision: Long,
+    val signedInPlans: Map<String, String?>,
+    val ai: AiRuntimeConfig,
+)
+
+/**
+ * Non-SettingsStore changes that decide which recommendation providers and AI
+ * plugins are configured/ready (loaded `.axe` plugins, generic `.axe` settings
+ * or switches, and plugin sign-in / plan status). Passed by both Android and
+ * iOS to [RecommendationsRepository].
+ */
+fun recommendationRuntimeConfigChanges(
+    pluginManager: PluginManager,
+    pluginUserConfig: PluginUserConfig,
+    pluginStatusStore: PluginStatusStore,
+): Flow<RecommendationRuntimeConfig> =
+    recommendationRuntimeConfigChanges(
+        plugins = pluginManager.plugins,
+        configRevisions = pluginUserConfig.revision,
+        aiConfigRevisions = pluginUserConfig.aiRevision,
+        statuses = pluginStatusStore.statuses,
+    )
+
+internal fun recommendationRuntimeConfigChanges(
+    plugins: Flow<List<PluginManager.PluginInfo>>,
+    configRevisions: Flow<Long>,
+    aiConfigRevisions: Flow<Long>,
+    statuses: Flow<Map<String, PluginStatusEntry>>,
+): Flow<RecommendationRuntimeConfig> {
+    val pluginSnapshot = plugins.map { list ->
+        list.map { it.id to it.version } to
+            list.filter { PluginFields.isAiService(it) }.map { it.id to it.version }
+    }.distinctUntilChanged()
+    val signedIn = statuses.map { entries ->
+        entries.filterValues { it.signedIn == true && !it.readFailed }
+            .mapValues { (_, entry) -> entry.playbackLimit?.planKey }
+    }.distinctUntilChanged()
+    return combine(
+        pluginSnapshot,
+        configRevisions.distinctUntilChanged(),
+        aiConfigRevisions.distinctUntilChanged(),
+        signedIn,
+    ) { (allPlugins, aiPlugins), revision, aiRevision, signedInPlans ->
+        val aiIds = aiPlugins.mapTo(HashSet()) { it.first } + AiPluginProviders.NATIVE_PROVIDER_IDS
+        RecommendationRuntimeConfig(
+            plugins = allPlugins,
+            configRevision = revision,
+            signedInPlans = signedInPlans,
+            ai = AiRuntimeConfig(
+                aiPlugins = aiPlugins,
+                aiConfigRevision = aiRevision,
+                aiSignedInPlans = signedInPlans.filterKeys { it in aiIds },
+            ),
+        )
+    }.distinctUntilChanged()
 }
 
 /** Content resolvers in the user's resolver order, then meta-services in their own order (desktop's `orderCatalogResolvers`). */
