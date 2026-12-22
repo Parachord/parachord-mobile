@@ -527,6 +527,23 @@ val androidModule = module {
     // is in BackupRules.notBackedUpKeys). The tracker runs on Main: QueueManager
     // is touched from the main thread.
     single { com.parachord.shared.home.RecentContextsStore(get<com.parachord.shared.store.KvStore>()) }
+    // Albums in progress on other devices and apps, from listening history (#1034).
+    single {
+        val settings: com.parachord.shared.settings.SettingsStore = get()
+        val listenBrainz: com.parachord.shared.api.ListenBrainzClient = get()
+        val lastFm: com.parachord.shared.api.LastFmClient = get()
+        val metadata: com.parachord.shared.metadata.MetadataService = get()
+        val lastFmApiKey = get<com.parachord.shared.config.AppConfig>().lastFmApiKey
+        com.parachord.shared.home.ListenedAlbumsRefresher(
+            history = { com.parachord.shared.home.listenHistory(settings, listenBrainz, lastFm, lastFmApiKey) },
+            trackList = { title, artist -> metadata.loadAlbumTrackList(title, artist)?.tracks },
+            store = get(),
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("ListenedAlbums", "refresh failed", e) },
+            ),
+        )
+    }
     single {
         com.parachord.shared.home.RecentContextsTracker(
             playbackState = get<PlaybackStateHolder>().state.map {
@@ -1186,6 +1203,7 @@ val androidModule = module {
                     criticalDarlings = { get<com.parachord.shared.home.HomeSources>().criticalDarlings.first() },
                     loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
                     recentContexts = { recentContexts.entries.value },
+                    refreshListened = { get<com.parachord.shared.home.ListenedAlbumsRefresher>().refreshInBackground() },
                     queues = com.parachord.shared.home.HomeQueues(
                         lovedTracks = {
                             com.parachord.shared.repository.recentLoves(
@@ -1385,6 +1403,7 @@ val androidModule = module {
             notPlaying = get<com.parachord.shared.plugin.PluginStatusStore>().notPlaying,
             limits = get<com.parachord.shared.plugin.PluginStatusStore>().limits,
             recentContexts = get<com.parachord.shared.home.RecentContextsStore>().entries,
+            refreshListened = { get<com.parachord.shared.home.ListenedAlbumsRefresher>().refreshInBackground() },
         )
     }
     // Listeners' people (similar_users_cache.json). Explicit `single {}`

@@ -2306,6 +2306,7 @@ class IosContainer private constructor() {
                 criticalDarlings = { homeSources.criticalDarlings.first() },
                 loadFeeds = { homeSources.loadFeeds(force = false) },
                 recentContexts = { recentContextsStore.entries.value },
+                refreshListened = { listenedAlbumsRefresher.refreshInBackground() },
                 queues = homeQueues,
             ),
             // For You, on the car: the same cached page and the same shared
@@ -3053,6 +3054,7 @@ class IosContainer private constructor() {
             isPlaying = homeIsPlaying,
             pluginIsOn = ::iosPluginIsOn,
             recentContexts = recentContextsStore.entries,
+            refreshListened = { listenedAlbumsRefresher.refreshInBackground() },
             scope = appScope,
         )
     }
@@ -4064,6 +4066,18 @@ class IosContainer private constructor() {
     /** What Home's Jump back in offers to resume (#977); shared with Android. */
     val recentContextsStore: com.parachord.shared.home.RecentContextsStore by lazy {
         com.parachord.shared.home.RecentContextsStore(kvStore)
+    }
+
+    /** Albums in progress on other devices and apps, from listening history (#1034); shared with Android. */
+    val listenedAlbumsRefresher: com.parachord.shared.home.ListenedAlbumsRefresher by lazy {
+        com.parachord.shared.home.ListenedAlbumsRefresher(
+            history = {
+                com.parachord.shared.home.listenHistory(settingsStore, listenBrainzClient, lastFmClient, appConfig.lastFmApiKey)
+            },
+            trackList = { title, artist -> metadataService.loadAlbumTrackList(title, artist)?.tracks },
+            store = recentContextsStore,
+            scope = appScope,
+        )
     }
 
     /**

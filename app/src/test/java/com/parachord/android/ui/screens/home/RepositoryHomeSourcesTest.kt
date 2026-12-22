@@ -48,6 +48,7 @@ class RepositoryHomeSourcesTest {
         tracks: kotlinx.coroutines.flow.Flow<List<com.parachord.shared.model.Track>> = flowOf(emptyList()),
         /** The loaded plug-ins, when a test needs one of its own. */
         pluginList: List<PluginInfo> = bundled,
+        refreshListened: () -> Unit = {},
         /** That plug-in's own settings (an `.axe` AI plug-in's config, #398). */
         userConfig: com.parachord.shared.plugin.PluginUserConfig = mockk(relaxed = true),
     ): RepositoryHomeSources {
@@ -95,6 +96,7 @@ class RepositoryHomeSourcesTest {
                 val connected = id !in setOf("spotify", "applemusic", "soundcloud")
                 pluginIsOn(id, meta, needs, connected, emptyList(), emptySet(), emptySet())
             },
+            refreshListened = refreshListened,
             scope = backgroundScope,
         )
     }
@@ -163,5 +165,12 @@ class RepositoryHomeSourcesTest {
         }.first()
         assertEquals(Triple(1, true, true), collected)
         assertEquals(1, reads)
+    }
+
+    @Test
+    fun `a Home visit asks for a listen refresh`() = runTest {
+        var asked = 0
+        sources(configured = true, refreshListened = { asked++ }).refresh()
+        assertEquals(1, asked)
     }
 }

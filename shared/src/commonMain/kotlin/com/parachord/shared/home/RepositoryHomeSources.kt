@@ -93,6 +93,8 @@ class RepositoryHomeSources(
     private val limits: Flow<Map<String, com.parachord.shared.home.PlaybackLimit>> = kotlinx.coroutines.flow.flowOf(emptyMap()),
     /** The started, unfinished contexts ([RecentContextsStore.entries]), for Jump back in. */
     override val recentContexts: Flow<List<RecentContext>> = kotlinx.coroutines.flow.flowOf(emptyList()),
+    /** Asks, in the background, for albums in progress from listening history ([ListenedAlbumsRefresher], #1034). */
+    private val refreshListened: () -> Unit = {},
     /** Shares the plug-in snapshot between its three flows. */
     scope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate +
@@ -109,6 +111,7 @@ class RepositoryHomeSources(
 
     override suspend fun refresh() {
         refreshTick.update { it + 1 }
+        refreshListened()
     }
 
     // ── Library and playback ─────────────────────────────────────────
