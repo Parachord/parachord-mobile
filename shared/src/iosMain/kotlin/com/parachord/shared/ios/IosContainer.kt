@@ -2279,6 +2279,12 @@ class IosContainer private constructor() {
     @Volatile
     private var carWarmStarted = false
 
+    @Volatile
+    private var carNeedsSetupState = false
+
+    /** Whether the car has nothing configured to play from (shared [com.parachord.shared.car.needsCarSetup]). */
+    fun carNeedsSetup(): Boolean = carNeedsSetupState
+
     /**
      * Warms Recommendations, Home mixes/feeds and friend activity on cold start
      * (without waiting for Home or Recommendations views to open), and keeps
@@ -2308,6 +2314,7 @@ class IosContainer private constructor() {
         appScope.launch {
             recommendationsRepository.configEpoch.drop(1).collect {
                 try {
+                    homeSources.refresh()
                     historyMixesRepository.load(force = false)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -2315,6 +2322,22 @@ class IosContainer private constructor() {
                     Log.w("IosContainer", "History mixes reload after config change failed: ${e.message}")
                 }
             }
+        }
+        appScope.launch {
+            com.parachord.shared.car.carNeedsSetupFlow(homeSources).collect { needed ->
+                val changed = carNeedsSetupState != needed
+                carNeedsSetupState = needed
+                if (changed) {
+                    com.parachord.shared.car.carSetupParents.forEach { carChildrenChanges.notify(it) }
+                }
+            }
+        }
+        appScope.launch {
+            com.parachord.shared.car.carRadioAvailableFlow(collectionRepository.songs, homeSources.collectionTracks)
+                .drop(1)
+                .collect {
+                    com.parachord.shared.car.carRadioAvailabilityParents.forEach { carChildrenChanges.notify(it) }
+                }
         }
         appScope.launch {
             com.parachord.shared.repository.warmRecommendationsAndHome(

@@ -33,12 +33,14 @@ import com.parachord.android.data.db.entity.TrackEntity
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -168,6 +170,10 @@ class PlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var stateObserverJob: Job? = null
     private var queueSnapshotJob: Job? = null
+    /** True once HomeSources reports no library music, no folder, and no connected account-backed service. */
+    private val carNeedsSetupState = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Incremented for every browse tap or voice request so a stale failed tap never clears a newer play. */
+    private val browseTapGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     /**
      * Browse-tile metadata cache (mediaId → title/subtitle), populated whenever
@@ -237,6 +243,7 @@ class PlaybackService : MediaLibraryService() {
         private const val NOTIFICATION_ID = 1337
         private const val CHANNEL_ID = "parachord_playback"
         private const val ARTWORK_SIZE = 256
+        private const val SETUP_SETTINGS_REQUEST_CODE = 1001
         private const val LIBRARY_ROOT_ID = CarIds.ROOT
 
         // Browse-tree ids (root, folders, playlists, loved songs, Collection
@@ -483,6 +490,7 @@ class PlaybackService : MediaLibraryService() {
         forwardingPlayer = wrapper
 
         mediaSession = MediaLibrarySession.Builder(this, wrapper, LibraryCallback())
+            .setLibraryErrorReplicationMode(MediaLibrarySession.LIBRARY_ERROR_REPLICATION_MODE_FATAL)
             .build()
         sessionCompatToken = mediaSession?.sessionCompatToken
 
@@ -517,10 +525,46 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        // A track that couldn't start (#446) → the car screen's error message.
+        // A track that couldn't start (#446) or unconfigured setup state → the car screen's error.
+        // Driven from a single combine so playerErrorOverride and setupErrorOverride never flicker
+        // or stay stuck with ERROR_CODE_AUTHENTICATION_EXPIRED after setup completes.
         serviceScope.launch {
-            stateHolder.state.map { it.playbackError }.distinctUntilChanged().collect { message ->
-                wrapper.publishPlayerError(message)
+            kotlinx.coroutines.flow.combine(
+                carNeedsSetupState,
+                stateHolder.state.map { (it.currentTrack != null) to it.playbackError }.distinctUntilChanged(),
+            ) { needed, (hasTrack, message) ->
+                Triple(needed, hasTrack, message)
+            }.collect { (needed, hasTrack, message) ->
+                val useSetup = com.parachord.shared.car.carErrorUsesSetupResolution(
+                    needsSetup = needed,
+                    hasCurrentTrack = hasTrack,
+                    message = message,
+                )
+                val playerError = message?.let {
+                    PlaybackException(
+                        it,
+                        /* cause = */ null,
+                        if (useSetup) PlaybackException.ERROR_CODE_AUTHENTICATION_EXPIRED
+                        else PlaybackException.ERROR_CODE_REMOTE_ERROR,
+                        if (useSetup) setupErrorExtras() else Bundle.EMPTY,
+                    )
+                }
+                val setupError = if (
+                    com.parachord.shared.car.carShouldShowSetupError(
+                        needsSetup = needed,
+                        hasCurrentTrack = hasTrack,
+                        hasPlaybackError = message != null,
+                    )
+                ) setupPlaybackException() else null
+                wrapper.syncErrorOverrides(playerError = playerError, setupError = setupError)
+                if (!com.parachord.shared.car.carShouldReturnSetupBrowseError(
+                        needsSetup = needed,
+                        hasCurrentTrack = hasTrack,
+                        isRecent = false,
+                    )
+                ) {
+                    mediaSession?.clearReplicatedLibraryError()
+                }
             }
         }
 
@@ -583,6 +627,9 @@ class PlaybackService : MediaLibraryService() {
             val friends: com.parachord.shared.db.dao.FriendDao = org.koin.java.KoinJavaComponent.get(
                 com.parachord.shared.db.dao.FriendDao::class.java,
             )
+            val collection: com.parachord.shared.library.CollectionRepository = org.koin.java.KoinJavaComponent.get(
+                com.parachord.shared.library.CollectionRepository::class.java,
+            )
             launch {
                 com.parachord.shared.car.carRecommendationRefreshSignals(
                     page = recs.page,
@@ -608,6 +655,7 @@ class PlaybackService : MediaLibraryService() {
             launch {
                 recs.configEpoch.drop(1).collect {
                     try {
+                        home.refresh()
                         mixes.load(force = false)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -615,6 +663,33 @@ class PlaybackService : MediaLibraryService() {
                         Log.w(TAG, "History mixes reload after config change failed: ${e.message}")
                     }
                 }
+            }
+            launch {
+                com.parachord.shared.car.carNeedsSetupFlow(home).collect { needed ->
+                    val changed = carNeedsSetupState.value != needed
+                    if (changed && !needed) {
+                        val active = stateHolder.state.value.playbackError
+                        if (active != null && wrapper.isShowingSetupResolvedError(active)) {
+                            stateHolder.update { copy(playbackError = null) }
+                        }
+                    }
+                    carNeedsSetupState.value = needed
+                    if (changed) {
+                        Log.i(TAG, "Car setup state changed: needsSetup=$needed")
+                        com.parachord.shared.car.carSetupParents.forEach { parent ->
+                            mediaSession?.notifyChildrenChanged(parent, Int.MAX_VALUE, null)
+                        }
+                    }
+                }
+            }
+            launch {
+                com.parachord.shared.car.carRadioAvailableFlow(collection.songs, home.collectionTracks)
+                    .drop(1)
+                    .collect {
+                        com.parachord.shared.car.carRadioAvailabilityParents.forEach { parent ->
+                            mediaSession?.notifyChildrenChanged(parent, Int.MAX_VALUE, null)
+                        }
+                    }
             }
         }
         // Plugins, Recommendations, mixes, feeds, and friend activity warm only
@@ -758,6 +833,45 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private val carWarmStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun setupErrorExtras(): Bundle = Bundle().apply {
+        putString(
+            MediaConstants.EXTRAS_KEY_ERROR_RESOLUTION_ACTION_LABEL_COMPAT,
+            com.parachord.shared.car.CarMessages.OPEN_SETTINGS,
+        )
+        val settingsIntent = Intent(this@PlaybackService, com.parachord.android.ui.ParachordActivity::class.java)
+            .setAction(Intent.ACTION_APPLICATION_PREFERENCES)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        putParcelable(
+            MediaConstants.EXTRAS_KEY_ERROR_RESOLUTION_ACTION_INTENT_COMPAT,
+            PendingIntent.getActivity(
+                this@PlaybackService,
+                SETUP_SETTINGS_REQUEST_CODE,
+                settingsIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            ),
+        )
+    }
+
+    private fun setupErrorLibraryParams(): LibraryParams =
+        LibraryParams.Builder().setExtras(setupErrorExtras()).build()
+
+    private fun setupPlaybackException(): PlaybackException =
+        PlaybackException(
+            com.parachord.shared.car.CarMessages.SETUP_REQUIRED,
+            /* cause = */ null,
+            PlaybackException.ERROR_CODE_AUTHENTICATION_EXPIRED,
+            setupErrorExtras(),
+        )
+
+    private fun setupRequiredResult(): LibraryResult<ImmutableList<MediaItem>> =
+        LibraryResult.ofError(
+            SessionError(
+                SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED,
+                com.parachord.shared.car.CarMessages.SETUP_REQUIRED,
+            ),
+            setupErrorLibraryParams(),
+        )
 
     private fun ensureCarWarmStarted() {
         if (!carWarmStarted.compareAndSet(false, true)) return
@@ -973,6 +1087,7 @@ class PlaybackService : MediaLibraryService() {
                     if (!stateHolder.state.value.isPlaying) playbackController.togglePlayPause()
                 VoiceOutcome.NotFound, VoiceOutcome.NotReady -> announceVoiceFailure(outcome)
                 is VoiceOutcome.Play -> {
+                    browseTapGeneration.incrementAndGet()
                     playbackController.notePlayRequested()
                     playCarRequest(outcome.request)
                 }
@@ -1190,6 +1305,14 @@ class PlaybackService : MediaLibraryService() {
             ) {
                 ensureCarWarmStarted()
             }
+            if (com.parachord.shared.car.carShouldReturnSetupBrowseError(
+                    needsSetup = carNeedsSetupState.value,
+                    hasCurrentTrack = stateHolder.state.value.currentTrack != null,
+                    isRecent = params?.isRecent == true,
+                )
+            ) {
+                return Futures.immediateFuture(setupRequiredResult())
+            }
             return loadChildrenAsync(parentId, page, pageSize, params, browser.packageName)
         }
 
@@ -1226,6 +1349,7 @@ class PlaybackService : MediaLibraryService() {
             val firstId = first?.mediaId
             if (first != null && isVoiceRequest(first)) {
                 Log.d(TAG, "onAddMediaItems: voice request from ${controller.packageName}")
+                browseTapGeneration.incrementAndGet()
                 val future = SettableFuture.create<List<MediaItem>>()
                 answerVoiceRequest(
                     first,
@@ -1245,7 +1369,8 @@ class PlaybackService : MediaLibraryService() {
                 // otherwise start too and race the tap.
                 playbackController.notePlayRequested()
                 forwardingPlayer?.endVoiceEchoWindow()
-                serviceScope.launch { dispatchBrowseTreeAction(firstId) }
+                val tapGen = browseTapGeneration.incrementAndGet()
+                serviceScope.launch { dispatchBrowseTreeAction(firstId, tapGen) }
                 // Return a silence-loop placeholder so Media3 can complete
                 // its setMediaItems → play() sequence without erroring out.
                 // PlaybackController.playQueue (kicked off above) will replace
@@ -1286,6 +1411,7 @@ class PlaybackService : MediaLibraryService() {
             val firstId = first?.mediaId
             if (first != null && isVoiceRequest(first)) {
                 Log.d(TAG, "onSetMediaItems: voice request from ${controller.packageName}")
+                browseTapGeneration.incrementAndGet()
                 val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
                 answerVoiceRequest(
                     first,
@@ -1318,7 +1444,8 @@ class PlaybackService : MediaLibraryService() {
                 // otherwise start too and race the tap.
                 playbackController.notePlayRequested()
                 forwardingPlayer?.endVoiceEchoWindow()
-                serviceScope.launch { dispatchBrowseTreeAction(firstId) }
+                val tapGen = browseTapGeneration.incrementAndGet()
+                serviceScope.launch { dispatchBrowseTreeAction(firstId, tapGen) }
                 return Futures.immediateFuture(
                     MediaSession.MediaItemsWithStartPosition(
                         listOf(silencePlaceholderFor(first)),
@@ -1428,7 +1555,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         /** Tap-target dispatch for browse-tree entries (called off the binder thread). */
-        private suspend fun dispatchBrowseTreeAction(mediaId: String) {
+        private suspend fun dispatchBrowseTreeAction(mediaId: String, tapGen: Long) {
             try {
                 // On a cold start the controller is still connecting: local
                 // files and the silent keepalive need it. Noted first so the
@@ -1468,7 +1595,24 @@ class PlaybackService : MediaLibraryService() {
                                 playCarRequest(request)
                             }
                             is com.parachord.shared.car.CarTap.Say -> {
+                                val isCurrent = tapGen == browseTapGeneration.get()
+                                if (!isCurrent) {
+                                    Log.d(TAG, "Browse: dropping stale CarTap.Say for $mediaId")
+                                    return
+                                }
                                 Log.d(TAG, "Browse: $mediaId has nothing to play (${tap.text})")
+                                val now = stateHolder.state.value
+                                if (com.parachord.shared.car.carFailedTapShouldClearPlaceholder(
+                                        hasCurrentTrack = now.currentTrack != null,
+                                        isStartingPlay = now.isStartingPlay,
+                                        isCurrentGeneration = isCurrent,
+                                    )
+                                ) {
+                                    // Clear the synchronous silence placeholder handed to Media3
+                                    // in onSetMediaItems/onAddMediaItems so AAOS never sits on it.
+                                    player?.stop()
+                                    player?.clearMediaItems()
+                                }
                                 // The car draws the message from the session's error, as it
                                 // does every other car message — but only while nothing is
                                 // playing. Media3 reports a player error as an error *state*,
@@ -1476,13 +1620,25 @@ class PlaybackService : MediaLibraryService() {
                                 // that is playing fine: the car would show an error over it
                                 // until the next press or track. Stopped, the error state is
                                 // the truth and it says what to do.
-                                val now = stateHolder.state.value
                                 if (now.currentTrack == null || !now.isPlaying) {
                                     stateHolder.update { copy(playbackError = tap.text) }
                                 }
                                 Toast.makeText(applicationContext, tap.text, Toast.LENGTH_LONG).show()
                             }
-                            null -> Log.w(TAG, "dispatchBrowseTreeAction: $mediaId is not a play id")
+                            null -> {
+                                val isCurrent = tapGen == browseTapGeneration.get()
+                                val now = stateHolder.state.value
+                                if (com.parachord.shared.car.carFailedTapShouldClearPlaceholder(
+                                        hasCurrentTrack = now.currentTrack != null,
+                                        isStartingPlay = now.isStartingPlay,
+                                        isCurrentGeneration = isCurrent,
+                                    )
+                                ) {
+                                    player?.stop()
+                                    player?.clearMediaItems()
+                                }
+                                Log.w(TAG, "dispatchBrowseTreeAction: $mediaId is not a play id")
+                            }
                         }
                     }
                 }
@@ -2550,6 +2706,7 @@ class PlaybackService : MediaLibraryService() {
         // MusicKitWebBridge polling).
 
         override fun isPlaying(): Boolean {
+            if (playerErrorOverride != null || setupErrorOverride != null) return false
             val starting = stateHolder.state.value
             if (starting.isStartingPlay && starting.startingTrack != null && starting.startingTrack.id != starting.currentTrack?.id) {
                 return false
@@ -2577,6 +2734,9 @@ class PlaybackService : MediaLibraryService() {
                     state.startingTrack.id != state.currentTrack?.id && playerErrorOverride == null
                 ) return Player.STATE_BUFFERING
             }
+            // A published error (playback or setup) always reports IDLE so car hosts
+            // show the error state instead of READY/ENDED over a silence placeholder.
+            if (playerErrorOverride != null || setupErrorOverride != null) return Player.STATE_IDLE
             if (externalMode) {
                 // Map external state → Player state: IDLE with no track or a
                 // track that failed to start; BUFFERING while a play is still
@@ -2586,7 +2746,6 @@ class PlaybackService : MediaLibraryService() {
                 // READY, a play still loading showed Android Auto a Pause
                 // button over silence, and a tap on it did nothing (#677);
                 // as BUFFERING it shows the car's loading spinner.
-                if (playerErrorOverride != null) return Player.STATE_IDLE
                 val state = stateHolder.state.value
                 return when {
                     state.currentTrack == null -> Player.STATE_IDLE
@@ -2600,7 +2759,7 @@ class PlaybackService : MediaLibraryService() {
             // own among them, get the player's ENDED and IDLE as events, and
             // the queue advances on them.
             if (local != Player.STATE_ENDED && local != Player.STATE_IDLE) return local
-            if (playerErrorOverride != null || super.getPlayerError() != null) return local
+            if (super.getPlayerError() != null) return local
             return sessionStateBetweenTracks(local, playbackController.isBetweenTracks(ended = local == Player.STATE_ENDED))
         }
 
@@ -3197,14 +3356,31 @@ class PlaybackService : MediaLibraryService() {
         @Volatile
         private var playerErrorOverride: PlaybackException? = null
 
-        override fun getPlayerError(): PlaybackException? = playerErrorOverride ?: super.getPlayerError()
+        @Volatile
+        private var setupErrorOverride: PlaybackException? = null
 
-        fun publishPlayerError(message: String?) {
-            val error = message?.let {
-                PlaybackException(it, /* cause = */ null, PlaybackException.ERROR_CODE_REMOTE_ERROR)
-            }
-            if (error == null && playerErrorOverride == null) return
-            playerErrorOverride = error
+        override fun getPlayerError(): PlaybackException? =
+            playerErrorOverride ?: setupErrorOverride ?: super.getPlayerError()
+
+        fun isShowingSetupResolvedError(message: String): Boolean {
+            val current = playerErrorOverride ?: return false
+            return current.errorCode == PlaybackException.ERROR_CODE_AUTHENTICATION_EXPIRED &&
+                current.message == message
+        }
+
+        fun syncErrorOverrides(playerError: PlaybackException?, setupError: PlaybackException?) {
+            val previous = playerErrorOverride ?: setupErrorOverride
+            playerErrorOverride = playerError
+            setupErrorOverride = setupError
+            val effective = playerError ?: setupError
+            if (previous?.errorCode == effective?.errorCode &&
+                previous?.message == effective?.message &&
+                (previous == null) == (effective == null)
+            ) return
+            emitErrorToListeners(effective)
+        }
+
+        private fun emitErrorToListeners(error: PlaybackException?) {
             val state = playbackState
             for (listener in externalListeners) {
                 listener.onPlayerErrorChanged(error)

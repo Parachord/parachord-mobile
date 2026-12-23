@@ -11,7 +11,9 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -537,10 +539,12 @@ class ForwardingPlayerSnapshotTest {
      * background) is reported as the player's error, so Android Auto shows the
      * message instead of spinning; clearing it restores the normal state.
      */
-    @Test fun `publishPlayerError reports the error to Auto and clears it`() {
+    @Test fun `syncErrorOverrides reports the error to Auto and clears it`() {
         val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
         every { delegate.currentTimeline } returns Timeline.EMPTY
         every { delegate.playerError } returns null
+        every { delegate.playbackState } returns Player.STATE_READY
+        every { delegate.isPlaying } returns true
         val controller = mockk<PlaybackController>(relaxed = true)
         val stateHolder = PlaybackStateHolder()
         stateHolder.update { copy(currentTrack = track("c")) }
@@ -550,15 +554,61 @@ class ForwardingPlayerSnapshotTest {
         val listener = mockk<Player.Listener>(relaxed = true)
         wrapper.addListener(listener)
 
-        wrapper.publishPlayerError("Open Spotify on your phone to play this")
+        val err = androidx.media3.common.PlaybackException(
+            "Open Spotify on your phone to play this",
+            null,
+            androidx.media3.common.PlaybackException.ERROR_CODE_REMOTE_ERROR,
+        )
+        wrapper.syncErrorOverrides(playerError = err, setupError = null)
         assertEquals("Open Spotify on your phone to play this", wrapper.playerError?.message)
         assertEquals(Player.STATE_IDLE, wrapper.playbackState)
+        assertFalse(wrapper.isPlaying)
         verify { listener.onPlayerError(match { it.message == "Open Spotify on your phone to play this" }) }
 
-        wrapper.publishPlayerError(null)
+        wrapper.syncErrorOverrides(playerError = null, setupError = null)
         assertNull(wrapper.playerError)
         assertEquals(Player.STATE_READY, wrapper.playbackState)
         verify { listener.onPlayerErrorChanged(null) }
+    }
+
+    @Test fun `syncErrorOverrides forces IDLE and not playing on non-external setup error`() {
+        val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        every { delegate.currentTimeline } returns Timeline.EMPTY
+        every { delegate.playerError } returns null
+        every { delegate.playbackState } returns Player.STATE_READY
+        every { delegate.isPlaying } returns true
+        val controller = mockk<PlaybackController>(relaxed = true)
+        val stateHolder = PlaybackStateHolder()
+        val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(delegate, controller, stateHolder)
+        wrapper.externalMode = false
+        val listener = mockk<Player.Listener>(relaxed = true)
+        wrapper.addListener(listener)
+
+        val authErr = androidx.media3.common.PlaybackException(
+            "Sign in or add music in Settings",
+            null,
+            androidx.media3.common.PlaybackException.ERROR_CODE_AUTHENTICATION_EXPIRED,
+        )
+        val staleErr = androidx.media3.common.PlaybackException(
+            "No music in your library yet. Open Settings to sign in or add music.",
+            null,
+            androidx.media3.common.PlaybackException.ERROR_CODE_AUTHENTICATION_EXPIRED,
+        )
+        wrapper.syncErrorOverrides(playerError = staleErr, setupError = null)
+        assertEquals(Player.STATE_IDLE, wrapper.playbackState)
+        assertFalse(wrapper.isPlaying)
+        assertTrue(wrapper.isShowingSetupResolvedError(staleErr.message!!))
+
+        // Switching straight to setup error emits once, never null in between.
+        wrapper.syncErrorOverrides(playerError = null, setupError = authErr)
+        assertEquals(authErr.message, wrapper.playerError?.message)
+        verify(exactly = 0) { listener.onPlayerErrorChanged(null) }
+
+        // Clearing both restores local player state.
+        wrapper.syncErrorOverrides(playerError = null, setupError = null)
+        assertNull(wrapper.playerError)
+        assertEquals(Player.STATE_READY, wrapper.playbackState)
+        assertTrue(wrapper.isPlaying)
     }
 
     @Test fun `an upNext-only change does not fire onMediaMetadataChanged`() {

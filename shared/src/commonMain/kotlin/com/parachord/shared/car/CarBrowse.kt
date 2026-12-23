@@ -519,6 +519,13 @@ interface CarLibrarySource {
     suspend fun collectionRadioTracks(): List<Track>
 
     /**
+     * Fast non-blocking check for whether Collection Radio has any tracks to
+     * show. Browse tabs use this instead of [collectionRadioTracks] so cold
+     * starts never wait [COLLECTION_RADIO_WAIT_MS] for the first merge.
+     */
+    suspend fun hasCollectionTracks(): Boolean = collectionTracks().isNotEmpty()
+
+    /**
      * The Collection's album cards, the phone's Albums tab
      * ([com.parachord.shared.library.CollectionRepository.albums]): saved albums
      * and your files' albums, hidden ones left out. Null builds albums from the
@@ -559,6 +566,8 @@ fun daoCarLibrarySource(
     override suspend fun songs() = collectionRadioTracks()
     override suspend fun collectionRadioTracks() =
         mergedOrEveryRow(merged = { collectionRepository.awaitSongs() }, everyRow = { trackDao.getAll().first() })
+    override suspend fun hasCollectionTracks(): Boolean =
+        collectionRepository.songs.value.isNotEmpty() || trackDao.getAll().first().isNotEmpty()
     override suspend fun albums() =
         kotlinx.coroutines.withTimeoutOrNull(COLLECTION_RADIO_WAIT_MS) { collectionRepository.awaitAlbums() }
     override suspend fun artists() =
@@ -846,9 +855,13 @@ class CarBrowse(
             )
             CarIds.HOME, CarIds.FOR_YOU -> homeChildren()
             CarIds.RECOMMENDATIONS -> recommendationChildren()
-            CarIds.COLLECTION -> listOf(
-                collectionRadio(), artistsFolder(), albumsFolder(), tracksFolder(), friendsFolder(),
-            )
+            CarIds.COLLECTION -> buildList {
+                if (source.hasCollectionTracks()) add(collectionRadio())
+                add(artistsFolder())
+                add(albumsFolder())
+                add(tracksFolder())
+                add(friendsFolder())
+            }
             CarIds.TRACKS -> tracksList().let { songs ->
                 if (songs.isEmpty()) emptyList()
                 else listOf(shuffleRow(CarIds.TRACKS_SHUFFLE, countOf(songs.size, "track"))) +
@@ -944,6 +957,7 @@ class CarBrowse(
             val request = playRequestOrNull(id)
             when {
                 request != null -> CarTap.Play(request)
+                id == CarIds.COLLECTION_RADIO -> CarTap.Say(CarMessages.EMPTY_LIBRARY_RADIO)
                 isBrowseTreeId(id) -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
                 else -> null
             }
@@ -1139,19 +1153,25 @@ class CarBrowse(
 
     /** Home's categories with every tile playing on tap; [homeSections] opens some under [CarHomeTileTap.OPEN]. */
     private suspend fun homeSectionsAsPlayed(rows: CarHomeRows?): List<CarSection> {
-        // Collection Radio always: it is in the Jump back in row so it doesn't sit
-        // alone on one of its own, and a car with no Home source still plays it.
-        val radio = CarSection(
-            key = CarSectionKeys.HOME_JUMP,
-            title = HomeCopy.JUMP_BACK_IN,
-            items = rows?.let { homeItems(it) }.orEmpty(),
-            pinned = listOf(collectionRadio().copy(title = HomeCopy.COLLECTION_RADIO)),
-            group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
-            // Home's own order: the playlist, the loves, an album, a mix.
-            rotation = CarRotation.NONE,
-        )
+        // Collection Radio leads Jump back in when the library has tracks; an empty
+        // library hides it instead of offering a playable tile that always fails.
+        val hasRadio = source.hasCollectionTracks()
+        val radioItems = rows?.let { homeItems(it) }.orEmpty()
+        val radioPinned = if (hasRadio) listOf(collectionRadio().copy(title = HomeCopy.COLLECTION_RADIO)) else emptyList()
         return buildList {
-            add(radio)
+            if (radioPinned.isNotEmpty() || radioItems.isNotEmpty()) {
+                add(
+                    CarSection(
+                        key = CarSectionKeys.HOME_JUMP,
+                        title = HomeCopy.JUMP_BACK_IN,
+                        items = radioItems,
+                        pinned = radioPinned,
+                        group = if (rows != null) HomeCopy.JUMP_BACK_IN else null,
+                        // Home's own order: the playlist, the loves, an album, a mix.
+                        rotation = CarRotation.NONE,
+                    ),
+                )
+            }
             if (rows != null) {
                 add(
                     CarSection(

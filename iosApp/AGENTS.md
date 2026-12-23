@@ -1526,7 +1526,7 @@ CarPlay shows the same library as Android Auto: the root is a
 `CPTabBarTemplate` of four tabs, Home, Recommendations, Collection and
 Playlists, drawn from the shared `CarBrowse` root with desktop's tab icons
 (shared `carTabIcon` / `carTabAppIcon`, rendered through `PCIcon`). Re-selecting
-a tab refreshes it. Home is Collection Radio, Jump back in, Made from your
+a tab refreshes it. Home is Collection Radio (when the collection has tracks), Jump back in, Made from your
 listening, Your playlists, Fresh Drops, Critical Darlings and On air now; a
 Home or Recommendations tile plays on tap, or, with Settings → CarPlay → "Tapping a
 tile on Home or Recommendations" set to "Opens its page" (shared `CarHomeTileTap`,
@@ -1534,7 +1534,7 @@ tile on Home or Recommendations" set to "Opens its page" (shared `CarHomeTileTap
 page (an album you don't have lists the tracks it would play), and every
 Recommendations tile opens one (an artist's page, an album you have, else the
 tracks it would play); mixes and Collection Radio always play; the Playlists tab always opens a playlist;
-Collection lists Collection Radio, Artists, Albums, Tracks (Shuffle, then every
+Collection lists Collection Radio (when the collection has tracks), Artists, Albums, Tracks (Shuffle, then every
 song A-Z) and Friends. Friends is the phone's Recently Active list (shared
 `CollectionSort` `ACTIVE`: played something in the last 14 days, newest first),
 plus anyone on air; each row's detail line is their service ("Last.fm",
@@ -1587,7 +1587,11 @@ device. See `docs/agents/car-auto-carplay.md` → "Siri".
   new tap or a disconnect cancels one still waiting (a cold launch waits for
   the bootstrap), and the play is dropped if the car is gone by then. Rows
   beyond `CPListTemplate.maximumItemCount` are dropped; an empty list shows a
-  disabled "Nothing here yet" row. That limit was 500 in the simulator, so a
+  disabled row from `carBrowseEmptyMessage` (`CarMessages.SETUP_REQUIRED` when
+  `IosContainer.carNeedsSetup()` is true, `"Nothing here yet"` otherwise), and
+  `IosContainer.warmCarContent()` refreshes `homeSources` on `configEpoch`
+  changes and notifies `carSetupParents` / `carRadioAvailabilityParents` when
+  setup or collection availability changes. That limit was 500 in the simulator, so a
   500-track playlist shows its Shuffle row and 499 tracks on CarPlay (Android
   Auto shows all 500).
 - **Now Playing** (`CarNowPlaying`). Started by the scene delegate, it
