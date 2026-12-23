@@ -58,9 +58,10 @@ struct PlaybackRouter {
     /// the track's page on it. The walk then moves on to the next source.
     var onRefused: ((_ service: String, _ pageUrl: String?, _ reason: String, _ resolver: String) -> Void)? = nil
     /// Called when a Spotify source was tried and didn't start (no usable
-    /// device, rate-limited, Premium needed). The walk then moves on. In the
-    /// car the caller uses it to stop on the track instead of skipping it.
-    var onSpotifyFailed: ((_ resolver: String) -> Void)? = nil
+    /// device, rate-limited, Premium needed), with Spotify's own words when it
+    /// has them (`IosSpotifyConnect.failureMessage`). The walk then moves on.
+    /// In the car the caller uses it to stop on the track instead of skipping it.
+    var onSpotifyFailed: ((_ resolver: String, _ message: String?) -> Void)? = nil
     /// Called when an Apple Music source should have played and couldn't
     /// start (offline, MusicKit unreachable, no answer in time), with
     /// whether it timed out. The walk then moves on (a local file can still
@@ -258,7 +259,7 @@ struct PlaybackRouter {
                 if await spotify.play(uri: uri, startAtSec: startAtSec) {
                         return .played(.spotify, resolver: source.resolver)
                 }
-                onSpotifyFailed?(source.resolver)
+                onSpotifyFailed?(source.resolver, spotify.failureMessage)
                 onSourceTriedFailure?(source.resolver)
 
             default:

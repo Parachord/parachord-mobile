@@ -106,15 +106,18 @@ class SourceFallbackSession {
     /**
      * Returns an isolated copy for the next hop (e.g. an asynchronous AVPlayer failure or
      * live re-resolution), preserving cumulative exclusions, live resolve candidates, and
-     * carried failure messages while resetting per-route ephemeral flags (including
-     * [resolversCouldNotAnswer] so a partial lookup failure on an earlier hop doesn't
-     * poison subsequent hops).
+     * carried failure messages while resetting per-route ephemeral flags. It keeps
+     * [resolversCouldNotAnswer]: a source the one live re-resolve found can fail on a
+     * later hop, and the queue must still stop on the track for Play rather than skip it
+     * on a bad network (#566), as Android's single session does. A later clean
+     * [recordLiveResolve] clears it.
      */
     fun forNextHop(): SourceFallbackSession = SourceFallbackSession().also { copy ->
         copy._excludedResolvers.addAll(_excludedResolvers)
         copy._excludedResolvers.addAll(_failedResolversThisHop)
         copy.didLiveResolve = didLiveResolve
         copy.liveResolvedSources = liveResolvedSources
+        copy.resolversCouldNotAnswer = resolversCouldNotAnswer
         copy.service = service
         copy.pageUrl = pageUrl
         copy.reason = reason
@@ -168,10 +171,18 @@ class SourceFallbackSession {
         exclude(resolverId)
     }
 
-    fun recordSpotifyFailed(resolverId: String?) {
+    /**
+     * A Spotify source didn't start. With [message] (Spotify's own words, such as
+     * [SpotifyPlayMessages.PREMIUM_REQUIRED]) it is a specific start failure, so it
+     * replaces an earlier embed refusal's message as [recordStartFailure] does.
+     */
+    fun recordSpotifyFailed(resolverId: String?, message: String? = null) {
         spotifyFailed = true
         hasTerminalFailure = true
         exclude(resolverId)
+        if (!message.isNullOrBlank()) {
+            recordStartFailure(message = message, timedOut = false, isSettingsError = false)
+        }
     }
 
     fun recordStartFailure(

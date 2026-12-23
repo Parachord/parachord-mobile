@@ -7,6 +7,7 @@ import com.parachord.shared.platform.Log
 import android.view.KeyEvent
 import com.parachord.android.auth.OAuthManager
 import com.parachord.shared.api.SpPlaybackRequest
+import com.parachord.shared.playback.SpotifyPlayMessages
 import com.parachord.shared.playback.SpotifyResumeWatch
 import com.parachord.shared.api.SpotifyPlayRequests
 import com.parachord.shared.api.SpPlaybackState
@@ -451,7 +452,7 @@ class SpotifyPlaybackHandler constructor(
             pickedDevice
         }
         if (targetDevice == null) {
-            val msg = "Couldn't find Spotify on this phone. Open Spotify and try again."
+            val msg = SpotifyPlayMessages.NOT_ON_PHONE
             attemptState.errorMessage = msg
             _playbackError.value = msg
             return false
@@ -502,7 +503,7 @@ class SpotifyPlaybackHandler constructor(
                         delay(1000)
                     }
                     code == 403 -> {
-                        val msg = "Spotify Premium is required for playback"
+                        val msg = SpotifyPlayMessages.PREMIUM_REQUIRED
                         attemptState.errorMessage = msg
                         _playbackError.value = msg
                         return false
@@ -740,7 +741,7 @@ class SpotifyPlaybackHandler constructor(
         }
 
         Log.w(TAG, "Timed out waiting for Spotify device after $pollCount polls (${WAKE_TIMEOUT_MS}ms)")
-        val msg = "Couldn't find a Spotify device. Open Spotify and try again."
+        val msg = SpotifyPlayMessages.NO_DEVICE
         attemptState.errorMessage = msg
         _playbackError.value = msg
         return emptyList()
