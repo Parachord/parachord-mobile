@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -20,7 +21,9 @@ import java.io.IOException
 @Config(application = Application::class)
 class PluginDrmMediaSourceFactoryTest {
 
-    private val policy = FastFailPrePlayLoadErrorHandlingPolicy()
+    private var prePlay = true
+    private val policy = FastFailPrePlayLoadErrorHandlingPolicy(isPrePlay = { prePlay })
+    private val defaultPolicy = DefaultLoadErrorHandlingPolicy()
     private val mediaLoadData = MediaLoadData(C.DATA_TYPE_MEDIA)
 
     private fun loadErrorInfo(
@@ -70,5 +73,32 @@ class PluginDrmMediaSourceFactoryTest {
             policy.getRetryDelayMsFor(loadErrorInfo(bytesLoaded = 4096L, exception = IOException("socket reset"))),
         )
         assertEquals(1, policy.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA))
+    }
+
+    @Test
+    fun `after pre-play ends both retry delay and retry count delegate to default policy`() {
+        prePlay = false
+
+        val zeroBytesError = loadErrorInfo(bytesLoaded = 0L, exception = IOException("mid-track segment drop"))
+        assertEquals(
+            defaultPolicy.getRetryDelayMsFor(zeroBytesError),
+            policy.getRetryDelayMsFor(zeroBytesError),
+        )
+        assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(zeroBytesError))
+
+        val http503Error = loadErrorInfo(bytesLoaded = 1024L, exception = httpError(503))
+        assertEquals(
+            defaultPolicy.getRetryDelayMsFor(http503Error),
+            policy.getRetryDelayMsFor(http503Error),
+        )
+
+        assertEquals(
+            defaultPolicy.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA),
+            policy.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA),
+        )
+        assertEquals(
+            defaultPolicy.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST),
+            policy.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST),
+        )
     }
 }

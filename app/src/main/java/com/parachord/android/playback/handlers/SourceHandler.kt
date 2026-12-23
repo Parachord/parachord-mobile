@@ -117,13 +117,18 @@ class PlaybackStartTimeoutException(message: String) : Exception(message)
 
 /**
  * A handler gave up without starting the track (Apple Music offline: MusicKit
- * didn't load, or its play failed through every retry). [com.parachord.android.playback.PlaybackController]
- * treats it like a timeout: the track stays on screen, and Play loads it
- * again. [alreadyReported] means the handler has told the user why (the Apple
- * Music sign-in prompt, its expired-key message), so the controller shows no
- * message of its own.
+ * didn't load, or its play failed through every retry; Spotify Connect failure).
+ * [com.parachord.android.playback.PlaybackController] falls back to other sources
+ * and, if exhausted, leaves the track on screen for Play. [alreadyReported] means
+ * the handler has told the user why (credentials/settings prompt) so no fallback
+ * runs; [userMessage] carries a specific failure reason (e.g. "Spotify Premium
+ * is required for playback") to surface if fallback sources are also exhausted.
  */
-class PlaybackStartFailedException(message: String, val alreadyReported: Boolean = false) : Exception(message)
+class PlaybackStartFailedException(
+    message: String,
+    val alreadyReported: Boolean = false,
+    val userMessage: String? = null,
+) : Exception(message)
 
 /**
  * An `html5Stream` plugin's stream couldn't be built or played for a settings

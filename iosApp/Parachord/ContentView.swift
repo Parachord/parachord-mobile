@@ -2100,95 +2100,6 @@ final class QueuePlaybackCoordinator {
     /// run checks itself) and the last explicit play.
     @ObservationIgnored private let unplayableRun = CarUnplayableRun(limit: CarUnplayableRunKt.CAR_UNPLAYABLE_RUN_LIMIT)
 
-    /// The first source an embedded player refused during one route.
-    private final class EmbedRefusal {
-        var service: String?
-        var pageUrl: String?
-        var reason = "unplayable"
-        /// A Spotify source was tried during the route and didn't start.
-        var spotifyFailed = false
-        /// An engine should have started a source and couldn't (Apple Music
-        /// offline, or no answer in time).
-        var startFailure: PlayFailure?
-        /// An Apple Music source was skipped: the app may not use Apple Music.
-        var appleMusicUnauthorized = false
-        /// Nothing usable came back from the play-time resolve and a resolver
-        /// couldn't answer, or the resolve threw (#566): the lookup didn't
-        /// really run, so the track isn't known to have no source.
-        var resolversCouldNotAnswer = false
-        /// A plug-in stream's own words (#670): the settings message, or
-        /// why its plug-in refused the track.
-        var startFailedMessage: String?
-        var refusedMessage: String?
-        /// A plug-in refused the track as not signed in and the sign-in
-        /// prompt will ask (#775): the route stopped there.
-        var signInResolver: String?
-        /// A plug-in refused it as signed out and the route moved on to
-        /// another source (desktop #1624): the notice says so, with Sign in.
-        var signedOutResolver: String?
-        /// That plug-in's quiet retry (its hiccup rule) was used.
-        var signedOutRetried = false
-        /// A plug-in's server no longer has the track and the plug-in named
-        /// nothing new (#980): the first such message, shown only when no
-        /// source plays and nothing else recorded a message.
-        var staleMessage: String?
-        /// A plug-in stream's settings error (not configured, wrong credentials):
-        /// stops on the track rather than skipping.
-        var isSettingsError = false
-        /// True when any resolved source failed terminally pre-play during this
-        /// route (or was carried over from an earlier AVPlayer pre-play failure).
-        var hasTerminalFailure = false
-        /// Every resolver that failed pre-play or could not play during this route,
-        /// so a live re-resolve excludes them.
-        var failedResolvers: Set<String> = []
-
-        func seed(from ctx: FallbackContext) {
-            if let s = ctx.service {
-                service = s
-                pageUrl = ctx.pageUrl
-                reason = ctx.reason
-            }
-            if ctx.spotifyFailed { spotifyFailed = true }
-            if startFailure == nil { startFailure = ctx.startFailure }
-            if ctx.appleMusicUnauthorized { appleMusicUnauthorized = true }
-            if startFailedMessage == nil { startFailedMessage = ctx.startFailedMessage }
-            if refusedMessage == nil { refusedMessage = ctx.refusedMessage }
-            if staleMessage == nil { staleMessage = ctx.staleMessage }
-            if ctx.isSettingsError { isSettingsError = true }
-            if ctx.hasTerminalFailure { hasTerminalFailure = true }
-        }
-
-        func toFallbackContext() -> FallbackContext {
-            FallbackContext(
-                service: service,
-                pageUrl: pageUrl,
-                reason: reason,
-                spotifyFailed: spotifyFailed,
-                startFailure: startFailure,
-                appleMusicUnauthorized: appleMusicUnauthorized,
-                startFailedMessage: startFailedMessage,
-                refusedMessage: refusedMessage,
-                staleMessage: staleMessage,
-                isSettingsError: isSettingsError,
-                hasTerminalFailure: hasTerminalFailure
-            )
-        }
-    }
-
-    private struct FallbackContext {
-        var service: String?
-        var pageUrl: String?
-        var reason: String = "unplayable"
-        var spotifyFailed = false
-        var startFailure: PlayFailure?
-        var appleMusicUnauthorized = false
-        var startFailedMessage: String?
-        var refusedMessage: String?
-        var staleMessage: String?
-        var isSettingsError = false
-        var hasTerminalFailure = false
-    }
-
     /// The track a sign-in prompt already played again once (#775): a second
     /// not-signed-in refusal for it isn't asked about.
     @ObservationIgnored private var signInRetriedTrackId: String?
@@ -2209,15 +2120,11 @@ final class QueuePlaybackCoordinator {
 
     /// The latest requested play (`playTrack`): its request number, track,
     /// where it aimed, its forced resolver, whether the queue (or a spinoff)
-    /// was moving on, and the sources it routed. A start that fails on
-    /// AVPlayer before playing builds its slot from this, and only while it's
-    /// still the latest play (a superseded start's failure is ignored); a dead
-    /// plug-in source plays again or falls through with its `advancing` (#980).
+    /// was moving on, the sources it routed, and the shared `SourceFallbackSession`
+    /// state machine for pre-play failures and live re-resolution (#980, #1033).
     @ObservationIgnored private var latestStart: (request: Int, trackId: String, aimedAtMs: Int64, pickedResolver: String?,
                                                   deckSwitch: Bool, advancing: Bool, sources: [ResolvedSource],
-                                                  excludingResolvers: Set<String>, didLiveResolve: Bool,
-                                                  liveResolvedSources: [ResolvedSource],
-                                                  fallbackContext: FallbackContext?)?
+                                                  fallbackSession: SourceFallbackSession)?
 
     /// The slot Play would load now: `loadOnPlay` while its track is current.
     private var loadOnPlayTarget: LoadOnPlay? {
@@ -3433,16 +3340,12 @@ final class QueuePlaybackCoordinator {
     /// failure stops on the track for Play like any other (a failed deck
     /// switch leaves the playback that was going on as it was).
     ///
-    /// [excludingResolvers]: resolvers already tried that failed pre-play for this
-    /// track; [didLiveResolve]: whether a live re-resolve has already run in this
-    /// fallback chain; [liveResolvedSources]: candidates returned by that live
-    /// re-resolve for subsequent AVPlayer hops; [fallbackContext]: failure context
-    /// carried across fallback hops if no other source plays.
+    /// [fallbackSession]: shared `SourceFallbackSession` carrying cumulative
+    /// excluded resolvers, live re-resolve state, and carried failure context
+    /// across hops.
     private func playTrack(_ track: Track, forcedResolver: String? = nil, advancing: Bool = false,
                            aimedAtSec: Double = 0, fromLoadOnPlay: Bool = false,
-                           excludingResolvers: Set<String> = [], didLiveResolve: Bool = false,
-                           liveResolvedSources: [ResolvedSource] = [],
-                           fallbackContext: FallbackContext? = nil) {
+                           fallbackSession: SourceFallbackSession? = nil) {
         // A track row's source icon picked where this track plays from (#760):
         // play it forced to that resolver, as the Now Playing deck does.
         let pick = nextPlaySourcePick
@@ -3452,6 +3355,7 @@ final class QueuePlaybackCoordinator {
             playTrack(track, forcedResolver: pick.resolver, aimedAtSec: aimedAtSec)
             return
         }
+        let fallback = fallbackSession?.copyForHop() ?? SourceFallbackSession()
         currentTrack = track
         loadOnPlay = nil
         heldForListener = false
@@ -3466,8 +3370,7 @@ final class QueuePlaybackCoordinator {
         latestStart = (request: playRequestCount, trackId: track.id,
                        aimedAtMs: Int64(aimedAtSec * 1000), pickedResolver: forcedResolver,
                        deckSwitch: deckSwitch, advancing: advancing, sources: [],
-                       excludingResolvers: excludingResolvers, didLiveResolve: didLiveResolve,
-                       liveResolvedSources: liveResolvedSources, fallbackContext: fallbackContext)
+                       fallbackSession: fallback)
         onTrackStarting?(track)
         // An explicit play (a tap, Play on a stopped track) starts a new run of
         // unplayable tracks; only the queue moving on adds to one.
@@ -3515,8 +3418,8 @@ final class QueuePlaybackCoordinator {
             // play straight through AVPlayer, no resolver round-trip. Skipped for a
             // forced-resolver switch or once its resolver is excluded.
             let directResolver = track.resolver ?? "direct"
-            let directPlayable = !excludingResolvers.contains(directResolver)
-                && !excludingResolvers.contains("direct")
+            let directPlayable = !fallback.isExcluded(resolver: directResolver)
+                && !fallback.isExcluded(resolver: "direct")
                 && (track.resolver.map { PlaybackRouter.avPlayerResolvers.contains($0) } ?? true)
             let emptyEntryIsNone = fromLoadOnPlay
                 && (track.resolver.map { PlaybackRouter.avPlayerResolvers.contains($0) } ?? false)
@@ -3549,21 +3452,12 @@ final class QueuePlaybackCoordinator {
             // so a cache that only held failed resolvers (e.g. `[subsonic]`) or
             // only non-playable entries (e.g. `purchaseOnly`) falls through to
             // stored-ID routing or a live re-resolve excluding them.
-            let filteredCache: [ResolvedSource]? = cachedEntry.map { sources in
-                excludingResolvers.isEmpty ? sources : sources.filter { !excludingResolvers.contains($0.resolver) }
-            }
+            let filteredCache: [ResolvedSource]? = cachedEntry.map { fallback.filterExcluded(sources: $0) }
             var ranked = filteredCache
-            var liveSources = liveResolvedSources
-            if container.playableSources(sources: ranked ?? []).isEmpty, !liveSources.isEmpty {
-                let remaining = excludingResolvers.isEmpty
-                    ? liveSources
-                    : liveSources.filter { !excludingResolvers.contains($0.resolver) }
+            if container.playableSources(sources: ranked ?? []).isEmpty, !fallback.liveResolvedSources.isEmpty {
+                let remaining = fallback.remainingLiveSources()
                 if !container.playableSources(sources: remaining).isEmpty { ranked = remaining }
             }
-            // Set when the play-time resolve couldn't answer (#566). A cached
-            // entry counts as answered: it held sources when it was resolved.
-            var resolversCouldNotAnswer = false
-            var ranLiveResolve = didLiveResolve
             if let forced {
                 // Manual deck switch (Android skipReselect=true): honor the user's
                 // explicit pick — play ONLY that resolver's cached source, never
@@ -3572,26 +3466,23 @@ final class QueuePlaybackCoordinator {
                 ranked = SourceReselection.shared.sourceForSwitch(sources: cachedEntry ?? [], resolver: forced).map { [$0] } ?? []
             } else if container.playableSources(sources: ranked ?? []).isEmpty,
                       let stored = try? await container.storedIdRoute(track: track),
-                      !stored.filter({ !excludingResolvers.contains($0.resolver) }).isEmpty {
+                      !fallback.filterExcluded(sources: stored).isEmpty {
                 // Nothing resolved yet (a cold start from CarPlay, a restored
                 // queue) and no service the user ranks above the track's stored
                 // IDs could play: play at once from those IDs, and resolve fully
                 // in the background so its badges show and the next play has
                 // every source.
-                let eligibleStored = excludingResolvers.isEmpty
-                    ? stored
-                    : stored.filter { !excludingResolvers.contains($0.resolver) }
+                let eligibleStored = fallback.filterExcluded(sources: stored)
                 NSLog("QUEUE '%@': nothing resolved yet; routing by stored IDs (%@)", track.title,
                       eligibleStored.map { $0.resolver }.joined(separator: ", "))
                 ranked = eligibleStored
                 resolverCache.resolve(ResolveRequest(artist: track.artist, title: track.title, album: track.album,
                                                      spotifyId: track.spotifyId), order: 0)
-            } else if (ranked == nil || ranked!.isEmpty || (!excludingResolvers.isEmpty && container.playableSources(sources: ranked!).isEmpty)) && !didLiveResolve {
+            } else if (ranked == nil || ranked!.isEmpty || (!fallback.excludedResolvers.isEmpty && container.playableSources(sources: ranked!).isEmpty)) && !fallback.didLiveResolve {
                 if !IosNetworkStatus.shared.isOnline {
                     ranked = []
-                    resolversCouldNotAnswer = true
+                    fallback.resolversCouldNotAnswer = true
                 } else {
-                    ranLiveResolve = true
                     do {
                         let report = try await container.resolveSourcesReportExcluding(
                             artist: track.artist, title: track.title, album: track.album,
@@ -3600,13 +3491,13 @@ final class QueuePlaybackCoordinator {
                             spotifyId: track.spotifyId, appleMusicId: track.appleMusicId,
                             // #402: an exact ISRC / recording-MBID match scores 1.0.
                             targetIsrc: track.isrc, targetMbid: track.recordingMbid,
-                            excludeResolvers: excludingResolvers)
-                        liveSources = report.sources
-                        ranked = report.sources
+                            excludeResolvers: fallback.excludedResolvers)
                         // Nothing came back and a resolver couldn't answer (a
                         // Spotify cooldown, a plugin timeout): not a miss (#566).
-                        resolversCouldNotAnswer = report.sources.isEmpty && !report.failed.isEmpty
-                        if resolversCouldNotAnswer {
+                        let couldNotAnswer = report.sources.isEmpty && !report.failed.isEmpty
+                        fallback.recordLiveResolve(sources: report.sources, couldNotAnswer: couldNotAnswer)
+                        ranked = report.sources
+                        if couldNotAnswer {
                             NSLog("QUEUE '%@': resolvers couldn't answer (%@)", track.title,
                                   report.failed.sorted().joined(separator: ", "))
                         }
@@ -3614,7 +3505,7 @@ final class QueuePlaybackCoordinator {
                         if Task.isCancelled { return }
                         NSLog("QUEUE '%@': the play-time resolve failed: %@", track.title, String(describing: error))
                         ranked = []
-                        resolversCouldNotAnswer = true
+                        fallback.resolversCouldNotAnswer = true
                     }
                 }
             } else if let current = ranked, !current.isEmpty {
@@ -3627,8 +3518,8 @@ final class QueuePlaybackCoordinator {
             // A newer playTrack superseded us during the async resolve — don't
             // route a stale track over the one the user actually wants.
             if Task.isCancelled || playRequestCount != request { return }
-            if !excludingResolvers.isEmpty {
-                ranked = ranked?.filter { !excludingResolvers.contains($0.resolver) }
+            if !fallback.excludedResolvers.isEmpty {
+                ranked = ranked.map { fallback.filterExcluded(sources: $0) }
             }
             // Everything found, for the scrobbler's links; a buy-only source
             // (#727) is one of them but never plays.
@@ -3638,59 +3529,40 @@ final class QueuePlaybackCoordinator {
             // player error is found here when the cache doesn't hold it (#980).
             if latestStart?.request == request {
                 latestStart?.sources = ranked ?? []
-                latestStart?.didLiveResolve = ranLiveResolve
-                latestStart?.liveResolvedSources = liveSources
             }
 
             // An embedded player (SoundCloud's widget) refusing a source is a
             // failed source: the router moves on to the next one (#495).
-            let refusal = EmbedRefusal()
-            if let fallbackContext { refusal.seed(from: fallbackContext) }
-            refusal.resolversCouldNotAnswer = resolversCouldNotAnswer
             var router = self.router
             router.avLoadTag = request
             router.onRefused = { service, pageUrl, reason in
-                if refusal.service == nil { refusal.service = service; refusal.pageUrl = pageUrl; refusal.reason = reason }
-                refusal.hasTerminalFailure = true
+                fallback.recordEmbedRefused(serviceName: service, url: pageUrl, refusalReason: reason, resolverId: nil)
             }
             router.onSpotifyFailed = {
-                refusal.spotifyFailed = true
-                refusal.hasTerminalFailure = true
+                fallback.recordSpotifyFailed(resolverId: nil)
             }
             router.onStartFailed = { timedOut in
-                if refusal.startFailure == nil { refusal.startFailure = timedOut ? .startTimedOut : .startFailed }
-                refusal.hasTerminalFailure = true
+                fallback.recordStartFailure(message: nil, timedOut: timedOut, isSettingsError: false)
             }
-            router.onAppleMusicUnauthorized = { refusal.appleMusicUnauthorized = true }
+            router.onAppleMusicUnauthorized = { fallback.appleMusicUnauthorized = true }
             // A plug-in's server no longer has the track (#980): the walk
             // moves on silently; its message shows only if nothing plays.
             router.onStaleSource = { message in
-                if refusal.staleMessage == nil { refusal.staleMessage = message }
-                refusal.hasTerminalFailure = true
+                fallback.recordStaleSource(message: message)
             }
             // A plug-in's getStreamUrl gave no stream (#670): its settings or a
             // failed request stop on the track for Play with its words (shared
             // START_FAILED); a plug-in that won't play it is a refused source.
             router.onPluginStreamFailed = { kind, message, service in
-                refusal.hasTerminalFailure = true
-                if kind == IosPluginStream.companion.REFUSED || kind == IosPluginStream.companion.NOT_SIGNED_IN {
-                    if refusal.service == nil {
-                        refusal.service = service; refusal.pageUrl = nil; refusal.reason = "plugin"
-                        refusal.refusedMessage = message
-                    }
-                } else if kind == IosPluginStream.companion.SETTINGS {
-                    refusal.startFailure = .startFailed
-                    refusal.startFailedMessage = message
-                    refusal.isSettingsError = true
-                } else {
-                    if refusal.startFailure == nil {
-                        refusal.startFailure = .startFailed
-                        refusal.startFailedMessage = message
-                    }
-                }
+                fallback.recordPluginStreamFailure(
+                    isRefusal: kind == IosPluginStream.companion.REFUSED || kind == IosPluginStream.companion.NOT_SIGNED_IN,
+                    isSettings: kind == IosPluginStream.companion.SETTINGS,
+                    message: message,
+                    serviceName: service
+                )
             }
             router.onSourceTriedFailure = { resolver in
-                refusal.failedResolvers.insert(resolver)
+                fallback.markTriedFailure(resolver: resolver)
             }
             // Not signed in to a plug-in (#775, desktop parachord#1523): ask
             // first, unless this is a deck switch or the track was already
@@ -3705,18 +3577,18 @@ final class QueuePlaybackCoordinator {
                     // playback and the track plays from that one (desktop #1624).
                     if hasOther {
                         let step = (try? await container.signedOutWithOtherSource(
-                            resolverId: resolver, personAsked: personAsked, retried: refusal.signedOutRetried))
+                            resolverId: resolver, personAsked: personAsked, retried: fallback.signedOutRetried))
                             ?? IosContainer.companion.SIGNED_OUT_REFUSED
                         if step == IosContainer.companion.SIGNED_OUT_RETRY {
-                            refusal.signedOutRetried = true
+                            fallback.signedOutRetried = true
                             return .retry
                         }
-                        if step == IosContainer.companion.SIGNED_OUT_MOVE_ON { refusal.signedOutResolver = resolver }
+                        if step == IosContainer.companion.SIGNED_OUT_MOVE_ON { fallback.signedOutResolver = resolver }
                         return .moveOn
                     }
                     let ask = (try? await container.wouldAskSignIn(
                         resolverId: resolver, personAsked: personAsked))?.boolValue ?? false
-                    if ask { refusal.signInResolver = resolver; return .ask }
+                    if ask { fallback.signInResolver = resolver; return .ask }
                     return .moveOn
                 }
             }
@@ -3784,14 +3656,14 @@ final class QueuePlaybackCoordinator {
                 resolverCache.fillLocalPlay(artist: track.artist, title: track.title, album: track.album,
                                             playedResolver: playedResolver, isrc: track.isrc,
                                             recordingMbid: track.recordingMbid)
-                if let signedOut = refusal.signedOutResolver {
+                if let signedOut = fallback.signedOutResolver {
                     // Signed out of a plug-in, so another source played (desktop
                     // #1624): once per plug-in a session, with Sign in.
                     if let message = container.signedOutFallbackNotice(resolverId: signedOut, playedResolver: playedResolver) {
                         notice = Notice(message: message, actionLabel: SignInPromptCopy.shared.SIGN_IN_ACTION,
                                         signInResolver: signedOut, showInCar: false)
                     }
-                } else if let service = refusal.service, playedResolver != "soundcloud" {
+                } else if let service = fallback.service, playedResolver != "soundcloud" {
                     notice = Notice(message: PlaybackMessages.shared.playingViaInstead(service: service, playedResolver: playedResolver),
                                     showInCar: false)
                 }
@@ -3844,7 +3716,7 @@ final class QueuePlaybackCoordinator {
                 // Music: stop on the track and say so (Android's sign-in
                 // message, shared). Access is granted in iOS Settings, which
                 // the action opens; Play then tries the track again.
-                if refusal.appleMusicUnauthorized, !deckSwitch {
+                if fallback.appleMusicUnauthorized, !deckSwitch {
                     NSLog("QUEUE '\(track.title)' didn't play: Apple Music access not granted")
                     await haltActiveEngine()
                     if Task.isCancelled || playRequestCount != request { return }
@@ -3857,11 +3729,11 @@ final class QueuePlaybackCoordinator {
                 // for Play and ask to sign in; after a sign-in (or the plug-in's
                 // quiet retry) it plays again, once, if nothing else was played
                 // meanwhile. "Not now" leaves it stopped; Play asks again.
-                if let resolver = refusal.signInResolver {
+                if let resolver = fallback.signInResolver {
                     NSLog("QUEUE '\(track.title)': \(resolver) says not signed in; asking to sign in")
                     await haltActiveEngine()
                     if Task.isCancelled || playRequestCount != request { return }
-                    notice = Notice(message: refusal.refusedMessage ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE)
+                    notice = Notice(message: fallback.refusedMessage ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE)
                     awaitLoadOnPlay(track, aimedAtSec: aimedAtSec, pickedResolver: pickedResolver)
                     askToSignIn(resolver: resolver, track: track, personAsked: !advancing)
                     return
@@ -3898,15 +3770,12 @@ final class QueuePlaybackCoordinator {
                 // Pre-play terminal failure on cached sources while online:
                 // run one live re-resolve excluding every failed resolver so
                 // other active sources (not yet in the cache) can play.
-                if !ranLiveResolve, IosNetworkStatus.shared.isOnline, !refusal.isSettingsError,
-                   refusal.hasTerminalFailure, !refusal.failedResolvers.isEmpty {
-                    let combinedExcluded = excludingResolvers.union(refusal.failedResolvers)
+                if fallback.shouldLiveReResolve(online: IosNetworkStatus.shared.isOnline) {
+                    fallback.prepareLiveReResolve()
                     NSLog("QUEUE '%@': sources (%@) failed pre-play; re-resolving excluding them",
-                          track.title, combinedExcluded.sorted().joined(separator: ", "))
+                          track.title, fallback.excludedResolvers.sorted().joined(separator: ", "))
                     isStarting = false
-                    playTrack(track, advancing: advancing, aimedAtSec: aimedAtSec,
-                              excludingResolvers: combinedExcluded, didLiveResolve: false,
-                              fallbackContext: refusal.toFallbackContext())
+                    playTrack(track, advancing: advancing, aimedAtSec: aimedAtSec, fallbackSession: fallback)
                     return
                 }
                 // Classify the exhausted outcome via the shared rules: offline /
@@ -3914,25 +3783,10 @@ final class QueuePlaybackCoordinator {
                 // pre-play source failure or refused embed auto-skips when advancing
                 // (subject to CarPlay's 3-in-a-row stop).
                 let online = IosNetworkStatus.shared.isOnline
-                let noSource = PlayFailureKt.noSourceFailure(
-                    online: online,
-                    resolversCouldNotAnswer: refusal.resolversCouldNotAnswer)
-                let carriedMessage = refusal.service == nil ? refusal.staleMessage : nil
-                let failure: PlayFailure
-                if noSource == .startFailed || refusal.isSettingsError {
-                    failure = .startFailed
-                } else if refusal.service != nil {
-                    failure = .embedRefused
-                } else if refusal.startFailure != nil || refusal.hasTerminalFailure || carriedMessage != nil {
-                    failure = PlayFailureKt.terminalSourceFailure(
-                        online: online,
-                        isSettingsError: refusal.isSettingsError,
-                        resolversCouldNotAnswer: refusal.resolversCouldNotAnswer)
-                } else {
-                    failure = noSource
-                }
+                let classified = fallback.classifyExhausted(online: online, trackTitle: track.title)
+                let failure = classified.failure
                 let startFailed = failure == .startFailed || failure == .startTimedOut
-                if !startFailed, refusal.spotifyFailed, CarPlaySession.shared.isConnected {
+                if !startFailed, fallback.spotifyFailed, CarPlaySession.shared.isConnected {
                     // In the car, Spotify couldn't start (it isn't running on
                     // the phone, and the car never opens it) and nothing else
                     // can play the track: stop on it with Android Auto's
@@ -3944,7 +3798,7 @@ final class QueuePlaybackCoordinator {
                     awaitLoadOnPlay(track, aimedAtSec: aimedAtSec, pickedResolver: pickedResolver)
                     return
                 }
-                if !startFailed, refusal.service != nil, refusal.reason == "page" || refusal.reason == "unplayable",
+                if !startFailed, fallback.service != nil, fallback.reason == "page" || fallback.reason == "unplayable",
                    !(advancing || spinoffMode), CarPlaySession.shared.phoneAppNotInFront {
                     // Tapped in the car with Parachord not in front on the
                     // phone: the embed had no window, or may not have been let
@@ -3960,16 +3814,9 @@ final class QueuePlaybackCoordinator {
                 // Stop or skip, and what to say: the shared rule (#616),
                 // Android's too.
                 let session = CarPlaySession.shared
-                let refusedMessage: String? = refusal.isSettingsError
-                    ? refusal.startFailedMessage
-                    : ((failure == .startFailed && !online)
-                        ? nil
-                        : (refusal.refusedMessage ?? refusal.service.map {
-                            SoundCloudWidget.shared.refusedMessage(serviceName: $0, title: track.title, reason: refusal.reason)
-                        } ?? carriedMessage ?? refusal.startFailedMessage))
                 let outcome = PlayFailureKt.unplayableTrackOutcome(
                     failure: failure, advancing: advancing, spinoffMode: spinoffMode,
-                    refusedMessage: refusedMessage,
+                    refusedMessage: classified.refusedMessage,
                     carStopsSkip: { [unplayableRun] in
                         KotlinBoolean(bool: unplayableRun.failed(carWithoutPhone: session.phoneAppNotInFront,
                                                                  connection: Int32(session.connectionCount)))
@@ -3982,10 +3829,10 @@ final class QueuePlaybackCoordinator {
                     }
                     await haltActiveEngine()
                     if Task.isCancelled || playRequestCount != request { return }
-                    if failure == .embedRefused, !stop.byCar, let service = refusal.service {
+                    if failure == .embedRefused, !stop.byCar, let service = classified.openService {
                         notice = Notice(message: stop.message,
-                                        actionLabel: refusal.pageUrl == nil ? nil : PlaybackMessages.shared.openIn(service: service),
-                                        actionUrl: refusal.pageUrl)
+                                        actionLabel: classified.openUrl == nil ? nil : PlaybackMessages.shared.openIn(service: service),
+                                        actionUrl: classified.openUrl)
                     } else {
                         notice = Notice(message: stop.message)
                     }
@@ -4060,8 +3907,7 @@ final class QueuePlaybackCoordinator {
         let failedKind = player.failedStreamKind
         // The failed start, for a dead plug-in source's recovery (#980) or pre-play fallback.
         var failedStart: (aimedAtMs: Int64, pickedResolver: String?, deckSwitch: Bool, advancing: Bool,
-                          sources: [ResolvedSource], excludingResolvers: Set<String>, didLiveResolve: Bool,
-                          liveResolvedSources: [ResolvedSource], fallbackContext: FallbackContext?)?
+                          sources: [ResolvedSource], fallbackSession: SourceFallbackSession)?
         if started {
             guard activeEngine == .avPlayer, !isStarting else { return }
             let picked = pick(for: track)
@@ -4079,8 +3925,7 @@ final class QueuePlaybackCoordinator {
             }
             latestStart = nil
             failedStart = (start.aimedAtMs, start.pickedResolver, start.deckSwitch, start.advancing,
-                           start.sources, start.excludingResolvers, start.didLiveResolve,
-                           start.liveResolvedSources, start.fallbackContext)
+                           start.sources, start.fallbackSession)
             avFailedLoad = tag
             player.stop()
             loadOnPlay = LoadOnPlayKt.failedLoad(
@@ -4118,8 +3963,7 @@ final class QueuePlaybackCoordinator {
            failedKind == "NOT_AUDIO" || failedKind == "GONE" {
             recoverStaleStream(track, resolver: resolver, kind: failedKind, tag: tag, aimedAtMs: start.aimedAtMs,
                                pickedResolver: start.pickedResolver, advancing: start.advancing, sources: start.sources,
-                               excludingResolvers: start.excludingResolvers, didLiveResolve: start.didLiveResolve,
-                               liveResolvedSources: start.liveResolvedSources, fallbackContext: start.fallbackContext)
+                               fallbackSession: start.fallbackSession)
             return
         }
         // Any resolved AVPlayer source that failed before it started (Subsonic
@@ -4129,20 +3973,13 @@ final class QueuePlaybackCoordinator {
             let online = IosNetworkStatus.shared.isOnline
             let failureMessage = container.terminalSourceMessage(
                 resolverId: failedResolver, online: online, failureKind: failedKind)
-            var nextContext = start.fallbackContext ?? FallbackContext()
-            if nextContext.staleMessage == nil { nextContext.staleMessage = failureMessage }
-            if nextContext.startFailedMessage == nil { nextContext.startFailedMessage = failureMessage }
-            if nextContext.startFailure == nil { nextContext.startFailure = .startFailed }
-            nextContext.hasTerminalFailure = true
-            let nextExcluded = failedResolver.map { start.excludingResolvers.union([$0]) } ?? start.excludingResolvers
+            let nextFallback = start.fallbackSession.copyForHop()
+            nextFallback.recordPrePlayPlayerFailure(failedResolver: failedResolver, message: failureMessage)
             NSLog("QUEUE '%@' failed pre-play on %@ (%@); falling through",
                   track.title, failedResolver ?? "avplayer", failedKind)
             playTrack(track, advancing: start.advancing,
                       aimedAtSec: Double(start.aimedAtMs) / 1000,
-                      excludingResolvers: nextExcluded,
-                      didLiveResolve: start.didLiveResolve,
-                      liveResolvedSources: start.liveResolvedSources,
-                      fallbackContext: nextContext)
+                      fallbackSession: nextFallback)
             return
         }
         notice = Notice(message: PlayFailureKt.PLAY_START_FAILED_MESSAGE)
@@ -4154,9 +3991,7 @@ final class QueuePlaybackCoordinator {
     @MainActor
     private func recoverStaleStream(_ track: Track, resolver: String, kind: String, tag: Int, aimedAtMs: Int64,
                                     pickedResolver: String?, advancing: Bool, sources: [ResolvedSource],
-                                    excludingResolvers: Set<String> = [], didLiveResolve: Bool = false,
-                                    liveResolvedSources: [ResolvedSource] = [],
-                                    fallbackContext: FallbackContext? = nil) {
+                                    fallbackSession: SourceFallbackSession) {
         // The source that failed: the cache's (it holds a recovered one too),
         // else the one this play routed.
         let failed = (resolverCache.cached(artist: track.artist, title: track.title, album: track.album) ?? [])
@@ -4178,20 +4013,14 @@ final class QueuePlaybackCoordinator {
                 NSLog("QUEUE '%@': %@ named a new source; playing it again", track.title, resolver)
                 self.playTrack(self.currentTrack ?? track, forcedResolver: pickedResolver, advancing: advancing,
                                aimedAtSec: aimedAtSec, fromLoadOnPlay: pickedResolver != nil,
-                               excludingResolvers: excludingResolvers, didLiveResolve: didLiveResolve,
-                               liveResolvedSources: liveResolvedSources, fallbackContext: fallbackContext)
+                               fallbackSession: fallbackSession)
             case IosStaleFailure.shared.NEXT:
                 NSLog("QUEUE '%@': %@'s server no longer has it; trying its other sources", track.title, resolver)
-                var nextContext = fallbackContext ?? FallbackContext()
-                if nextContext.staleMessage == nil {
-                    nextContext.staleMessage = container.staleSourceMessage(resolverId: resolver)
-                }
-                nextContext.hasTerminalFailure = true
+                let nextFallback = fallbackSession.copyForHop()
+                nextFallback.recordStaleSource(message: container.staleSourceMessage(resolverId: resolver))
+                nextFallback.exclude(resolver: resolver)
                 self.playTrack(track, advancing: advancing, aimedAtSec: aimedAtSec,
-                               excludingResolvers: excludingResolvers.union([resolver]),
-                               didLiveResolve: didLiveResolve,
-                               liveResolvedSources: liveResolvedSources,
-                               fallbackContext: nextContext)
+                               fallbackSession: nextFallback)
             default:
                 self.notice = Notice(message: PlayFailureKt.PLAY_START_FAILED_MESSAGE)
             }
@@ -4304,7 +4133,9 @@ final class QueuePlaybackCoordinator {
     private func startAVPlaybackWhenReady(tag: Int) {
         avReadyTask?.cancel()
         avReadyTask = Task { @MainActor [weak self] in
-            for _ in 0..<54 {
+            let pollCount = Int(PlaybackTimeouts.shared.AV_PRE_PLAY_STALL_POLLS)
+            let pollNs = UInt64(PlaybackTimeouts.shared.AV_PRE_PLAY_POLL_INTERVAL_MS) * 1_000_000
+            for _ in 0..<pollCount {
                 guard let self, !Task.isCancelled else { return }
                 if self.player.status == .ready || self.player.status == .paused {
                     self.player.play()
@@ -4312,7 +4143,7 @@ final class QueuePlaybackCoordinator {
                 }
                 // A failed item is reported by the player (`onPlaybackFailed`).
                 if self.player.status == .failed { return }
-                try? await Task.sleep(nanoseconds: 150_000_000)
+                try? await Task.sleep(nanoseconds: pollNs)
             }
             guard let self, !Task.isCancelled else { return }
             self.player.failStalledLoad(tag: tag)
@@ -4488,7 +4319,17 @@ enum JsPolyfills {
             performFetch(
                 context: context,
                 callbackId: callbackId,
-                url: url, method: method, headersJson: headersJson, body: body
+                url: url, method: method, headersJson: headersJson, body: body,
+                profile: "long"
+            )
+        }
+        let fetchAsyncWithProfile: @convention(block) (String, String, String, String, String, String) -> Void = {
+            callbackId, url, method, headersJson, body, profile in
+            performFetch(
+                context: context,
+                callbackId: callbackId,
+                url: url, method: method, headersJson: headersJson, body: body,
+                profile: profile
             )
         }
         // achordion LOVE path (#215): JS `window.resolveMbidForLove(track)` →
@@ -4510,6 +4351,7 @@ enum JsPolyfills {
         bridge.setObject(storageGet, forKeyedSubscript: "storageGet" as NSString)
         bridge.setObject(storageSet, forKeyedSubscript: "storageSet" as NSString)
         bridge.setObject(fetchAsync, forKeyedSubscript: "fetchAsync" as NSString)
+        bridge.setObject(fetchAsyncWithProfile, forKeyedSubscript: "fetchAsyncWithProfile" as NSString)
         // Apple Music hooks (`appleMusicSearchWithMusicKit`, `appleMusicLookup*`
         // in IosJsRuntime's bootstrap): a catalog GET with the developer token,
         // done by the shared AppleMusicCatalog so the token stays out of JS.
@@ -4638,13 +4480,22 @@ enum JsPolyfills {
         }
     }
 
-    /// Bounded session for `.axe` plugin `fetch()` calls (matches Android's
-    /// `NativeBridge.pluginHttpClient`): fast connect/read timeouts so unreachable
-    /// self-hosted servers fail quickly instead of stalling for 60 s.
+    /// Bounded fast-fail session for resolve/search/stream `.axe` plugin calls
+    /// (`PlaybackTimeouts.PLUGIN_FETCH_FAST_*`): unreachable self-hosted servers fail
+    /// quickly instead of stalling playback for 60 s.
     private static let pluginFetchSession: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 12
+        config.timeoutIntervalForRequest = TimeInterval(PlaybackTimeouts.shared.PLUGIN_FETCH_FAST_READ_TIMEOUT_MS) / 1000.0
+        config.timeoutIntervalForResource = TimeInterval(PlaybackTimeouts.shared.PLUGIN_FETCH_FAST_CALL_TIMEOUT_MS) / 1000.0
+        return URLSession(configuration: config)
+    }()
+
+    /// Default long-timeout session for AI (`chat`/`generate`), library/playlist sync,
+    /// and smoke-test `fetch()` calls (`PlaybackTimeouts.PLUGIN_FETCH_LONG_*`, matching `AI_CALL_TIMEOUT_MS`).
+    private static let longFetchSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = TimeInterval(PlaybackTimeouts.shared.PLUGIN_FETCH_LONG_READ_TIMEOUT_MS) / 1000.0
+        config.timeoutIntervalForResource = TimeInterval(PlaybackTimeouts.shared.PLUGIN_FETCH_LONG_CALL_TIMEOUT_MS) / 1000.0
         return URLSession(configuration: config)
     }()
 
@@ -4654,7 +4505,8 @@ enum JsPolyfills {
     private static func performFetch(
         context: JSContext,
         callbackId: String,
-        url: String, method: String, headersJson: String, body: String
+        url: String, method: String, headersJson: String, body: String,
+        profile: String = "long"
     ) {
         guard let requestURL = URL(string: url) else {
             fireFetchCallback(context: context, callbackId: callbackId,
@@ -4676,9 +4528,10 @@ enum JsPolyfills {
             request.setValue(IosContainer.companion.shared.appConfig.userAgent, forHTTPHeaderField: "User-Agent")
         }
         if !body.isEmpty { request.httpBody = body.data(using: .utf8) }
+        let session = profile == "fast" ? pluginFetchSession : longFetchSession
         Task.detached {
             do {
-                let (data, response) = try await pluginFetchSession.data(for: request)
+                let (data, response) = try await session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let envelope: [String: Any] = [
                     "ok": (200..<300).contains(status),
@@ -4778,7 +4631,7 @@ enum JsPolyfills {
             }
             Task.detached {
                 do {
-                    let (data, response) = try await pluginFetchSession.data(for: request)
+                    let (data, response) = try await longFetchSession.data(for: request)
                     let httpResponse = response as? HTTPURLResponse
                     let status = httpResponse?.statusCode ?? 0
                     let responseBody = String(data: data, encoding: .utf8) ?? ""

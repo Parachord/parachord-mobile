@@ -132,12 +132,13 @@ class PluginDrmMediaSourceFactory(
             js: PluginDrmJs,
             userAgent: String,
             streamCache: ExoPlayerStreamCache? = null,
+            isPrePlay: () -> Boolean = { true },
         ): PluginDrmMediaSourceFactory {
             val http = DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(5_000)
-                .setReadTimeoutMs(8_000)
+                .setConnectTimeoutMs(com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_CONNECT_TIMEOUT_MS.toInt())
+                .setReadTimeoutMs(com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_FAST_READ_TIMEOUT_MS.toInt())
             val provisioning: MediaDrmCallback = HttpMediaDrmCallback(null, http)
             val plainFallback = DefaultMediaSourceFactory(context).setDataSourceFactory(
                 DefaultDataSource.Factory(context, http),
@@ -166,21 +167,26 @@ class PluginDrmMediaSourceFactory(
                 dashCacheDataSourceFactory = dashCacheDataSource,
                 isCacheEnabled = { streamCache?.isEnabledOrInitializing() == true },
             ).apply {
-                setLoadErrorHandlingPolicy(FastFailPrePlayLoadErrorHandlingPolicy())
+                setLoadErrorHandlingPolicy(FastFailPrePlayLoadErrorHandlingPolicy(isPrePlay))
             }
         }
     }
 }
 
 /**
- * Fails fast on pre-play HTTP/connect errors (`bytesLoaded == 0L`, or any
- * 4xx/5xx HTTP status) so dead servers or broken URLs fall through to another
- * source immediately instead of burning 3 ExoPlayer retry backoffs. Transient
- * errors after bytes have arrived still get one retry.
+ * Fails fast ONLY during pre-play (`isPrePlay() == true`) on HTTP >= 400 or
+ * zero-byte failures (`bytesLoaded == 0L`) so dead servers or broken URLs fall
+ * through to another source immediately instead of burning 3 ExoPlayer retry
+ * backoffs. Once the item reaches `STATE_READY` or starts playing, both
+ * [getRetryDelayMsFor] and [getMinimumLoadableRetryCount] delegate directly to
+ * [DefaultLoadErrorHandlingPolicy] so mid-track glitches keep normal retries.
  */
 @OptIn(UnstableApi::class)
-internal class FastFailPrePlayLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
+internal class FastFailPrePlayLoadErrorHandlingPolicy(
+    private val isPrePlay: () -> Boolean = { true },
+) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        if (!isPrePlay()) return super.getRetryDelayMsFor(loadErrorInfo)
         val ex = loadErrorInfo.exception
         if (ex is HttpDataSource.InvalidResponseCodeException && ex.responseCode >= 400) {
             return C.TIME_UNSET
@@ -191,5 +197,6 @@ internal class FastFailPrePlayLoadErrorHandlingPolicy : DefaultLoadErrorHandling
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
 
-    override fun getMinimumLoadableRetryCount(dataType: Int): Int = 1
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+        if (isPrePlay()) 1 else super.getMinimumLoadableRetryCount(dataType)
 }

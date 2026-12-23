@@ -283,6 +283,7 @@ class SpotifyPlaybackHandler constructor(
         _playbackError.value = null // Clear any previous error
         wakeBlockedInBackground = false
         playbackNeverStarted = false
+        pickerCancelled = false
         val flowStart = System.currentTimeMillis()
 
         val success = withAuth { attemptPlay(uri, flowStart) } == true
@@ -318,9 +319,20 @@ class SpotifyPlaybackHandler constructor(
             lastPollSuccessAt = System.currentTimeMillis()
             startStatePolling()
             Log.d(TAG, "play() total flow took ${System.currentTimeMillis() - flowStart}ms")
+        } else if (pickerCancelled && _playbackError.value == null) {
+            cachedIsPlaying = false
+            expectedTrackId = null
+            currentItemId = null
+            lastPlayedUri = null
+            Log.d(TAG, "Spotify device picker dismissed for '${track.title}' — returning quietly")
+            return
         } else {
+            val userMsg = _playbackError.value
             Log.e(TAG, "Failed to play '${track.title}' (${System.currentTimeMillis() - flowStart}ms)")
-            throw PlaybackStartFailedException(_playbackError.value ?: "Spotify playback failed")
+            throw PlaybackStartFailedException(
+                message = userMsg ?: "Spotify playback failed",
+                userMessage = userMsg,
+            )
         }
     }
 
@@ -417,6 +429,7 @@ class SpotifyPlaybackHandler constructor(
         Log.d(TAG, "pickDevice took ${System.currentTimeMillis() - pickStart}ms")
         if (pickedDevice == null) {
             Log.w(TAG, "No device selected (user cancelled or no devices)")
+            pickerCancelled = true
             return false
         }
 
@@ -939,6 +952,13 @@ class SpotifyPlaybackHandler constructor(
     private var playbackNeverStarted = false
 
     /**
+     * Set when the user explicitly dismissed the Spotify device picker ([pickDevice]
+     * returned null with no error). [play] returns quietly instead of triggering
+     * fallback or advancing the queue.
+     */
+    private var pickerCancelled = false
+
+    /**
      * Last-resort Spotify wake: launch the activity, then immediately bring
      * our app back to the foreground so the user barely sees Spotify's UI.
      * Only used when the media button broadcast failed (Spotify fully killed).
@@ -1138,6 +1158,8 @@ class SpotifyPlaybackHandler constructor(
             val stableId = chooseStableId(chosen)
             settingsStore.setPreferredSpotifyDeviceId(stableId)
             Log.d(TAG, "User picked '${chosen.name}', saved as preferred id=$stableId")
+        } else {
+            pickerCancelled = true
         }
         return chosen
     }

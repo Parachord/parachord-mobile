@@ -6,11 +6,27 @@ import com.parachord.android.auth.OAuthManager
 import com.parachord.android.data.store.SettingsStore
 import com.parachord.shared.api.SpDevice
 import com.parachord.shared.api.SpotifyClient
+import com.parachord.shared.api.SpDevicesResponse
+import com.parachord.android.data.db.entity.TrackEntity
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -230,5 +246,59 @@ class SpotifyPlaybackHandlerPickDeviceTest {
 
         coVerify { settingsStore.clearPreferredSpotifyDeviceId() }
         assertEquals(SpotifyPlaybackHandler.LOCAL_DEVICE_ID, picked?.id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `dismissing device picker causes play to return quietly without throwing`() = runTest {
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(mainDispatcher)
+        try {
+            coEvery { settingsStore.getSpotifyAccessToken() } returns "token"
+            coEvery { spotifyClient.getDevices() } returns SpDevicesResponse(
+                devices = listOf(SpDevice(id = "tv-id", name = "Bedroom TV", isActive = false, type = "TV")),
+            )
+            val spied = spyk(handler)
+            coEvery { spied.pickDevice(any()) } returns null
+
+            val track = TrackEntity(
+                id = "t1", title = "Karma Police", artist = "Radiohead",
+                resolver = "spotify", spotifyUri = "spotify:track:t1",
+            )
+            spied.play(track)
+            assertNull(spied.playbackError.value)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Spotify 403 Premium error throws PlaybackStartFailedException with userMessage`() = runTest {
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(mainDispatcher)
+        try {
+            coEvery { settingsStore.getSpotifyAccessToken() } returns "token"
+            coEvery { settingsStore.getPreferredSpotifyDeviceId() } returns "tv-id"
+            val tv = SpDevice(id = "tv-id", name = "Bedroom TV", isActive = true, type = "TV")
+            coEvery { spotifyClient.getDevices() } returns SpDevicesResponse(devices = listOf(tv))
+            val http403 = mockk<HttpResponse>(relaxed = true) {
+                every { status } returns HttpStatusCode.Forbidden
+            }
+            coEvery { spotifyClient.startPlayback(any(), deviceId = any()) } returns http403
+
+            val track = TrackEntity(
+                id = "t1", title = "Karma Police", artist = "Radiohead",
+                resolver = "spotify", spotifyUri = "spotify:track:t1",
+            )
+            try {
+                handler.play(track)
+                fail("expected PlaybackStartFailedException")
+            } catch (e: PlaybackStartFailedException) {
+                assertEquals("Spotify Premium is required for playback", e.userMessage)
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }

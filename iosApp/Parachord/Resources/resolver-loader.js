@@ -266,11 +266,26 @@ class ResolverLoader {
     // the destructured rest of a defaulted object).
     const implFunctions = {};
 
+    // Bind fast-fail fetch lexically into resolve/search/stream methods so
+    // unreachable self-hosted servers fail fast without truncating long
+    // AI (chat/generate) or library/playlist calls — even across awaits
+    // and concurrent plugin invocations.
+    const FAST_FETCH_METHODS = new Set([
+      'resolve', 'search', 'searchAlbums', 'lookupAlbum',
+      'searchArtistImage', 'getStreamUrl', 'confirmSources',
+      'isStreamable', 'loveTrack', 'lookupUrl', 'getStatus',
+    ]);
+    const fastFetch = (typeof window !== 'undefined' && typeof window.__parachordFetchFast === 'function')
+      ? window.__parachordFetchFast
+      : null;
+
     // Convert string implementations to actual functions
     for (const [key, fnString] of Object.entries(methods)) {
       try {
         // Create function from string
-        const fn = new Function('return ' + fnString)();
+        const fn = (fastFetch && FAST_FETCH_METHODS.has(key))
+          ? new Function('fetch', 'return ' + fnString)(fastFetch)
+          : new Function('return ' + fnString)();
         implFunctions[key] = fn;
       } catch (error) {
         console.error(`Failed to create function ${key} for ${manifest.id}:`, error);

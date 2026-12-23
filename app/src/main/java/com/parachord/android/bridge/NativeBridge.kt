@@ -64,17 +64,49 @@ class NativeBridge(
 ) {
     /** WebView reference for async fetch callbacks. Set by JsBridge after creation. */
     var webView: android.webkit.WebView? = null
-    /** HTTP client with limited redirects and shorter timeouts for plugin fetches.
-     *  YouTube's consent pages create redirect loops that block the JS thread. */
+    /** HTTP client for long-running plugin fetches (AI chat/generate, library/playlist sync). */
     private val pluginHttpClient: OkHttpClient by lazy {
         httpClient.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-            .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(
+                com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_CONNECT_TIMEOUT_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+            )
+            .readTimeout(
+                com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_LONG_READ_TIMEOUT_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+            )
+            .callTimeout(
+                com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_LONG_CALL_TIMEOUT_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+            )
             .build()
     }
+
+    /** HTTP client with fast-fail timeouts for resolve/search/stream plugin fetches so
+     *  unreachable self-hosted servers or consent redirect loops fail fast. */
+    private val fastPluginHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(
+                com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_CONNECT_TIMEOUT_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+            )
+            .readTimeout(
+                com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_FAST_READ_TIMEOUT_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+            )
+            .callTimeout(
+                com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_FAST_CALL_TIMEOUT_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+            )
+            .build()
+    }
+
+    internal fun httpClientForProfile(profile: String?): OkHttpClient =
+        if (profile == "fast") fastPluginHttpClient else pluginHttpClient
 
     // ── Fetch ────────────────────────────────────────────────────────
 
@@ -149,6 +181,22 @@ class NativeBridge(
      */
     @JavascriptInterface
     fun fetchAsync(callbackId: String, url: String, method: String, headersJson: String, body: String) {
+        fetchAsyncWithProfile(callbackId, url, method, headersJson, body, "long")
+    }
+
+    /**
+     * Profile-aware async fetch (`"fast"` for resolve/search/stream methods,
+     * `"long"` default for AI calls and library/playlist fetches).
+     */
+    @JavascriptInterface
+    fun fetchAsyncWithProfile(
+        callbackId: String,
+        url: String,
+        method: String,
+        headersJson: String,
+        body: String,
+        profile: String,
+    ) {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val envelope = try {
                 val requestBuilder = Request.Builder().url(url)
@@ -177,7 +225,8 @@ class NativeBridge(
                 }
                 requestBuilder.method(method.uppercase(), requestBody)
 
-                val response = pluginHttpClient.newCall(requestBuilder.build()).execute()
+                val client = httpClientForProfile(profile)
+                val response = client.newCall(requestBuilder.build()).execute()
                 val responseBody = response.body?.string() ?: ""
                 """{"status":${response.code},"ok":${response.isSuccessful},"body":${escapeJsonString(responseBody)}}"""
             } catch (e: Exception) {

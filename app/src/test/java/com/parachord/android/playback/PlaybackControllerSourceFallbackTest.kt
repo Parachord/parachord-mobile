@@ -1,7 +1,10 @@
 package com.parachord.android.playback
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSpec
@@ -33,12 +36,14 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -100,6 +105,10 @@ class PlaybackControllerSourceFallbackTest {
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         f = PlaybackControllerFixture()
+        f.controller.attachControllerForTest(mockk(relaxed = true))
+        val app = RuntimeEnvironment.getApplication()
+        every { f.context.getSystemService(Context.POWER_SERVICE) } returns app.getSystemService(Context.POWER_SERVICE)
+        every { f.context.getSystemService(Context.WIFI_SERVICE) } returns app.getSystemService(Context.WIFI_SERVICE)
         every { f.networkMonitor.isOnline } returns online
         every { f.trackResolverCache.trackSources } returns cacheFlow
         every { f.router.getPluginStreamHandler() } returns stream
@@ -459,5 +468,76 @@ class PlaybackControllerSourceFallbackTest {
 
         assertEquals(PLAY_START_FAILED_MESSAGE, f.stateHolder.state.value.playbackError)
         assertTrue(f.controller.needsLoadOnPlay)
+    }
+
+    @Test
+    fun `Spotify PlaybackStartFailedException userMessage still tries fallback then surfaces specific message if exhausted`() {
+        val spotifyOnlyTrack = TrackEntity(
+            id = "sp1", title = "Karma Police", artist = "Radiohead",
+            resolver = "spotify", sourceUrl = "spotify:track:sp1", spotifyId = "sp1", spotifyUri = "spotify:track:sp1",
+        )
+        val msg = "Spotify Premium is required for playback"
+        cacheFlow.value = mapOf(trackKey(spotifyOnlyTrack.title, spotifyOnlyTrack.artist) to listOf(spotifySrc))
+        coEvery { f.router.route(match { it.resolver == "spotify" }) } returns PlaybackAction.ExternalPlayback(spotifyHandler)
+        coEvery { spotifyHandler.play(any()) } throws PlaybackStartFailedException(msg, userMessage = msg)
+        coEvery {
+            f.resolverManager.resolveReport(any(), any(), any(), excludeResolvers = eq(setOf("spotify")), album = any(), targetIsrc = any(), targetMbid = any())
+        } returns ResolveReport(emptyList())
+
+        f.controller.playTrack(spotifyOnlyTrack)
+        run()
+
+        coVerify(exactly = 1) {
+            f.resolverManager.resolveReport(any(), any(), any(), excludeResolvers = eq(setOf("spotify")), album = any(), targetIsrc = any(), targetMbid = any())
+        }
+        assertEquals(msg, f.stateHolder.state.value.playbackError)
+        assertTrue(f.controller.needsLoadOnPlay)
+    }
+
+    @Test
+    fun `Spotify PlaybackStartFailedException userMessage is suppressed when fallback source plays`() {
+        val spotifyOnlyTrack = TrackEntity(
+            id = "sp2", title = "Nude", artist = "Radiohead",
+            resolver = "spotify", sourceUrl = "spotify:track:sp2", spotifyId = "sp2", spotifyUri = "spotify:track:sp2",
+        )
+        val msg = "Spotify device not responding. Try again."
+        cacheFlow.value = mapOf(trackKey(spotifyOnlyTrack.title, spotifyOnlyTrack.artist) to listOf(spotifySrc, appleMusicSrc))
+        coEvery { f.router.route(match { it.resolver == "spotify" }) } returns PlaybackAction.ExternalPlayback(spotifyHandler)
+        coEvery { spotifyHandler.play(any()) } throws PlaybackStartFailedException(msg, userMessage = msg)
+        coEvery { f.router.route(match { it.resolver == "applemusic" }) } returns PlaybackAction.ExternalPlayback(appleMusicHandler)
+
+        f.controller.playTrack(spotifyOnlyTrack)
+        run()
+
+        coVerify(exactly = 1) { appleMusicHandler.play(any()) }
+        assertNull(f.stateHolder.state.value.playbackError)
+        assertFalse(f.controller.needsLoadOnPlay)
+    }
+
+    @Test
+    fun `multi-hop ExoPlayerItem fallback does not mark fallback source as manual pick`() {
+        val localSrc = ResolvedSource(
+            url = "file:///music/song.flac", sourceType = "local", resolver = "localfiles", confidence = 0.85,
+        )
+        cacheFlow.value = mapOf(trackKey(subsonicTrack.title, subsonicTrack.artist) to listOf(subsonicSrc, localSrc))
+        coEvery { f.resolverScoring.selectBest(any(), any()) } answers {
+            firstArg<List<ResolvedSource>>().firstOrNull()
+        }
+        coEvery { f.router.route(match { it.resolver == "subsonic" }) } returns PlaybackAction.ExoPlayerItem(item)
+        coEvery { f.router.route(match { it.resolver == "localfiles" }) } returns PlaybackAction.ExoPlayerItem(item)
+        coEvery {
+            f.resolverManager.resolveReport(any(), any(), any(), excludeResolvers = any(), album = any(), targetIsrc = any(), targetMbid = any())
+        } returns ResolveReport(emptyList())
+
+        f.controller.playTrack(subsonicTrack)
+        run()
+        assertTrue(f.controller.onPrePlayPlayerError(netTimeout, 0, 0))
+        run()
+        assertTrue(f.controller.onPrePlayPlayerError(netTimeout, 0, 0))
+        run()
+
+        val load = f.controller.pendingLoad
+        assertNotNull(load)
+        assertFalse(load!!.skipReselect)
     }
 }

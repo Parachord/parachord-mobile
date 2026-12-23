@@ -207,45 +207,56 @@ class IosJsRuntime : JsRuntime {
                     };
                 }
 
-                // async fetch → NativeBridge.fetchAsync, resolved via __fetchCallbacks
+                // async fetch → NativeBridge.fetchAsync / fetchAsyncWithProfile, resolved via __fetchCallbacks
                 window.__fetchCallbacks = {};
                 var __fetchIdCounter = 0;
-                window.fetch = function(url, options) {
-                    options = options || {};
-                    var method = (options.method || 'GET').toUpperCase();
-                    var headers = JSON.stringify(options.headers || {});
-                    var body = typeof options.body === 'string' ? options.body
-                             : options.body ? JSON.stringify(options.body) : '';
-                    var callbackId = 'fetch_' + (++__fetchIdCounter);
-                    return new Promise(function(resolve, reject) {
-                        window.__fetchCallbacks[callbackId] = function(envelopeStr) {
-                            delete window.__fetchCallbacks[callbackId];
+                function __makeFetch(defaultProfile) {
+                    return function(url, options) {
+                        options = options || {};
+                        var method = (options.method || 'GET').toUpperCase();
+                        var headers = JSON.stringify(options.headers || {});
+                        var body = typeof options.body === 'string' ? options.body
+                                 : options.body ? JSON.stringify(options.body) : '';
+                        var profile = options.timeoutProfile === 'fast' ? 'fast'
+                                    : options.timeoutProfile === 'long' ? 'long'
+                                    : defaultProfile;
+                        var callbackId = 'fetch_' + (++__fetchIdCounter);
+                        return new Promise(function(resolve, reject) {
+                            window.__fetchCallbacks[callbackId] = function(envelopeStr) {
+                                delete window.__fetchCallbacks[callbackId];
+                                try {
+                                    var parsed = JSON.parse(envelopeStr);
+                                    var responseBody = parsed.body || '';
+                                    resolve({
+                                        ok: parsed.ok,
+                                        status: parsed.status,
+                                        statusText: parsed.ok ? 'OK' : 'Error',
+                                        text: function() { return Promise.resolve(responseBody); },
+                                        json: function() {
+                                            try { return Promise.resolve(JSON.parse(responseBody)); }
+                                            catch (e) { return Promise.reject(new Error('Invalid JSON')); }
+                                        },
+                                        headers: new Headers()
+                                    });
+                                } catch (e) {
+                                    reject(new Error('Failed to parse fetch response: ' + e.message));
+                                }
+                            };
                             try {
-                                var parsed = JSON.parse(envelopeStr);
-                                var responseBody = parsed.body || '';
-                                resolve({
-                                    ok: parsed.ok,
-                                    status: parsed.status,
-                                    statusText: parsed.ok ? 'OK' : 'Error',
-                                    text: function() { return Promise.resolve(responseBody); },
-                                    json: function() {
-                                        try { return Promise.resolve(JSON.parse(responseBody)); }
-                                        catch (e) { return Promise.reject(new Error('Invalid JSON')); }
-                                    },
-                                    headers: new Headers()
-                                });
+                                if (profile === 'fast' && typeof NativeBridge.fetchAsyncWithProfile === 'function') {
+                                    NativeBridge.fetchAsyncWithProfile(callbackId, url, method, headers, body, 'fast');
+                                } else {
+                                    NativeBridge.fetchAsync(callbackId, url, method, headers, body);
+                                }
                             } catch (e) {
-                                reject(new Error('Failed to parse fetch response: ' + e.message));
+                                delete window.__fetchCallbacks[callbackId];
+                                reject(e);
                             }
-                        };
-                        try {
-                            NativeBridge.fetchAsync(callbackId, url, method, headers, body);
-                        } catch (e) {
-                            delete window.__fetchCallbacks[callbackId];
-                            reject(e);
-                        }
-                    });
-                };
+                        });
+                    };
+                }
+                window.fetch = __makeFetch('long');
+                window.__parachordFetchFast = __makeFetch('fast');
                 window.nativeFetch = window.fetch;
 
                 // iTunesRateLimiter — applemusic.axe calls
@@ -258,7 +269,12 @@ class IosJsRuntime : JsRuntime {
                 // request throttling is handled a layer up by
                 // IosTrackResolverCache's concurrency cap.
                 window.iTunesRateLimiter = {
-                    fetch: function(url, options) { return window.fetch(url, options); }
+                    fetch: function(url, options) {
+                        var fetcher = typeof window.__parachordFetchFast === 'function'
+                            ? window.__parachordFetchFast
+                            : window.fetch;
+                        return fetcher(url, options);
+                    }
                 };
 
                 // Storage — scoped per-plugin via createPluginStorage; the

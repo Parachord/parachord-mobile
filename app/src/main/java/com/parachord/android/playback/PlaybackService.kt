@@ -394,6 +394,7 @@ class PlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val isLocalPrePlay = java.util.concurrent.atomic.AtomicBoolean(true)
         val exoPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -406,11 +407,30 @@ class PlaybackService : MediaLibraryService() {
                     this, pluginDrmSessions, pluginDrmJs,
                     com.parachord.android.net.parachordUserAgent(com.parachord.android.BuildConfig.VERSION_NAME),
                     streamCache = exoPlayerStreamCache,
+                    isPrePlay = { isLocalPrePlay.get() },
                 ),
             )
             .setTrackSelector(com.parachord.android.playback.drm.PluginDrmTrackSelector(this, pluginDrmSessions))
             .build()
         player = exoPlayer
+        // Track pre-play phase on ExoPlayer so FastFailPrePlayLoadErrorHandlingPolicy
+        // only fast-fails initial buffering and delegates mid-track retries to default.
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                isLocalPrePlay.set(true)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_IDLE -> isLocalPrePlay.set(true)
+                    Player.STATE_READY -> isLocalPrePlay.set(false)
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) isLocalPrePlay.set(false)
+            }
+        })
         // Which plugin DRM session the player is on, the plugin's player events,
         // and the active audio format for Now Playing quality chip and car attribution.
         // Registered as BOTH Player.Listener and AnalyticsListener because ExoPlayer

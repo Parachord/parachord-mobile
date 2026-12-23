@@ -1686,16 +1686,10 @@ class PlaybackController constructor(
     private var playingReachedTrackId: String? = null
 
     /**
-     * Resolvers that failed during the current track's fallback chain
+     * Shared fallback state machine across hops of a failing track's pre-play chain
      * (cleared on a fresh play, retained across hops via `fromFallback`).
      */
-    private val fallbackExcluded = mutableSetOf<String>()
-
-    /** Whether a live re-resolve has already run for the current track's fallback chain. */
-    private var fallbackDidLiveResolve = false
-
-    /** Candidates returned by that live re-resolve so later hops reuse them without re-resolving. */
-    private var fallbackLiveSources: List<com.parachord.shared.resolver.ResolvedSource> = emptyList()
+    private val fallbackSession = com.parachord.shared.playback.SourceFallbackSession()
 
     /**
      * ExoPlayer failed [track] before it started playing ([playingReachedTrackId] != track.id)
@@ -2052,9 +2046,7 @@ class PlaybackController constructor(
     ) {
         playRequestedThisRun = true
         if (!fromFallback) {
-            fallbackExcluded.clear()
-            fallbackDidLiveResolve = false
-            fallbackLiveSources = emptyList()
+            fallbackSession.reset()
         }
         // A resumed track's start position ([playThenSeek]), for the engine.
         val startAtMs = pendingStartAt?.takeIf { it.first == track.id }?.second ?: 0L
@@ -2070,7 +2062,7 @@ class PlaybackController constructor(
         carStoppedPlay = false
         failureNotice = null
         heldForListener = false
-        manualPickTrackId = if (skipReselect) track.id else null
+        manualPickTrackId = if (skipReselect && !fromFallback) track.id else null
         // Read by a player error later ([onStreamPlayerError]), never the live flags.
         currentPlayAdvancing = track.id to (advancing || stateHolder.state.value.spinoffMode)
         playingReachedTrackId = null
@@ -2540,11 +2532,13 @@ class PlaybackController constructor(
                     // excluding it, unless it already reported a credentials error.
                     Log.w(TAG, "'${routedTrack.title}': ${e.message}")
                     val existingError = stateHolder.state.value.playbackError
+                    val message = e.userMessage?.takeIf { it.isNotBlank() }
+                        ?: if (e.alreadyReported && existingError != null) existingError else PLAY_START_FAILED_MESSAGE
                     handleTerminalSourceFailure(
                         track = routedTrack,
                         failedResolver = routedTrack.resolver,
                         advancing = advancing,
-                        message = if (e.alreadyReported && existingError != null) existingError else PLAY_START_FAILED_MESSAGE,
+                        message = message,
                         isSettingsError = e.alreadyReported,
                     )
                     return
@@ -4228,8 +4222,8 @@ class PlaybackController constructor(
     private suspend fun playWithoutSpotify(track: TrackEntity, advancing: Boolean) {
         // A manual switch to Spotify: no other source, the old one comes back.
         if (switchFailed(track, PlayFailure.NO_SOURCE_WITHOUT_SPOTIFY)) return
-        fallbackExcluded.add("spotify")
-        if (playFromOtherSource(track, fallbackExcluded.toSet(), advancing) !is OtherSourceResult.None) return
+        fallbackSession.exclude("spotify")
+        if (playFromOtherSource(track, fallbackSession.excludedResolvers, advancing) !is OtherSourceResult.None) return
         Log.w(TAG, "'${track.title}': Spotify can't start in the background and there's no other source")
         playFailure = PlayFailure.NO_SOURCE_WITHOUT_SPOTIFY
         stateHolder.update {
@@ -4252,7 +4246,7 @@ class PlaybackController constructor(
     /**
      * Handles any pre-play terminal failure of [track]'s [failedResolver]:
      * tries another cached source or re-resolves excluding all failed resolvers
-     * in [fallbackExcluded]; if exhausted, auto-skips while advancing (subject
+     * in [fallbackSession]; if exhausted, auto-skips while advancing (subject
      * to the car unplayable run) or stops with a user-facing message.
      */
     private suspend fun handleTerminalSourceFailure(
@@ -4265,27 +4259,31 @@ class PlaybackController constructor(
         showNoticeOnStop: Boolean = false,
     ) {
         if (switchFailed(track, switchFailure)) return
-        failedResolver?.let { fallbackExcluded.add(it) }
+        fallbackSession.exclude(failedResolver)
+        fallbackSession.recordStartFailure(
+            message = message,
+            timedOut = switchFailure == PlayFailure.START_TIMED_OUT,
+            isSettingsError = isSettingsError,
+        )
         val result = if (!isSettingsError) {
-            playFromOtherSource(track, fallbackExcluded.toSet(), advancing)
+            playFromOtherSource(track, fallbackSession.excludedResolvers, advancing)
         } else {
             OtherSourceResult.None(resolversCouldNotAnswer = false)
         }
         if (result !is OtherSourceResult.None) return
-        val resolversCouldNotAnswer = result.resolversCouldNotAnswer
+        if (result.resolversCouldNotAnswer) {
+            fallbackSession.resolversCouldNotAnswer = true
+        }
         val online = networkMonitor.isOnline.value
-        val failure = com.parachord.shared.playback.terminalSourceFailure(
-            online = online,
-            isSettingsError = isSettingsError,
-            resolversCouldNotAnswer = resolversCouldNotAnswer,
-        )
+        val classified = fallbackSession.classifyExhausted(online = online, trackTitle = track.title)
+        val failure = classified.failure
         playFailure = failure
         val carConnection = carConnectionForStop()
         val outcome = unplayableTrackOutcome(
             failure = failure,
             advancing = advancing,
             spinoffMode = stateHolder.state.value.spinoffMode,
-            refusedMessage = message,
+            refusedMessage = classified.refusedMessage ?: message,
         ) { carStopsAutoSkip(track, carConnection) }
         val autoSkip = outcome is UnplayableTrackOutcome.Skip
         val followed = outcome is UnplayableTrackOutcome.Stop && !outcome.byCar && drivesTrack?.invoke(track) == true
@@ -4306,8 +4304,14 @@ class PlaybackController constructor(
                 playbackError = outcome.message,
             )
         }
-        if (showNoticeOnStop && !outcome.byCar) {
-            failureNotice = PlaybackNotice(message = outcome.message)
+        if (!outcome.byCar && (showNoticeOnStop || classified.openService != null)) {
+            failureNotice = PlaybackNotice(
+                message = outcome.message,
+                actionLabel = classified.openService?.let { svc ->
+                    classified.openUrl?.let { PlaybackMessages.openIn(svc) }
+                },
+                actionUrl = classified.openUrl,
+            )
         }
     }
 
@@ -4324,21 +4328,21 @@ class PlaybackController constructor(
     ): OtherSourceResult {
         val key = trackKey(track.title, track.artist)
         trackResolverCache.awaitLoaded()
-        var sources = trackResolverCache.trackSources.value[key].orEmpty().filter { it.resolver !in excluded }
+        var sources = fallbackSession.filterExcluded(trackResolverCache.trackSources.value[key].orEmpty())
+            .filter { it.resolver !in excluded }
         var resolversCouldNotAnswer = false
         var best = sources.takeIf { it.isNotEmpty() }?.let { resolverScoring.selectBest(it) }
         if (best == null) {
-            val liveRemaining = fallbackLiveSources.filter { it.resolver !in excluded }
+            val liveRemaining = fallbackSession.remainingLiveSources().filter { it.resolver !in excluded }
             if (liveRemaining.isNotEmpty()) {
                 sources = liveRemaining
                 best = resolverScoring.selectBest(sources)
             }
         }
-        if (best == null && !fallbackDidLiveResolve) {
+        if (best == null && !fallbackSession.didLiveResolve) {
             if (!networkMonitor.isOnline.value) {
                 return OtherSourceResult.None(resolversCouldNotAnswer = true)
             }
-            fallbackDidLiveResolve = true
             val report = try {
                 resolverManager.resolveReport(
                     "${track.title} ${track.artist}",
@@ -4357,11 +4361,11 @@ class PlaybackController constructor(
                 resolversCouldNotAnswer = true
                 com.parachord.shared.resolver.ResolveReport(emptyList())
             }
-            fallbackLiveSources = report.sources
             sources = report.sources.filter { it.resolver !in excluded }
             if (sources.isEmpty() && report.failed.isNotEmpty()) {
                 resolversCouldNotAnswer = true
             }
+            fallbackSession.recordLiveResolve(report.sources, couldNotAnswer = resolversCouldNotAnswer)
             best = sources.takeIf { it.isNotEmpty() }?.let { resolverScoring.selectBest(it) }
         }
         val chosen = best ?: return OtherSourceResult.None(resolversCouldNotAnswer)
@@ -4560,8 +4564,8 @@ class PlaybackController constructor(
                     planMessage = if (outcome == com.parachord.shared.playback.drm.PluginDrmOutcome.PLAN_REFUSED) error.message else null,
                 )
                 Log.w(TAG, "'${track.title}': $resolverId refused it ($outcome)")
-                fallbackExcluded.add(resolverId)
-                val fallback = playFromOtherSource(track, fallbackExcluded.toSet(), advancing)
+                fallbackSession.exclude(resolverId)
+                val fallback = playFromOtherSource(track, fallbackSession.excludedResolvers, advancing)
                 if (fallback is OtherSourceResult.Handled) return
                 if (fallback is OtherSourceResult.Played) {
                     val toast = if (outcome == com.parachord.shared.playback.drm.PluginDrmOutcome.PLAN_REFUSED) {
@@ -4648,8 +4652,8 @@ class PlaybackController constructor(
         }
         handler.noteRefusalLater(resolverId, scope)
         Log.w(TAG, "'${track.title}': signed out of $resolverId; playing another source")
-        fallbackExcluded.add(resolverId)
-        val fallback = playFromOtherSource(track, fallbackExcluded.toSet(), advancing)
+        fallbackSession.exclude(resolverId)
+        val fallback = playFromOtherSource(track, fallbackSession.excludedResolvers, advancing)
         if (fallback is OtherSourceResult.Handled) return true
         if (fallback !is OtherSourceResult.Played) {
             refusedSourceStopsOrSkips(
@@ -4839,8 +4843,8 @@ class PlaybackController constructor(
             }
             return
         }
-        fallbackExcluded.add(e.pluginId)
-        if (playFromOtherSource(track, excluded = fallbackExcluded.toSet(), advancing = advancing) !is OtherSourceResult.None) return
+        fallbackSession.exclude(e.pluginId)
+        if (playFromOtherSource(track, excluded = fallbackSession.excludedResolvers, advancing = advancing) !is OtherSourceResult.None) return
         refusedSourceStopsOrSkips(track, staleStreamSourceMessage(e.serviceName), advancing)
     }
 
@@ -4861,8 +4865,8 @@ class PlaybackController constructor(
         if (switchFailed(track, PlayFailure.EMBED_REFUSED)) return
         embedRefusedTrackId = track.id
         val excluded = track.resolver ?: "soundcloud"
-        fallbackExcluded.add(excluded)
-        val fallback = playFromOtherSource(track, fallbackExcluded.toSet(), advancing)
+        fallbackSession.recordEmbedRefused(e.serviceName, e.pageUrl, e.reason, excluded)
+        val fallback = playFromOtherSource(track, fallbackSession.excludedResolvers, advancing)
         if (fallback is OtherSourceResult.Handled) return
         if (fallback is OtherSourceResult.Played) {
             Toast.makeText(context, PlaybackMessages.playingViaInstead(e.serviceName, fallback.resolver), Toast.LENGTH_SHORT).show()
