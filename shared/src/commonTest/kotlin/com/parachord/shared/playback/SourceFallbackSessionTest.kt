@@ -123,21 +123,76 @@ class SourceFallbackSessionTest {
     }
 
     @Test
-    fun `forNextHop resets resolversCouldNotAnswer and clean recordLiveResolve clears it`() {
+    fun `forNextHop carries resolversCouldNotAnswer and a clean recordLiveResolve clears it`() {
         val session = SourceFallbackSession()
         session.recordLiveResolve(emptyList(), couldNotAnswer = true)
         assertTrue(session.resolversCouldNotAnswer)
 
         session.recordLiveResolve(listOf(src("subsonic")), couldNotAnswer = false)
         assertFalse(session.resolversCouldNotAnswer)
+    }
 
-        session.resolversCouldNotAnswer = true
+    @Test
+    fun `a source the live re-resolve found failing on the next hop stops when a lookup could not answer`() {
+        // iOS: the live re-resolve partly couldn't answer but found Subsonic, which then
+        // failed in AVPlayer. Its next hop must still know a lookup couldn't answer, so the
+        // queue stops on the track for Play (START_FAILED) as Android's single session does,
+        // instead of skipping it on a bad network (#566).
+        val session = SourceFallbackSession()
+        session.recordLiveResolve(listOf(src("subsonic")), couldNotAnswer = true)
         val hop = session.forNextHop()
-        assertFalse(hop.resolversCouldNotAnswer)
+        assertTrue(hop.resolversCouldNotAnswer)
         hop.recordPrePlayPlayerFailure("subsonic", "unreachable")
 
         val outcome = hop.classifyExhausted(online = true, trackTitle = "Track")
+        assertEquals(PlayFailure.START_FAILED, outcome.failure)
+    }
+
+    @Test
+    fun `a gone stream source on a later hop allows the live re-resolve`() {
+        // iOS's async stale hop: the plug-in's server no longer has the track. Marking it
+        // tried lets a live re-resolve look for another copy, as Android's stale path does.
+        val session = SourceFallbackSession()
+        val hop = session.forNextHop()
+        hop.recordStaleSource("Subsonic no longer has this track")
+        hop.markTriedFailure("subsonic")
+        hop.exclude("subsonic")
+
+        assertTrue(hop.shouldLiveReResolve(online = true))
+    }
+
+    @Test
+    fun `a Spotify failure with its own message replaces an earlier embed refusal`() {
+        val session = SourceFallbackSession()
+        session.recordEmbedRefused(
+            serviceName = "SoundCloud",
+            url = "https://soundcloud.com/artist/track",
+            refusalReason = "blocked",
+            resolverId = "soundcloud",
+        )
+        session.recordSpotifyFailed("spotify", SpotifyPlayMessages.PREMIUM_REQUIRED)
+
+        val outcome = session.classifyExhausted(online = true, trackTitle = "Track")
         assertEquals(PlayFailure.SOURCE_FAILED, outcome.failure)
+        assertEquals(SpotifyPlayMessages.PREMIUM_REQUIRED, outcome.refusedMessage)
+        assertNull(outcome.openService)
+        assertTrue("spotify" in session.excludedResolvers)
+    }
+
+    @Test
+    fun `a Spotify failure without a message keeps an earlier embed refusal`() {
+        val session = SourceFallbackSession()
+        session.recordEmbedRefused(
+            serviceName = "SoundCloud",
+            url = "https://soundcloud.com/artist/track",
+            refusalReason = "blocked",
+            resolverId = "soundcloud",
+        )
+        session.recordSpotifyFailed("spotify")
+
+        val outcome = session.classifyExhausted(online = true, trackTitle = "Track")
+        assertEquals(PlayFailure.EMBED_REFUSED, outcome.failure)
+        assertEquals("SoundCloud", outcome.openService)
     }
 
     @Test

@@ -265,6 +265,11 @@ final class IosSpotifyConnect {
 
     var spotifyInstalled: Bool = false
     var lastAction: String?
+    /// What the person sees when the last `play` didn't start, in the shared
+    /// words (`SpotifyPlayMessages`, the same as Android's); nil when there is
+    /// nothing specific to say. The fallback session shows it only when no other
+    /// source plays the track.
+    var failureMessage: String?
 
     /// Whether the Connect session is currently playing. Tracked optimistically
     /// (set on play/resume/pause) so the mini-player play/pause glyph reflects
@@ -391,6 +396,7 @@ final class IosSpotifyConnect {
     @ObservationIgnored private(set) var playingTrackId: String?
 
     func play(uri: String, startAtSec: Double = 0) async -> Bool {
+        failureMessage = nil
         startMs = startAtSec > 0 ? Int64(startAtSec * 1000) : 0
         playingTrackId = uri.split(separator: ":").last.map(String.init)
         let client = IosContainer.companion.shared.spotifyClient
@@ -443,6 +449,7 @@ final class IosSpotifyConnect {
             target = await resolveLocalDevice(client, playUri: uri)
             if target == nil {
                 lastAction = "Spotify isn't running on this phone"
+                failureMessage = SpotifyPlayMessages.shared.NOT_ON_PHONE
                 return false
             }
         } else {
@@ -479,7 +486,8 @@ final class IosSpotifyConnect {
         }
 
         guard let dev = target else {
-            lastAction = "Couldn't find a Spotify device. Open Spotify and try again."
+            lastAction = SpotifyPlayMessages.shared.NO_DEVICE
+            failureMessage = SpotifyPlayMessages.shared.NO_DEVICE
             return false
         }
 
@@ -728,7 +736,10 @@ final class IosSpotifyConnect {
             lastAction = "Spotify playback started"
             isPlaying = true
             return true
-        case 403: lastAction = "Spotify Premium required"; return false
+        case 403:
+            lastAction = "Spotify Premium required"
+            failureMessage = SpotifyPlayMessages.shared.PREMIUM_REQUIRED
+            return false
         case 429: lastAction = "Spotify rate-limited"; return false
         default:
             if status >= 0 { lastAction = "Spotify play failed (status \(status))" }
@@ -3538,8 +3549,8 @@ final class QueuePlaybackCoordinator {
             router.onRefused = { service, pageUrl, reason, resolver in
                 fallback.recordEmbedRefused(serviceName: service, url: pageUrl, refusalReason: reason, resolverId: resolver)
             }
-            router.onSpotifyFailed = { resolver in
-                fallback.recordSpotifyFailed(resolverId: resolver)
+            router.onSpotifyFailed = { resolver, message in
+                fallback.recordSpotifyFailed(resolverId: resolver, message: message)
             }
             router.onStartFailed = { timedOut in
                 fallback.recordStartFailure(message: nil, timedOut: timedOut, isSettingsError: false)
@@ -4019,6 +4030,9 @@ final class QueuePlaybackCoordinator {
                 NSLog("QUEUE '%@': %@'s server no longer has it; trying its other sources", track.title, resolver)
                 let nextFallback = fallbackSession.forNextHop()
                 nextFallback.recordStaleSource(message: container.staleSourceMessage(resolverId: resolver))
+                // A tried source that failed, as Android's stale path marks it: a
+                // live re-resolve may then find another copy of the track.
+                nextFallback.markTriedFailure(resolver: resolver)
                 nextFallback.exclude(resolver: resolver)
                 self.playTrack(track, advancing: advancing, aimedAtSec: aimedAtSec,
                                fallbackSession: nextFallback)
