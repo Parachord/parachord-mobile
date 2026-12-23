@@ -71,6 +71,12 @@ class SourceFallbackSession {
     /** True when any resolved source failed terminally pre-play during this chain. */
     var hasTerminalFailure: Boolean = false
 
+    /**
+     * True once any retryable terminal failure (network/start/stale failure, not embed/DRM/sign-out
+     * refusal) occurred in this fallback chain, preserved across [forNextHop].
+     */
+    private var hasRetryableFailure: Boolean = false
+
     val excludedResolvers: Set<String> get() = _excludedResolvers.toSet()
     val failedResolversThisHop: Set<String> get() = _failedResolversThisHop.toSet()
 
@@ -94,14 +100,17 @@ class SourceFallbackSession {
         signedOutRetried = false
         isSettingsError = false
         hasTerminalFailure = false
+        hasRetryableFailure = false
     }
 
     /**
      * Returns an isolated copy for the next hop (e.g. an asynchronous AVPlayer failure or
      * live re-resolution), preserving cumulative exclusions, live resolve candidates, and
-     * carried failure messages while resetting per-route ephemeral flags.
+     * carried failure messages while resetting per-route ephemeral flags (including
+     * [resolversCouldNotAnswer] so a partial lookup failure on an earlier hop doesn't
+     * poison subsequent hops).
      */
-    fun copyForHop(): SourceFallbackSession = SourceFallbackSession().also { copy ->
+    fun forNextHop(): SourceFallbackSession = SourceFallbackSession().also { copy ->
         copy._excludedResolvers.addAll(_excludedResolvers)
         copy._excludedResolvers.addAll(_failedResolversThisHop)
         copy.didLiveResolve = didLiveResolve
@@ -112,12 +121,12 @@ class SourceFallbackSession {
         copy.spotifyFailed = spotifyFailed
         copy.startFailure = startFailure
         copy.appleMusicUnauthorized = appleMusicUnauthorized
-        copy.resolversCouldNotAnswer = resolversCouldNotAnswer
         copy.startFailedMessage = startFailedMessage
         copy.refusedMessage = refusedMessage
         copy.staleMessage = staleMessage
         copy.isSettingsError = isSettingsError
         copy.hasTerminalFailure = hasTerminalFailure
+        copy.hasRetryableFailure = hasRetryableFailure
     }
 
     fun isExcluded(resolver: String?): Boolean = resolver != null && resolver in _excludedResolvers
@@ -127,7 +136,10 @@ class SourceFallbackSession {
     }
 
     fun markTriedFailure(resolver: String?) {
-        if (!resolver.isNullOrBlank()) _failedResolversThisHop.add(resolver)
+        if (!resolver.isNullOrBlank()) {
+            _failedResolversThisHop.add(resolver)
+            hasRetryableFailure = true
+        }
     }
 
     fun filterExcluded(sources: List<ResolvedSource>): List<ResolvedSource> =
@@ -138,7 +150,7 @@ class SourceFallbackSession {
     fun recordLiveResolve(sources: List<ResolvedSource>, couldNotAnswer: Boolean) {
         didLiveResolve = true
         liveResolvedSources = sources
-        if (couldNotAnswer) resolversCouldNotAnswer = true
+        resolversCouldNotAnswer = couldNotAnswer
     }
 
     fun recordEmbedRefused(
@@ -170,6 +182,16 @@ class SourceFallbackSession {
         hasTerminalFailure = true
         if (startFailure == null) {
             startFailure = if (timedOut) PlayFailure.START_TIMED_OUT else PlayFailure.START_FAILED
+        }
+        val hasSpecificMessage = !message.isNullOrBlank() && message != PLAY_START_FAILED_MESSAGE
+        if (isSettingsError || hasSpecificMessage) {
+            // A subsequent specific failure (e.g. Spotify Premium required after an embed refused)
+            // supersedes an earlier embed/plugin refusal so exhaustion surfaces this failure's
+            // message instead of the earlier embed's "only plays on <service>".
+            service = null
+            pageUrl = null
+            reason = "unplayable"
+            refusedMessage = null
         }
         if (isSettingsError) {
             this.isSettingsError = true
@@ -223,6 +245,7 @@ class SourceFallbackSession {
         _excludedResolvers.addAll(_failedResolversThisHop)
         _failedResolversThisHop.clear()
         exclude(failedResolver)
+        if (!failedResolver.isNullOrBlank()) hasRetryableFailure = true
         if (staleMessage == null) staleMessage = message
         recordStartFailure(message = message, timedOut = false, isSettingsError = false)
     }
@@ -232,7 +255,8 @@ class SourceFallbackSession {
      * a live re-resolve excluding all failed resolvers has not yet run.
      */
     fun shouldLiveReResolve(online: Boolean): Boolean =
-        !didLiveResolve && online && !isSettingsError && hasTerminalFailure && _failedResolversThisHop.isNotEmpty()
+        !didLiveResolve && online && !isSettingsError && hasTerminalFailure &&
+            (hasRetryableFailure || _failedResolversThisHop.isNotEmpty())
 
     /**
      * Commit [_failedResolversThisHop] into [excludedResolvers] before starting the

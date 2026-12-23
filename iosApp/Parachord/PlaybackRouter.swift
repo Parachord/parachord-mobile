@@ -56,11 +56,11 @@ struct PlaybackRouter {
     /// Called when an embedded player refuses a source (SoundCloud's widget
     /// can't play, or only previews, the track; Bandcamp's embed doesn't start) with the service's name and
     /// the track's page on it. The walk then moves on to the next source.
-    var onRefused: ((_ service: String, _ pageUrl: String?, _ reason: String) -> Void)? = nil
+    var onRefused: ((_ service: String, _ pageUrl: String?, _ reason: String, _ resolver: String) -> Void)? = nil
     /// Called when a Spotify source was tried and didn't start (no usable
     /// device, rate-limited, Premium needed). The walk then moves on. In the
     /// car the caller uses it to stop on the track instead of skipping it.
-    var onSpotifyFailed: (() -> Void)? = nil
+    var onSpotifyFailed: ((_ resolver: String) -> Void)? = nil
     /// Called when an Apple Music source should have played and couldn't
     /// start (offline, MusicKit unreachable, no answer in time), with
     /// whether it timed out. The walk then moves on (a local file can still
@@ -72,9 +72,9 @@ struct PlaybackRouter {
     /// says so (Android's "Sign in to Apple Music to play this track").
     var onAppleMusicUnauthorized: (() -> Void)? = nil
     /// A plug-in's `getStreamUrl` gave no stream ([IosPluginStream]'s kind:
-    /// `settings` / `startFailed` stop on the track with [message], `refused`
-    /// is a refused source named [service]). The walk then moves on.
-    var onPluginStreamFailed: ((_ kind: String, _ message: String, _ service: String) -> Void)? = nil
+    /// `settings` / `startFailed` stop on the track with [message], `refused` /
+    /// `notSignedIn` is a refused source named [service]). The walk then moves on.
+    var onPluginStreamFailed: ((_ kind: String, _ message: String, _ service: String, _ resolver: String) -> Void)? = nil
     /// A plug-in's server no longer has the track's source and the plug-in
     /// named nothing new (#980, `IosPluginStream.GONE`): the walk moves on to
     /// the next source silently (no `onRefused`, no "Playing via" notice);
@@ -141,8 +141,7 @@ struct PlaybackRouter {
                     return .played(.soundCloud, resolver: source.resolver)
                 case .refused(let reason):
                     if reason == "superseded" { return .noPlayableSource }
-                    onRefused?(widget.SERVICE_NAME, widget.pageLink(url: source.url, soundcloudUrl: source.soundcloudUrl), reason)
-                    onSourceTriedFailure?(source.resolver)
+                    onRefused?(widget.SERVICE_NAME, widget.pageLink(url: source.url, soundcloudUrl: source.soundcloudUrl), reason, source.resolver)
                 }
 
             case "bandcamp":
@@ -164,8 +163,7 @@ struct PlaybackRouter {
                     return .played(.bandcamp, resolver: source.resolver)
                 case .refused(let reason):
                     if reason == "superseded" { return .noPlayableSource }
-                    onRefused?(embed.SERVICE_NAME, pageLink, reason)
-                    onSourceTriedFailure?(source.resolver)
+                    onRefused?(embed.SERVICE_NAME, pageLink, reason, source.resolver)
                 }
 
             case let resolver where IosContainer.companion.shared.playsThroughFairPlay(resolverId: resolver):
@@ -187,6 +185,7 @@ struct PlaybackRouter {
                 switch fairPlay {
                 case .played: return .played(.avPlayer, resolver: source.resolver)
                 case .superseded, .stop: return .noPlayableSource
+                case .refused: continue
                 case .next, .retry:
                     onSourceTriedFailure?(source.resolver)
                     continue
@@ -197,6 +196,7 @@ struct PlaybackRouter {
                                               hasOther: hasOther) {
                 case .played: return .played(.avPlayer, resolver: source.resolver)
                 case .superseded, .stop: return .noPlayableSource
+                case .refused: continue
                 case .next, .plainStream, .retry:
                     onSourceTriedFailure?(source.resolver)
                     continue
@@ -209,6 +209,7 @@ struct PlaybackRouter {
                                               hasOther: hasOther) {
                 case .played: return .played(.avPlayer, resolver: source.resolver)
                 case .superseded, .stop: return .noPlayableSource
+                case .refused: continue
                 case .next, .plainStream, .retry:
                     onSourceTriedFailure?(source.resolver)
                     continue
@@ -257,7 +258,7 @@ struct PlaybackRouter {
                 if await spotify.play(uri: uri, startAtSec: startAtSec) {
                         return .played(.spotify, resolver: source.resolver)
                 }
-                onSpotifyFailed?()
+                onSpotifyFailed?(source.resolver)
                 onSourceTriedFailure?(source.resolver)
 
             default:
@@ -276,7 +277,9 @@ struct PlaybackRouter {
         case superseded
         /// Stop the walk here (the coordinator asks to sign in, #775).
         case stop
-        /// The source didn't play: try the next one.
+        /// The source was refused (plan / sign-in / plugin refusal): try the next cached source without live re-resolve.
+        case refused
+        /// The source failed pre-play: try the next one (and allow live re-resolve if exhausted).
         case next
         /// The plug-in's hiccup rule: try the same source once more.
         case retry
@@ -298,11 +301,11 @@ struct PlaybackRouter {
         guard let stream else {
             let msg = container.terminalSourceMessage(
                 resolverId: resolver, online: IosNetworkStatus.shared.isOnline, failureKind: "NETWORK")
-            onPluginStreamFailed?(IosPluginStream.companion.START_FAILED, msg, resolver)
+            onPluginStreamFailed?(IosPluginStream.companion.START_FAILED, msg, resolver, resolver)
             return .next
         }
         if stream.kind == IosPluginStream.companion.SETTINGS {
-            onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName)
+            onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName, resolver)
             return .stop
         }
         if stream.kind == IosPluginStream.companion.GONE {
@@ -311,7 +314,7 @@ struct PlaybackRouter {
             // otherwise the next source, silently.
             if stream.couldNotAsk {
                 onPluginStreamFailed?(IosPluginStream.companion.START_FAILED, PlayFailureKt.PLAY_START_FAILED_MESSAGE,
-                                      stream.serviceName)
+                                      stream.serviceName, resolver)
             } else {
                 onStaleSource?(stream.message ?? PlayFailureKt.staleStreamSourceMessage(serviceName: stream.serviceName))
             }
@@ -330,7 +333,7 @@ struct PlaybackRouter {
         if stream.kind == IosPluginStream.companion.NOT_SIGNED_IN, let signInFirst {
             switch await signInFirst(resolver, hasOther) {
             case .ask:
-                onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName)
+                onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName, resolver)
                 return .stop
             case .retry where !retried:
                 return await playPluginStream(source, resolver: resolver, title: title, artist: artist, album: album,
@@ -340,8 +343,9 @@ struct PlaybackRouter {
                 break
             }
         }
-        onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName)
-        return .next
+        onPluginStreamFailed?(stream.kind, stream.message ?? PlayFailureKt.PLAY_START_FAILED_MESSAGE, stream.serviceName, resolver)
+        let isRefusal = stream.kind == IosPluginStream.companion.REFUSED || stream.kind == IosPluginStream.companion.NOT_SIGNED_IN
+        return isRefusal ? .refused : .next
     }
 
     /// How long a FairPlay start may take: the licence and the item ready
@@ -439,7 +443,7 @@ struct PlaybackRouter {
         if kind == IosPluginStream.companion.NOT_SIGNED_IN, let signInFirst {
             switch await signInFirst(resolver, hasOther) {
             case .ask:
-                onPluginStreamFailed?(kind, words, service)
+                onPluginStreamFailed?(kind, words, service, resolver)
                 return .stop
             case .retry:
                 return .retry
@@ -447,7 +451,7 @@ struct PlaybackRouter {
                 break
             }
         }
-        onPluginStreamFailed?(kind, words, service)
-        return .next
+        onPluginStreamFailed?(kind, words, service, resolver)
+        return .refused
     }
 }

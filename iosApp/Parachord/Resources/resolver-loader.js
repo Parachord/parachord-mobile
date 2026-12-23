@@ -266,25 +266,32 @@ class ResolverLoader {
     // the destructured rest of a defaulted object).
     const implFunctions = {};
 
-    // Bind fast-fail fetch lexically into resolve/search/stream methods so
-    // unreachable self-hosted servers fail fast without truncating long
-    // AI (chat/generate) or library/playlist calls — even across awaits
-    // and concurrent plugin invocations.
-    const FAST_FETCH_METHODS = new Set([
-      'resolve', 'search', 'searchAlbums', 'lookupAlbum',
-      'searchArtistImage', 'getStreamUrl', 'confirmSources',
-      'isStreamable', 'loveTrack', 'lookupUrl', 'getStatus',
+    // Default window.fetch is fast-fail (5s connect / 8s read / 12s call) so
+    // resolve/search/stream methods — including helper methods like this._fetch
+    // or explicit window.fetch — fail fast on dead self-hosted servers. Bind the
+    // long timeout profile (60s / 120s) lexically into AI, library/playlist,
+    // recommendation, metadata, and concert methods even across awaits.
+    const LONG_FETCH_METHODS = new Set([
+      '_call',
+      'chat', 'generate', 'listModels', 'testConnection', 'describeError', 'completionOptions',
+      'getLibrary', 'buildIndex', 'getPlaylists', 'lookupPlaylist', 'getLovedPage',
+      'getRecommendations', 'expandRecommendationSection', 'getHistoryMixes', 'getCharts',
+      'getArtistReleases', 'getArtistTopTracks', 'getArtistBio',
+      'getRecentListens', 'getNowPlaying', 'getTopItems',
+      'getSimilarUsers', 'getSimilarArtists', 'getSimilarTracks',
+      'getFollowing', 'findUser', 'follow', 'unfollow',
+      'searchArtistEvents', 'searchArtist', 'lookupWikidataId',
     ]);
-    const fastFetch = (typeof window !== 'undefined' && typeof window.__parachordFetchFast === 'function')
-      ? window.__parachordFetchFast
+    const longFetch = (typeof window !== 'undefined' && typeof window.__parachordFetchLong === 'function')
+      ? window.__parachordFetchLong
       : null;
 
     // Convert string implementations to actual functions
     for (const [key, fnString] of Object.entries(methods)) {
       try {
         // Create function from string
-        const fn = (fastFetch && FAST_FETCH_METHODS.has(key))
-          ? new Function('fetch', 'return ' + fnString)(fastFetch)
+        const fn = (longFetch && LONG_FETCH_METHODS.has(key))
+          ? new Function('fetch', 'return ' + fnString)(longFetch)
           : new Function('return ' + fnString)();
         implFunctions[key] = fn;
       } catch (error) {

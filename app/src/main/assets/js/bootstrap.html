@@ -62,8 +62,8 @@
                 };
 
                 try {
-                    if (profile === 'fast' && typeof NativeBridge.fetchAsyncWithProfile === 'function') {
-                        NativeBridge.fetchAsyncWithProfile(callbackId, url, method, headers, body, 'fast');
+                    if (typeof NativeBridge.fetchAsyncWithProfile === 'function') {
+                        NativeBridge.fetchAsyncWithProfile(callbackId, url, method, headers, body, profile);
                     } else {
                         NativeBridge.fetchAsync(callbackId, url, method, headers, body);
                     }
@@ -75,8 +75,8 @@
         };
     }
 
-    window.fetch = __makeFetch('long');
-    window.__parachordFetchFast = __makeFetch('fast');
+    window.fetch = __makeFetch('fast');
+    window.__parachordFetchLong = __makeFetch('long');
 
     // Keep nativeFetch as an alias for backward compatibility
     window.nativeFetch = window.fetch;
@@ -97,10 +97,7 @@
                     return new Promise(function (r) { setTimeout(r, wait); });
                 }).then(function () {
                     last = Date.now();
-                    var fetcher = typeof window.__parachordFetchFast === 'function'
-                        ? window.__parachordFetchFast
-                        : window.fetch;
-                    return fetcher(url, options);
+                    return window.fetch(url, options);
                 });
                 chain = run.catch(function () {});
                 return run;

@@ -30,5 +30,6 @@ object PlaybackTimeouts {
     const val AV_PRE_PLAY_STALL_TIMEOUT_MS: Long = 8_000L
 
     /** Poll count corresponding to [AV_PRE_PLAY_STALL_TIMEOUT_MS] at [AV_PRE_PLAY_POLL_INTERVAL_MS] (~8.1 s). */
-    const val AV_PRE_PLAY_STALL_POLLS: Int = 54
+    const val AV_PRE_PLAY_STALL_POLLS: Int =
+        ((AV_PRE_PLAY_STALL_TIMEOUT_MS + AV_PRE_PLAY_POLL_INTERVAL_MS - 1) / AV_PRE_PLAY_POLL_INTERVAL_MS).toInt()
 }

@@ -243,8 +243,8 @@ class IosJsRuntime : JsRuntime {
                                 }
                             };
                             try {
-                                if (profile === 'fast' && typeof NativeBridge.fetchAsyncWithProfile === 'function') {
-                                    NativeBridge.fetchAsyncWithProfile(callbackId, url, method, headers, body, 'fast');
+                                if (typeof NativeBridge.fetchAsyncWithProfile === 'function') {
+                                    NativeBridge.fetchAsyncWithProfile(callbackId, url, method, headers, body, profile);
                                 } else {
                                     NativeBridge.fetchAsync(callbackId, url, method, headers, body);
                                 }
@@ -255,8 +255,8 @@ class IosJsRuntime : JsRuntime {
                         });
                     };
                 }
-                window.fetch = __makeFetch('long');
-                window.__parachordFetchFast = __makeFetch('fast');
+                window.fetch = __makeFetch('fast');
+                window.__parachordFetchLong = __makeFetch('long');
                 window.nativeFetch = window.fetch;
 
                 // iTunesRateLimiter — applemusic.axe calls
@@ -270,10 +270,7 @@ class IosJsRuntime : JsRuntime {
                 // IosTrackResolverCache's concurrency cap.
                 window.iTunesRateLimiter = {
                     fetch: function(url, options) {
-                        var fetcher = typeof window.__parachordFetchFast === 'function'
-                            ? window.__parachordFetchFast
-                            : window.fetch;
-                        return fetcher(url, options);
+                        return window.fetch(url, options);
                     }
                 };
 

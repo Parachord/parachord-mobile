@@ -10,6 +10,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import com.parachord.android.data.db.entity.TrackEntity
+import com.parachord.android.playback.drm.PluginDrmPlaybackException
+import com.parachord.android.playback.handlers.EmbedPlaybackRefusedException
 import com.parachord.android.playback.handlers.ExternalPlaybackHandler
 import com.parachord.android.playback.handlers.PlaybackAction
 import com.parachord.android.playback.handlers.PlaybackStartFailedException
@@ -19,7 +21,11 @@ import com.parachord.android.resolver.trackKey
 import com.parachord.shared.playback.AdvanceTrigger
 import com.parachord.shared.playback.LoadOnPlay
 import com.parachord.shared.playback.PLAY_START_FAILED_MESSAGE
+import com.parachord.shared.playback.SoundCloudWidget
 import com.parachord.shared.playback.checkPluginSettingsMessage
+import com.parachord.shared.playback.drm.PluginDrmError
+import com.parachord.shared.playback.drm.PluginDrmMessages
+import com.parachord.shared.playback.drm.PluginDrmOutcome
 import com.parachord.shared.playback.unreachableStreamServerMessage
 import com.parachord.shared.resolver.ResolveReport
 import com.parachord.shared.resolver.ResolvedSource
@@ -539,5 +545,82 @@ class PlaybackControllerSourceFallbackTest {
         val load = f.controller.pendingLoad
         assertNotNull(load)
         assertFalse(load!!.skipReselect)
+    }
+
+    @Test
+    fun `offline terminal failure when tapped stops with PLAY_START_FAILED_MESSAGE instead of server message`() {
+        online.value = false
+        val spotifyOnlyTrack = TrackEntity(
+            id = "sp-off", title = "Karma Police", artist = "Radiohead",
+            resolver = "spotify", sourceUrl = "spotify:track:sp-off", spotifyId = "sp-off", spotifyUri = "spotify:track:sp-off",
+        )
+        val msg = "Spotify Premium is required for playback"
+        cacheFlow.value = mapOf(trackKey(spotifyOnlyTrack.title, spotifyOnlyTrack.artist) to listOf(spotifySrc))
+        coEvery { f.router.route(match { it.resolver == "spotify" }) } returns PlaybackAction.ExternalPlayback(spotifyHandler)
+        coEvery { spotifyHandler.play(any()) } throws PlaybackStartFailedException(msg, userMessage = msg)
+
+        f.controller.playTrack(spotifyOnlyTrack)
+        run()
+
+        assertEquals(PLAY_START_FAILED_MESSAGE, f.stateHolder.state.value.playbackError)
+        assertTrue(f.controller.needsLoadOnPlay)
+    }
+
+    @Test
+    fun `embed refusal does not trigger live re-resolve and stops with refused message`() {
+        val scTrack = TrackEntity(
+            id = "sc1", title = "Blocked", artist = "Artist",
+            resolver = "soundcloud", sourceUrl = "https://soundcloud.com/a/blocked", soundcloudId = "1",
+        )
+        val scSrc = ResolvedSource(
+            url = "https://soundcloud.com/a/blocked", sourceType = "soundcloud", resolver = "soundcloud",
+            soundcloudId = "1", confidence = 0.95,
+        )
+        val scHandler = mockk<ExternalPlaybackHandler>(relaxed = true)
+        cacheFlow.value = mapOf(trackKey(scTrack.title, scTrack.artist) to listOf(scSrc))
+        coEvery { f.router.route(match { it.resolver == "soundcloud" }) } returns PlaybackAction.ExternalPlayback(scHandler)
+        coEvery { scHandler.play(any()) } throws EmbedPlaybackRefusedException("SoundCloud", "https://soundcloud.com/a/blocked", "blocked")
+
+        f.controller.playTrack(scTrack)
+        run()
+
+        coVerify(exactly = 0) {
+            f.resolverManager.resolveReport(any(), any(), any(), excludeResolvers = any(), album = any(), targetIsrc = any(), targetMbid = any())
+        }
+        assertEquals(
+            SoundCloudWidget.refusedMessage("SoundCloud", scTrack.title, "blocked"),
+            f.stateHolder.state.value.playbackError,
+        )
+        assertTrue(f.controller.needsLoadOnPlay)
+    }
+
+    @Test
+    fun `DRM plan refusal does not trigger live re-resolve and stops with refused message`() {
+        val amzTrack = TrackEntity(
+            id = "amz1", title = "Locked", artist = "Artist",
+            resolver = "amazonmusic", sourceUrl = "amazonmusic:track:amz1",
+        )
+        val amzSrc = ResolvedSource(
+            url = "amazonmusic:track:amz1", sourceType = "amazonmusic", resolver = "amazonmusic",
+            pluginTrackId = "amz1", confidence = 0.95,
+        )
+        val drmHandler = mockk<com.parachord.android.playback.drm.PluginDrmHandler>(relaxed = true)
+        every { f.router.getPluginDrmHandler() } returns drmHandler
+        every { drmHandler.serviceName("amazonmusic") } returns "Amazon Music"
+        cacheFlow.value = mapOf(trackKey(amzTrack.title, amzTrack.artist) to listOf(amzSrc))
+        coEvery { f.router.route(match { it.resolver == "amazonmusic" }) } throws
+            PluginDrmPlaybackException("amazonmusic", PluginDrmError(reason = "plan-ineligible", message = "Unlimited required"))
+
+        f.controller.playTrack(amzTrack)
+        run()
+
+        coVerify(exactly = 0) {
+            f.resolverManager.resolveReport(any(), any(), any(), excludeResolvers = any(), album = any(), targetIsrc = any(), targetMbid = any())
+        }
+        assertEquals(
+            PluginDrmMessages.refused(PluginDrmOutcome.PLAN_REFUSED, "Amazon Music", planMessage = "Unlimited required"),
+            f.stateHolder.state.value.playbackError,
+        )
+        assertTrue(f.controller.needsLoadOnPlay)
     }
 }

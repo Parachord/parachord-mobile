@@ -3355,7 +3355,7 @@ final class QueuePlaybackCoordinator {
             playTrack(track, forcedResolver: pick.resolver, aimedAtSec: aimedAtSec)
             return
         }
-        let fallback = fallbackSession?.copyForHop() ?? SourceFallbackSession()
+        let fallback = fallbackSession?.forNextHop() ?? SourceFallbackSession()
         currentTrack = track
         loadOnPlay = nil
         heldForListener = false
@@ -3535,11 +3535,11 @@ final class QueuePlaybackCoordinator {
             // failed source: the router moves on to the next one (#495).
             var router = self.router
             router.avLoadTag = request
-            router.onRefused = { service, pageUrl, reason in
-                fallback.recordEmbedRefused(serviceName: service, url: pageUrl, refusalReason: reason, resolverId: nil)
+            router.onRefused = { service, pageUrl, reason, resolver in
+                fallback.recordEmbedRefused(serviceName: service, url: pageUrl, refusalReason: reason, resolverId: resolver)
             }
-            router.onSpotifyFailed = {
-                fallback.recordSpotifyFailed(resolverId: nil)
+            router.onSpotifyFailed = { resolver in
+                fallback.recordSpotifyFailed(resolverId: resolver)
             }
             router.onStartFailed = { timedOut in
                 fallback.recordStartFailure(message: nil, timedOut: timedOut, isSettingsError: false)
@@ -3553,13 +3553,14 @@ final class QueuePlaybackCoordinator {
             // A plug-in's getStreamUrl gave no stream (#670): its settings or a
             // failed request stop on the track for Play with its words (shared
             // START_FAILED); a plug-in that won't play it is a refused source.
-            router.onPluginStreamFailed = { kind, message, service in
+            router.onPluginStreamFailed = { kind, message, service, resolver in
                 fallback.recordPluginStreamFailure(
                     isRefusal: kind == IosPluginStream.companion.REFUSED || kind == IosPluginStream.companion.NOT_SIGNED_IN,
                     isSettings: kind == IosPluginStream.companion.SETTINGS,
                     message: message,
                     serviceName: service
                 )
+                fallback.exclude(resolver: resolver)
             }
             router.onSourceTriedFailure = { resolver in
                 fallback.markTriedFailure(resolver: resolver)
@@ -3973,7 +3974,7 @@ final class QueuePlaybackCoordinator {
             let online = IosNetworkStatus.shared.isOnline
             let failureMessage = container.terminalSourceMessage(
                 resolverId: failedResolver, online: online, failureKind: failedKind)
-            let nextFallback = start.fallbackSession.copyForHop()
+            let nextFallback = start.fallbackSession.forNextHop()
             nextFallback.recordPrePlayPlayerFailure(failedResolver: failedResolver, message: failureMessage)
             NSLog("QUEUE '%@' failed pre-play on %@ (%@); falling through",
                   track.title, failedResolver ?? "avplayer", failedKind)
@@ -4016,7 +4017,7 @@ final class QueuePlaybackCoordinator {
                                fallbackSession: fallbackSession)
             case IosStaleFailure.shared.NEXT:
                 NSLog("QUEUE '%@': %@'s server no longer has it; trying its other sources", track.title, resolver)
-                let nextFallback = fallbackSession.copyForHop()
+                let nextFallback = fallbackSession.forNextHop()
                 nextFallback.recordStaleSource(message: container.staleSourceMessage(resolverId: resolver))
                 nextFallback.exclude(resolver: resolver)
                 self.playTrack(track, advancing: advancing, aimedAtSec: aimedAtSec,
@@ -4320,7 +4321,7 @@ enum JsPolyfills {
                 context: context,
                 callbackId: callbackId,
                 url: url, method: method, headersJson: headersJson, body: body,
-                profile: "long"
+                profile: "fast"
             )
         }
         let fetchAsyncWithProfile: @convention(block) (String, String, String, String, String, String) -> Void = {
@@ -4480,9 +4481,9 @@ enum JsPolyfills {
         }
     }
 
-    /// Bounded fast-fail session for resolve/search/stream `.axe` plugin calls
-    /// (`PlaybackTimeouts.PLUGIN_FETCH_FAST_*`): unreachable self-hosted servers fail
-    /// quickly instead of stalling playback for 60 s.
+    /// Default fast-fail session for `.axe` resolve/search/stream calls and helper
+    /// methods (`PlaybackTimeouts.PLUGIN_FETCH_FAST_*`): unreachable self-hosted servers
+    /// fail quickly instead of stalling playback for 60 s.
     private static let pluginFetchSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = TimeInterval(PlaybackTimeouts.shared.PLUGIN_FETCH_FAST_READ_TIMEOUT_MS) / 1000.0
@@ -4490,8 +4491,9 @@ enum JsPolyfills {
         return URLSession(configuration: config)
     }()
 
-    /// Default long-timeout session for AI (`chat`/`generate`), library/playlist sync,
-    /// and smoke-test `fetch()` calls (`PlaybackTimeouts.PLUGIN_FETCH_LONG_*`, matching `AI_CALL_TIMEOUT_MS`).
+    /// Long-timeout session for AI (`chat`/`generate`), library/playlist sync,
+    /// recommendations/charts/metadata, and concert calls (`PlaybackTimeouts.PLUGIN_FETCH_LONG_*`,
+    /// matching `AI_CALL_TIMEOUT_MS`).
     private static let longFetchSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = TimeInterval(PlaybackTimeouts.shared.PLUGIN_FETCH_LONG_READ_TIMEOUT_MS) / 1000.0
@@ -4506,7 +4508,7 @@ enum JsPolyfills {
         context: JSContext,
         callbackId: String,
         url: String, method: String, headersJson: String, body: String,
-        profile: String = "long"
+        profile: String = "fast"
     ) {
         guard let requestURL = URL(string: url) else {
             fireFetchCallback(context: context, callbackId: callbackId,
@@ -4528,7 +4530,7 @@ enum JsPolyfills {
             request.setValue(IosContainer.companion.shared.appConfig.userAgent, forHTTPHeaderField: "User-Agent")
         }
         if !body.isEmpty { request.httpBody = body.data(using: .utf8) }
-        let session = profile == "fast" ? pluginFetchSession : longFetchSession
+        let session = profile == "long" ? longFetchSession : pluginFetchSession
         Task.detached {
             do {
                 let (data, response) = try await session.data(for: request)

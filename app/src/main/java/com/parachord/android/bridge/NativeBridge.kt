@@ -106,7 +106,7 @@ class NativeBridge(
     }
 
     internal fun httpClientForProfile(profile: String?): OkHttpClient =
-        if (profile == "fast") fastPluginHttpClient else pluginHttpClient
+        if (profile == "long") pluginHttpClient else fastPluginHttpClient
 
     // ── Fetch ────────────────────────────────────────────────────────
 
@@ -181,12 +181,12 @@ class NativeBridge(
      */
     @JavascriptInterface
     fun fetchAsync(callbackId: String, url: String, method: String, headersJson: String, body: String) {
-        fetchAsyncWithProfile(callbackId, url, method, headersJson, body, "long")
+        fetchAsyncWithProfile(callbackId, url, method, headersJson, body, "fast")
     }
 
     /**
-     * Profile-aware async fetch (`"fast"` for resolve/search/stream methods,
-     * `"long"` default for AI calls and library/playlist fetches).
+     * Profile-aware async fetch (`"fast"` default for resolve/search/stream and
+     * helper methods, `"long"` for AI calls and library/playlist/metadata fetches).
      */
     @JavascriptInterface
     fun fetchAsyncWithProfile(

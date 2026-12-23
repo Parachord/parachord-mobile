@@ -26,7 +26,7 @@ class SourceFallbackSessionTest {
         session.recordLiveResolve(listOf(src("applemusic"), src("soundcloud")), couldNotAnswer = false)
         assertTrue(session.didLiveResolve)
 
-        val hop = session.copyForHop()
+        val hop = session.forNextHop()
         hop.exclude("applemusic")
         assertEquals(setOf("subsonic", "applemusic"), hop.excludedResolvers)
         assertEquals(listOf("soundcloud"), hop.remainingLiveSources().map { it.resolver })
@@ -113,24 +113,90 @@ class SourceFallbackSessionTest {
     }
 
     @Test
-    fun `copyForHop carries failedResolversThisHop into next hop excludedResolvers`() {
+    fun `forNextHop carries failedResolversThisHop into next hop excludedResolvers`() {
         val session = SourceFallbackSession()
         session.markTriedFailure("spotify")
-        val hop = session.copyForHop()
+        val hop = session.forNextHop()
         hop.recordPrePlayPlayerFailure("subsonic", "unreachable")
         assertEquals(setOf("spotify", "subsonic"), hop.excludedResolvers)
         assertTrue(hop.failedResolversThisHop.isEmpty())
     }
 
     @Test
-    fun `copyForHop preserves resolversCouldNotAnswer so classifyExhausted returns START_FAILED`() {
+    fun `forNextHop resets resolversCouldNotAnswer and clean recordLiveResolve clears it`() {
         val session = SourceFallbackSession()
         session.recordLiveResolve(emptyList(), couldNotAnswer = true)
-        val hop = session.copyForHop()
+        assertTrue(session.resolversCouldNotAnswer)
+
+        session.recordLiveResolve(listOf(src("subsonic")), couldNotAnswer = false)
+        assertFalse(session.resolversCouldNotAnswer)
+
+        session.resolversCouldNotAnswer = true
+        val hop = session.forNextHop()
+        assertFalse(hop.resolversCouldNotAnswer)
         hop.recordPrePlayPlayerFailure("subsonic", "unreachable")
 
         val outcome = hop.classifyExhausted(online = true, trackTitle = "Track")
-        assertTrue(hop.resolversCouldNotAnswer)
-        assertEquals(PlayFailure.START_FAILED, outcome.failure)
+        assertEquals(PlayFailure.SOURCE_FAILED, outcome.failure)
+    }
+
+    @Test
+    fun `embed refusal followed by specific start failure surfaces specific message instead of EMBED_REFUSED`() {
+        val session = SourceFallbackSession()
+        session.recordEmbedRefused(
+            serviceName = "SoundCloud",
+            url = "https://soundcloud.com/artist/track",
+            refusalReason = "blocked",
+            resolverId = "soundcloud",
+        )
+        session.recordStartFailure(
+            message = "Spotify Premium is required for playback",
+            timedOut = false,
+            isSettingsError = false,
+        )
+
+        val outcome = session.classifyExhausted(online = true, trackTitle = "Track")
+        assertEquals(PlayFailure.SOURCE_FAILED, outcome.failure)
+        assertEquals("Spotify Premium is required for playback", outcome.refusedMessage)
+        assertNull(outcome.openService)
+        assertNull(outcome.openUrl)
+    }
+
+    @Test
+    fun `embed refusal followed by generic start failure preserves EMBED_REFUSED`() {
+        val session = SourceFallbackSession()
+        session.recordEmbedRefused(
+            serviceName = "SoundCloud",
+            url = "https://soundcloud.com/artist/track",
+            refusalReason = "blocked",
+            resolverId = "soundcloud",
+        )
+        session.recordStartFailure(
+            message = PLAY_START_FAILED_MESSAGE,
+            timedOut = false,
+            isSettingsError = false,
+        )
+
+        val outcome = session.classifyExhausted(online = true, trackTitle = "Track")
+        assertEquals(PlayFailure.EMBED_REFUSED, outcome.failure)
+        assertEquals("SoundCloud", outcome.openService)
+        assertEquals("https://soundcloud.com/artist/track", outcome.openUrl)
+    }
+
+    @Test
+    fun `retryable failure followed by embed refusal across hops still allows live re-resolve`() {
+        val session = SourceFallbackSession()
+        session.recordPrePlayPlayerFailure("subsonic", PLAY_START_FAILED_MESSAGE)
+
+        val hop2 = session.forNextHop()
+        hop2.recordEmbedRefused(
+            serviceName = "SoundCloud",
+            url = "https://soundcloud.com/artist/track",
+            refusalReason = "blocked",
+            resolverId = "soundcloud",
+        )
+
+        assertTrue(hop2.shouldLiveReResolve(online = true))
+        assertEquals(setOf("subsonic", "soundcloud"), hop2.excludedResolvers)
     }
 }
