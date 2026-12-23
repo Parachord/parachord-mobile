@@ -35,8 +35,15 @@ class PlayFailureTest {
     }
 
     @Test
-    fun `failures the queue doesn't move on from wait for Play — advancing or not`() {
-        val held = PlayFailure.entries - PlayFailure.EMBED_REFUSED - PlayFailure.NO_SOURCE
+    fun `an exhausted source failure while online is skipped when advancing`() {
+        assertFalse(failedPlayAwaitsLoad(PlayFailure.SOURCE_FAILED, advancing = true, spinoffMode = false))
+        assertFalse(failedPlayAwaitsLoad(PlayFailure.SOURCE_FAILED, advancing = false, spinoffMode = true))
+        assertTrue(failedPlayAwaitsLoad(PlayFailure.SOURCE_FAILED, advancing = false, spinoffMode = false))
+    }
+
+    @Test
+    fun `failures the queue doesn't move on from wait for Play`() {
+        val held = PlayFailure.entries - PlayFailure.EMBED_REFUSED - PlayFailure.NO_SOURCE - PlayFailure.SOURCE_FAILED
         for (failure in held) {
             for (advancing in listOf(false, true)) {
                 for (spinoff in listOf(false, true)) {
@@ -127,6 +134,102 @@ class PlayFailureTest {
         assertEquals(
             UnplayableTrackOutcome.Stop(carMessage, byCar = true),
             unplayableTrackOutcome(PlayFailure.EMBED_REFUSED, advancing = true, spinoffMode = false, refusedMessage = "refused") { true },
+        )
+        assertEquals(
+            UnplayableTrackOutcome.Stop(carMessage, byCar = true),
+            unplayableTrackOutcome(PlayFailure.SOURCE_FAILED, advancing = true, spinoffMode = false, refusedMessage = "down") { true },
+        )
+    }
+
+    @Test
+    fun `terminalSourceFailure classifies online vs offline settings and unanswered`() {
+        assertEquals(PlayFailure.SOURCE_FAILED, terminalSourceFailure(online = true))
+        assertEquals(PlayFailure.START_FAILED, terminalSourceFailure(online = false))
+        assertEquals(PlayFailure.START_FAILED, terminalSourceFailure(online = true, isSettingsError = true))
+        assertEquals(PlayFailure.START_FAILED, terminalSourceFailure(online = true, resolversCouldNotAnswer = true))
+    }
+
+    @Test
+    fun `unreachableStreamServerMessage names the service and plugin settings`() {
+        assertEquals(
+            "Couldn't reach the Subsonic server. Check that it's running and reachable, or check Settings \u203A Plug-Ins.",
+            unreachableStreamServerMessage("Subsonic"),
+        )
+    }
+
+    @Test
+    fun `terminalSourceFailureMessage uses unreachable server only when online html5Stream and network`() {
+        assertEquals(
+            unreachableStreamServerMessage("Subsonic"),
+            terminalSourceFailureMessage(
+                online = true,
+                isHtml5Stream = true,
+                kind = StreamFailureKind.NETWORK,
+                serviceName = "Subsonic",
+            ),
+        )
+        assertEquals(
+            PLAY_START_FAILED_MESSAGE,
+            terminalSourceFailureMessage(
+                online = false,
+                isHtml5Stream = true,
+                kind = StreamFailureKind.NETWORK,
+                serviceName = "Subsonic",
+            ),
+        )
+        assertEquals(
+            PLAY_START_FAILED_MESSAGE,
+            terminalSourceFailureMessage(
+                online = true,
+                isHtml5Stream = false,
+                kind = StreamFailureKind.NETWORK,
+                serviceName = "Spotify",
+            ),
+        )
+        assertEquals(
+            PLAY_START_FAILED_MESSAGE,
+            terminalSourceFailureMessage(
+                online = true,
+                isHtml5Stream = true,
+                kind = StreamFailureKind.OTHER,
+                serviceName = "Subsonic",
+            ),
+        )
+    }
+
+    @Test
+    fun `a tapped terminal source failure stops with its message and advancing skips`() {
+        assertEquals(
+            UnplayableTrackOutcome.Stop(unreachableStreamServerMessage("Subsonic")),
+            unplayableTrackOutcome(
+                PlayFailure.SOURCE_FAILED,
+                advancing = false,
+                spinoffMode = false,
+                refusedMessage = unreachableStreamServerMessage("Subsonic"),
+            ) { error("not asked") },
+        )
+        assertEquals(
+            UnplayableTrackOutcome.Skip,
+            unplayableTrackOutcome(
+                PlayFailure.SOURCE_FAILED,
+                advancing = true,
+                spinoffMode = false,
+                refusedMessage = unreachableStreamServerMessage("Subsonic"),
+            ) { false },
+        )
+    }
+
+    @Test
+    fun `a start failure with plugin settings guidance stops with that message`() {
+        val msg = checkPluginSettingsMessage("subsonic")
+        assertEquals(
+            UnplayableTrackOutcome.Stop(msg),
+            unplayableTrackOutcome(
+                PlayFailure.START_FAILED,
+                advancing = true,
+                spinoffMode = false,
+                refusedMessage = msg,
+            ) { error("the car is asked only for a skip") },
         )
     }
 }

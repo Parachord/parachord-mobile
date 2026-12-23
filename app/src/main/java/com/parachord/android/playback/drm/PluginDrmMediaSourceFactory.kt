@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
@@ -18,6 +19,7 @@ import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.parachord.android.playback.cache.ExoPlayerStreamCache
 import com.parachord.shared.platform.Log
@@ -130,12 +132,17 @@ class PluginDrmMediaSourceFactory(
             js: PluginDrmJs,
             userAgent: String,
             streamCache: ExoPlayerStreamCache? = null,
+            isPrePlay: () -> Boolean = { true },
         ): PluginDrmMediaSourceFactory {
             val http = DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
                 .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_CONNECT_TIMEOUT_MS.toInt())
+                .setReadTimeoutMs(com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_FAST_READ_TIMEOUT_MS.toInt())
             val provisioning: MediaDrmCallback = HttpMediaDrmCallback(null, http)
-            val plainFallback = DefaultMediaSourceFactory(context)
+            val plainFallback = DefaultMediaSourceFactory(context).setDataSourceFactory(
+                DefaultDataSource.Factory(context, http),
+            )
             val cachedFallback = streamCache?.let { cache ->
                 val cachedHttp = cache.wrapStreamDataSourceFactory(http)
                 DefaultMediaSourceFactory(context).setDataSourceFactory(
@@ -159,7 +166,37 @@ class PluginDrmMediaSourceFactory(
                 cachedFallback = cachedFallback,
                 dashCacheDataSourceFactory = dashCacheDataSource,
                 isCacheEnabled = { streamCache?.isEnabledOrInitializing() == true },
-            )
+            ).apply {
+                setLoadErrorHandlingPolicy(FastFailPrePlayLoadErrorHandlingPolicy(isPrePlay))
+            }
         }
     }
+}
+
+/**
+ * Fails fast ONLY during pre-play (`isPrePlay() == true`) on HTTP >= 400 or
+ * zero-byte failures (`bytesLoaded == 0L`) so dead servers or broken URLs fall
+ * through to another source immediately instead of burning 3 ExoPlayer retry
+ * backoffs. Once the item reaches `STATE_READY` or starts playing, both
+ * [getRetryDelayMsFor] and [getMinimumLoadableRetryCount] delegate directly to
+ * [DefaultLoadErrorHandlingPolicy] so mid-track glitches keep normal retries.
+ */
+@OptIn(UnstableApi::class)
+internal class FastFailPrePlayLoadErrorHandlingPolicy(
+    private val isPrePlay: () -> Boolean = { true },
+) : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        if (!isPrePlay()) return super.getRetryDelayMsFor(loadErrorInfo)
+        val ex = loadErrorInfo.exception
+        if (ex is HttpDataSource.InvalidResponseCodeException && ex.responseCode >= 400) {
+            return C.TIME_UNSET
+        }
+        if (loadErrorInfo.loadEventInfo.bytesLoaded == 0L) {
+            return C.TIME_UNSET
+        }
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+        if (isPrePlay()) 1 else super.getMinimumLoadableRetryCount(dataType)
 }

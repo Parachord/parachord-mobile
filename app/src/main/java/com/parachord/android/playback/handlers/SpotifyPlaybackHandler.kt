@@ -271,25 +271,24 @@ class SpotifyPlaybackHandler constructor(
     override suspend fun play(track: TrackEntity) {
         val startMs = nextStartMs
         nextStartMs = 0L
-        playStartMs = startMs
         val uri = track.spotifyUri
         if (uri == null) {
             Log.w(TAG, "No spotifyUri on track '${track.title}'")
-            _playbackError.value = "No Spotify URI for '${track.title}'"
-            return
+            val msg = "No Spotify URI for '${track.title}'"
+            _playbackError.value = msg
+            throw PlaybackStartFailedException(msg)
         }
         Log.d(TAG, "play() via Web API for '${track.title}' uri=$uri")
         _playbackError.value = null // Clear any previous error
-        wakeBlockedInBackground = false
-        playbackNeverStarted = false
+        val attempt = AttemptState()
         val flowStart = System.currentTimeMillis()
 
-        val success = withAuth { attemptPlay(uri, flowStart) } == true
-        if (!success && wakeBlockedInBackground) {
+        val success = withAuth { attemptPlay(uri, flowStart, startMs, attempt) } == true
+        if (!success && attempt.wakeBlockedInBackground) {
             Log.w(TAG, "Spotify isn't running and can't be launched from the background (${System.currentTimeMillis() - flowStart}ms)")
             throw SpotifyWakeBlockedException()
         }
-        if (!success && playbackNeverStarted) {
+        if (!success && attempt.playbackNeverStarted) {
             Log.w(TAG, "Spotify accepted '${track.title}' but never started it (${System.currentTimeMillis() - flowStart}ms)")
             throw SpotifyPlaybackNotStartedException()
         }
@@ -317,12 +316,36 @@ class SpotifyPlaybackHandler constructor(
             lastPollSuccessAt = System.currentTimeMillis()
             startStatePolling()
             Log.d(TAG, "play() total flow took ${System.currentTimeMillis() - flowStart}ms")
+        } else if (attempt.pickerCancelled && attempt.errorMessage == null) {
+            cachedIsPlaying = false
+            expectedTrackId = null
+            currentItemId = null
+            lastPlayedUri = null
+            Log.d(TAG, "Spotify device picker dismissed for '${track.title}' — returning quietly")
+            return
         } else {
+            val userMsg = attempt.errorMessage ?: _playbackError.value
             Log.e(TAG, "Failed to play '${track.title}' (${System.currentTimeMillis() - flowStart}ms)")
+            throw PlaybackStartFailedException(
+                message = userMsg ?: "Spotify playback failed",
+                userMessage = userMsg,
+            )
         }
     }
 
     // ── Unified play flow (replaces old playWithRetry + attemptPlay) ────
+
+    /**
+     * Per-call outcome state for [attemptPlay] so overlapping `play()` calls
+     * (e.g. a second play cancelling an open device picker) never race on
+     * shared handler fields.
+     */
+    private class AttemptState(
+        var wakeBlockedInBackground: Boolean = false,
+        var playbackNeverStarted: Boolean = false,
+        var pickerCancelled: Boolean = false,
+        var errorMessage: String? = null,
+    )
 
     /**
      * Single-pass play flow with no compounding retry layers.
@@ -336,10 +359,12 @@ class SpotifyPlaybackHandler constructor(
      * Old flow had 3 layers of retries (playWithRetry × 502 retries × verification)
      * compounding to 27.5s worst case. This flow is single-pass: ~2-5s cold, ~200ms warm.
      */
-    /** The current play's start position, for its request (and its re-sends). */
-    @Volatile private var playStartMs = 0L
-
-    private suspend fun attemptPlay(uri: String, flowStart: Long): Boolean {
+    private suspend fun attemptPlay(
+        uri: String,
+        flowStart: Long,
+        playStartMs: Long,
+        attemptState: AttemptState,
+    ): Boolean {
         val request = playRequests.forTrack(uri, playStartMs)
         lastPlayRequest = request
         // The ids Spotify may report for this play: the one asked for, and the
@@ -381,7 +406,7 @@ class SpotifyPlaybackHandler constructor(
                         // polling loop re-sent once and then sat at 0:00 with
                         // no fallback.
                         if (!confirmPlaybackStarted(request, warmDeviceId, expectedIds)) {
-                            playbackNeverStarted = true
+                            attemptState.playbackNeverStarted = true
                             return false
                         }
                         return true
@@ -401,13 +426,13 @@ class SpotifyPlaybackHandler constructor(
 
         // ── Phase 1+3: Ensure device ─────────────────────────────────
         val ensureStart = System.currentTimeMillis()
-        val devices = ensureDevice()
+        val devices = ensureDevice(attemptState)
         Log.d(TAG, "ensureDevice took ${System.currentTimeMillis() - ensureStart}ms, found ${devices.size} device(s)")
         Log.d(TAG, "Devices: ${devices.map { "${it.name}(active=${it.isActive}, type=${it.type})" }}")
 
         // Spotify didn't wake and can't be launched from the background: a
         // second wake attempt in resolveLocalDevice would only repeat the wait.
-        if (devices.isEmpty() && wakeBlockedInBackground) return false
+        if (devices.isEmpty() && attemptState.wakeBlockedInBackground) return false
 
         // ── Phase 5: Pick device ─────────────────────────────────────
         val pickStart = System.currentTimeMillis()
@@ -415,17 +440,20 @@ class SpotifyPlaybackHandler constructor(
         Log.d(TAG, "pickDevice took ${System.currentTimeMillis() - pickStart}ms")
         if (pickedDevice == null) {
             Log.w(TAG, "No device selected (user cancelled or no devices)")
+            attemptState.pickerCancelled = true
             return false
         }
 
         // Resolve synthetic "This device" to a real device ID
         val targetDevice = if (isLocalPlaceholder(pickedDevice)) {
-            resolveLocalDevice()
+            resolveLocalDevice(attemptState)
         } else {
             pickedDevice
         }
         if (targetDevice == null) {
-            _playbackError.value = "Couldn't find Spotify on this phone. Open Spotify and try again."
+            val msg = "Couldn't find Spotify on this phone. Open Spotify and try again."
+            attemptState.errorMessage = msg
+            _playbackError.value = msg
             return false
         }
         Log.d(TAG, "Target: '${targetDevice.name}' (type=${targetDevice.type}, active=${targetDevice.isActive})")
@@ -458,7 +486,7 @@ class SpotifyPlaybackHandler constructor(
                     val started = confirmPlaybackStarted(request, targetDevice.id, expectedIds)
                     deviceVerified = true
                     if (!started) {
-                        playbackNeverStarted = true
+                        attemptState.playbackNeverStarted = true
                         return false
                     }
                     return true
@@ -474,18 +502,24 @@ class SpotifyPlaybackHandler constructor(
                         delay(1000)
                     }
                     code == 403 -> {
-                        _playbackError.value = "Spotify Premium is required for playback"
+                        val msg = "Spotify Premium is required for playback"
+                        attemptState.errorMessage = msg
+                        _playbackError.value = msg
                         return false
                     }
                     code == 404 -> {
                         // Device gone — clear preference so next play re-discovers
                         settingsStore.clearPreferredSpotifyDeviceId()
                         deviceVerified = false
-                        _playbackError.value = "Spotify device not responding. Try again."
+                        val msg = "Spotify device not responding. Try again."
+                        attemptState.errorMessage = msg
+                        _playbackError.value = msg
                         return false
                     }
                     else -> {
-                        _playbackError.value = "Spotify playback failed ($code). Try again."
+                        val msg = "Spotify playback failed ($code). Try again."
+                        attemptState.errorMessage = msg
+                        _playbackError.value = msg
                         settingsStore.clearPreferredSpotifyDeviceId()
                         return false
                     }
@@ -493,7 +527,9 @@ class SpotifyPlaybackHandler constructor(
             } catch (e: Exception) {
                 Log.e(TAG, "startPlayback error (attempt $attempt): ${e.message}")
                 if (attempt == 2) {
-                    _playbackError.value = "Couldn't reach Spotify. Check your connection."
+                    val msg = "Couldn't reach Spotify. Check your connection."
+                    attemptState.errorMessage = msg
+                    _playbackError.value = msg
                     return false
                 }
                 delay(1000)
@@ -634,7 +670,7 @@ class SpotifyPlaybackHandler constructor(
      * Replaces the old split of wakeSpotifyAndAwaitDevice() + wakeLocalSpotifyApp()
      * which had separate 15s polling loops. Now a single 8s flow with 300ms polling.
      */
-    private suspend fun ensureDevice(): List<SpDevice> {
+    private suspend fun ensureDevice(attemptState: AttemptState): List<SpDevice> {
         // Fast path: if device is already verified (warm), just fetch devices
         if (deviceVerified) {
             return try {
@@ -687,7 +723,7 @@ class SpotifyPlaybackHandler constructor(
             }
             if (!fallbackFired && System.currentTimeMillis() > fallbackTime) {
                 if (!isAppVisible()) {
-                    wakeBlockedInBackground = true
+                    attemptState.wakeBlockedInBackground = true
                     break
                 }
                 fallbackFired = true
@@ -704,7 +740,9 @@ class SpotifyPlaybackHandler constructor(
         }
 
         Log.w(TAG, "Timed out waiting for Spotify device after $pollCount polls (${WAKE_TIMEOUT_MS}ms)")
-        _playbackError.value = "Couldn't find a Spotify device. Open Spotify and try again."
+        val msg = "Couldn't find a Spotify device. Open Spotify and try again."
+        attemptState.errorMessage = msg
+        _playbackError.value = msg
         return emptyList()
     }
 
@@ -716,7 +754,7 @@ class SpotifyPlaybackHandler constructor(
      * not be running. We need Spotify running on this phone to register as a
      * Smartphone Connect device.
      */
-    private suspend fun resolveLocalDevice(): SpDevice? {
+    private suspend fun resolveLocalDevice(attemptState: AttemptState): SpDevice? {
         Log.d(TAG, "Resolving local device: model='${Build.MODEL}', manufacturer='${Build.MANUFACTURER}'")
 
         // Always ensure Spotify is running on this phone. Remote devices
@@ -759,7 +797,7 @@ class SpotifyPlaybackHandler constructor(
             // Fallback to launch intent if broadcast didn't wake Spotify
             if (!fallbackFired && System.currentTimeMillis() > fallbackTime) {
                 if (!isAppVisible()) {
-                    wakeBlockedInBackground = true
+                    attemptState.wakeBlockedInBackground = true
                     break
                 }
                 fallbackFired = true
@@ -921,20 +959,6 @@ class SpotifyPlaybackHandler constructor(
      * defaulted parameters.
      */
     var isAppVisible: () -> Boolean = { com.parachord.android.app.CurrentActivityHolder.current != null }
-
-    /**
-     * Set by [ensureDevice] / [resolveLocalDevice] when Spotify didn't wake from
-     * the broadcast and the launch fallback was skipped because the app is in
-     * the background. [play] then throws [SpotifyWakeBlockedException].
-     */
-    private var wakeBlockedInBackground = false
-
-    /**
-     * Set by [attemptPlay] when Spotify accepted the play but never started it
-     * ([confirmPlaybackStarted]). [play] then throws
-     * [SpotifyPlaybackNotStartedException] so the controller falls back.
-     */
-    private var playbackNeverStarted = false
 
     /**
      * Last-resort Spotify wake: launch the activity, then immediately bring
@@ -1129,9 +1153,11 @@ class SpotifyPlaybackHandler constructor(
         Log.d(TAG, "Multiple devices, showing picker dialog")
         _devicePickerRequest.value?.deferred?.complete(null) // Cancel stale picker
         val deferred = CompletableDeferred<SpDevice?>()
-        _devicePickerRequest.value = DevicePickerRequest(withLocal, deferred)
+        val request = DevicePickerRequest(withLocal, deferred)
+        _devicePickerRequest.value = request
 
         val chosen = deferred.await()
+        _devicePickerRequest.compareAndSet(request, null)
         if (chosen != null) {
             val stableId = chooseStableId(chosen)
             settingsStore.setPreferredSpotifyDeviceId(stableId)

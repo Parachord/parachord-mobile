@@ -42,8 +42,9 @@ class IosResolverCoordinator(
         // recording MBID scores 1.0 whatever its title/artist strings say.
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        excludeResolvers: Set<String> = emptySet(),
     ): List<ResolvedSource> = resolveSourcesReport(
-        artist, title, album, spotifyId, appleMusicId, targetIsrc, targetMbid,
+        artist, title, album, spotifyId, appleMusicId, targetIsrc, targetMbid, excludeResolvers,
     ).sources.filterNot { it.purchaseOnly }
 
     /**
@@ -60,6 +61,7 @@ class IosResolverCoordinator(
         appleMusicId: String? = null,
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        excludeResolvers: Set<String> = emptySet(),
     ): ResolveReport {
         pluginManager.ensureInitialized()
         return coordinator.resolveRankedWithHintsReport(
@@ -71,6 +73,7 @@ class IosResolverCoordinator(
             appleMusicId = appleMusicId,
             targetIsrc = targetIsrc,
             targetMbid = targetMbid,
+            excludeResolvers = excludeResolvers,
         )
     }
 

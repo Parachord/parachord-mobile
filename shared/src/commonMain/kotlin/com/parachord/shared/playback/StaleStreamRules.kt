@@ -17,11 +17,13 @@ enum class StreamFailureKind { NOT_AUDIO, GONE, AUTH, NETWORK, OTHER }
 /**
  * What a stream server's HTTP [status] says about a failed play, on both apps:
  * 404 / 410 is a track id the server no longer has, 401 / 403 is the plug-in's
- * credentials; anything else says nothing (null).
+ * credentials, 502 / 503 / 504 is a gateway/server outage; anything else says
+ * nothing (null).
  */
 fun streamFailureKindForStatus(status: Int): StreamFailureKind? = when (status) {
     404, 410 -> StreamFailureKind.GONE
     401, 403 -> StreamFailureKind.AUTH
+    502, 503, 504 -> StreamFailureKind.NETWORK
     else -> null
 }
 

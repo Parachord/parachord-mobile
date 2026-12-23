@@ -276,9 +276,10 @@ class ResolverCoordinator(
         preferredResolver: String? = null,
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        excludeResolvers: Set<String> = emptySet(),
     ): List<ResolvedSource> = resolveRankedWithHintsReport(
         query, targetTitle, targetArtist, album, spotifyId, appleMusicId, soundcloudId,
-        preferredResolver, targetIsrc, targetMbid,
+        preferredResolver, targetIsrc, targetMbid, excludeResolvers,
     ).sources.filterNot { it.purchaseOnly }
 
     /**
@@ -297,6 +298,7 @@ class ResolverCoordinator(
         preferredResolver: String? = null,
         targetIsrc: String? = null,
         targetMbid: String? = null,
+        excludeResolvers: Set<String> = emptySet(),
     ): ResolveReport {
         val hints = buildList {
             if (!spotifyId.isNullOrBlank()) add(
@@ -319,8 +321,8 @@ class ResolverCoordinator(
                     resolver = "soundcloud", soundcloudId = soundcloudId, confidence = 1.0,
                 ),
             )
-        }
-        val exclude = hints.map { it.resolver }.toSet()
+        }.filterNot { it.resolver in excludeResolvers }
+        val exclude = hints.map { it.resolver }.toSet() + excludeResolvers
         val cascade = resolveScoredReport(
             query, targetTitle, targetArtist, album, excludeResolvers = exclude,
             targetIsrc = targetIsrc, targetMbid = targetMbid,

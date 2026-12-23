@@ -45,6 +45,13 @@ class StreamFailureKindsTest {
     }
 
     @Test
+    fun `502 503 and 504 are network`() {
+        assertEquals(StreamFailureKind.NETWORK, streamFailureKind(http(502)))
+        assertEquals(StreamFailureKind.NETWORK, streamFailureKind(http(503)))
+        assertEquals(StreamFailureKind.NETWORK, streamFailureKind(http(504)))
+    }
+
+    @Test
     fun `another HTTP status is other`() {
         assertEquals(StreamFailureKind.OTHER, streamFailureKind(http(500)))
         assertEquals(StreamFailureKind.OTHER, streamFailureKind(error(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)))

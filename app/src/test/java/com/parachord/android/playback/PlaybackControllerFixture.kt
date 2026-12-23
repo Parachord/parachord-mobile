@@ -27,6 +27,7 @@ internal class PlaybackControllerFixture(
 ) {
     val trackResolverCache: TrackResolverCache = mockk(relaxed = true)
     val networkMonitor: NetworkMonitor = mockk(relaxed = true)
+    val resolverManager: com.parachord.android.resolver.ResolverManager = mockk(relaxed = true)
     val resolverScoring: ResolverScoring = mockk(relaxed = true)
     val lastFmClient: com.parachord.shared.api.LastFmClient = mockk(relaxed = true)
     val settingsStore: com.parachord.android.data.store.SettingsStore = mockk(relaxed = true)
@@ -57,7 +58,7 @@ internal class PlaybackControllerFixture(
         imageEnrichment = mockk(relaxed = true),
         mbidEnrichment = mockk(relaxed = true),
         lastFmClient = lastFmClient,
-        resolverManager = mockk(relaxed = true),
+        resolverManager = resolverManager,
         resolverScoring = resolverScoring,
         trackResolverCache = trackResolverCache,
         widgetUpdater = mockk(relaxed = true),
