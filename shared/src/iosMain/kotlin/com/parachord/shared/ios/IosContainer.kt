@@ -2308,6 +2308,7 @@ class IosContainer private constructor() {
         appScope.launch {
             recommendationsRepository.configEpoch.drop(1).collect {
                 try {
+                    homeSources.refresh()
                     historyMixesRepository.load(force = false)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -2315,6 +2316,13 @@ class IosContainer private constructor() {
                     Log.w("IosContainer", "History mixes reload after config change failed: ${e.message}")
                 }
             }
+        }
+        appScope.launch {
+            com.parachord.shared.car.carRadioAvailableFlow(collectionRepository.songs, homeSources.collectionTracks)
+                .drop(1)
+                .collect {
+                    com.parachord.shared.car.carRadioAvailabilityParents.forEach { carChildrenChanges.notify(it) }
+                }
         }
         appScope.launch {
             com.parachord.shared.repository.warmRecommendationsAndHome(

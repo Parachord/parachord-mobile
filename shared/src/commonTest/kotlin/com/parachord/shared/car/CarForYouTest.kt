@@ -286,10 +286,22 @@ class CarForYouTest {
     }
 
     @Test
-    fun `an empty page leaves Recommendations empty and Home still offers shuffle-all`() = runTest {
-        val browse = CarBrowse(FakeSourceForYou(), FakeRecommendations(page()))
-        assertEquals(emptyList(), browse.children(CarIds.RECOMMENDATIONS))
-        val items = browse.children(CarIds.HOME)
+    fun `an empty page leaves Recommendations empty and Home hides empty Collection Radio`() = runTest {
+        val empty = CarBrowse(FakeSourceForYou(), FakeRecommendations(page()))
+        assertEquals(emptyList(), empty.children(CarIds.RECOMMENDATIONS))
+        assertEquals(emptyList(), empty.children(CarIds.HOME))
+
+        val owned = listOf(Track(id = "r1", title = "One", artist = "A"))
+        val library = object : CarLibrarySource {
+            override suspend fun playlists() = emptyList<com.parachord.shared.model.Playlist>()
+            override suspend fun playlist(id: String) = null
+            override suspend fun playlistTracks(playlistId: String) = emptyList<com.parachord.shared.model.PlaylistTrack>()
+            override suspend fun collectionTracks() = owned
+            override suspend fun songs() = owned
+            override suspend fun collectionRadioTracks() = owned
+            override fun toTrack(row: com.parachord.shared.model.PlaylistTrack): Track = Track(id = "t", title = "", artist = "")
+        }
+        val items = CarBrowse(library, FakeRecommendations(page())).children(CarIds.HOME)
         assertEquals(listOf("action:collection-radio"), items.map { it.id })
         assertEquals("Collection Radio", items[0].title)
     }

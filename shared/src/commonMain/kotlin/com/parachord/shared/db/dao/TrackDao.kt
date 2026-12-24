@@ -38,6 +38,11 @@ class TrackDao(private val db: ParachordDb, private val driver: SqlDriver) {
 
     /* ---- Queries returning Flow ---- */
 
+    /** Whether the tracks table holds at least one row. */
+    suspend fun hasAny(): Boolean = withContext(Dispatchers.Default) {
+        queries.hasAny().executeAsOneOrNull() != null
+    }
+
     /** Every track row, once (library sync's row matching, #682). */
     suspend fun getAllOnce(): List<Track> = withContext(Dispatchers.Default) {
         queries.getAll().executeAsList().map { it.toTrack() }

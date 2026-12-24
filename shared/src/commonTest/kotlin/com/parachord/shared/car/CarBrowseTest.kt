@@ -1235,6 +1235,19 @@ class CarCollectionTabTest {
     }
 
     @Test
+    fun `Collection hides radio when empty and tapping stale radio says nothing to play`() = runTest {
+        val browse = CarBrowse(FakeSource())
+        val items = browse.children(CarIds.COLLECTION)
+        assertEquals(
+            listOf(CarIds.ARTISTS, CarIds.ALBUMS, CarIds.TRACKS, CarIds.FRIENDS),
+            items.map { it.id },
+        )
+        assertEquals(emptyList(), browse.children(CarIds.HOME))
+        assertEquals(CarTap.Say(CarMessages.NOTHING_TO_PLAY), browse.tap(CarIds.COLLECTION_RADIO))
+        assertEquals(null, browse.playRequest(CarIds.COLLECTION_RADIO))
+    }
+
+    @Test
     fun `Tracks is Shuffle then songs A-Z`() = runTest {
         val src = FakeSource(library = listOf(song("1", "banana"), song("2", "Apple"), song("3", "cherry")))
         val items = CarBrowse(src).children(CarIds.TRACKS)

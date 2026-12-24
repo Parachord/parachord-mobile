@@ -11,7 +11,9 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -541,6 +543,8 @@ class ForwardingPlayerSnapshotTest {
         val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
         every { delegate.currentTimeline } returns Timeline.EMPTY
         every { delegate.playerError } returns null
+        every { delegate.playbackState } returns Player.STATE_READY
+        every { delegate.isPlaying } returns true
         val controller = mockk<PlaybackController>(relaxed = true)
         val stateHolder = PlaybackStateHolder()
         stateHolder.update { copy(currentTrack = track("c")) }
@@ -553,12 +557,37 @@ class ForwardingPlayerSnapshotTest {
         wrapper.publishPlayerError("Open Spotify on your phone to play this")
         assertEquals("Open Spotify on your phone to play this", wrapper.playerError?.message)
         assertEquals(Player.STATE_IDLE, wrapper.playbackState)
+        assertFalse(wrapper.isPlaying)
         verify { listener.onPlayerError(match { it.message == "Open Spotify on your phone to play this" }) }
 
         wrapper.publishPlayerError(null)
         assertNull(wrapper.playerError)
         assertEquals(Player.STATE_READY, wrapper.playbackState)
         verify { listener.onPlayerErrorChanged(null) }
+    }
+
+    @Test fun `publishPlayerError forces IDLE and not playing for local playback too`() {
+        val delegate = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+        every { delegate.currentTimeline } returns Timeline.EMPTY
+        every { delegate.playerError } returns null
+        every { delegate.playbackState } returns Player.STATE_READY
+        every { delegate.isPlaying } returns true
+        val controller = mockk<PlaybackController>(relaxed = true)
+        val stateHolder = PlaybackStateHolder()
+        val wrapper = PlaybackService.ExternalPlaybackForwardingPlayer(delegate, controller, stateHolder)
+        wrapper.externalMode = false
+        val listener = mockk<Player.Listener>(relaxed = true)
+        wrapper.addListener(listener)
+
+        wrapper.publishPlayerError("Nothing to play here")
+        assertEquals(Player.STATE_IDLE, wrapper.playbackState)
+        assertFalse(wrapper.isPlaying)
+        verify { listener.onPlayerError(match { it.message == "Nothing to play here" }) }
+
+        wrapper.publishPlayerError(null)
+        assertNull(wrapper.playerError)
+        assertEquals(Player.STATE_READY, wrapper.playbackState)
+        assertTrue(wrapper.isPlaying)
     }
 
     @Test fun `an upNext-only change does not fire onMediaMetadataChanged`() {
