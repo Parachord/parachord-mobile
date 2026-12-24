@@ -4,7 +4,9 @@ import com.parachord.shared.ai.AiAlbumSuggestion
 import com.parachord.shared.model.Resource
 import com.parachord.shared.platform.Log
 import com.parachord.shared.plugin.PluginManager.PluginInfo
+import com.parachord.shared.plugin.PluginStatusEntry
 import com.parachord.shared.plugin.PluginUserConfig
+import com.parachord.shared.plugin.signedInMap
 import com.parachord.shared.recommendations.RecommendationPageSection
 import com.parachord.shared.repository.ConcertArtist
 import com.parachord.shared.repository.ConcertArtistSeedSource
@@ -199,19 +201,32 @@ class HomeRecommendations(
 
 /**
  * Step 1's sign-in state: [host]'s own checks (the services the app signs in
- * itself), plus each plug-in that needs settings the app doesn't set up
- * ([PluginUserConfig.usesGenericSettings]: Subsonic) as configured or not.
- * Without that entry `serviceState` falls back to "it's playing", and such a
- * plug-in is on with nothing set up.
+ * itself) with each status plug-in's reply laid over them ([signedInMap]),
+ * plus:
+ * - each status-capable plug-in that step 1 counts as needing an account
+ *   (e.g. Amazon Music's `authType = "web-session"`) with no verdict yet (not
+ *   read yet, or the read failed) counts as `false` here (Home only —
+ *   [signedInMap] stays unchanged so Settings tiles are never locked without a
+ *   verdict);
+ * - each plug-in that needs settings the app doesn't set up
+ *   ([PluginUserConfig.usesGenericSettings]: Subsonic) as configured or not.
+ * Without an entry `serviceState` falls back to "it's playing", and such a
+ * plug-in shows as connected before it is set up or signed in.
  */
 suspend fun homePluginAccounts(
     plugins: List<PluginInfo>,
     host: Map<String, Boolean>,
+    statuses: Map<String, PluginStatusEntry> = emptyMap(),
     isConfigured: suspend (String) -> Boolean?,
 ): Map<String, Boolean> {
-    val out = host.toMutableMap()
+    val out = signedInMap(host, statuses).toMutableMap()
     for (p in plugins) {
-        if (p.id in out || !p.requiresAuth || !PluginUserConfig.usesGenericSettings(p.id)) continue
+        if (p.id in out) continue
+        if (stepOneNeedsAccount(p) && p.capabilities["status"] == true) {
+            out[p.id] = false
+            continue
+        }
+        if (!p.requiresAuth || !PluginUserConfig.usesGenericSettings(p.id)) continue
         // No answer (the plugin runtime not ready, or the plugin threw)
         // counts as not connected: it must never show a plugin that isn't
         // set up as connected.
