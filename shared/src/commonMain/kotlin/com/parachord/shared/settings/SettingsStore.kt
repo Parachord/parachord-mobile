@@ -178,6 +178,7 @@ class SettingsStore(
         // dedup migration, and bumping it here would skip migrations that haven't
         // run yet on a fresh-from-old install.
         const val TRACK_DEDUP_V1_DONE = "track_dedup_v1_done"
+        const val EARLIER_SAVES_MARKED = "earlier_saves_marked_1036"
         const val WRONG_SONG_PURGE_DONE = "wrong_song_sources_purge"
         const val TRACK_SOURCES_STORED_ID_PURGE_DONE = "track_sources_stored_id_purge_566"
         const val ENABLED_SYNC_PROVIDERS = "enabled_sync_providers"
@@ -728,6 +729,12 @@ class SettingsStore(
     }
     override suspend fun setTrackDedupV1Done() {
         ensureMigrated(); kv.setBoolean(TRACK_DEDUP_V1_DONE, true)
+    }
+    override suspend fun getEarlierSavesMarked(): Boolean {
+        ensureMigrated(); return kv.getBoolean(EARLIER_SAVES_MARKED, default = false)
+    }
+    override suspend fun setEarlierSavesMarked() {
+        ensureMigrated(); kv.setBoolean(EARLIER_SAVES_MARKED, true)
     }
 
     /** One-shot drop of saved track sources a failed resolve left (#566). */

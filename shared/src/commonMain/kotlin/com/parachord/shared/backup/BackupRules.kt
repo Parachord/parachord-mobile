@@ -22,6 +22,7 @@ object BackupRules {
     val keptKeys: Set<String> = setOf(
         SettingsStore.MIGRATION_DONE_V1,
         SettingsStore.TRACK_DEDUP_V1_DONE,
+        SettingsStore.EARLIER_SAVES_MARKED,
         SettingsStore.WRONG_SONG_PURGE_DONE,
         SettingsStore.TRACK_SOURCES_STORED_ID_PURGE_DONE,
         SettingsStore.SYNC_DATA_VERSION,
