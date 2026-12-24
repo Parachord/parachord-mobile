@@ -1,5 +1,7 @@
 package com.parachord.shared.sync
 
+import com.parachord.shared.model.Album
+import com.parachord.shared.model.Artist
 import com.parachord.shared.model.Track
 import com.parachord.shared.platform.currentTimeMillis
 import kotlinx.coroutines.sync.Mutex
@@ -11,8 +13,37 @@ import kotlinx.coroutines.sync.withLock
  * go through this so concurrent sync / UI mutations can't interleave a
  * read-modify-write on the shared blob (#172).
  */
-class TrackTombstoneService(private val store: TombstoneStore) {
+class TrackTombstoneService(
+    private val store: TombstoneStore,
+    /**
+     * The album and artist stores (#1037), one per [TombstoneKind]; this
+     * service's own [store] is the songs'. A kind left out is held in memory
+     * only, so a test that never removes an album needn't wire one; both apps
+     * wire every kind.
+     */
+    kindStores: Map<TombstoneKind, TombstoneStore> = emptyMap(),
+) {
     private val mutex = Mutex()
+
+    // Lazy: each kind's service is itself a TrackTombstoneService, so building
+    // them eagerly would recurse.
+    private val kinds: Map<TombstoneKind, TrackTombstoneService> by lazy {
+        (TombstoneKind.entries - TombstoneKind.TRACKS).associateWith { kind ->
+            TrackTombstoneService(kindStores[kind] ?: MemoryTombstoneStore())
+        }
+    }
+
+    /**
+     * The service for one kind's markers (desktop `forKind`): this one for
+     * songs, its own for albums and for artists. Each has its own lock, since
+     * each has its own store.
+     */
+    fun forKind(kind: TombstoneKind): TrackTombstoneService =
+        if (kind == TombstoneKind.TRACKS) this else kinds.getValue(kind)
+
+    /** [prune] for every kind (desktop `pruneAllExpired`). Call once per app launch. */
+    suspend fun pruneAll(ttlMs: Long = TrackTombstones.TTL_MS): Int =
+        prune(ttlMs) + kinds.values.sumOf { it.prune(ttlMs) }
 
     /** Write a tombstone for every (providerId, externalId) in [entries]. Returns count written. */
     suspend fun addAll(entries: List<TombstoneEntry>): Int = mutex.withLock {
@@ -68,6 +99,30 @@ class TrackTombstoneService(private val store: TombstoneStore) {
             // exists. Kept for parity with desktop's deriveTombstoneEntries.
             push("listenbrainz", track.recordingMbid)
             return out
+        }
+
+        /**
+         * The markers an album's own ids give, to clear when it is saved again
+         * (#1037): its Spotify id, and the service id a synced album's row id
+         * carries (`spotify-<id>`, `applemusic-<id>`: the sync source's
+         * external id, which is what a removal marks). An album saved from a
+         * page with none of these clears nothing (desktop's same limit).
+         */
+        fun deriveAlbumEntries(album: Album): List<TombstoneEntry> = entriesOf(album.id, album.spotifyId)
+
+        /** As [deriveAlbumEntries], for an artist followed again. */
+        fun deriveArtistEntries(artist: Artist): List<TombstoneEntry> = entriesOf(artist.id, artist.spotifyId)
+
+        private val SYNCED_ID_PREFIXES = listOf("spotify", "applemusic")
+
+        private fun entriesOf(rowId: String, spotifyId: String?): List<TombstoneEntry> {
+            val out = LinkedHashSet<TombstoneEntry>()
+            if (!spotifyId.isNullOrEmpty()) out.add(TombstoneEntry("spotify", spotifyId))
+            for (provider in SYNCED_ID_PREFIXES) {
+                val ext = rowId.removePrefix("$provider-")
+                if (ext != rowId && ext.isNotEmpty()) out.add(TombstoneEntry(provider, ext))
+            }
+            return out.toList()
         }
     }
 }

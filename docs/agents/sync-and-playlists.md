@@ -2,7 +2,7 @@
 
 > Part of the Parachord Mobile development guide. See [CLAUDE.md](../../CLAUDE.md) for core principles, build/worktree rules, KMP rules, common mistakes, and the full domain index.
 >
-> **Covers:** Multi-provider sync (Apple Music + Spotify), N-way multimaster reconcile, duplicate prevention, track-level tombstones, ListenBrainz playlist sync, Hosted XSPF playlists, and loved tracks.
+> **Covers:** Multi-provider sync (Apple Music + Spotify), N-way multimaster reconcile, duplicate prevention, track, album and artist tombstones, ListenBrainz playlist sync, Hosted XSPF playlists, and loved tracks.
 
 ## Playlist Sync — Duplicate Prevention
 
@@ -37,7 +37,7 @@ Only if all three miss does `createPlaylistOnSpotify` run. The link is written *
 
 **Key files:** `shared/src/commonMain/sqldelight/com/parachord/shared/db/SyncPlaylistLink.sq`, `data/db/dao/SyncPlaylistLinkDao.kt`, `sync/SyncEngine.kt` (`migrateLinksFromPlaylists`, push loop), `sync/SpotifySyncProvider.kt`
 
-## Track-Level Remove Tombstones
+## Track, Album and Artist Remove Tombstones
 
 When the user removes a saved track, sync would re-import it on the next pull if the remote still has it — and the remote often still does, because remote-remove can fail or be unsupported (Apple Music has no working track-removal API; it degrades PUT to POST-append, so removals never reach the provider). Without a durable "user removed this on purpose" marker, the next pull re-adds the track and the removal silently undoes itself. Mirrors desktop parachord#865 (`sync-engine/tombstones.js`).
 
@@ -46,13 +46,22 @@ When the user removes a saved track, sync would re-import it on the next pull if
 2. **Filter + re-arm on pull** — `SyncEngine.applyTrackDiff` filters the remote list through tombstones at the top (using `SyncedTrack.spotifyId` as the external id), dropping tombstoned tracks from the add-diff AND re-arming each hit's `removedAt = now`. The re-arm keeps the tombstone durable for the full TTL window as long as the remote keeps the track and the user keeps syncing — a tombstone only expires once the remote stops offering the track for a full year.
 3. **Clear on user re-add** — `LibraryRepository.addTrack` / `addTracks` clear tombstones, because an explicit user re-add is user intent to re-enable sync import. **Load-bearing boundary: tombstones are cleared ONLY on the user re-add path, NEVER in the sync-add path** (`applyTrackDiff` → `trackDao.insertAll`). Clearing on sync-add would defeat the tombstone the instant a pull tried to re-import the removed track.
 
-**TTL:** `TrackTombstones.TTL_MS = 365 days`. `ParachordApplication.onCreate` fires a fire-and-forget `prune()` once per launch, sweeping entries older than the TTL.
+**Albums and artists (#1037, desktop parachord#1815 / #1819).** The same three points, each kind in its own store (`TombstoneKind`: `removed_album_tombstones`, `removed_artist_tombstones`, desktop's keys; separate stores because song, album and artist ids aren't promised to be distinct on a service). `TrackTombstoneService.forKind(kind)` gives each kind's service; the songs' is the service itself.
+1. **Write on remove:** `SyncEngine.onAlbumRemoved` / `onArtistRemoved` tombstone every `sync_sources` external id of the row before any service is asked, so an Apple Music album (Apple's API can't unsave one) or a failed or offline Spotify removal stays removed.
+2. **Filter + re-arm on pull:** `applyAlbumDiff` and the artist sync drop tombstoned remote items (by `SyncedAlbum.spotifyId` / `SyncedArtist.spotifyId`, the sync source's external id) before the diff, re-arming each hit (`filterRemoved`).
+3. **Clear on user re-save:** `LibraryRepository.addAlbumToCollection` / `addArtistToCollection` clear the markers its own ids give (`deriveAlbumEntries` / `deriveArtistEntries`: the Spotify id, and the `spotify-<id>` / `applemusic-<id>` row id a synced copy carries), before the already-saved check. **Limit (desktop's too):** re-saving from a page that carries none of the removed copy's service ids leaves the marker, so the album shows as saved here and the service's copy stays filtered out.
+
+The ids match on both sides here: the marker, the sync source and the fetched item all use the provider's own external id (Apple Music's library-album id `playParams.id ?: id`), so mobile doesn't have the library-vs-catalog mismatch desktop #1819 fixed.
+
+**TTL:** `TrackTombstones.TTL_MS = 365 days`. `ParachordApplication.onCreate` (Android) and `IosContainer.pruneTombstonesOnLaunch` (iOS) fire a fire-and-forget `pruneAll()` once per launch, sweeping every kind's entries older than the TTL.
 
 **Storage:** one JSON blob via `KvTombstoneStore` (mirrors desktop's electron-store key `removed_track_tombstones`), backed on Android by a dedicated SharedPreferences file `parachord_tombstones` through sync load/save lambdas. **Local-per-device, not synced across devices** — semantic parity with desktop (each device keeps its own removal intent), not a shared blob. `TrackTombstoneService` is a Mutex-guarded suspend facade (`addAll`, `clearAll`, `filterRemote`, `prune`) over the pure `TrackTombstones` module.
 
-**iOS parity:** `TrackTombstones` + `TrackTombstoneService` are already KMP-shared. iOS needs only its own `TombstoneStore` backing (NSUserDefaults-equivalent JSON blob) plus an app-start `prune()` call when the shell lands.
+The album and artist stores sit beside it: on Android under their keys in the same `parachord_tombstones` file (`androidKindTombstoneStores`), on iOS as `album_tombstones.json` and `artist_tombstones.json` next to `track_tombstones.json` (`IosContainer.kindTombstoneStores`). Backup carries each kind in its own frame (`BackupFrames.tombstones(kind)`); a file without them leaves the device's markers alone, and an older build reads past them.
 
-**Key files:** `shared/.../sync/TrackTombstones.kt` (pure module), `shared/.../sync/KvTombstoneStore.kt` (JSON-blob store), `shared/.../sync/TrackTombstoneService.kt` (Mutex facade + `deriveTombstoneEntries`), `sync/SyncEngine.kt` (`onTrackRemoved` write, `applyTrackDiff` filter+re-arm), `data/repository/LibraryRepository.kt` (`addTrack`/`addTracks` clear), `app/ParachordApplication.kt` (app-start prune).
+**iOS parity:** all of it is shared; iOS wires the stores and the launch prune in `IosContainer`.
+
+**Key files:** `shared/.../sync/TrackTombstones.kt` (pure module), `shared/.../sync/KvTombstoneStore.kt` (JSON-blob store), `shared/.../sync/TrackTombstoneService.kt` (Mutex facade, `forKind`, `pruneAll`, `deriveTombstoneEntries` / `deriveAlbumEntries` / `deriveArtistEntries`), `sync/SyncEngine.kt` (`onTrackRemoved` / `onAlbumRemoved` / `onArtistRemoved` write, `applyTrackDiff` / `applyAlbumDiff` / artist sync filter+re-arm), `data/repository/LibraryRepository.kt` (`addTrack`/`addTracks`/`addAlbumToCollection`/`addArtistToCollection` clear), `app/ParachordApplication.kt` (app-start prune).
 
 ## Multi-Provider Sync — Apple Music + Spotify (Phases 1–6.5 + Collection)
 

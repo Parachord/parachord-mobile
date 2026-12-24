@@ -1057,10 +1057,14 @@ class SyncEngine constructor(
     }
 
     private suspend fun applyAlbumDiff(
-        remote: List<SyncedAlbum>,
+        remoteIn: List<SyncedAlbum>,
         localSources: List<SyncSource>,
         providerId: String,
     ): TypeSyncResult {
+        // Drop albums the user removed on purpose, as applyTrackDiff does for
+        // songs (#1037, desktop parachord#1815): Apple Music can't unsave an
+        // album, and a failed Spotify removal leaves it saved.
+        val remote = filterRemoved(TombstoneKind.ALBUMS, remoteIn, providerId) { it.spotifyId }
         val remoteByExternalId = remote.associateBy { it.spotifyId }
         val localByExternalId = localSources.associateBy { it.externalId }
 
@@ -1158,6 +1162,9 @@ class SyncEngine constructor(
         } catch (e: Exception) {
             Log.e(TAG, "Failed to fetch artists from ${provider.displayName}", e)
             return TypeSyncResult()
+        }?.let { fetched ->
+            // Artists the user removed on purpose stay removed (#1037).
+            filterRemoved(TombstoneKind.ARTISTS, fetched, providerId) { it.spotifyId }
         } ?: return TypeSyncResult(unchanged = localCount)
 
         val remoteByExternalId = remote.associateBy { it.spotifyId }
@@ -4283,8 +4290,38 @@ class SyncEngine constructor(
         syncSourceDao.deleteAllForItem(track.id, "track")
     }
 
+    /**
+     * Drops the remote [items] a [kind] tombstone marks as removed for
+     * [providerId], re-arming each hit's TTL. Shared by the album and artist
+     * syncs (#1037); songs go through [applyTrackDiff]'s own call.
+     */
+    private suspend fun <T> filterRemoved(
+        kind: TombstoneKind,
+        items: List<T>,
+        providerId: String,
+        externalIdOf: (T) -> String?,
+    ): List<T> {
+        val result = tombstones.forKind(kind).filterRemote(items, providerId, externalIdOf)
+        if (result.dropped > 0) {
+            Log.d(TAG, "tombstones dropped ${result.dropped} remote ${kind.name.lowercase()} for $providerId")
+        }
+        return result.filtered ?: items
+    }
+
+    /**
+     * Marks every synced service id of a removed album or artist before any
+     * service is asked, so a removal the service doesn't carry out (Apple
+     * Music albums, a failed or offline call) isn't undone by the next sync
+     * (#1037, as [onTrackRemoved] does for songs).
+     */
+    private suspend fun tombstoneSources(kind: TombstoneKind, sources: List<SyncSource>) {
+        val entries = sources.mapNotNull { s -> s.externalId?.let { TombstoneEntry(s.providerId, it) } }
+        if (entries.isNotEmpty()) tombstones.forKind(kind).addAll(entries)
+    }
+
     suspend fun onAlbumRemoved(album: Album) {
         val sources = syncSourceDao.getByItem(album.id, "album")
+        tombstoneSources(TombstoneKind.ALBUMS, sources)
         val providersById = providers.associateBy { it.id }
         for (source in sources) {
             val externalId = source.externalId ?: continue
@@ -4300,6 +4337,7 @@ class SyncEngine constructor(
 
     suspend fun onArtistRemoved(artist: Artist) {
         val sources = syncSourceDao.getByItem(artist.id, "artist")
+        tombstoneSources(TombstoneKind.ARTISTS, sources)
         val providersById = providers.associateBy { it.id }
         for (source in sources) {
             val externalId = source.externalId ?: continue

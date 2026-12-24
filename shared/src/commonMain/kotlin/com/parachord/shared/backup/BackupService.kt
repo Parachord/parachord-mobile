@@ -6,6 +6,7 @@ import com.parachord.shared.platform.Log
 import com.parachord.shared.store.KvStore
 import com.parachord.shared.store.SecureTokenStore
 import com.parachord.shared.sync.Tombstone
+import com.parachord.shared.sync.TombstoneKind
 import com.parachord.shared.sync.TombstoneStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,6 +45,8 @@ class BackupService(
     private val secrets: SecureTokenStore,
     private val plugins: BackupPluginFiles,
     private val tombstones: TombstoneStore,
+    /** The album and artist markers' stores (#1037); a kind left out isn't backed up. */
+    private val kindTombstones: Map<TombstoneKind, TombstoneStore> = emptyMap(),
     private val appVersion: String,
     private val platform: String,
     /** Drops this device's derived on-disk caches (resolution, artwork, charts, …). */
@@ -103,6 +106,9 @@ class BackupService(
         writer.frame(BackupFrames.SECRETS, encodeSecrets(secretsSnapshot))
 
         writer.frame(BackupFrames.TOMBSTONES, encodeTombstones())
+        for ((kind, store) in kindTombstones.entries.sortedBy { it.key.ordinal }) {
+            writer.frame(BackupFrames.tombstones(kind), encodeTombstones(store))
+        }
 
         progress(BackupProgress(BackupProgress.Phase.PLUGINS, 0, pluginFiles.size.toLong()))
         writer.frame(BackupFrames.PLUGINS, encodePlugins(pluginFiles))
@@ -228,6 +234,11 @@ class BackupService(
                     name == BackupFrames.TOMBSTONES ->
                         found.tombstones = decodeTombstones(plaintext)
 
+                    name.startsWith(BackupFrames.TOMBSTONES + "/") -> {
+                        val kind = kindTombstones.keys.firstOrNull { BackupFrames.tombstones(it) == name }
+                        if (kind != null) found.kindTombstones[kind] = decodeTombstones(plaintext)
+                    }
+
                     name == BackupFrames.PLUGINS ->
                         found.plugins = decodePlugins(plaintext)
 
@@ -287,6 +298,7 @@ class BackupService(
             settings = found.settings,
             secretsSnapshot = found.secrets,
             tombstoneBlob = found.tombstones,
+            kindTombstoneBlobs = found.kindTombstones,
             pluginFiles = found.plugins,
             progress = progress,
         )
@@ -312,6 +324,7 @@ class BackupService(
         settings: Map<String, com.parachord.shared.store.KvValue>,
         secretsSnapshot: Map<String, String>,
         tombstoneBlob: Map<String, Map<String, Tombstone>>,
+        kindTombstoneBlobs: Map<TombstoneKind, Map<String, Map<String, Tombstone>>>,
         pluginFiles: List<BackupPluginFile>,
         progress: (BackupProgress) -> Unit,
     ): Boolean {
@@ -339,6 +352,16 @@ class BackupService(
         } catch (e: Exception) {
             complete = false
             Log.e(TAG, "restore: tombstones could not be written", e)
+        }
+        // Only the kinds the file carries: an older file has no album or artist
+        // frames, and restoring it keeps this device's markers.
+        for ((kind, blob) in kindTombstoneBlobs) {
+            try {
+                kindTombstones[kind]?.write(blob)
+            } catch (e: Exception) {
+                complete = false
+                Log.e(TAG, "restore: ${kind.name.lowercase()} tombstones could not be written", e)
+            }
         }
 
         progress(BackupProgress(BackupProgress.Phase.PLUGINS, 0, pluginFiles.size.toLong()))
@@ -384,8 +407,8 @@ class BackupService(
     private fun decodeSecrets(bytes: ByteArray): Map<String, String> =
         json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), bytes.decodeToString())
 
-    private fun encodeTombstones(): ByteArray {
-        val value = tombstones.read()
+    private fun encodeTombstones(store: TombstoneStore = tombstones): ByteArray {
+        val value = store.read()
         return json.encodeToString(TombstonesSerializer, value).encodeToByteArray()
     }
 
@@ -438,6 +461,7 @@ private class WalkResult {
     var settings: Map<String, com.parachord.shared.store.KvValue> = emptyMap()
     var secrets: Map<String, String> = emptyMap()
     var tombstones: Map<String, Map<String, Tombstone>> = emptyMap()
+    val kindTombstones: MutableMap<TombstoneKind, Map<String, Map<String, Tombstone>>> = mutableMapOf()
     var plugins: List<BackupPluginFile> = emptyList()
     var sawEnd = false
     var framesSeen = 0

@@ -10,6 +10,28 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class Tombstone(val removedAt: Long? = null)
 
+/**
+ * What a tombstone marks as removed, each kind in its own store under desktop's
+ * key (`sync-engine/tombstones.js` `TOMBSTONE_KEYS`, parachord#1819). Separate
+ * stores, not a kind field, because song, album and artist ids aren't promised
+ * to be distinct on every service (#1037).
+ */
+enum class TombstoneKind(val storeKey: String) {
+    TRACKS("removed_track_tombstones"),
+    ALBUMS("removed_album_tombstones"),
+    ARTISTS("removed_artist_tombstones"),
+}
+
+/** A [TombstoneStore] held in memory only: the stand-in for a kind no store was wired for. */
+class MemoryTombstoneStore : TombstoneStore {
+    private var data: Map<String, Map<String, Tombstone>> = emptyMap()
+    override fun read(): MutableMap<String, MutableMap<String, Tombstone>> =
+        data.mapValues { (_, v) -> v.toMutableMap() }.toMutableMap()
+    override fun write(data: Map<String, Map<String, Tombstone>>) {
+        this.data = data.mapValues { (_, v) -> v.toMap() }
+    }
+}
+
 /** A (providerId, externalId) pair for batch add/clear. */
 data class TombstoneEntry(val providerId: String, val externalId: String)
 

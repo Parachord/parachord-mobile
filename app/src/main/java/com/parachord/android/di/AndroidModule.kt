@@ -447,7 +447,9 @@ val androidModule = module {
             },
         )
     }
-    single { com.parachord.shared.sync.TrackTombstoneService(get()) }
+    single {
+        com.parachord.shared.sync.TrackTombstoneService(get(), androidKindTombstoneStores(androidContext()))
+    }
     // Backup & restore (Settings › Backup): everything the app stores, in one
     // encrypted file. The service is shared; only the derived-cache cleaner is
     // Android's (iOS clears its own caches on its side).
@@ -458,6 +460,7 @@ val androidModule = module {
             secrets = get(),
             plugins = com.parachord.shared.backup.backupPluginFiles(get()),
             tombstones = get(),
+            kindTombstones = androidKindTombstoneStores(androidContext()),
             appVersion = get<com.parachord.shared.config.AppConfig>().appVersion,
             platform = get<com.parachord.shared.config.AppConfig>().parachordClient,
             clearDerivedCaches = { com.parachord.android.backup.BackupCaches.clear(androidContext()) },
@@ -2030,3 +2033,21 @@ internal fun redactingLoggingInterceptor(
         level = if (debug) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
         com.parachord.shared.api.SecretRedaction.SECRET_HEADERS.forEach { redactHeader(it) }
     }
+
+/**
+ * The album and artist removal markers' stores (#1037), each under its kind's
+ * key in the song markers' preferences file. Each store reads the file every
+ * time, so the sync's and the backup's copies never disagree.
+ */
+private fun androidKindTombstoneStores(
+    context: android.content.Context,
+): Map<com.parachord.shared.sync.TombstoneKind, com.parachord.shared.sync.TombstoneStore> {
+    val prefs = context.getSharedPreferences("parachord_tombstones", android.content.Context.MODE_PRIVATE)
+    return listOf(com.parachord.shared.sync.TombstoneKind.ALBUMS, com.parachord.shared.sync.TombstoneKind.ARTISTS)
+        .associateWith { kind ->
+            com.parachord.shared.sync.KvTombstoneStore(
+                loadBlob = { prefs.getString(kind.storeKey, null) },
+                saveBlob = { value -> prefs.edit().putString(kind.storeKey, value).apply() },
+            )
+        }
+}

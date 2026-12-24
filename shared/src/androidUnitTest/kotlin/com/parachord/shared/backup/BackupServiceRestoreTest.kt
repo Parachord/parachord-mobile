@@ -8,6 +8,8 @@ import com.parachord.shared.store.KvStore
 import com.parachord.shared.store.KvValue
 import com.parachord.shared.store.SecureTokenStore
 import com.parachord.shared.sync.KvTombstoneStore
+import com.parachord.shared.sync.MemoryTombstoneStore
+import com.parachord.shared.sync.TombstoneKind
 import com.parachord.shared.sync.Tombstone
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.flow.Flow
@@ -66,7 +68,7 @@ class BackupServiceRestoreTest {
         override fun delete(name: String) { files.remove(name) }
     }
 
-    private class Rig(val failingSettings: Boolean = false) {
+    private class Rig(val failingSettings: Boolean = false, withKinds: Boolean = true) {
         val driver: SqlDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ParachordDb.Schema.create(it) }
         val kv = TestKv(failingSettings)
         val secrets = TestSecrets()
@@ -76,6 +78,8 @@ class BackupServiceRestoreTest {
             loadBlob = { tombstoneBlob["blob"] },
             saveBlob = { tombstoneBlob["blob"] = it },
         )
+        val albumMarkers = MemoryTombstoneStore()
+        val artistMarkers = MemoryTombstoneStore()
         var cachesCleared = 0
         val service = BackupService(
             driver = driver,
@@ -83,6 +87,9 @@ class BackupServiceRestoreTest {
             secrets = secrets,
             plugins = plugins,
             tombstones = tombstoneStore,
+            kindTombstones = if (withKinds) {
+                mapOf(TombstoneKind.ALBUMS to albumMarkers, TombstoneKind.ARTISTS to artistMarkers)
+            } else emptyMap(),
             appVersion = "0.9.14",
             platform = "android",
             clearDerivedCaches = { cachesCleared++ },
@@ -220,6 +227,54 @@ class BackupServiceRestoreTest {
         assertEquals(1, target.count("tracks"))
         assertEquals(KvValue.Text("light"), target.kv.values["theme_mode"])
         assertEquals(0, target.cachesCleared)
+    }
+
+    // ── Album and artist markers (#1037) ─────────────────────────────
+
+    @Test
+    fun aBackupCarriesTheAlbumAndArtistRemovalMarkers() = runBlocking {
+        val source = Rig()
+        source.albumMarkers.write(mapOf("applemusic" to mapOf("l.kida" to Tombstone(1_700_000_000_000L))))
+        source.artistMarkers.write(mapOf("spotify" to mapOf("sp-art" to Tombstone(1_700_000_000_000L))))
+        val bytes = source.service.export("passphrase-123")
+
+        val target = Rig()
+        target.service.restore(bytes, "passphrase-123")
+        assertEquals<Set<String>?>(setOf("l.kida"), target.albumMarkers.read()["applemusic"]?.keys)
+        assertEquals<Set<String>?>(setOf("sp-art"), target.artistMarkers.read()["spotify"]?.keys)
+        assertEquals(emptyMap<String, Map<String, Tombstone>>(), target.tombstoneStore.read(), "songs' markers stay apart")
+    }
+
+    @Test
+    fun aFileWithoutAlbumMarkersKeepsThisDevicesOwn() = runBlocking {
+        val bytes = Rig(withKinds = false).service.export("passphrase-123")
+        val target = Rig()
+        target.albumMarkers.write(mapOf("applemusic" to mapOf("l.kept" to Tombstone(1_700_000_000_000L))))
+
+        target.service.restore(bytes, "passphrase-123")
+        assertEquals<Set<String>?>(setOf("l.kept"), target.albumMarkers.read()["applemusic"]?.keys)
+    }
+
+    @Test
+    fun aBuildWithoutAlbumMarkersStillRestoresANewerFile() = runBlocking {
+        val source = Rig()
+        source.track("t1", "Song One")
+        source.tombstoneStore.write(mapOf("spotify" to mapOf("sp-1" to Tombstone(1_700_000_000_000L))))
+        source.albumMarkers.write(mapOf("applemusic" to mapOf("l.kida" to Tombstone(1_700_000_000_000L))))
+        val bytes = source.service.export("passphrase-123")
+
+        val target = Rig(withKinds = false)
+        val result = target.service.restore(bytes, "passphrase-123")
+        assertEquals(false, result.incomplete)
+        assertEquals(1, target.count("tracks"))
+        assertEquals<Set<String>?>(setOf("sp-1"), target.tombstoneStore.read()["spotify"]?.keys)
+    }
+
+    @Test
+    fun theMarkerFilesAreNeverClearedAsCaches() {
+        for (name in listOf("track_tombstones.json", "album_tombstones.json", "artist_tombstones.json")) {
+            assertEquals(false, BackupRules.isDerivedCacheFile(name), name)
+        }
     }
 
     @Test

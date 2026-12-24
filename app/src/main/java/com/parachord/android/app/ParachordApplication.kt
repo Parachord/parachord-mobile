@@ -94,9 +94,9 @@ class ParachordApplication : Application() {
         // Fire-and-forget; never fail startup on a prune error.
         appScope.launch {
             try {
-                val pruned = trackTombstoneService.prune()
+                val pruned = trackTombstoneService.pruneAll()
                 if (pruned > 0) {
-                    com.parachord.shared.platform.Log.d("ParachordApplication", "Pruned $pruned expired track tombstones")
+                    com.parachord.shared.platform.Log.d("ParachordApplication", "Pruned $pruned expired tombstones")
                 }
             } catch (_: Exception) {
                 // Background sweep; ignore failures.

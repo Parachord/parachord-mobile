@@ -666,6 +666,7 @@ class IosContainer private constructor() {
             secrets = secureTokenStore,
             plugins = com.parachord.shared.backup.backupPluginFiles(PluginFileAccess()),
             tombstones = backupTombstones,
+            kindTombstones = kindTombstoneStores,
             appVersion = appVersionString(),
             platform = "ios",
             clearDerivedCaches = { IosBackupCaches.clear() },
@@ -729,10 +730,29 @@ class IosContainer private constructor() {
     // user-removed track isn't re-imported on the next pull. App-start prune is
     // wired via [pruneTombstonesOnLaunch].
     val tombstoneService: TrackTombstoneService by lazy {
-        TrackTombstoneService(KvTombstoneStore(
-            loadBlob = { IosFileCache.read("track_tombstones.json") },
-            saveBlob = { IosFileCache.write("track_tombstones.json", it) },
-        ))
+        TrackTombstoneService(
+            KvTombstoneStore(
+                loadBlob = { IosFileCache.read("track_tombstones.json") },
+                saveBlob = { IosFileCache.write("track_tombstones.json", it) },
+            ),
+            kindTombstoneStores,
+        )
+    }
+
+    /**
+     * The album and artist removal markers (#1037), a JSON file each beside
+     * the songs' (`album_tombstones.json`, `artist_tombstones.json`). Shared by
+     * the sync and the backup; each read goes to the file.
+     */
+    private val kindTombstoneStores: Map<com.parachord.shared.sync.TombstoneKind, com.parachord.shared.sync.TombstoneStore> by lazy {
+        listOf(com.parachord.shared.sync.TombstoneKind.ALBUMS, com.parachord.shared.sync.TombstoneKind.ARTISTS)
+            .associateWith { kind ->
+                val file = "${kind.name.lowercase().removeSuffix("s")}_tombstones.json"
+                KvTombstoneStore(
+                    loadBlob = { IosFileCache.read(file) },
+                    saveBlob = { IosFileCache.write(file, it) },
+                )
+            }
     }
 
     val spotifySyncProvider: SpotifySyncProvider by lazy { SpotifySyncProvider(spotifyClient) }
@@ -1169,10 +1189,10 @@ class IosContainer private constructor() {
         }
     }
 
-    /** Sweep expired track tombstones once per launch (Android parity). */
+    /** Sweep expired song, album and artist tombstones once per launch (Android parity). */
     @Throws(Throwable::class)
     suspend fun pruneTombstonesOnLaunch() {
-        try { tombstoneService.prune() } catch (_: Exception) {}
+        try { tombstoneService.pruneAll() } catch (_: Exception) {}
     }
 
     /** One-time repair of track lengths saved in seconds instead of ms (#349,

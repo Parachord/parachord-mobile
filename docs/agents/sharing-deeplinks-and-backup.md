@@ -90,7 +90,8 @@ collection, playlists and their tracks, friends, AI chats, search history, and
 the whole sync state (links, sources, baselines, N-way tokens, the hydration
 cache). Then every settings key with its type, every sign-in and API key
 ([`SecureTokenStore.keys`](../../shared/src/commonMain/kotlin/com/parachord/shared/store/SecureTokenStore.kt),
-added for this), the track-removal tombstones, and the downloaded `.axe`
+added for this), the song, album and artist removal tombstones (each kind its
+own frame; an older build reads past the album and artist ones), and the downloaded `.axe`
 plug-in updates. **The playback queue is deliberately left out** — it names
 files and streams this device may not have (`BackupRules.notBackedUpKeys`).
 Caches (resolver results, covers, charts, recommendations, a server's library)
