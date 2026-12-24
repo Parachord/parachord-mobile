@@ -50,6 +50,9 @@ actual class DriverFactory {
         addColumnIfMissing(driver, table = "track_provider_id_cache", column = "missingStreak", type = "INTEGER NOT NULL DEFAULT 0")
         addColumnIfMissing(driver, table = "track_provider_id_cache", column = "lastSeenAt", type = "INTEGER")
         addColumnIfMissing(driver, table = "friends", column = "hidesListening", type = "INTEGER NOT NULL DEFAULT 0")
+        // MusicBrainz ids a save knew (#1043, SavedRowFields); last in each CREATE.
+        addColumnIfMissing(driver, table = "albums", column = "releaseGroupMbid", type = "TEXT")
+        addColumnIfMissing(driver, table = "artists", column = "mbid", type = "TEXT")
         // Local files are library-only, not loves (#705): marked once, on the
         // launch that adds the column, so a later heart is never undone.
         if (addColumnIfMissing(driver, table = "tracks", column = "inCollection", type = "INTEGER NOT NULL DEFAULT 1")) {

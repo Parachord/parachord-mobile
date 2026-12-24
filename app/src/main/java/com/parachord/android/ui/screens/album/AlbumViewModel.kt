@@ -311,6 +311,7 @@ class AlbumViewModel constructor(
                 artworkUrl = detail.artworkUrl,
                 year = detail.year,
                 trackCount = detail.tracks.size,
+                releaseGroupMbid = detail.releaseGroupMbid,
             )
             libraryRepository.saveAlbumOrSayAlreadySaved(album, playbackController)
         }

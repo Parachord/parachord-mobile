@@ -94,12 +94,14 @@ extension View {
         onGoToArtist: (() -> Void)? = nil,
         onPlay: (() -> Void)? = nil,
         onQueue: (() -> Void)? = nil,
-        onRemove: (() -> Void)? = nil
+        onRemove: (() -> Void)? = nil,
+        releaseGroupMbid: String? = nil
     ) -> some View {
         contextMenu {
             PCAlbumMenuItems(title: title, artist: artist, artworkUrl: artworkUrl,
                              coordinator: coordinator, onGoToAlbum: onGoToAlbum, onGoToArtist: onGoToArtist,
-                             onPlay: onPlay, onQueue: onQueue, onRemove: onRemove)
+                             onPlay: onPlay, onQueue: onQueue, onRemove: onRemove,
+                             releaseGroupMbid: releaseGroupMbid)
         }
     }
 
@@ -279,6 +281,8 @@ private struct PCAlbumMenuItems: View {
     /// The Collection tab's card: always "Remove from Collection" (desktop's
     /// collection-album menu), in place of the add/remove toggle.
     var onRemove: (() -> Void)? = nil
+    /// The album's MusicBrainz release group, when the row knows it: a save keeps it (#1043).
+    var releaseGroupMbid: String? = nil
     private let container = IosContainer.companion.shared
 
     var body: some View {
@@ -296,7 +300,7 @@ private struct PCAlbumMenuItems: View {
                 Label("Remove from Collection", systemImage: "heart.slash")
             }
         } else {
-            PCCollectionToggleButton(target: .album(title: title, artist: artist, artworkUrl: artworkUrl))
+            PCCollectionToggleButton(target: .album(title: title, artist: artist, artworkUrl: artworkUrl, releaseGroupMbid: releaseGroupMbid))
         }
         // Android `AlbumContextMenu` onShare: an Achordion album link (the
         // lookup URL when no release-group MBID is known, as on Android).
@@ -374,7 +378,7 @@ struct PCCollectionToggleButton: View {
         /// A row of the Collection list: its own heart, and Remove takes only it
         /// (#1013), as Android's and desktop's.
         case collectionRow(Track)
-        case album(title: String, artist: String, artworkUrl: String?)
+        case album(title: String, artist: String, artworkUrl: String?, releaseGroupMbid: String? = nil)
         case artist(name: String, imageUrl: String?)
     }
     let target: Target
@@ -405,7 +409,7 @@ struct PCCollectionToggleButton: View {
             sub = container.watchTrackInCollection(track: t) { yes in inCollection = yes.boolValue }
         case .collectionRow(let t):
             inCollection = t.inCollection
-        case .album(let title, let artist, _):
+        case .album(let title, let artist, _, _):
             sub = container.watchAlbumInCollection(title: title, artist: artist) { yes in inCollection = yes.boolValue }
         case .artist(let name, _):
             sub = container.watchArtistInCollection(name: name) { yes in inCollection = yes.boolValue }
@@ -421,12 +425,12 @@ struct PCCollectionToggleButton: View {
             case .collectionRow(let t):
                 if inCollection { try? await container.removeCollectionRow(track: t) }
                 else { try? await container.addTrackToCollection(track: t) }
-            case .album(let title, let artist, let art):
-                if let m = try? await container.toggleAlbumCollection(title: title, artist: artist, artworkUrl: art, year: 0, trackCount: 0) {
+            case .album(let title, let artist, let art, let group):
+                if let m = try? await container.toggleAlbumCollection(title: title, artist: artist, artworkUrl: art, year: 0, trackCount: 0, releaseGroupMbid: group) {
                     AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: m, showInCar: false)
                 }
             case .artist(let name, let image):
-                try? await container.toggleArtistCollection(name: name, imageUrl: image)
+                try? await container.toggleArtistCollection(name: name, imageUrl: image, mbid: nil)
             }
         }
     }

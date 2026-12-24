@@ -133,6 +133,8 @@ class ArtistViewModel constructor(
                     name = artistName,
                     imageUrl = info?.imageUrl,
                     genres = info?.tags?.joinToString(","),
+                    // The page's MBID, else the one its info found (#1043).
+                    mbid = artistMbid ?: info?.mbid,
                 ))
             }
         }
@@ -402,6 +404,10 @@ class ArtistViewModel constructor(
                 artist = artist,
                 artworkUrl = artworkUrl,
                 year = year,
+                // The discography row's release group (#1043).
+                releaseGroupMbid = _albums.value
+                    .firstOrNull { it.title == title && it.artist == artist }
+                    ?.let(com.parachord.shared.library.SavedRowFields::albumGroupOf),
             )
             libraryRepository.saveAlbumOrSayAlreadySaved(album, playbackController)
         }

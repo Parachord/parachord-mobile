@@ -138,4 +138,6 @@ data class AlbumDetail(
      * Null for a normal provider answer. See [AlbumCatalog].
      */
     val catalogSource: String? = null,
+    /** MusicBrainz release-group id, when MusicBrainz's answer knew it: what a save keeps (#1043). */
+    val releaseGroupMbid: String? = null,
 )

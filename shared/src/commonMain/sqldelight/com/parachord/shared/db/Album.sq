@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS albums (
     year INTEGER,
     trackCount INTEGER,
     addedAt INTEGER NOT NULL DEFAULT 0,
-    spotifyId TEXT
+    spotifyId TEXT,
+    releaseGroupMbid TEXT
 );
 
 getAll:
@@ -34,8 +35,8 @@ getByTitleAndArtist:
 SELECT * FROM albums WHERE title = ? AND artist = ? LIMIT 1;
 
 insert:
-INSERT OR REPLACE INTO albums (id, title, artist, artworkUrl, year, trackCount, addedAt, spotifyId)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO albums (id, title, artist, artworkUrl, year, trackCount, addedAt, spotifyId, releaseGroupMbid)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 updateArtworkByTitleAndArtist:
 UPDATE albums SET artworkUrl = ? WHERE title = ? AND artist = ? AND (artworkUrl IS NULL OR artworkUrl = '');

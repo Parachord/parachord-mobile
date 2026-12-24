@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS artists (
     imageUrl TEXT,
     spotifyId TEXT,
     genres TEXT,
-    addedAt INTEGER NOT NULL DEFAULT 0
+    addedAt INTEGER NOT NULL DEFAULT 0,
+    mbid TEXT
 );
 
 getAll:
@@ -35,8 +36,8 @@ search:
 SELECT * FROM artists WHERE name LIKE '%' || ? || '%';
 
 insert:
-INSERT OR REPLACE INTO artists (id, name, imageUrl, spotifyId, genres, addedAt)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO artists (id, name, imageUrl, spotifyId, genres, addedAt, mbid)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 updateImageByName:
 UPDATE artists SET imageUrl = ? WHERE name = ? AND (imageUrl IS NULL OR imageUrl = '');

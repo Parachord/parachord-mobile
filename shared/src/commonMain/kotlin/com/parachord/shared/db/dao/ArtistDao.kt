@@ -28,6 +28,7 @@ class ArtistDao(private val db: ParachordDb) {
         spotifyId = spotifyId,
         genres = genres,
         addedAt = addedAt,
+        mbid = mbid,
     )
 
     /* ---- Queries returning Flow ---- */
@@ -85,6 +86,7 @@ class ArtistDao(private val db: ParachordDb) {
             spotifyId = artist.spotifyId,
             genres = artist.genres,
             addedAt = artist.addedAt,
+            mbid = artist.mbid,
         )
     }
 
@@ -98,6 +100,7 @@ class ArtistDao(private val db: ParachordDb) {
                     spotifyId = artist.spotifyId,
                     genres = artist.genres,
                     addedAt = artist.addedAt,
+                    mbid = artist.mbid,
                 )
             }
         }

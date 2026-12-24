@@ -2718,7 +2718,11 @@ class IosContainer private constructor() {
     // "unknown" sentinel to keep the Swift→Kotlin bridge on primitive Int.
     /** Returns a message to show when nothing was saved because a copy is already there (#713), else null. */
     @Throws(Throwable::class)
-    suspend fun toggleAlbumCollection(title: String, artist: String, artworkUrl: String?, year: Int, trackCount: Int): String? {
+    suspend fun toggleAlbumCollection(
+        title: String, artist: String, artworkUrl: String?, year: Int, trackCount: Int,
+        /** The album's MusicBrainz release group when the page knows it (#1043); kept only if valid. */
+        releaseGroupMbid: String?,
+    ): String? {
         // Remove takes every saved copy ("X - EP" with "X") and hides the files'
         // album, as the Collection's own Remove (#713), as Android's pages do.
         if (albumDao.getByTitleAndArtist(title, artist) != null) {
@@ -2729,14 +2733,15 @@ class IosContainer private constructor() {
             id = "album-${title.hashCode()}-${artist.hashCode()}",
             title = title, artist = artist, artworkUrl = artworkUrl,
             year = year.takeIf { it > 0 }, trackCount = trackCount.takeIf { it > 0 },
+            releaseGroupMbid = releaseGroupMbid,
         ))
     }
 
     @Throws(Throwable::class)
-    suspend fun toggleArtistCollection(name: String, imageUrl: String?) {
+    suspend fun toggleArtistCollection(name: String, imageUrl: String?, mbid: String?) {
         val existing = artistDao.getByName(name).first()
         if (existing != null) { libraryRepository.deleteArtistWithSync(existing); return }
-        libraryRepository.addArtistToCollection(Artist(id = "manual-${randomUUID()}", name = name, imageUrl = imageUrl))
+        libraryRepository.addArtistToCollection(Artist(id = "manual-${randomUUID()}", name = name, imageUrl = imageUrl, mbid = mbid))
     }
 
     // ── Charts (Pop of the Tops) ───────────────────────────────────────

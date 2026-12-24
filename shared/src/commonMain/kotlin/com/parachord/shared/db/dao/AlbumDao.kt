@@ -30,6 +30,7 @@ class AlbumDao(private val db: ParachordDb) {
         trackCount = trackCount?.toInt(),
         addedAt = addedAt,
         spotifyId = spotifyId,
+        releaseGroupMbid = releaseGroupMbid,
     )
 
     /* ---- Queries returning Flow ---- */
@@ -89,6 +90,7 @@ class AlbumDao(private val db: ParachordDb) {
             trackCount = album.trackCount?.toLong(),
             addedAt = album.addedAt,
             spotifyId = album.spotifyId,
+            releaseGroupMbid = album.releaseGroupMbid,
         )
     }
 
@@ -104,6 +106,7 @@ class AlbumDao(private val db: ParachordDb) {
                     trackCount = album.trackCount?.toLong(),
                     addedAt = album.addedAt,
                     spotifyId = album.spotifyId,
+                    releaseGroupMbid = album.releaseGroupMbid,
                 )
             }
         }
