@@ -36,7 +36,4 @@ object CarMessages {
 
     /** Action label for the AAOS / Android Auto setup-error resolution button. */
     const val OPEN_SETTINGS = "Open Settings"
-
-    /** Shown when Collection Radio is tapped on an empty library (e.g., from a cached row or voice). */
-    const val EMPTY_LIBRARY_RADIO = "No music in your library yet. Open Settings to sign in or add music."
 }

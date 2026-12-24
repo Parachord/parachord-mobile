@@ -3352,6 +3352,11 @@ class PlaybackService : MediaLibraryService() {
          * Android Auto shows [message] on the car screen instead of an
          * endless spinner (#446: Spotify not running, and it can't be opened
          * from the background). Null clears it.
+         *
+         * Both [playerErrorOverride] and [setupErrorOverride] force
+         * `isPlaying() == false` and `STATE_IDLE` for local playback too
+         * (not only `externalMode`), so errors must only be set when nothing
+         * is actively playing.
          */
         @Volatile
         private var playerErrorOverride: PlaybackException? = null

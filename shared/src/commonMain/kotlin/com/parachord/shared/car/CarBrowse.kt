@@ -567,7 +567,7 @@ fun daoCarLibrarySource(
     override suspend fun collectionRadioTracks() =
         mergedOrEveryRow(merged = { collectionRepository.awaitSongs() }, everyRow = { trackDao.getAll().first() })
     override suspend fun hasCollectionTracks(): Boolean =
-        collectionRepository.songs.value.isNotEmpty() || trackDao.getAll().first().isNotEmpty()
+        collectionRepository.songs.value.isNotEmpty() || trackDao.hasAny()
     override suspend fun albums() =
         kotlinx.coroutines.withTimeoutOrNull(COLLECTION_RADIO_WAIT_MS) { collectionRepository.awaitAlbums() }
     override suspend fun artists() =
@@ -957,7 +957,6 @@ class CarBrowse(
             val request = playRequestOrNull(id)
             when {
                 request != null -> CarTap.Play(request)
-                id == CarIds.COLLECTION_RADIO -> CarTap.Say(CarMessages.EMPTY_LIBRARY_RADIO)
                 isBrowseTreeId(id) -> CarTap.Say(CarMessages.NOTHING_TO_PLAY)
                 else -> null
             }
