@@ -87,6 +87,8 @@ class RepositoryHomeSources(
     override val isPlaying: Flow<Boolean>,
     /** The platform's plug-in gate (Android's `androidPluginIsOn`): whether a plug-in is on, its connection included. */
     private val pluginIsOn: suspend (id: String, isMetaService: Boolean, needsAccount: Boolean) -> Boolean,
+    /** The plug-ins' own status replies (`PluginStatusStore.statuses`), for Home's sign-in state. */
+    private val pluginStatuses: Flow<Map<String, com.parachord.shared.plugin.PluginStatusEntry>> = kotlinx.coroutines.flow.flowOf(emptyMap()),
     /** The "not playing" list (`PluginStatusStore.notPlaying`, #707): a plan limit or "Play from X" off. */
     private val notPlaying: Flow<List<String>> = kotlinx.coroutines.flow.flowOf(emptyList()),
     /** The plug-ins' plan limits (`PluginStatusStore.limits`), for the service tiles. */
@@ -222,23 +224,25 @@ class RepositoryHomeSources(
      * The plug-ins with the accounts and resolvers worked out from them, in one
      * value. Accounts: `androidPluginIsOn`'s connection checks (Spotify,
      * SoundCloud, Apple Music; Apple Music's token has no flow, so it's read
-     * again each visit), plus the plug-ins the app doesn't set up (Subsonic)
-     * as configured or not.
+     * again each visit), each status-capable plug-in's reply
+     * ([pluginStatuses], defaulting to `false` in Home while unanswered), plus
+     * the plug-ins the app doesn't set up (Subsonic) as configured or not.
      */
     private val snapshot: StateFlow<PluginSnapshot?> = combine(
         combine(pluginManager.plugins, settings.getSpotifyAccessTokenFlow(), settings.getSoundCloudTokenFlow(), refreshTick) { p, sp, sc, _ ->
             Triple(p, sp, sc)
         },
         combine(settings.getDisabledPluginsFlow(), settings.getDisabledMetaProvidersFlow(), settings.getActiveResolversFlow(), notPlaying) { _, _, _, off -> off },
-    ) { t, notPlaying -> t to notPlaying }
-        .map { (t, notPlaying) ->
+        pluginStatuses,
+    ) { t, notPlaying, statuses -> Triple(t, notPlaying, statuses) }
+        .map { (t, notPlaying, statuses) ->
             val (plugins, spotify, soundCloud) = t
             val host = mapOf(
                 "spotify" to (spotify != null),
                 "applemusic" to (settings.getAppleMusicUserToken() != null),
                 "soundcloud" to (soundCloud != null),
             )
-            val accounts = homePluginAccounts(plugins, host) { id -> pluginManager.isPluginConfiguredOrNull(id) }
+            val accounts = homePluginAccounts(plugins, host, statuses) { id -> pluginManager.isPluginConfiguredOrNull(id) }
             val resolvers = homePlaybackResolvers(plugins, accounts, notPlaying) { p ->
                 pluginIsOn(p.id, p.type == "meta-service", needsAccount(p))
             }

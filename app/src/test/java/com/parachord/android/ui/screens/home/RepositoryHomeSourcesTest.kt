@@ -51,6 +51,7 @@ class RepositoryHomeSourcesTest {
         refreshListened: () -> Unit = {},
         /** That plug-in's own settings (an `.axe` AI plug-in's config, #398). */
         userConfig: com.parachord.shared.plugin.PluginUserConfig = mockk(relaxed = true),
+        pluginStatuses: kotlinx.coroutines.flow.Flow<Map<String, com.parachord.shared.plugin.PluginStatusEntry>> = flowOf(emptyMap()),
     ): RepositoryHomeSources {
         // Home's AI check follows the plug-ins and their settings, so both flows
         // must emit: a relaxed mock's never would (nothing to combine).
@@ -96,6 +97,7 @@ class RepositoryHomeSourcesTest {
                 val connected = id !in setOf("spotify", "applemusic", "soundcloud")
                 pluginIsOn(id, meta, needs, connected, emptyList(), emptySet(), emptySet())
             },
+            pluginStatuses = pluginStatuses,
             refreshListened = refreshListened,
             scope = backgroundScope,
         )
@@ -172,5 +174,31 @@ class RepositoryHomeSourcesTest {
         var asked = 0
         sources(configured = true, refreshListened = { asked++ }).refresh()
         assertEquals(1, asked)
+    }
+
+    @Test
+    fun `an Amazon Music web-session plug-in stays disconnected until getStatus says signed in`() = runTest {
+        val amazon = PluginInfo(
+            "amazonmusic", "Amazon Music", "1", type = "resolver",
+            capabilities = mapOf("resolve" to true, "stream" to true, "status" to true),
+            requiresAuth = false,
+            authType = "web-session",
+        )
+        val statuses = MutableStateFlow<Map<String, com.parachord.shared.plugin.PluginStatusEntry>>(emptyMap())
+        val s = sources(configured = false, pluginList = bundled + amazon, pluginStatuses = statuses)
+
+        val initialAccounts = s.accounts.first()
+        val initialResolvers = s.playbackResolvers.first()
+        assertEquals(false, initialAccounts["amazonmusic"])
+        assertFalse("amazonmusic" in initialResolvers)
+        assertFalse(serviceConnected(stepOnePlugins(s.plugins.first()).services, initialAccounts, playbackResolvers = initialResolvers))
+
+        statuses.value = mapOf("amazonmusic" to com.parachord.shared.plugin.PluginStatusEntry(signedIn = false))
+        assertEquals(false, s.accounts.first { it["amazonmusic"] == false }["amazonmusic"])
+
+        statuses.value = mapOf("amazonmusic" to com.parachord.shared.plugin.PluginStatusEntry(signedIn = true))
+        val signedInAccounts = s.accounts.first { it["amazonmusic"] == true }
+        val signedInResolvers = s.playbackResolvers.first { "amazonmusic" in it }
+        assertEquals(true, serviceConnected(stepOnePlugins(s.plugins.first()).services, signedInAccounts, playbackResolvers = signedInResolvers))
     }
 }

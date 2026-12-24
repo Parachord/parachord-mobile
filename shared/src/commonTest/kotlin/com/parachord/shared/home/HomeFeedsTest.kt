@@ -2,6 +2,7 @@ package com.parachord.shared.home
 
 import com.parachord.shared.model.Resource
 import com.parachord.shared.plugin.PluginManager.PluginInfo
+import com.parachord.shared.plugin.PluginStatusEntry
 import com.parachord.shared.repository.RecommendationPageState
 import com.parachord.shared.settings.SettingsStore
 import kotlinx.coroutines.CompletableDeferred
@@ -179,6 +180,38 @@ class HomeFeedsTest {
         )
         val accounts = homePluginAccounts(plugins, emptyMap()) { error("plugin crashed") }
         assertEquals(false, accounts["subsonic"])
+    }
+
+    @Test
+    fun `a web-session status plug-in follows getStatus and defaults to false without a verdict`() = runTest {
+        val amazon = PluginInfo(
+            id = "amazonmusic", name = "Amazon Music", version = "1",
+            capabilities = mapOf("resolve" to true, "stream" to true, "status" to true),
+            requiresAuth = false,
+            authType = "web-session",
+        )
+        val plugins = listOf(amazon, plugin("bandcamp", auth = false))
+
+        // No verdict yet: not connected (must not fall back to playbackResolvers).
+        val pending = homePluginAccounts(plugins, emptyMap()) { true }
+        assertEquals(false, pending["amazonmusic"])
+        assertFalse("amazonmusic" in homePlaybackResolvers(plugins, pending) { true })
+        assertFalse(serviceConnected(stepOnePlugins(plugins).services, pending, playbackResolvers = listOf("amazonmusic", "bandcamp")))
+
+        // Failed read: still not connected.
+        val failed = homePluginAccounts(plugins, emptyMap(), mapOf("amazonmusic" to PluginStatusEntry.READ_FAILED)) { true }
+        assertEquals(false, failed["amazonmusic"])
+
+        // Signed out: not connected.
+        val signedOut = homePluginAccounts(plugins, emptyMap(), mapOf("amazonmusic" to PluginStatusEntry(signedIn = false))) { true }
+        assertEquals(false, signedOut["amazonmusic"])
+
+        // Signed in: connected when playing.
+        val signedIn = homePluginAccounts(plugins, emptyMap(), mapOf("amazonmusic" to PluginStatusEntry(signedIn = true))) { true }
+        assertEquals(true, signedIn["amazonmusic"])
+        val resolvers = homePlaybackResolvers(plugins, signedIn) { true }
+        assertTrue("amazonmusic" in resolvers)
+        assertTrue(serviceConnected(stepOnePlugins(plugins).services, signedIn, playbackResolvers = resolvers))
     }
 
     @Test

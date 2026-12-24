@@ -1404,6 +1404,7 @@ val androidModule = module {
             playingContext = playbackState.state.map { it.playbackContext }.distinctUntilChanged(),
             isPlaying = playbackState.state.map { it.isPlaying && !it.isBuffering }.distinctUntilChanged(),
             pluginIsOn = { id, isMeta, needsAccount -> androidPluginIsOn(settings, id, isMeta, needsAccount) },
+            pluginStatuses = get<com.parachord.shared.plugin.PluginStatusStore>().statuses,
             notPlaying = get<com.parachord.shared.plugin.PluginStatusStore>().notPlaying,
             limits = get<com.parachord.shared.plugin.PluginStatusStore>().limits,
             recentContexts = get<com.parachord.shared.home.RecentContextsStore>().entries,
