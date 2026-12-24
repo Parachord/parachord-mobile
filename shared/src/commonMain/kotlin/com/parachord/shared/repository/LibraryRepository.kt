@@ -16,6 +16,7 @@ import com.parachord.shared.model.Track
 import com.parachord.shared.platform.currentTimeMillis
 import com.parachord.shared.platform.randomUUID
 import com.parachord.shared.sync.SyncEngine
+import com.parachord.shared.sync.TombstoneKind
 import com.parachord.shared.sync.TrackTombstoneService
 import com.parachord.shared.library.CollectionLibrary
 import com.parachord.shared.library.HiddenLocalAlbums
@@ -280,6 +281,10 @@ class LibraryRepository(
      * caller can say so. Sync uses [addAlbum]/[addAlbums].
      */
     suspend fun addAlbumToCollection(album: Album): Boolean {
+        // Saving it again lifts its removal markers, so the sync may bring the
+        // service's copy back (#1037). Before the already-saved check: a
+        // marker must go even when a copy is already here.
+        tombstones.forKind(TombstoneKind.ALBUMS).clearAll(TrackTombstoneService.deriveAlbumEntries(album))
         CollectionLibrary.albumIdentity(album.artist, album.title)?.let { key ->
             kv?.let { HiddenLocalAlbums.unhide(it, key) }
         }
@@ -295,6 +300,7 @@ class LibraryRepository(
     suspend fun addArtistToCollection(artist: Artist) {
         // "Various Artists" isn't an artist (#840); one added before stays, so it can be removed.
         if (!hasArtistPage(artist.name)) return
+        tombstones.forKind(TombstoneKind.ARTISTS).clearAll(TrackTombstoneService.deriveArtistEntries(artist))
         if (artistDao.getById(artist.id) != null || artistDao.getByName(artist.name).first() != null) return
         artistDao.insert(artist.copy(addedAt = currentTimeMillis()))
     }

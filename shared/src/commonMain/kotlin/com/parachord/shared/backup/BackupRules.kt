@@ -93,7 +93,8 @@ object BackupRules {
      * recommendation answers, a server's library, top lists. A restore drops
      * them so nothing resolved from the replaced library survives into the
      * restored one. Neither app's *data* files are here — the tombstones
-     * (`track_tombstones.json`) and the playlist mosaics are restored or
+     * (`track_tombstones.json`, `album_tombstones.json`,
+     * `artist_tombstones.json`) and the playlist mosaics are restored or
      * rebuilt on their own.
      */
     val derivedCacheFiles: List<String> = listOf(

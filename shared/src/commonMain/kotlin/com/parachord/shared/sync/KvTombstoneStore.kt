@@ -37,6 +37,7 @@ class KvTombstoneStore(
     }
 
     companion object {
-        const val KEY = "removed_track_tombstones"
+        /** The songs' key; [TombstoneKind.storeKey] has every kind's. */
+        val KEY = TombstoneKind.TRACKS.storeKey
     }
 }

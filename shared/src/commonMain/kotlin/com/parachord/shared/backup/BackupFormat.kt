@@ -78,6 +78,13 @@ object BackupFrames {
     const val SETTINGS = "settings"
     const val SECRETS = "secrets"
     const val TOMBSTONES = "tombstones"
+
+    /**
+     * The album and artist removal markers (#1037), one frame per kind. A
+     * build that predates them reads past frames it doesn't know, and a file
+     * without them leaves this device's markers as they are.
+     */
+    fun tombstones(kind: com.parachord.shared.sync.TombstoneKind): String = "$TOMBSTONES/${kind.name.lowercase()}"
     const val PLUGINS = "plugins"
     const val END = "end"
 
