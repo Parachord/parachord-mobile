@@ -103,7 +103,13 @@ class MusicBrainzProvider(
      * lookup (#1199 / #1202 on desktop). Keyed by [albumKey]; the oldest
      * entries go past [ALBUM_HINT_LIMIT].
      */
-    private class AlbumHint(val releaseGroupId: String?, val releaseId: String?, val releaseType: String?)
+    private class AlbumHint(
+        val releaseGroupId: String?,
+        val releaseId: String?,
+        val releaseType: String?,
+        /** The group of [releaseId], kept for a save only (it doesn't change which lookup opens the album). */
+        val groupOfRelease: String? = null,
+    )
     private val albumHints = LinkedHashMap<String, AlbumHint>()
 
     private suspend fun rememberAlbums(hints: List<Pair<String, AlbumHint>>) = cacheMutex.withLock {
@@ -163,7 +169,7 @@ class MusicBrainzProvider(
             // The best-scored release per album, first seen wins.
             rememberAlbums(
                 releases.distinctBy { albumKey(it.artistName, it.title) }.map {
-                    albumKey(it.artistName, it.title) to AlbumHint(null, it.id, normalizeReleaseType(it.releaseGroup))
+                    albumKey(it.artistName, it.title) to AlbumHint(null, it.id, normalizeReleaseType(it.releaseGroup), it.releaseGroup?.id)
                 },
             )
             releases.map { rel ->
@@ -233,6 +239,9 @@ class MusicBrainzProvider(
                 api.albumReleaseOfGroup(id)
             }
             val releaseType: String?
+            // The release group, when the hint or the search hit says (#1043): a
+            // save from the album page keeps it (SavedRowFields).
+            var releaseGroupId: String? = hint?.releaseGroupId ?: hint?.groupOfRelease
             val releaseId = hint?.releaseId
             val detail = if (fromGroup != null) {
                 releaseType = hint?.releaseType
@@ -249,6 +258,7 @@ class MusicBrainzProvider(
                     .ifEmpty { jointCreditHits(albumTitle, artistName) }
                 val release = orderReleaseSearchHits(hits).firstOrNull() ?: return null
                 releaseType = normalizeReleaseType(release.releaseGroup)
+                releaseGroupId = release.releaseGroup?.id
                 // Look up the release with recordings included
                 api.getRelease(release.id)
             }
@@ -263,6 +273,7 @@ class MusicBrainzProvider(
                 artworkUrl = artwork,
                 year = detail.year,
                 releaseType = releaseType,
+                releaseGroupMbid = releaseGroupId,
                 tracks = tracks.map { t ->
                     TrackSearchResult(
                         title = t.recording?.title ?: t.title,
@@ -337,6 +348,9 @@ class MusicBrainzProvider(
                         artworkUrl = releaseGroupArtUrl(rg.id),
                         year = rg.year,
                         mbid = rg.id,
+                        // A discography row is a release group: say so where a
+                        // save reads it (SavedRowFields.albumGroupOf).
+                        releaseGroupMbid = rg.id,
                         releaseType = normalizeReleaseGroupEntry(rg),
                         secondaryTypes = rg.secondaryTypes,
                         provider = name,

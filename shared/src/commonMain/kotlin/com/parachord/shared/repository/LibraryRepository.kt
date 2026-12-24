@@ -287,7 +287,7 @@ class LibraryRepository(
             albumDao.getByTitleAndArtist(album.title, album.artist) != null ||
             CollectionLibrary.findSavedAlbumCopy(album, albumDao.getAll().first()) != null
         ) return false
-        albumDao.insert(album.copy(addedAt = currentTimeMillis()))
+        albumDao.insert(com.parachord.shared.library.SavedRowFields.album(album).copy(addedAt = currentTimeMillis()))
         return true
     }
 
@@ -296,7 +296,7 @@ class LibraryRepository(
         // "Various Artists" isn't an artist (#840); one added before stays, so it can be removed.
         if (!hasArtistPage(artist.name)) return
         if (artistDao.getById(artist.id) != null || artistDao.getByName(artist.name).first() != null) return
-        artistDao.insert(artist.copy(addedAt = currentTimeMillis()))
+        artistDao.insert(com.parachord.shared.library.SavedRowFields.artist(artist).copy(addedAt = currentTimeMillis()))
     }
     suspend fun addArtists(artists: List<Artist>) = artistDao.insertAll(artists)
     suspend fun addPlaylist(playlist: Playlist) =

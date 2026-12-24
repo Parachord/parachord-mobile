@@ -532,7 +532,8 @@ final class AlbumDetailModel {
         Task {
             if let m = try? await container.toggleAlbumCollection(
                 title: title, artist: artist, artworkUrl: detail?.artworkUrl,
-                year: detail?.year?.int32Value ?? 0, trackCount: Int32(detail?.tracks.count ?? 0)) {
+                year: detail?.year?.int32Value ?? 0, trackCount: Int32(detail?.tracks.count ?? 0),
+                releaseGroupMbid: detail?.releaseGroupMbid) {
                 AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(message: m, showInCar: false)
             }
         }
@@ -800,7 +801,7 @@ final class ArtistDetailModel {
 
     func toggleCollection() {
         let image = ArtistImageCache.shared.image(for: name) ?? info?.imageUrl
-        Task { try? await container.toggleArtistCollection(name: name, imageUrl: image) }
+        Task { try? await container.toggleArtistCollection(name: name, imageUrl: image, mbid: mbid ?? info?.mbid) }
     }
 
     private let ttl: TimeInterval = 6 * 3600   // discography rarely changes — revalidate sparingly
@@ -1271,7 +1272,8 @@ struct ArtistScreen: View {
                         .buttonStyle(.plain)
                         .pcAlbumContextMenu(title: album.title, artist: album.artist, artworkUrl: album.artworkUrl,
                             coordinator: coordinator,
-                            onGoToAlbum: { navAlbum = PCAlbumRef(title: album.title, artist: album.artist) })
+                            onGoToAlbum: { navAlbum = PCAlbumRef(title: album.title, artist: album.artist) },
+                            releaseGroupMbid: SavedRowFields.shared.albumGroupOf(row: album))
                         // NOTE: do NOT put `.id(album.discoId)` here. ArtistScreen
                         // re-renders often (it observes coordinator + resolverCache);
                         // an `.id` on a value-based NavigationLink makes SwiftUI

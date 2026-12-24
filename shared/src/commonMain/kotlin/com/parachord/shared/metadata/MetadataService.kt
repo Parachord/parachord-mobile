@@ -718,6 +718,7 @@ class MetadataService constructor(
             tracks = tracksWithArt,
             artworkUrl = mergedArtwork,
             year = base.year ?: others.firstNotNullOfOrNull { it.year },
+            releaseGroupMbid = base.releaseGroupMbid ?: others.firstNotNullOfOrNull { it.releaseGroupMbid },
             releaseType = musicBrainzReleaseType(results) ?: base.releaseType ?: others.firstNotNullOfOrNull { it.releaseType },
             provider = results.joinToString("+") { it.provider },
         )
@@ -797,6 +798,7 @@ class MetadataService constructor(
             tracks = tracksWithArt,
             artworkUrl = mergedArtwork,
             year = base.year ?: other.year,
+            releaseGroupMbid = base.releaseGroupMbid ?: other.releaseGroupMbid,
             releaseType = musicBrainzReleaseType(listOf(existing, incoming)) ?: base.releaseType ?: other.releaseType,
             provider = listOf(existing.provider, incoming.provider)
                 .filter { it.isNotBlank() }

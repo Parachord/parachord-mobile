@@ -280,6 +280,18 @@ val androidModule = module {
         } catch (_: Exception) {
             // Column already present (idempotent on repeat launches).
         }
+        // MusicBrainz ids a save knew (#1043, SavedRowFields). New installs get
+        // them from Album.sq / Artist.sq; last in each CREATE (SELECT *).
+        for (alter in listOf(
+            "ALTER TABLE albums ADD COLUMN releaseGroupMbid TEXT",
+            "ALTER TABLE artists ADD COLUMN mbid TEXT",
+        )) {
+            try {
+                driver.execute(null, alter, 0)
+            } catch (_: Exception) {
+                // Column already present (idempotent on repeat launches).
+            }
+        }
         // File tags of local files (#713): album artist, disc, track and year.
         // New installs get them from Track.sq's CREATE TABLE. After the #705
         // inCollection ALTER, so the columns stay in the CREATE's order (SELECT *).
