@@ -20,7 +20,13 @@ import com.parachord.shared.model.SyncSource
 import com.parachord.shared.model.Track
 import com.parachord.shared.platform.Log
 import com.parachord.shared.platform.currentTimeMillis
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -66,6 +72,16 @@ class SyncEngine constructor(
 
     private val spotifyProvider: SpotifySyncProvider
         get() = providers.first { it.id == SpotifySyncProvider.PROVIDER_ID } as SpotifySyncProvider
+
+    /**
+     * Runs the send after a save (#1036), so the heart doesn't wait on the
+     * network. Its own handler: an uncaught exception in a handler-less scope
+     * aborts the iOS process.
+     */
+    private val saveScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            CoroutineExceptionHandler { _, e -> Log.e(TAG, "Sending a saved song failed", e) },
+    )
 
     /**
      * Per-sync cap on track-id hydration searches ([hydrateMissingTrackIds]),
@@ -488,6 +504,7 @@ class SyncEngine constructor(
                     message = if (providerLabel != null) "Syncing $providerLabel songs..."
                               else "Syncing Spotify Liked Songs..."))
                 trackResult = syncTracks(emit, activeProviderId)
+                pushSavedTracks(activeProviderId)
             }
 
             if (settings.syncAlbums) {
@@ -4267,6 +4284,99 @@ class SyncEngine constructor(
         }
     }
 
+    // ── Saves made here (#1036) ──────────────────────────────────
+
+    /**
+     * The services a save or removal of [kind] goes to now: syncing (a paused
+     * one is never called), with [kind] switched on globally and for it
+     * ([CollectionPush.kindOn]). Removals write their tombstones whatever
+     * this says, so a skipped removal still holds when sync resumes.
+     */
+    private suspend fun providersForKind(kind: String): Set<String> {
+        val settings = settingsStore.getSyncSettings()
+        return syncingProviders().filterTo(HashSet()) {
+            CollectionPush.kindOn(kind, settings, settingsStore.getSyncCollectionsForProvider(it))
+        }
+    }
+
+    /**
+     * A song hearted here (desktop `addTrackToCollection`, parachord#1814):
+     * it gets the [CollectionPush.MANUAL] record, then goes to each service
+     * [providersForKind] picks in the background. A save that fails is sent
+     * again by the next sync's [pushSavedTracks].
+     */
+    suspend fun onTrackSaved(track: Track) {
+        syncSourceDao.insert(CollectionPush.manualSource(track))
+        saveScope.launch { sendSavedTrack(track) }
+    }
+
+    private suspend fun sendSavedTrack(track: Track) {
+        val sendTo = providersForKind("tracks")
+        for (provider in providers) {
+            if (provider.id !in sendTo) continue
+            if (syncSourceDao.get(track.id, "track", provider.id) != null) continue
+            val externalId = provider.nativeTrackId(track) ?: continue
+            try {
+                provider.saveTracks(listOf(externalId))
+                markSent(listOf(track to externalId), provider.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Saving a song to ${provider.displayName} failed; the next sync tries again", e)
+            }
+        }
+    }
+
+    /**
+     * The background push (desktop `pushCollection`): songs saved here that a
+     * service syncing songs doesn't have yet, offline or paused saves and
+     * earlier hearts included. Marks what each successful call sent.
+     */
+    private suspend fun pushSavedTracks(providerFilter: String?) {
+        markEarlierSaves()
+        val sendTo = providersForKind("tracks")
+        val rows = trackDao.getAllOnce()
+        val sourcesByItem = syncSourceDao.getByType("track").groupBy { it.itemId }
+        for (provider in providers) {
+            if (provider.id !in sendTo || (providerFilter != null && providerFilter != provider.id)) continue
+            val plan = CollectionPush.trackPushPlan(rows, sourcesByItem, provider.id) { provider.nativeTrackId(it) }
+            if (plan.isEmpty()) continue
+            try {
+                provider.saveTracks(plan.map { it.second }.distinct())
+                markSent(plan, provider.id)
+                Log.i(TAG, "Sent ${plan.size} songs saved here to ${provider.displayName}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Sending ${plan.size} saved songs to ${provider.displayName} failed; the next sync tries again", e)
+            }
+        }
+    }
+
+    private suspend fun markSent(sent: List<Pair<Track, String>>, providerId: String) {
+        val now = currentTimeMillis()
+        syncSourceDao.insertAll(sent.map { (track, externalId) ->
+            SyncSource(
+                itemId = track.id, itemType = "track", providerId = providerId,
+                externalId = externalId, addedAt = track.addedAt, syncedAt = now,
+            )
+        })
+    }
+
+    /**
+     * Once: songs hearted before saves were marked get the
+     * [CollectionPush.MANUAL] record ([CollectionPush.earlierSaves]), after
+     * the first song pull so a copy the service already has is matched first.
+     */
+    private suspend fun markEarlierSaves() {
+        if (settingsStore.getEarlierSavesMarked()) return
+        val withSources = syncSourceDao.getByType("track").mapTo(HashSet()) { it.itemId }
+        val earlier = CollectionPush.earlierSaves(trackDao.getAllOnce(), withSources)
+        if (earlier.isNotEmpty()) syncSourceDao.insertAll(earlier.map(CollectionPush::manualSource))
+        settingsStore.setEarlierSavesMarked()
+        Log.i(TAG, "Marked ${earlier.size} earlier hearts as saved here")
+    }
+
     // ── Bidirectional removal ────────────────────────────────────
 
     suspend fun onTrackRemoved(track: Track) {
@@ -4278,9 +4388,10 @@ class SyncEngine constructor(
             s.externalId?.let { TombstoneEntry(s.providerId, it) }
         }
         if (entries.isNotEmpty()) tombstones.addAll(entries)
+        val sendTo = providersForKind("tracks")
         for (source in sources) {
             val externalId = source.externalId ?: continue
-            val provider = providersById[source.providerId] ?: continue
+            val provider = providersById[source.providerId]?.takeIf { it.id in sendTo } ?: continue
             try {
                 provider.removeTracks(listOf(externalId))
             } catch (e: Exception) {
@@ -4323,9 +4434,10 @@ class SyncEngine constructor(
         val sources = syncSourceDao.getByItem(album.id, "album")
         tombstoneSources(TombstoneKind.ALBUMS, sources)
         val providersById = providers.associateBy { it.id }
+        val sendTo = providersForKind("albums")
         for (source in sources) {
             val externalId = source.externalId ?: continue
-            val provider = providersById[source.providerId] ?: continue
+            val provider = providersById[source.providerId]?.takeIf { it.id in sendTo } ?: continue
             try {
                 provider.removeAlbums(listOf(externalId))
             } catch (e: Exception) {
@@ -4339,9 +4451,10 @@ class SyncEngine constructor(
         val sources = syncSourceDao.getByItem(artist.id, "artist")
         tombstoneSources(TombstoneKind.ARTISTS, sources)
         val providersById = providers.associateBy { it.id }
+        val sendTo = providersForKind("artists")
         for (source in sources) {
             val externalId = source.externalId ?: continue
-            val provider = providersById[source.providerId] ?: continue
+            val provider = providersById[source.providerId]?.takeIf { it.id in sendTo } ?: continue
             try {
                 provider.unfollowArtists(listOf(externalId))
             } catch (e: Exception) {

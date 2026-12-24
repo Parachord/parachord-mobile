@@ -806,7 +806,9 @@ class AppleMusicSyncProvider(
             val resp = api.addToLibrary(songIds = batch.joinToString(","))
             if (!resp.status.isSuccess()) {
                 if (resp.status.value == 401) throw AppleMusicReauthRequiredException()
-                Log.w(TAG, "saveTracks returned ${resp.status.value} for ${batch.size} ids")
+                // A refusal is a failure (#1036): a save that returned normally
+                // would be recorded as sent and never tried again.
+                throw IllegalStateException("saveTracks returned ${resp.status.value} for ${batch.size} ids")
             }
         }
     }
@@ -865,7 +867,9 @@ class AppleMusicSyncProvider(
             val resp = api.addToLibrary(albumIds = batch.joinToString(","))
             if (!resp.status.isSuccess()) {
                 if (resp.status.value == 401) throw AppleMusicReauthRequiredException()
-                Log.w(TAG, "saveAlbums returned ${resp.status.value} for ${batch.size} ids")
+                // A refusal is a failure (#1036): a save that returned normally
+                // would be recorded as sent and never tried again.
+                throw IllegalStateException("saveAlbums returned ${resp.status.value} for ${batch.size} ids")
             }
         }
     }

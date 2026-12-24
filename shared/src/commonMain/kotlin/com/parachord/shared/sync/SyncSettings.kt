@@ -223,6 +223,14 @@ interface SyncSettingsProvider {
     suspend fun getTrackDedupV1Done(): Boolean
     suspend fun setTrackDedupV1Done()
 
+    /**
+     * Whether songs hearted before #1036 got their [CollectionPush.MANUAL]
+     * record ([SyncEngine]'s one-time pass). The real store keeps it; a test
+     * fake that doesn't override it skips the pass.
+     */
+    suspend fun getEarlierSavesMarked(): Boolean = true
+    suspend fun setEarlierSavesMarked() {}
+
     /** N-way multimaster playlist sync opt-in (default OFF). Gates the entire
      *  N-way path — migration bootstrap, shadow mode, propagation. */
     suspend fun isNwayEnabled(): Boolean

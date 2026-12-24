@@ -175,6 +175,8 @@ class LibraryRepository(
         // row's addedAt, which for a scanned local file is its scan date (#705).
         trackDao.insert(row)
         tombstones.clearAll(TrackTombstoneService.deriveTombstoneEntries(row))
+        // Saved here: marked, and sent to the services that sync songs (#1036).
+        syncEngine.onTrackSaved(row)
         lovedTrackAdded(row)
         mbidEnrichTrack(row.id, row.artist, row.title)
         // Fire-and-forget; LovesService handles its own coroutine + idempotency.
