@@ -2720,9 +2720,7 @@ class PlaybackController constructor(
                 // stopped. A REMOTE_ERROR is PlaybackService reporting our own
                 // message (a refused track) for the car, not ExoPlayer's.
                 if (isExternalPlayback) return
-                if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_REMOTE_ERROR ||
-                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUTHENTICATION_EXPIRED
-                ) return
+                if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_REMOTE_ERROR) return
                 // An html5Stream plugin's stream the server refused (a wrong
                 // password: Subsonic answers 401/403) is a settings problem,
                 // not a dropped stream.

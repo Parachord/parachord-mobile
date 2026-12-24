@@ -30,10 +30,4 @@ object CarMessages {
 
     /** A voice request the app couldn't answer yet: still starting, offline, or a slow search. Not a "not found". */
     const val VOICE_NOT_READY = "Parachord is still starting. Try again in a moment."
-
-    /** Car browse tree when no library music, local folder, or account-backed service is configured. */
-    const val SETUP_REQUIRED = "Sign in or add music in Settings"
-
-    /** Action label for the AAOS / Android Auto setup-error resolution button. */
-    const val OPEN_SETTINGS = "Open Settings"
 }

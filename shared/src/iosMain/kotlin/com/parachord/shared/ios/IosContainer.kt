@@ -2279,12 +2279,6 @@ class IosContainer private constructor() {
     @Volatile
     private var carWarmStarted = false
 
-    @Volatile
-    private var carNeedsSetupState = false
-
-    /** Whether the car has nothing configured to play from (shared [com.parachord.shared.car.needsCarSetup]). */
-    fun carNeedsSetup(): Boolean = carNeedsSetupState
-
     /**
      * Warms Recommendations, Home mixes/feeds and friend activity on cold start
      * (without waiting for Home or Recommendations views to open), and keeps
@@ -2320,15 +2314,6 @@ class IosContainer private constructor() {
                     throw e
                 } catch (e: Exception) {
                     Log.w("IosContainer", "History mixes reload after config change failed: ${e.message}")
-                }
-            }
-        }
-        appScope.launch {
-            com.parachord.shared.car.carNeedsSetupFlow(homeSources).collect { needed ->
-                val changed = carNeedsSetupState != needed
-                carNeedsSetupState = needed
-                if (changed) {
-                    com.parachord.shared.car.carSetupParents.forEach { carChildrenChanges.notify(it) }
                 }
             }
         }

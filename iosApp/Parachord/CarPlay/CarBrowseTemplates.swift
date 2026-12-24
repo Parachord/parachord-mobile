@@ -17,7 +17,7 @@ import UIKit
 //   latest tap plays: a new tap or a disconnect cancels a play still waiting
 //   (on a cold launch it waits for the bootstrap).
 // - Rows beyond `CPListTemplate.maximumItemCount` (the car's own limit) are
-//   dropped. An empty list shows one disabled row from `carBrowseEmptyMessage`.
+//   dropped. An empty list shows one disabled "Nothing here yet" row.
 // - Artwork loads after the list is shown (`CarArtwork`), at most a few at a
 //   time. Once the list is popped no new loads start (in-flight ones finish).
 
@@ -165,11 +165,7 @@ final class CarBrowseTemplates: NSObject, CPInterfaceControllerDelegate, CPTabBa
         }
         closeRun()
         if sections.isEmpty {
-            let emptyText = CarSetupKt.carBrowseEmptyMessage(
-                needsSetup: container.carNeedsSetup(),
-                defaultMessage: "Nothing here yet"
-            )
-            let empty = CPListItem(text: emptyText, detailText: nil)
+            let empty = CPListItem(text: "Nothing here yet", detailText: nil)
             empty.isEnabled = false
             sections = [CPListSection(items: [empty])]
         }

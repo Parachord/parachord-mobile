@@ -1587,11 +1587,9 @@ device. See `docs/agents/car-auto-carplay.md` → "Siri".
   new tap or a disconnect cancels one still waiting (a cold launch waits for
   the bootstrap), and the play is dropped if the car is gone by then. Rows
   beyond `CPListTemplate.maximumItemCount` are dropped; an empty list shows a
-  disabled row from `carBrowseEmptyMessage` (`CarMessages.SETUP_REQUIRED` when
-  `IosContainer.carNeedsSetup()` is true, `"Nothing here yet"` otherwise), and
-  `IosContainer.warmCarContent()` refreshes `homeSources` on `configEpoch`
-  changes and notifies `carSetupParents` / `carRadioAvailabilityParents` when
-  setup or collection availability changes. That limit was 500 in the simulator, so a
+  disabled "Nothing here yet" row, and `IosContainer.warmCarContent()` refreshes
+  `homeSources` on `configEpoch` changes and notifies `carRadioAvailabilityParents`
+  when collection availability changes. That limit was 500 in the simulator, so a
   500-track playlist shows its Shuffle row and 499 tracks on CarPlay (Android
   Auto shows all 500).
 - **Now Playing** (`CarNowPlaying`). Started by the scene delegate, it
