@@ -30,6 +30,7 @@ object BackupRules {
         SettingsStore.NWAY_ENABLED,
         SettingsStore.NWAY_PROPAGATE,
         SettingsStore.PREFERRED_SPOTIFY_DEVICE_ID,
+        SettingsStore.STORAGE_LOCATION,
         "local_album_rows_dropped_713",
         "local_tags_rescan_713",
         "keychain_accessibility_v2",

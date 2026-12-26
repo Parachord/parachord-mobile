@@ -713,10 +713,38 @@ val androidModule = module {
             )::save,
         )
     }
-    single { com.parachord.android.playback.cache.ExoPlayerStreamCache(androidContext(), get()) }
-    // Generic offline playlists (shared OfflinePlaylistManager over persistent filesDir/offline_audio).
+    // Storage location selector (Internal storage vs removable SD card) for both
+    // ExoPlayerStreamCache and offline playlist downloads.
+    single<com.parachord.android.playback.storage.StorageVolumeProvider> {
+        com.parachord.android.playback.storage.AndroidStorageVolumeProvider(androidContext())
+    }
+    single {
+        val playbackController = lazy { get<PlaybackController>() }
+        com.parachord.android.playback.storage.AndroidStorageLocationManager(
+            settingsStore = get(),
+            volumeProvider = get(),
+            streamCache = lazy { get<com.parachord.android.playback.cache.ExoPlayerStreamCache>() },
+            offlinePlaylistManager = lazy { get<com.parachord.shared.offline.OfflinePlaylistManager>() },
+            stopActiveLocalPlayback = { playbackController.value.releaseLocalStorageHandlesForMigration() },
+        )
+    }
+    single {
+        val storageManager: com.parachord.android.playback.storage.AndroidStorageLocationManager = get()
+        com.parachord.android.playback.cache.ExoPlayerStreamCache(
+            context = androidContext(),
+            settingsStore = get(),
+            cacheDirProvider = storageManager::currentStreamCacheDir,
+            awaitStorageReady = storageManager::awaitReady,
+        )
+    }
+    // Generic offline playlists (shared OfflinePlaylistManager over persistent storage).
     single<com.parachord.shared.offline.OfflineAudioIo> {
-        com.parachord.android.playback.offline.AndroidOfflineAudioIo(androidContext(), get())
+        val storageManager: com.parachord.android.playback.storage.AndroidStorageLocationManager = get()
+        com.parachord.android.playback.offline.AndroidOfflineAudioIo(
+            baseHttpClient = get(),
+            directoryProvider = storageManager::currentOfflineAudioDir,
+            awaitReady = storageManager::awaitReady,
+        )
     }
     single<com.parachord.shared.offline.OfflineSourceProvider> {
         com.parachord.android.playback.offline.AndroidOfflineSourceProvider(get(), get(), get())
@@ -2028,7 +2056,33 @@ val androidModule = module {
     // ── ViewModels ───────────────────────────────────────────────────
 
     viewModelOf(::MainViewModel)
-    viewModelOf(::SettingsViewModel)
+    viewModel {
+        SettingsViewModel(
+            settingsStore = get(),
+            oAuthManager = get(),
+            queuePersistence = get(),
+            libreFmScrobbler = get(),
+            listenBrainzClient = get(),
+            musicKitBridge = get(),
+            mediaScanner = get(),
+            pluginManager = get(),
+            pluginSyncService = get(),
+            lovesService = get(),
+            libraryRepository = get(),
+            syncEngine = get(),
+            pluginUserConfig = get(),
+            pluginStatusStore = get(),
+            playbackController = get(),
+            scrobbleManager = get(),
+            lastFmStatus = get(),
+            scrobblerSignInNotices = get(),
+            pluginLibraries = get(),
+            playlistUrlImporter = get(),
+            exoPlayerStreamCache = get(),
+            offlinePlaylistManager = get(),
+            storageLocationManager = get(),
+        )
+    }
     // Settings › Backup: before the library is replaced, the old queue has to go.
     // `QueuePersistence` keeps saving the in-memory queue, so leaving it would
     // write it back over the restored library and bring it back on the next
