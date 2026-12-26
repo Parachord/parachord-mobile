@@ -128,6 +128,8 @@ class SettingsStore(
         const val PREFER_DOWNLOADED_OVER_PRIORITY = "prefer_downloaded_over_priority"
         /** Whether offline playlist downloads are restricted to unmetered (Wi-Fi) networks (default true). */
         const val OFFLINE_WIFI_ONLY = "offline_wifi_only"
+        /** Selected storage volume for stream cache and offline downloads ("internal" | "sd_card"). */
+        const val STORAGE_LOCATION = "storage_location"
         /** Music plug-ins whose "Play from X" is off (CSV, #707, desktop parachord#1505). */
         const val PLAYBACK_OFF_RESOLVERS = "playback_off_resolvers"
         /** Music plug-ins whose "Use metadata from X" is off (CSV, #707). */
@@ -418,6 +420,26 @@ class SettingsStore(
     suspend fun setOfflineWifiOnly(wifiOnly: Boolean) {
         ensureMigrated()
         kv.setBoolean(OFFLINE_WIFI_ONLY, wifiOnly)
+    }
+
+    // ── Storage location (stream cache + offline downloads) ─────────
+
+    val storageLocationFlow: Flow<com.parachord.shared.storage.StorageLocation> = migratedFlow().flatMapConcat {
+        kv.observeString(STORAGE_LOCATION).map { raw ->
+            com.parachord.shared.storage.StorageLocation.fromKey(raw)
+        }
+    }
+
+    @Throws(Throwable::class)
+    suspend fun getStorageLocation(): com.parachord.shared.storage.StorageLocation {
+        ensureMigrated()
+        return com.parachord.shared.storage.StorageLocation.fromKey(kv.getStringOrNull(STORAGE_LOCATION))
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setStorageLocation(location: com.parachord.shared.storage.StorageLocation) {
+        ensureMigrated()
+        kv.setString(STORAGE_LOCATION, location.key)
     }
 
     // ── Sort preferences ─────────────────────────────────────────────
