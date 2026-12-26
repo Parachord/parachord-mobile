@@ -13,6 +13,7 @@ import com.parachord.shared.settings.SettingsStore
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -476,7 +477,8 @@ class OfflinePlaylistManager(
             val job = jobMutex.withLock {
                 if (storageMigrationActive) return@withLock null
                 playlistJobs[playlistId]?.cancel()
-                scope.launch {
+                lateinit var launched: Job
+                launched = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         syncPlaylist(playlistId, retryFailed = retryFailed)
                     } catch (e: CancellationException) {
@@ -486,13 +488,16 @@ class OfflinePlaylistManager(
                     } finally {
                         withContext(NonCancellable) {
                             jobMutex.withLock {
-                                if (playlistJobs[playlistId]?.isActive != true) {
+                                if (playlistJobs[playlistId] === launched) {
                                     playlistJobs.remove(playlistId)
                                 }
                             }
                         }
                     }
-                }.also { playlistJobs[playlistId] = it }
+                }
+                playlistJobs[playlistId] = launched
+                launched.start()
+                launched
             }
             job?.join()
         }
@@ -508,17 +513,25 @@ class OfflinePlaylistManager(
             if (storageMigrationActive) return@withLock null
             val existing = trackJobs[trackKey]
             if (existing != null && existing.isActive) return@withLock existing
-            scope.launch {
+            lateinit var launched: Job
+            launched = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     downloadSemaphore.withPermit {
                         processTrack(trackKey, track)
                     }
                 } finally {
                     withContext(NonCancellable) {
-                        jobMutex.withLock { trackJobs.remove(trackKey) }
+                        jobMutex.withLock {
+                            if (trackJobs[trackKey] === launched) {
+                                trackJobs.remove(trackKey)
+                            }
+                        }
                     }
                 }
-            }.also { trackJobs[trackKey] = it }
+            }
+            trackJobs[trackKey] = launched
+            launched.start()
+            launched
         }
 
     private suspend fun processTrack(trackKey: String, track: PlaylistTrack) {
@@ -601,7 +614,9 @@ class OfflinePlaylistManager(
                 prev
             }
             if (previousFile != null) {
-                runCatching { audioIo.deleteFile(previousFile) }
+                withContext(NonCancellable) {
+                    runCatching { audioIo.deleteFile(previousFile) }
+                }
             }
             return
         }
@@ -702,32 +717,46 @@ class OfflinePlaylistManager(
 
         // Guard against a playlist having been unmarked while this download was in flight.
         // Serialized with pruneUnreferencedTracks() via stateMutex so an in-flight
-        // commit can never resurrect a row/file after unmarking.
-        val fileToDeleteAfterCommit: String? = stateMutex.withLock {
-            if (!isTrackStillReferenced(trackKey)) {
-                result.fileName
-            } else {
-                val oldFile = offlineDao.getTrack(trackKey)?.fileName
-                offlineDao.upsertTrack(
-                    OfflineTrackEntry(
-                        trackKey = trackKey,
-                        title = track.trackTitle,
-                        artist = track.trackArtist,
-                        resolver = winner.resolver,
-                        pluginTrackId = pluginTrackId,
-                        fileName = result.fileName,
-                        mimeType = result.mimeType,
-                        sizeBytes = result.sizeBytes,
-                        status = OfflineTrackStatus.DOWNLOADED,
-                        errorMessage = null,
-                        updatedAt = nowMs(),
-                    ),
-                )
-                if (oldFile != null && oldFile != result.fileName) oldFile else null
+        // commit can never resurrect a row/file after unmarking. Clean up under
+        // NonCancellable so cancelling while awaiting stateMutex never leaks the
+        // newly downloaded file on disk, and commit under NonCancellable so an
+        // in-flight upsertTrack cannot commit DOWNLOADED and then delete the file.
+        val fileToDeleteAfterCommit: String? = try {
+            stateMutex.withLock {
+                if (!isTrackStillReferenced(trackKey)) {
+                    result.fileName
+                } else {
+                    withContext(NonCancellable) {
+                        val oldFile = offlineDao.getTrack(trackKey)?.fileName
+                        offlineDao.upsertTrack(
+                            OfflineTrackEntry(
+                                trackKey = trackKey,
+                                title = track.trackTitle,
+                                artist = track.trackArtist,
+                                resolver = winner.resolver,
+                                pluginTrackId = pluginTrackId,
+                                fileName = result.fileName,
+                                mimeType = result.mimeType,
+                                sizeBytes = result.sizeBytes,
+                                status = OfflineTrackStatus.DOWNLOADED,
+                                errorMessage = null,
+                                updatedAt = nowMs(),
+                            ),
+                        )
+                        if (oldFile != null && oldFile != result.fileName) oldFile else null
+                    }
+                }
             }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { audioIo.deleteFile(result.fileName) }
+            }
+            throw e
         }
         if (fileToDeleteAfterCommit != null) {
-            runCatching { audioIo.deleteFile(fileToDeleteAfterCommit) }
+            withContext(NonCancellable) {
+                runCatching { audioIo.deleteFile(fileToDeleteAfterCommit) }
+            }
         }
     }
 
@@ -751,6 +780,7 @@ class OfflinePlaylistManager(
 
     private suspend fun pruneUnreferencedTracks() {
         val filesToDelete = mutableListOf<String>()
+        val jobsToJoin = mutableListOf<Job>()
         stateMutex.withLock {
             val enabledIds = offlineDao.getOfflinePlaylistIds()
             val referenced = HashSet<String>()
@@ -764,14 +794,27 @@ class OfflinePlaylistManager(
             val allEntries = offlineDao.getAllTracks()
             for (entry in allEntries) {
                 if (entry.trackKey !in referenced) {
-                    jobMutex.withLock { trackJobs.remove(entry.trackKey) }?.cancel()
+                    jobMutex.withLock { trackJobs.remove(entry.trackKey) }?.let { job ->
+                        job.cancel()
+                        jobsToJoin += job
+                    }
                     offlineDao.deleteTrack(entry.trackKey)
                     entry.fileName?.let { filesToDelete += it }
                 }
             }
         }
-        for (fn in filesToDelete) {
-            runCatching { audioIo.deleteFile(fn) }
+        try {
+            for (job in jobsToJoin) {
+                job.join()
+            }
+        } finally {
+            if (filesToDelete.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    for (fn in filesToDelete) {
+                        runCatching { audioIo.deleteFile(fn) }
+                    }
+                }
+            }
         }
     }
 
