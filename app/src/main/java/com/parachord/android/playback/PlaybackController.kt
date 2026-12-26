@@ -1102,6 +1102,58 @@ class PlaybackController constructor(
     }
 
     /**
+     * Stop ExoPlayer when local playback is active so any open `SimpleCache`
+     * `CacheDataSource` or offline `file://` handles are released before moving
+     * storage between Internal storage and an SD card. Parks the current track
+     * in [loadOnPlay] at its current position so Play resumes seamlessly from
+     * the new storage location. External playback (Spotify/Apple Music/embeds)
+     * is untouched.
+     */
+    suspend fun releaseLocalStorageHandlesForMigration() = withContext(Dispatchers.Main) {
+        if (isExternalPlayback && !playMutex.isLocked) return@withContext
+        // Supersede any in-flight local play / auto-advance before waiting on
+        // playMutex so a starting track exits promptly instead of opening ExoPlayer.
+        if (!isExternalPlayback) {
+            supersession.next()
+            advanceJob?.cancel()
+            advanceJob = null
+            clearPendingAutoSkip()
+        }
+        playMutex.withLock {
+            if (isExternalPlayback) return@withLock
+            advanceJob?.cancel()
+            advanceJob = null
+            clearPendingAutoSkip()
+            releaseForegroundHeldForPlay("storage migration")
+            val ctrl = controller
+            val current = stateHolder.state.value.currentTrack
+            val currentPos = when {
+                ctrl != null && ctrl.mediaItemCount > 0 -> ctrl.currentPosition
+                else -> loadOnPlayTarget(loadOnPlay, current?.id)?.positionMs
+                    ?: stateHolder.state.value.position
+            }.coerceAtLeast(0L)
+            ctrl?.stop()
+            ctrl?.clearMediaItems()
+            if (current != null) {
+                val cleanTrack = if (current.sourceType == "offline") {
+                    current.copy(sourceType = null, sourceUrl = null)
+                } else {
+                    current
+                }
+                loadOnPlay = LoadOnPlay(cleanTrack, currentPos, skipReselect = false, why = LoadOnPlay.Why.RESTORED)
+                stateHolder.update {
+                    copy(
+                        currentTrack = cleanTrack,
+                        isPlaying = false,
+                        isBuffering = false,
+                        playbackError = null,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * The queue ran out ([AdvanceAction.STOP_AND_CLEAR]): stop and take the
      * track off screen, so the mini player and the notification go away and
      * Play has nothing to resume.

@@ -116,6 +116,8 @@ One queue across all sources. Tap any track and Parachord figures out where to p
 
 **Offline playlists (Android and iOS).** Any saved playlist can be marked **Make available offline** to download its tracks from any plugin declaring offline support (such as Subsonic / Navidrome) in your normal playback priority order, with local files honored in-place without duplicating audio. Tracks shared across multiple offline playlists are stored once, edits sync automatically, and downloaded files play directly from persistent device storage without entering the stream cache. Settings → Plug-ins exposes an **Allow offline downloads** toggle per supported service (on by default), and Settings → General → Offline Playback controls whether downloaded tracks take precedence over higher-priority online services plus storage management.
 
+**Storage location (Android).** Settings → General → Storage lets you choose between **Internal storage** and a removable **SD card** for both the stream cache and offline playlist downloads. Switching moves existing offline downloads safely with free-space verification and clears and relocates the stream cache to the selected storage.
+
 ### Resolver pipeline
 Sources are scored priority first, confidence second. A Spotify result at 70% confidence beats SoundCloud at 95% when Spotify is ranked higher. Matches below 60% confidence are dropped, so a wrong song never plays. An exact ISRC or MusicBrainz recording match scores 100%, even when the names differ.
 

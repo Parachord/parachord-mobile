@@ -54,6 +54,7 @@ class SettingsViewModel constructor(
     private val playlistUrlImporter: com.parachord.shared.playlist.PlaylistUrlImporter,
     private val exoPlayerStreamCache: com.parachord.android.playback.cache.ExoPlayerStreamCache,
     private val offlinePlaylistManager: com.parachord.shared.offline.OfflinePlaylistManager,
+    private val storageLocationManager: com.parachord.android.playback.storage.AndroidStorageLocationManager,
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
@@ -575,6 +576,105 @@ class SettingsViewModel constructor(
 
     fun setPlaybackSpatial(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setPlaybackSpatial(enabled) }
+    }
+
+    // ── Storage Location (Internal storage vs removable SD card) ────────────
+
+    sealed class StorageSwitchPrompt {
+        data class Confirm(
+            val target: com.parachord.shared.storage.StorageLocation,
+            val decision: com.parachord.shared.storage.StorageSwitchDecision.Ready,
+        ) : StorageSwitchPrompt()
+
+        data class InsufficientSpace(
+            val target: com.parachord.shared.storage.StorageLocation,
+            val requiredBytes: Long,
+            val availableBytes: Long,
+        ) : StorageSwitchPrompt()
+    }
+
+    val selectedStorageLocation: StateFlow<com.parachord.shared.storage.StorageLocation> =
+        storageLocationManager.selectedLocation
+
+    val internalStorageVolume: StateFlow<com.parachord.shared.storage.StorageVolumeStatus> =
+        storageLocationManager.internalVolume
+
+    val sdCardStorageVolume: StateFlow<com.parachord.shared.storage.StorageVolumeStatus> =
+        storageLocationManager.sdCardVolume
+
+    val storageMigrationState: StateFlow<com.parachord.shared.storage.StorageMigrationState> =
+        storageLocationManager.migrationState
+
+    private val _pendingStorageSwitch = MutableStateFlow<StorageSwitchPrompt?>(null)
+    val pendingStorageSwitch: StateFlow<StorageSwitchPrompt?> = _pendingStorageSwitch.asStateFlow()
+
+    fun refreshStorageVolumes() {
+        viewModelScope.launch {
+            storageLocationManager.refreshVolumes()
+        }
+    }
+
+    fun requestStorageLocationSwitch(target: com.parachord.shared.storage.StorageLocation) {
+        if (storageMigrationState.value is com.parachord.shared.storage.StorageMigrationState.Migrating) return
+        viewModelScope.launch {
+            when (val decision = storageLocationManager.evaluateSwitch(target)) {
+                com.parachord.shared.storage.StorageSwitchDecision.AlreadySelected -> Unit
+                com.parachord.shared.storage.StorageSwitchDecision.TargetUnavailable -> {
+                    _toastEvents.emit(
+                        com.parachord.shared.storage.StorageLocationCopy.errorToast(
+                            com.parachord.shared.storage.StorageMigrationError.TARGET_UNAVAILABLE,
+                            target,
+                        ),
+                    )
+                }
+                is com.parachord.shared.storage.StorageSwitchDecision.InsufficientSpace -> {
+                    _pendingStorageSwitch.value = StorageSwitchPrompt.InsufficientSpace(
+                        target = target,
+                        requiredBytes = decision.requiredBytes,
+                        availableBytes = decision.availableBytes,
+                    )
+                }
+                is com.parachord.shared.storage.StorageSwitchDecision.Ready -> {
+                    _pendingStorageSwitch.value = StorageSwitchPrompt.Confirm(
+                        target = target,
+                        decision = decision,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissStorageSwitchPrompt() {
+        _pendingStorageSwitch.value = null
+    }
+
+    fun confirmStorageLocationSwitch(target: com.parachord.shared.storage.StorageLocation) {
+        _pendingStorageSwitch.value = null
+        storageLocationManager.startSwitchLocation(target)
+    }
+
+    /**
+     * Consume a terminal [StorageMigrationState] (Completed or Failed) once so
+     * Settings shows a toast even if the user navigated away during migration
+     * and returned after it finished.
+     */
+    fun consumeStorageMigrationFeedback(
+        state: com.parachord.shared.storage.StorageMigrationState,
+    ): String? {
+        val message = when (state) {
+            is com.parachord.shared.storage.StorageMigrationState.Completed ->
+                com.parachord.shared.storage.StorageLocationCopy.completedToast(state.target)
+            is com.parachord.shared.storage.StorageMigrationState.Failed ->
+                com.parachord.shared.storage.StorageLocationCopy.errorToast(
+                    error = state.reason,
+                    target = state.target,
+                    requiredBytes = state.requiredBytes,
+                    availableBytes = state.availableBytes,
+                )
+            else -> return null
+        }
+        storageLocationManager.clearMigrationFeedback()
+        return message
     }
 
     // ── Stream Cache (Subsonic & Amazon Music only; ExoPlayer SimpleCache) ───

@@ -140,6 +140,13 @@ interface OfflineAudioIo {
 
     /** Delete every file in the offline audio directory. */
     suspend fun clearAll()
+
+    /**
+     * True when the currently configured storage volume is mounted and usable.
+     * Returns false when e.g. the user selected SD card storage and the card is
+     * currently unmounted, so the manager avoids failing or wiping existing rows.
+     */
+    suspend fun isStorageAvailable(): Boolean = true
 }
 
 /**

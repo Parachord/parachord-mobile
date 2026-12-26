@@ -107,6 +107,9 @@ class BackupSettingsTest {
         // Another device's cooldown would silence Spotify here for hours.
         assertTrue(BackupRules.keepAsIs("spotify_rate_limit_cooldown_ms"))
         assertTrue(BackupRules.keepAsIs("spotify_rate_limit_strikes"))
+        // Hardware-specific storage volume choice must never transfer across devices.
+        assertTrue(BackupRules.keepAsIs(com.parachord.shared.settings.SettingsStore.STORAGE_LOCATION))
+        assertEquals(false, BackupRules.isBackedUp(com.parachord.shared.settings.SettingsStore.STORAGE_LOCATION))
     }
 
     @Test

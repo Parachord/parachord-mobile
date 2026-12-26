@@ -316,6 +316,19 @@ fun SettingsScreen(
     val playbackAbr by viewModel.playbackAbr.collectAsStateWithLifecycle()
     val playbackSpatial by viewModel.playbackSpatial.collectAsStateWithLifecycle()
     val playbackQualityCopy by viewModel.playbackQualityCopy.collectAsStateWithLifecycle()
+    val selectedStorageLocation by viewModel.selectedStorageLocation.collectAsStateWithLifecycle()
+    val internalStorageVolume by viewModel.internalStorageVolume.collectAsStateWithLifecycle()
+    val sdCardStorageVolume by viewModel.sdCardStorageVolume.collectAsStateWithLifecycle()
+    val storageMigrationState by viewModel.storageMigrationState.collectAsStateWithLifecycle()
+    val pendingStorageSwitch by viewModel.pendingStorageSwitch.collectAsStateWithLifecycle()
+    LaunchedEffect(storageMigrationState) {
+        val message = viewModel.consumeStorageMigrationFeedback(storageMigrationState)
+        if (message != null) {
+            android.widget.Toast
+                .makeText(toastContext, message, android.widget.Toast.LENGTH_SHORT)
+                .show()
+        }
+    }
     val streamCacheEnabled by viewModel.streamCacheEnabled.collectAsStateWithLifecycle()
     val streamCacheMaxBytes by viewModel.streamCacheMaxBytes.collectAsStateWithLifecycle()
     val streamCacheUsageBytes by viewModel.streamCacheUsageBytes.collectAsStateWithLifecycle()
@@ -490,6 +503,15 @@ fun SettingsScreen(
                     onPlaybackSpatialChanged = { viewModel.setPlaybackSpatial(it) },
                     playbackQualityCopy = playbackQualityCopy,
                     audioCapabilities = viewModel.audioCapabilities,
+                    selectedStorageLocation = selectedStorageLocation,
+                    internalStorageVolume = internalStorageVolume,
+                    sdCardStorageVolume = sdCardStorageVolume,
+                    storageMigrationState = storageMigrationState,
+                    pendingStorageSwitch = pendingStorageSwitch,
+                    onRefreshStorageVolumes = { viewModel.refreshStorageVolumes() },
+                    onSelectStorageLocation = { viewModel.requestStorageLocationSwitch(it) },
+                    onConfirmStorageLocationSwitch = { viewModel.confirmStorageLocationSwitch(it) },
+                    onDismissStorageSwitchPrompt = { viewModel.dismissStorageSwitchPrompt() },
                     streamCacheEnabled = streamCacheEnabled,
                     onStreamCacheEnabledChanged = { viewModel.setStreamCacheEnabled(it) },
                     streamCacheMaxBytes = streamCacheMaxBytes,
@@ -4037,6 +4059,15 @@ private fun GeneralTab(
     onPlaybackSpatialChanged: (Boolean) -> Unit,
     playbackQualityCopy: com.parachord.shared.playback.drm.PlaybackQualityCopy,
     audioCapabilities: com.parachord.shared.playback.drm.DeviceAudioCapabilities,
+    selectedStorageLocation: com.parachord.shared.storage.StorageLocation,
+    internalStorageVolume: com.parachord.shared.storage.StorageVolumeStatus,
+    sdCardStorageVolume: com.parachord.shared.storage.StorageVolumeStatus,
+    storageMigrationState: com.parachord.shared.storage.StorageMigrationState,
+    pendingStorageSwitch: SettingsViewModel.StorageSwitchPrompt?,
+    onRefreshStorageVolumes: () -> Unit,
+    onSelectStorageLocation: (com.parachord.shared.storage.StorageLocation) -> Unit,
+    onConfirmStorageLocationSwitch: (com.parachord.shared.storage.StorageLocation) -> Unit,
+    onDismissStorageSwitchPrompt: () -> Unit,
     streamCacheEnabled: Boolean,
     onStreamCacheEnabledChanged: (Boolean) -> Unit,
     streamCacheMaxBytes: Long,
@@ -4057,7 +4088,70 @@ private fun GeneralTab(
     onCarHomeTileTapChanged: (com.parachord.shared.car.CarHomeTileTap) -> Unit,
 ) {
     LaunchedEffect(Unit) {
+        onRefreshStorageVolumes()
         onRefreshStreamCacheUsage()
+    }
+    val isStorageMigrating = storageMigrationState is com.parachord.shared.storage.StorageMigrationState.Migrating
+    when (val prompt = pendingStorageSwitch) {
+        is SettingsViewModel.StorageSwitchPrompt.Confirm -> {
+            val hasDownloads = prompt.decision.bytesToMove > 0L
+            AlertDialog(
+                onDismissRequest = onDismissStorageSwitchPrompt,
+                title = {
+                    Text(
+                        com.parachord.shared.storage.StorageLocationCopy.confirmTitle(
+                            target = prompt.target,
+                            hasDownloadsToMove = hasDownloads,
+                        ),
+                    )
+                },
+                text = {
+                    Text(
+                        com.parachord.shared.storage.StorageLocationCopy.confirmBody(
+                            target = prompt.target,
+                            decision = prompt.decision,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { onConfirmStorageLocationSwitch(prompt.target) }) {
+                        Text(
+                            if (hasDownloads) {
+                                com.parachord.shared.storage.StorageLocationCopy.CONFIRM_MOVE_BUTTON
+                            } else {
+                                com.parachord.shared.storage.StorageLocationCopy.CONFIRM_SWITCH_BUTTON
+                            },
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissStorageSwitchPrompt) {
+                        Text(com.parachord.shared.storage.StorageLocationCopy.CANCEL)
+                    }
+                },
+            )
+        }
+        is SettingsViewModel.StorageSwitchPrompt.InsufficientSpace -> {
+            AlertDialog(
+                onDismissRequest = onDismissStorageSwitchPrompt,
+                title = { Text(com.parachord.shared.storage.StorageLocationCopy.INSUFFICIENT_SPACE_TITLE) },
+                text = {
+                    Text(
+                        com.parachord.shared.storage.StorageLocationCopy.insufficientSpaceMessage(
+                            requiredBytes = prompt.requiredBytes,
+                            availableBytes = prompt.availableBytes,
+                            target = prompt.target,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismissStorageSwitchPrompt) {
+                        Text(com.parachord.shared.storage.StorageLocationCopy.OK)
+                    }
+                },
+            )
+        }
+        null -> Unit
     }
     var showClearOfflineConfirm by remember { mutableStateOf(false) }
     if (showClearOfflineConfirm) {
@@ -4179,6 +4273,131 @@ private fun GeneralTab(
                 trailingContent = { Switch(checked = playbackSpatial, onCheckedChange = onPlaybackSpatialChanged) },
             )
         }
+        // Storage location (Internal storage vs removable SD card) for both
+        // Stream Cache and Offline Playback.
+        item { SettingsGroupLabel(com.parachord.shared.storage.StorageLocationCopy.SECTION_TITLE) }
+        item {
+            Text(
+                text = com.parachord.shared.storage.StorageLocationCopy.SUMMARY,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        if (com.parachord.shared.storage.StorageLocationRules.isSelectedUnavailable(
+                selected = selectedStorageLocation,
+                internalStatus = internalStorageVolume,
+                sdCardStatus = sdCardStorageVolume,
+            )
+        ) {
+            item {
+                Text(
+                    text = com.parachord.shared.storage.StorageLocationCopy.unavailableNotice(selectedStorageLocation),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = com.parachord.android.ui.theme.TextWarning,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
+        item {
+            val internalSelected = selectedStorageLocation == com.parachord.shared.storage.StorageLocation.INTERNAL
+            val internalEnabled = !isStorageMigrating && internalStorageVolume.available
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.storage.StorageLocationCopy.INTERNAL_LABEL) },
+                supportingContent = {
+                    Text(com.parachord.shared.storage.StorageLocationCopy.volumeSubtitle(internalStorageVolume))
+                },
+                trailingContent = {
+                    androidx.compose.material3.RadioButton(
+                        selected = internalSelected,
+                        onClick = {
+                            if (!internalSelected) {
+                                onSelectStorageLocation(com.parachord.shared.storage.StorageLocation.INTERNAL)
+                            }
+                        },
+                        enabled = internalEnabled,
+                    )
+                },
+                modifier = Modifier
+                    .alpha(if (internalEnabled) 1f else 0.5f)
+                    .then(
+                        if (internalEnabled && !internalSelected) {
+                            Modifier.clickable {
+                                onSelectStorageLocation(com.parachord.shared.storage.StorageLocation.INTERNAL)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
+        item {
+            val sdSelected = selectedStorageLocation == com.parachord.shared.storage.StorageLocation.SD_CARD
+            val sdEnabled = !isStorageMigrating && sdCardStorageVolume.available
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.storage.StorageLocationCopy.SD_CARD_LABEL) },
+                supportingContent = {
+                    Text(com.parachord.shared.storage.StorageLocationCopy.volumeSubtitle(sdCardStorageVolume))
+                },
+                trailingContent = {
+                    androidx.compose.material3.RadioButton(
+                        selected = sdSelected,
+                        onClick = {
+                            if (!sdSelected) {
+                                onSelectStorageLocation(com.parachord.shared.storage.StorageLocation.SD_CARD)
+                            }
+                        },
+                        enabled = sdEnabled,
+                    )
+                },
+                modifier = Modifier
+                    .alpha(if (sdEnabled) 1f else 0.5f)
+                    .then(
+                        if (sdEnabled && !sdSelected) {
+                            Modifier.clickable {
+                                onSelectStorageLocation(com.parachord.shared.storage.StorageLocation.SD_CARD)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
+        if (storageMigrationState is com.parachord.shared.storage.StorageMigrationState.Migrating) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = com.parachord.shared.storage.StorageLocationCopy.migratingLabel(storageMigrationState),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (storageMigrationState.totalFiles > 0) {
+                        val fraction = (storageMigrationState.filesMoved.toFloat() / storageMigrationState.totalFiles.toFloat())
+                            .coerceIn(0f, 1f)
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
         // Stream cache (shared settings and copy; Subsonic and Amazon Music only).
         item { SettingsGroupLabel(com.parachord.shared.playback.PlaybackCacheCopy.SECTION_TITLE) }
         item {
@@ -4246,13 +4465,14 @@ private fun GeneralTab(
                     )
                 },
                 trailingContent = {
+                    val canClearCache = streamCacheUsageBytes > 0L && !isStorageMigrating
                     TextButton(
                         onClick = onClearStreamCache,
-                        enabled = streamCacheUsageBytes > 0L,
+                        enabled = canClearCache,
                     ) {
                         Text(
                             com.parachord.shared.playback.PlaybackCacheCopy.CLEAR_ACTION,
-                            color = if (streamCacheUsageBytes > 0L) {
+                            color = if (canClearCache) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
@@ -4298,13 +4518,14 @@ private fun GeneralTab(
                     )
                 },
                 trailingContent = {
+                    val canClearOffline = hasOfflineData && !isStorageMigrating
                     TextButton(
                         onClick = { showClearOfflineConfirm = true },
-                        enabled = hasOfflineData,
+                        enabled = canClearOffline,
                     ) {
                         Text(
                             com.parachord.shared.offline.OfflineCopy.CLEAR_ALL_ACTION,
-                            color = if (hasOfflineData) {
+                            color = if (canClearOffline) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
