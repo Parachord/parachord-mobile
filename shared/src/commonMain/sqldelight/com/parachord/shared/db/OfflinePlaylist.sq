@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS offline_playlists (
+    playlistId TEXT NOT NULL PRIMARY KEY,
+    enabledAt  INTEGER NOT NULL
+);
+
+selectAll:
+SELECT * FROM offline_playlists ORDER BY enabledAt DESC;
+
+selectById:
+SELECT * FROM offline_playlists WHERE playlistId = ?;
+
+upsert:
+INSERT OR REPLACE INTO offline_playlists (playlistId, enabledAt)
+VALUES (?, ?);
+
+deleteById:
+DELETE FROM offline_playlists WHERE playlistId = ?;
+
+deleteAll:
+DELETE FROM offline_playlists;

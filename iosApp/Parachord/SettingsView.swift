@@ -112,6 +112,10 @@ final class SettingsViewModel {
     var streamCacheEnabled = false
     var streamCacheMaxBytes: Int64 = PlaybackCacheLimitPreset.companion.DEFAULT.bytes
     var streamCacheUsage = ""
+    /// Settings → General → Offline Playback: precedence toggle + storage usage.
+    var preferDownloadedOverPriority = true
+    var offlineStorageSummary = ""
+    var hasOfflineDownloads = false
     /// Settings → CarPlay: what a Home or Recommendations tile does (`play` / `open`, shared `CarHomeTileTap`).
     var carHomeTileTap = "play"
     /// Its choices and words, from the shared `CarSettingsCopy`.
@@ -311,8 +315,8 @@ final class SettingsViewModel {
     }
 
     // ── Plug-in switches and status (#707, desktop parachord#1505) ──────
-    /// The three switch lists: an id is listed while its switch is off.
-    var switchLists = IosPluginSwitchLists(playbackOff: [], metadataOff: [], recommendationsOff: [], libraryOff: [])
+    /// The switch lists: an id is listed while its switch is off.
+    var switchLists = IosPluginSwitchLists(playbackOff: [], metadataOff: [], recommendationsOff: [], libraryOff: [], offlineOff: [])
     /// Bumped when a plugin's status reply changes, so the account rows redraw.
     var statusTick = 0
     /// The plugin whose Sign in / Sign out is running.
@@ -432,6 +436,19 @@ final class SettingsViewModel {
             Task { @MainActor in
                 guard let self else { return }
                 self.streamCacheUsage = self.container.streamCache.usageText()
+            }
+        })
+        subs.append(watcher.watch(flow: store.preferDownloadedOverPriorityFlow) { [weak self] v in
+            if let b = v as? Bool { self?.preferDownloadedOverPriority = b }
+            else if let kb = v as? KotlinBoolean { self?.preferDownloadedOverPriority = kb.boolValue }
+        })
+        offlineStorageSummary = container.offlineManager.storageSummaryText()
+        hasOfflineDownloads = container.offlineManager.hasOfflineDownloads()
+        subs.append(container.offlineManager.watch { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.offlineStorageSummary = self.container.offlineManager.storageSummaryText()
+                self.hasOfflineDownloads = self.container.offlineManager.hasOfflineDownloads()
             }
         })
         Task { [weak self] in
@@ -795,6 +812,11 @@ final class SettingsViewModel {
         Task { try? await container.streamCache.setMaxBytes(bytes: bytes) }
     }
     func clearStreamCache() { Task { try? await container.streamCache.clear() } }
+    func setPreferDownloadedOverPriority(_ prefer: Bool) {
+        preferDownloadedOverPriority = prefer
+        Task { try? await container.offlineManager.setPreferDownloadedOverPriority(prefer: prefer) }
+    }
+    func clearAllOfflineDownloads() { Task { try? await container.offlineManager.clearAllDownloads() } }
     func setCarHomeTileTap(_ key: String) {
         carHomeTileTap = key
         Task { try? await container.setCarHomeTileTap(key: key) }
@@ -1219,6 +1241,12 @@ private struct PluginConfigSheet: View {
                     switchRow(sheet.libraryLabel, sheet.library.hint, on: sheet.library.checked, nested: true,
                               locked: sheet.library.disabled) {
                         model.setPluginSwitch("library", service.id, $0)
+                    }
+                }
+                if sheet.offline.shown {
+                    switchRow(sheet.offlineLabel, sheet.offline.hint, on: sheet.offline.checked, nested: true,
+                              locked: sheet.offline.disabled) {
+                        model.setPluginSwitch("offline", service.id, $0)
                     }
                 }
                 // "Playback quality" (shared `PlaybackQualityLine`): on iOS
@@ -1865,6 +1893,7 @@ private struct PluginConfigSheet: View {
 
 private struct GeneralTab: View {
     @Bindable var model: SettingsViewModel
+    @State private var showClearOfflineConfirm = false
     private let themes = ["system", "light", "dark"]
 
     var body: some View {
@@ -1889,9 +1918,19 @@ private struct GeneralTab: View {
 
             streamCacheSection
 
+            offlinePlaybackSection
+
             carPlaySection
         }
         .padding(.bottom, 130)
+        .alert(OfflineCopy.shared.CLEAR_ALL_CONFIRM_TITLE, isPresented: $showClearOfflineConfirm) {
+            Button(OfflineCopy.shared.CANCEL, role: .cancel) {}
+            Button(OfflineCopy.shared.CLEAR_ALL_CONFIRM_BUTTON, role: .destructive) {
+                model.clearAllOfflineDownloads()
+            }
+        } message: {
+            Text(OfflineCopy.shared.CLEAR_ALL_CONFIRM_BODY)
+        }
     }
 
     /// What a tile on CarPlay's Home does (Android's Settings → Auto; the words are
@@ -1949,6 +1988,32 @@ private struct GeneralTab: View {
             Button(PlaybackCacheCopy.shared.CLEAR_ACTION) { model.clearStreamCache() }
                 .buttonStyle(.bordered)
                 .disabled(model.streamCacheUsage.hasPrefix("0 MB "))
+        }
+        .padding(.horizontal, 20).padding(.top, 8)
+    }
+
+    /// Generic offline playlist playback settings (shared `OfflineCopy`).
+    @ViewBuilder private var offlinePlaybackSection: some View {
+        label(OfflineCopy.shared.SETTINGS_SECTION_TITLE)
+        Text(OfflineCopy.shared.SETTINGS_DESCRIPTION)
+            .font(.system(size: 12)).foregroundStyle(PC.fg3)
+            .padding(.horizontal, 20).padding(.bottom, 6)
+        Toggle(isOn: Binding(get: { model.preferDownloadedOverPriority }, set: { model.setPreferDownloadedOverPriority($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(OfflineCopy.shared.PREFER_DOWNLOADED_LABEL).font(.system(size: 15)).foregroundStyle(PC.fg1)
+                Text(OfflineCopy.shared.PREFER_DOWNLOADED_HINT)
+                    .font(.system(size: 12)).foregroundStyle(PC.fg3)
+            }
+        }
+        .tint(PC.accent)
+        .padding(.horizontal, 20).padding(.top, 4)
+        HStack {
+            Text(OfflineCopy.shared.STORAGE_TITLE).font(.system(size: 15)).foregroundStyle(PC.fg1)
+            Spacer()
+            Text(model.offlineStorageSummary).font(.system(size: 13)).foregroundStyle(PC.fg3)
+            Button(OfflineCopy.shared.CLEAR_ALL_ACTION) { showClearOfflineConfirm = true }
+                .buttonStyle(.bordered)
+                .disabled(!model.hasOfflineDownloads)
         }
         .padding(.horizontal, 20).padding(.top, 8)
     }

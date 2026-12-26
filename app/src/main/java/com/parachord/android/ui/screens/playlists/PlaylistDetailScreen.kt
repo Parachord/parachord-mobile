@@ -3,6 +3,8 @@ package com.parachord.android.ui.screens.playlists
 import com.parachord.android.ui.components.playlistMosaicFallback
 import com.parachord.shared.playlist.PlaylistOrigin
 import com.parachord.android.ui.theme.FillAccent
+import com.parachord.android.ui.theme.PurpleDark
+import com.parachord.android.ui.theme.TextWarning
 import com.parachord.android.ui.components.rememberPlayFromSource
 import com.parachord.android.ui.components.ResolveWhileVisible
 import com.parachord.shared.format.RelativeTime
@@ -115,6 +117,7 @@ fun PlaylistDetailScreen(
     val nowPlayingTitle by viewModel.nowPlayingTitle.collectAsStateWithLifecycle()
     val trackResolvers by viewModel.trackResolvers.collectAsStateWithLifecycle()
     val trackResolverConfidences by viewModel.trackResolverConfidences.collectAsStateWithLifecycle()
+    val offlineProgress by viewModel.offlineProgress.collectAsStateWithLifecycle()
 
     // Re-check for remote updates every time the screen is displayed,
     // not just on ViewModel init (which doesn't re-run on back navigation).
@@ -479,13 +482,41 @@ fun PlaylistDetailScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    if (tracks.isNotEmpty()) {
+                    if (tracks.isNotEmpty() || offlineProgress.enabled) {
                         // Button is centered horizontally on the screen; the
-                        // overflow menu floats to the right edge so it stays
-                        // accessible without offsetting Play All.
+                        // offline toggle sits at the start and the overflow menu
+                        // floats to the right edge so Play All stays centered.
                         Box(modifier = Modifier.fillMaxWidth()) {
+                            IconButton(
+                                onClick = { viewModel.setAvailableOffline(!offlineProgress.enabled) },
+                                modifier = Modifier.align(Alignment.CenterStart),
+                            ) {
+                                if (offlineProgress.isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    ParachordIcon(
+                                        AppIcon.Download,
+                                        contentDescription = if (offlineProgress.enabled) {
+                                            com.parachord.shared.offline.OfflineCopy.REMOVE_OFFLINE
+                                        } else {
+                                            com.parachord.shared.offline.OfflineCopy.MAKE_AVAILABLE_OFFLINE
+                                        },
+                                        size = 20.dp,
+                                        tint = if (offlineProgress.enabled) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
                             Button(
                                 onClick = { viewModel.playAll() },
+                                enabled = tracks.isNotEmpty(),
                                 shape = RoundedCornerShape(24.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = FillAccent,
@@ -509,6 +540,38 @@ fun PlaylistDetailScreen(
                                     Icons.Default.MoreVert,
                                     contentDescription = "More options",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    if (offlineProgress.enabled) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            ParachordIcon(
+                                AppIcon.Download,
+                                contentDescription = null,
+                                size = 14.dp,
+                                tint = if (offlineProgress.hasIssues) TextWarning else MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = com.parachord.shared.offline.OfflineCopy.playlistStatusLine(offlineProgress),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (offlineProgress.hasIssues) TextWarning else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (offlineProgress.hasIssues) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = com.parachord.shared.offline.OfflineCopy.RETRY_DOWNLOADS,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clickable { viewModel.retryOfflineDownloads() }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                                 )
                             }
                         }
@@ -584,6 +647,11 @@ fun PlaylistDetailScreen(
                     onOpenSync = {
                         showPlaylistMenu = false
                         showSyncSheet = true
+                    },
+                    isOffline = offlineProgress.enabled,
+                    onToggleOffline = {
+                        showPlaylistMenu = false
+                        viewModel.setAvailableOffline(!offlineProgress.enabled)
                     },
                 )
             }
@@ -680,6 +748,8 @@ private fun PlaylistOptionsSheet(
     onDeletePlaylist: () -> Unit,
     onShare: (() -> Unit)? = null,
     onOpenSync: (() -> Unit)? = null,
+    isOffline: Boolean = false,
+    onToggleOffline: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -757,6 +827,34 @@ private fun PlaylistOptionsSheet(
                     label = "Share",
                     onClick = { onShare(); onDismiss() },
                 )
+            }
+
+            if (onToggleOffline != null) {
+                HorizontalDivider(color = ModalDivider, modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleOffline() }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ParachordIcon(
+                        AppIcon.Download,
+                        contentDescription = null,
+                        size = 22.dp,
+                        tint = if (isOffline) PurpleDark else ModalTextPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = if (isOffline) {
+                            com.parachord.shared.offline.OfflineCopy.REMOVE_OFFLINE
+                        } else {
+                            com.parachord.shared.offline.OfflineCopy.MAKE_AVAILABLE_OFFLINE
+                        },
+                        fontSize = 15.sp,
+                        color = ModalTextActive,
+                    )
+                }
             }
 
             if (onOpenSync != null) {

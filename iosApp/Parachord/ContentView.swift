@@ -3425,6 +3425,43 @@ final class QueuePlaybackCoordinator {
                 latestStart?.pickedResolver = nil
             }
 
+            // Generic offline playback fast-path: when offline or "Prefer
+            // downloaded tracks over playback priority" is on, play a verified
+            // downloaded file straight from disk with cacheKey: nil (never
+            // stream-cached, no network round-trip).
+            if forced == nil {
+                let online = IosNetworkStatus.shared.isOnline
+                let preferDownloaded = (try? await container.offlineManager.preferDownloadedOverPriority())?.boolValue ?? true
+                if Task.isCancelled || playRequestCount != request { return }
+                if !online || preferDownloaded,
+                   let pick = try? await container.offlineManager.downloadedFile(title: track.title, artist: track.artist),
+                   !fallback.isExcluded(resolver: pick.resolver) {
+                    if Task.isCancelled || playRequestCount != request { return }
+                    let previousEngine = activeEngine
+                    await applyEngineHandoff(from: previousEngine, to: .avPlayer)
+                    if Task.isCancelled || playRequestCount != request { return }
+                    activeEngine = .avPlayer
+                    player.load(url: pick.fileUri, title: track.title, artist: track.artist, resolver: pick.resolver,
+                                tag: request, startAtSec: aimedAtSec, cacheKey: nil)
+                    if Task.isCancelled || playRequestCount != request { return }
+                    if aimedAtSec > 0 { startedAtPositionFor = track.id }
+                    if avFailedLoad == request { isStarting = false; return }
+                    if loadOnPlay?.track.id == track.id { loadOnPlay = nil }
+                    unplayableRun.started()
+                    playedSinceWrap = true
+                    playingPick = nil
+                    currentTrack = container.trackWithResolvedSources(track: track, sources: cachedEntry ?? [], playedResolver: pick.resolver)
+                    container.updateScrobbleSources(trackId: track.id, sources: cachedEntry ?? [])
+                    if online, cachedEntry == nil {
+                        resolverCache.resolve(ResolveRequest(artist: track.artist, title: track.title, album: track.album,
+                                                             spotifyId: track.spotifyId), order: 0)
+                    }
+                    startAVPlaybackWhenReady(tag: request)
+                    isStarting = false
+                    return
+                }
+            }
+
             // Direct-URL fast path (e.g. already-resolved / Dev sample tracks):
             // play straight through AVPlayer, no resolver round-trip. Skipped for a
             // forced-resolver switch or once its resolver is excluded.
@@ -3607,12 +3644,34 @@ final class QueuePlaybackCoordinator {
             // The embeds' lock screen / CarPlay art: the cover the phone shows
             // (the track's own unless it's Last.fm's placeholder, else its
             // resolved sources'), then the playing source's.
-            let result = await router.play(ranked: ranked ?? [], title: track.title, artist: track.artist,
+            let offlinePick = try? await container.offlineManager.pickPlayback(
+                title: track.title, artist: track.artist,
+                topRankedResolver: ranked?.first?.resolver,
+                online: IosNetworkStatus.shared.isOnline,
+                isManualSwitch: deckSwitch
+            )
+            if Task.isCancelled || playRequestCount != request { return }
+            var result: RouteResult
+            if let pick = offlinePick, !fallback.isExcluded(resolver: pick.resolver) {
+                player.load(url: pick.fileUri, title: track.title, artist: track.artist, resolver: pick.resolver,
+                            tag: request, startAtSec: aimedAtSec, cacheKey: nil)
+                result = .played(.avPlayer, resolver: pick.resolver)
+            } else {
+                result = await router.play(ranked: ranked ?? [], title: track.title, artist: track.artist,
                                            startAtSec: aimedAtSec,
                                            album: track.album,
                                            artworkUrl: pcTrackArt(track.artworkUrl, artist: track.artist,
                                                                   title: track.title, album: track.album),
                                            trackId: track.id, durationMs: track.duration?.int64Value ?? 0)
+                if result == .noPlayableSource, !deckSwitch,
+                   !(Task.isCancelled || playRequestCount != request),
+                   let pick = try? await container.offlineManager.downloadedFile(title: track.title, artist: track.artist),
+                   !fallback.isExcluded(resolver: pick.resolver) {
+                    player.load(url: pick.fileUri, title: track.title, artist: track.artist, resolver: pick.resolver,
+                                tag: request, startAtSec: aimedAtSec, cacheKey: nil)
+                    result = .played(.avPlayer, resolver: pick.resolver)
+                }
+            }
             // Superseded while the engine was starting — skip the stale UI
             // state updates (the newer start owns activeEngine now).
             if Task.isCancelled || playRequestCount != request { return }

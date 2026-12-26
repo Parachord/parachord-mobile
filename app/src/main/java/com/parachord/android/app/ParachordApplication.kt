@@ -68,6 +68,7 @@ class ParachordApplication : Application() {
             try {
                 org.koin.core.context.GlobalContext.get().get<com.parachord.shared.library.CollectionRepository>()
                 org.koin.core.context.GlobalContext.get().get<com.parachord.shared.library.PluginLibraries>().start()
+                org.koin.core.context.GlobalContext.get().get<com.parachord.shared.offline.OfflinePlaylistManager>().start()
             } catch (e: Exception) {
                 com.parachord.shared.platform.Log.w("ParachordApplication", "Collection not started: ${e.message}")
             }
