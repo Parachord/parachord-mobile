@@ -30,6 +30,8 @@ actual class DriverFactory {
         driver.execute(null, "CREATE TABLE IF NOT EXISTS sync_playlist_baseline (localPlaylistId TEXT NOT NULL PRIMARY KEY, baseline TEXT NOT NULL, baselineSyncedAt INTEGER NOT NULL)", 0)
         driver.execute(null, "CREATE TABLE IF NOT EXISTS sync_playlist_nway (localPlaylistId TEXT NOT NULL, providerId TEXT NOT NULL, changeToken TEXT, editedAt INTEGER, lastSyncedAt INTEGER NOT NULL, PRIMARY KEY (localPlaylistId, providerId))", 0)
         driver.execute(null, "CREATE TABLE IF NOT EXISTS track_provider_id_cache (identityKey TEXT NOT NULL, providerId TEXT NOT NULL, resolvedId TEXT, lastAttemptAt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, missingStreak INTEGER NOT NULL DEFAULT 0, lastSeenAt INTEGER, PRIMARY KEY (identityKey, providerId))", 0)
+        driver.execute(null, "CREATE TABLE IF NOT EXISTS offline_playlists (playlistId TEXT NOT NULL PRIMARY KEY, enabledAt INTEGER NOT NULL)", 0)
+        driver.execute(null, "CREATE TABLE IF NOT EXISTS offline_tracks (trackKey TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, resolver TEXT NOT NULL, pluginTrackId TEXT, fileName TEXT, mimeType TEXT, sizeBytes INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, errorMessage TEXT, updatedAt INTEGER NOT NULL)", 0)
         // Columns — PRAGMA-checked, so nothing is logged on the already-migrated path.
         addColumnIfMissing(driver, table = "playlists", column = "sourceUrl", type = "TEXT")
         addColumnIfMissing(driver, table = "playlists", column = "sourceContentHash", type = "TEXT")

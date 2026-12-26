@@ -76,6 +76,9 @@ final class AppBootstrap {
         // the additive re-resolve when a resolver is enabled, which a CarPlay-only
         // session needs too. Idempotent.
         ResolverPrefs.shared.start()
+        // Generic offline playlist download manager: sweeps orphaned audio
+        // files, resumes pending downloads, and watches playlist track edits.
+        container.offlineManager.start()
 
         let coordinator = AppPlayback.shared.coordinator
         ListenAlongController.shared.bind(coordinator)

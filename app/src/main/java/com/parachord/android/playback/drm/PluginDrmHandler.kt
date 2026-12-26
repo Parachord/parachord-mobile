@@ -57,7 +57,8 @@ class PluginDrmHandler(
     /** Waits up to 3 s for [resolverId] to be back in playback after a sign-in. */
     suspend fun awaitBackInPlayback(resolverId: String): Boolean = statusStore.value.awaitBackInPlayback(resolverId)
 
-    override fun canHandle(track: TrackEntity): Boolean = pluginManager.widevinePlugin(track.resolver) != null
+    override fun canHandle(track: TrackEntity): Boolean =
+        track.sourceType != "offline" && pluginManager.widevinePlugin(track.resolver) != null
 
     /** The plugin's name ("Amazon Music"), for messages. */
     fun serviceName(resolverId: String): String = pluginManager.widevinePlugin(resolverId)?.name

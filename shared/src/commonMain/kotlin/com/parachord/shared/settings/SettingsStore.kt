@@ -122,6 +122,10 @@ class SettingsStore(
         const val RECOMMENDATIONS_OFF_RESOLVERS = "recommendations_off_resolvers"
         /** Plug-ins whose library is left out of the Collection (CSV, #872). On unless listed. */
         const val LIBRARY_OFF_RESOLVERS = "library_off_resolvers"
+        /** Plug-ins whose offline downloads are turned off (CSV). On unless listed. */
+        const val OFFLINE_OFF_RESOLVERS = "offline_off_resolvers"
+        /** Whether downloaded offline files take precedence over resolver priority when online (default true). */
+        const val PREFER_DOWNLOADED_OVER_PRIORITY = "prefer_downloaded_over_priority"
         /** Music plug-ins whose "Play from X" is off (CSV, #707, desktop parachord#1505). */
         const val PLAYBACK_OFF_RESOLVERS = "playback_off_resolvers"
         /** Music plug-ins whose "Use metadata from X" is off (CSV, #707). */
@@ -376,6 +380,25 @@ class SettingsStore(
             STREAM_CACHE_MAX_BYTES,
             com.parachord.shared.playback.PlaybackCacheLimitPreset.normalizeBytes(maxBytes),
         )
+    }
+
+    // ── Offline playback ─────────────────────────────────────────────
+
+    /** Prefer downloaded offline audio over resolver priority when online (default ON). */
+    val preferDownloadedOverPriorityFlow: Flow<Boolean> = migratedFlow().flatMapConcat {
+        kv.observeBoolean(PREFER_DOWNLOADED_OVER_PRIORITY, default = true)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun getPreferDownloadedOverPriority(): Boolean {
+        ensureMigrated()
+        return kv.getBoolean(PREFER_DOWNLOADED_OVER_PRIORITY, default = true)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setPreferDownloadedOverPriority(prefer: Boolean) {
+        ensureMigrated()
+        kv.setBoolean(PREFER_DOWNLOADED_OVER_PRIORITY, prefer)
     }
 
     // ── Sort preferences ─────────────────────────────────────────────
@@ -1361,6 +1384,20 @@ class SettingsStore(
     }
 
     fun getLibraryOffResolversFlow(): Flow<Set<String>> = csvSetFlow(LIBRARY_OFF_RESOLVERS)
+
+    // ── Offline downloads off-list ───────────────────────────────────
+
+    @Throws(Throwable::class)
+    suspend fun getOfflineOffResolvers(): Set<String> {
+        ensureMigrated(); return kv.getStringSetCsv(OFFLINE_OFF_RESOLVERS)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setOfflineOffResolvers(ids: Set<String>) {
+        ensureMigrated(); kv.setStringSetCsv(OFFLINE_OFF_RESOLVERS, ids)
+    }
+
+    fun getOfflineOffResolversFlow(): Flow<Set<String>> = csvSetFlow(OFFLINE_OFF_RESOLVERS)
 
     // ── Plug-in switches (#707, desktop parachord#1505) ──────────────
     //

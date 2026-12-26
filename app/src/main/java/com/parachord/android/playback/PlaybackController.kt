@@ -101,6 +101,7 @@ class PlaybackController constructor(
     private val widgetUpdater: MiniPlayerWidgetUpdater,
     private val settingsStore: SettingsStore,
     private val networkMonitor: NetworkMonitor,
+    private val offlinePlaylistManager: com.parachord.shared.offline.OfflinePlaylistManager? = null,
 ) {
     companion object {
         private const val TAG = "PlaybackController"
@@ -2091,22 +2092,83 @@ class PlaybackController constructor(
         // (e.g. "applemusic"). The TrackResolverCache has live resolution results
         // sorted by the user's current priority order, so we pick the best one.
         // Skipped when the user manually picks a source via the resolver dropdown.
-        var routedTrack = if (skipReselect) track else reselectBestSource(track)
+        val isOnlineNow = networkMonitor.isOnline.value
+        val excludedResolvers = fallbackSession.excludedResolvers
+        val fastOfflineFile = if (!skipReselect && offlinePlaylistManager != null &&
+            (!isOnlineNow || settingsStore.getPreferDownloadedOverPriority())
+        ) {
+            offlinePlaylistManager.downloadedFileFor(track.title, track.artist)
+                ?.takeIf { it.resolver !in excludedResolvers }
+        } else {
+            null
+        }
+
+        var routedTrack: TrackEntity
         // Set by the on-the-fly resolve below: no source because the resolvers
         // couldn't answer (#566), not because they found nothing.
         var resolversCouldNotAnswer = false
 
-        // If the track has no resolver and no source URL, try resolving on-the-fly.
-        // This handles ephemeral tracks (e.g. weekly playlists, recommendations)
-        // that haven't been through the resolver pipeline yet.
-        if (routedTrack.resolver == null && routedTrack.sourceUrl == null &&
-            routedTrack.spotifyUri == null && routedTrack.spotifyId == null &&
-            routedTrack.soundcloudId == null && routedTrack.appleMusicId == null
-        ) {
-            Log.d(TAG, "Track '${routedTrack.title}' has no source, resolving on-the-fly")
-            val resolved = resolveOnTheFly(routedTrack)
-            routedTrack = resolved.track
-            resolversCouldNotAnswer = resolved.resolversCouldNotAnswer
+        if (fastOfflineFile != null) {
+            Log.d(TAG, "Playing '${track.title}' from offline download (${fastOfflineFile.resolver}, skipping online route)")
+            routedTrack = track.copy(
+                resolver = fastOfflineFile.resolver,
+                sourceType = "offline",
+                sourceUrl = fastOfflineFile.fileUri,
+            )
+            if (isOnlineNow) {
+                trackResolverCache.resolveInBackground(listOf(track))
+            }
+        } else {
+            // Persisted queue tracks may still carry `sourceType = "offline"` from
+            // a previous session after downloads were cleared. Strip it unless this
+            // call came directly from a verified fallback pick so we re-resolve online
+            // rather than feeding a deleted `file://` URI into ExoPlayer.
+            val sanitizedTrack = if (!fromFallback && track.sourceType == "offline") {
+                track.copy(resolver = null, sourceType = null, sourceUrl = null)
+            } else {
+                track
+            }
+            routedTrack = if (skipReselect) sanitizedTrack else reselectBestSource(sanitizedTrack)
+
+            // If the track has no resolver and no source URL, try resolving on-the-fly.
+            // This handles ephemeral tracks (e.g. weekly playlists, recommendations)
+            // that haven't been through the resolver pipeline yet.
+            if (routedTrack.resolver == null && routedTrack.sourceUrl == null &&
+                routedTrack.spotifyUri == null && routedTrack.spotifyId == null &&
+                routedTrack.soundcloudId == null && routedTrack.appleMusicId == null
+            ) {
+                Log.d(TAG, "Track '${routedTrack.title}' has no source, resolving on-the-fly")
+                val resolved = resolveOnTheFly(routedTrack)
+                routedTrack = resolved.track
+                resolversCouldNotAnswer = resolved.resolversCouldNotAnswer
+            }
+
+            // Shared offline playback precedence: handles offline fallback,
+            // prefer-downloaded-over-priority, and ensuring that playing a
+            // resolver whose file is already downloaded NEVER re-streams or
+            // double-caches through ExoPlayerStreamCache.
+            if (offlinePlaylistManager != null) {
+                val decision = offlinePlaylistManager.pickPlayback(
+                    title = routedTrack.title,
+                    artist = routedTrack.artist,
+                    topRankedResolver = routedTrack.resolver,
+                    online = networkMonitor.isOnline.value,
+                    // Treat both manual source picks and fallback targets (skipReselect)
+                    // as resolver-pinned so a fallback to another resolver never loops
+                    // back into an excluded/other offline file.
+                    isManualSwitch = skipReselect,
+                )
+                if (decision is com.parachord.shared.offline.OfflinePlaybackDecision.UseDownloaded &&
+                    decision.file.resolver !in excludedResolvers
+                ) {
+                    Log.d(TAG, "Playing '${routedTrack.title}' from offline download (${decision.file.resolver})")
+                    routedTrack = routedTrack.copy(
+                        resolver = decision.file.resolver,
+                        sourceType = "offline",
+                        sourceUrl = decision.file.fileUri,
+                    )
+                }
+            }
         }
 
         // Spotify already couldn't be woken from the background this session:
@@ -4391,8 +4453,33 @@ class PlaybackController constructor(
             fallbackSession.recordLiveResolve(report.sources, couldNotAnswer = resolversCouldNotAnswer)
             best = sources.takeIf { it.isNotEmpty() }?.let { resolverScoring.selectBest(it) }
         }
-        val chosen = best ?: return OtherSourceResult.None(resolversCouldNotAnswer)
         val playExcluded = fallbackSession.excludedResolvers + excluded
+        val chosen = best
+        if (chosen == null) {
+            // If all online sources failed/exhausted, fall back to a downloaded
+            // offline copy if one exists and its resolver wasn't already excluded.
+            val downloaded = offlinePlaylistManager?.downloadedFileFor(track.title, track.artist)
+            if (downloaded != null && downloaded.resolver !in playExcluded) {
+                Log.d(TAG, "'${track.title}': falling back to offline download (${downloaded.resolver})")
+                playTrackInternalUnsafe(
+                    track.copy(
+                        resolver = downloaded.resolver,
+                        sourceType = "offline",
+                        sourceUrl = downloaded.fileUri,
+                    ),
+                    skipReselect = true,
+                    advancing = advancing,
+                    fromFallback = true,
+                )
+                if (playFailure != null || autoSkipPendingTrackId == track.id ||
+                    loadOnPlay?.track?.id == track.id || heldForListener
+                ) {
+                    return OtherSourceResult.Handled
+                }
+                return OtherSourceResult.Played(stateHolder.state.value.currentTrack?.resolver ?: downloaded.resolver)
+            }
+            return OtherSourceResult.None(resolversCouldNotAnswer)
+        }
         Log.d(TAG, "'${track.title}': can't play from $playExcluded, playing from ${chosen.resolver}")
         playTrackInternalUnsafe(
             track.copy(

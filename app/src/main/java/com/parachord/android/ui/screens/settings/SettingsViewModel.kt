@@ -53,6 +53,7 @@ class SettingsViewModel constructor(
     private val pluginLibraries: com.parachord.shared.library.PluginLibraries,
     private val playlistUrlImporter: com.parachord.shared.playlist.PlaylistUrlImporter,
     private val exoPlayerStreamCache: com.parachord.android.playback.cache.ExoPlayerStreamCache,
+    private val offlinePlaylistManager: com.parachord.shared.offline.OfflinePlaylistManager,
 ) : ViewModel() {
 
     // ── Scrobbler status (#718) ──────────────────────────────────────
@@ -605,6 +606,28 @@ class SettingsViewModel constructor(
         }
     }
 
+    // ── Offline Playback ─────────────────────────────────────────────
+
+    val preferDownloadedOverPriority: StateFlow<Boolean> = settingsStore.preferDownloadedOverPriorityFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val offlineStorageBytes: StateFlow<Long> = offlinePlaylistManager.totalStorageBytes
+    val offlineDownloadedTrackCount: StateFlow<Int> = offlinePlaylistManager.downloadedTrackCount
+    val offlinePlaylistCount: StateFlow<Int> = offlinePlaylistManager.offlinePlaylistIds
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun setPreferDownloadedOverPriority(prefer: Boolean) {
+        viewModelScope.launch { settingsStore.setPreferDownloadedOverPriority(prefer) }
+    }
+
+    fun clearAllOfflineDownloads() {
+        viewModelScope.launch {
+            offlinePlaylistManager.clearAllDownloads()
+            _toastEvents.emit(com.parachord.shared.offline.OfflineCopy.CLEARED_TOAST)
+        }
+    }
+
     /** Set of disabled metadata provider names (e.g. "discogs", "wikipedia"). */
     val disabledMetaProviders: StateFlow<Set<String>> = settingsStore.getDisabledMetaProvidersFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
@@ -751,6 +774,10 @@ class SettingsViewModel constructor(
     val libraryOffResolvers: StateFlow<Set<String>> = settingsStore.getLibraryOffResolversFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    /** "Allow offline downloads" off (`offline_off_resolvers`). */
+    val offlineOffResolvers: StateFlow<Set<String>> = settingsStore.getOfflineOffResolversFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     /** The status-capable plugins' replies (the account row). */
     val pluginStatuses: StateFlow<Map<String, com.parachord.shared.plugin.PluginStatusEntry>> = pluginStatusStore.statuses
 
@@ -797,6 +824,10 @@ class SettingsViewModel constructor(
 
     fun setLibraryOn(id: String, on: Boolean) {
         viewModelScope.launch { settingsStore.setPluginSwitchOn(SettingsStore.LIBRARY_OFF_RESOLVERS, id, on) }
+    }
+
+    fun setOfflineOn(id: String, on: Boolean) {
+        viewModelScope.launch { settingsStore.setPluginSwitchOn(SettingsStore.OFFLINE_OFF_RESOLVERS, id, on) }
     }
 
     /** Reads the plugins' status again: when Settings or one plugin's sheet opens. */

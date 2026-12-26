@@ -169,3 +169,39 @@ fun librarySwitchState(
         PluginSwitchState(shown, checked = true, disabled = false, hint = "Its songs, albums and artists, shown but not saved")
     }
 }
+
+/** The offline download switch's label: same on every plug-in declaring `capabilities.offline`. */
+const val offlineSwitchLabel = "Allow offline downloads"
+
+/**
+ * "Allow offline downloads", for a music plug-in that is on and declares
+ * `capabilities.offline`. Default ON (stored in `offline_off_resolvers` only
+ * while turned off). Locked off when the plug-in is signed out, plan-blocked,
+ * unplayable on this host, or when "Play from X" is turned off.
+ */
+fun offlineSwitchState(
+    plugin: PluginManager.PluginInfo,
+    active: Boolean,
+    offlineOff: Boolean,
+    playbackOff: Boolean = false,
+    limit: PlaybackLimit? = null,
+    hostCannotPlay: Boolean = false,
+    signedIn: Boolean? = null,
+): PluginSwitchState {
+    val shown = !plugin.isMetaService && plugin.cap("offline") && active
+    if (limit != null && limit.blocked) {
+        return PluginSwitchState(shown, checked = false, disabled = true, hint = limit.message ?: limit.label ?: "Your plan can’t play from it")
+    }
+    if (hostCannotPlay) {
+        return PluginSwitchState(shown, checked = false, disabled = true, hint = HOST_CANNOT_PLAY_MESSAGE)
+    }
+    if (signedIn == false) return signedOutState(plugin, shown)
+    if (playbackOff) {
+        return PluginSwitchState(shown, checked = false, disabled = true, hint = "Turn on “Play from ${plugin.name}” to allow offline downloads")
+    }
+    return if (offlineOff) {
+        PluginSwitchState(shown, checked = false, disabled = false, hint = "Off: skipped when downloading offline playlists")
+    } else {
+        PluginSwitchState(shown, checked = true, disabled = false, hint = "Downloads tracks for offline playlists")
+    }
+}

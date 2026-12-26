@@ -319,6 +319,10 @@ fun SettingsScreen(
     val streamCacheEnabled by viewModel.streamCacheEnabled.collectAsStateWithLifecycle()
     val streamCacheMaxBytes by viewModel.streamCacheMaxBytes.collectAsStateWithLifecycle()
     val streamCacheUsageBytes by viewModel.streamCacheUsageBytes.collectAsStateWithLifecycle()
+    val preferDownloadedOverPriority by viewModel.preferDownloadedOverPriority.collectAsStateWithLifecycle()
+    val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsStateWithLifecycle()
+    val offlineDownloadedTrackCount by viewModel.offlineDownloadedTrackCount.collectAsStateWithLifecycle()
+    val offlinePlaylistCount by viewModel.offlinePlaylistCount.collectAsStateWithLifecycle()
     val libreFmAuthError by viewModel.libreFmAuthError.collectAsStateWithLifecycle()
     val listenBrainzAuthError by viewModel.listenBrainzAuthError.collectAsStateWithLifecycle()
     val lastFmStatusLine by viewModel.lastFmStatusLine.collectAsStateWithLifecycle()
@@ -493,6 +497,12 @@ fun SettingsScreen(
                     streamCacheUsageBytes = streamCacheUsageBytes,
                     onClearStreamCache = { viewModel.clearStreamCache() },
                     onRefreshStreamCacheUsage = { viewModel.refreshStreamCacheUsage() },
+                    preferDownloadedOverPriority = preferDownloadedOverPriority,
+                    onPreferDownloadedOverPriorityChanged = { viewModel.setPreferDownloadedOverPriority(it) },
+                    offlineStorageBytes = offlineStorageBytes,
+                    offlineDownloadedTrackCount = offlineDownloadedTrackCount,
+                    offlinePlaylistCount = offlinePlaylistCount,
+                    onClearAllOfflineDownloads = { viewModel.clearAllOfflineDownloads() },
                     volumeRows = volumeRows,
                     resolverVolumeOffsets = resolverVolumeOffsets,
                     onResolverVolumeOffsetChanged = viewModel::setResolverVolumeOffset,
@@ -616,6 +626,7 @@ private fun PlugInsTab(
     val metadataOff by settingsViewModel.metadataOffResolvers.collectAsStateWithLifecycle()
     val recommendationsOff by settingsViewModel.recommendationsOffResolvers.collectAsStateWithLifecycle()
     val libraryOff by settingsViewModel.libraryOffResolvers.collectAsStateWithLifecycle()
+    val offlineOff by settingsViewModel.offlineOffResolvers.collectAsStateWithLifecycle()
     val pluginStatuses by settingsViewModel.pluginStatuses.collectAsStateWithLifecycle()
     val pluginAccounts by settingsViewModel.pluginAccounts.collectAsStateWithLifecycle()
     val playbackLimits by settingsViewModel.playbackLimits.collectAsStateWithLifecycle()
@@ -1081,6 +1092,7 @@ private fun PlugInsTab(
             metadataOff = plugin.id in metadataOff,
             recommendationsOff = plugin.id in recommendationsOff,
             libraryOff = plugin.id in libraryOff,
+            offlineOff = plugin.id in offlineOff,
             playbackLimit = playbackLimits[plugin.id],
             qualityLine = com.parachord.shared.playback.drm.PlaybackQualityLine.forPlugin(
                 plugin.sharedInfo,
@@ -1096,6 +1108,7 @@ private fun PlugInsTab(
             onMetadataOn = { settingsViewModel.setMetadataOn(plugin.id, it) },
             onRecommendationsOn = { settingsViewModel.setRecommendationsOn(plugin.id, it) },
             onLibraryOn = { settingsViewModel.setLibraryOn(plugin.id, it) },
+            onOfflineOn = { settingsViewModel.setOfflineOn(plugin.id, it) },
             pluginStatus = pluginStatuses[plugin.id],
             pluginAccount = pluginAccounts[plugin.id],
             sessionBusy = pluginSessionBusy == plugin.id,
@@ -1450,6 +1463,8 @@ private fun PluginConfigSheet(
     recommendationsOff: Boolean = false,
     /** "Show my library in the Collection" off (#872). */
     libraryOff: Boolean = false,
+    /** "Allow offline downloads" off (`offline_off_resolvers`). */
+    offlineOff: Boolean = false,
     playbackLimit: com.parachord.shared.home.PlaybackLimit? = null,
     /** The sheet's Playback quality line (shared rule); null for a plug-in with none. */
     qualityLine: com.parachord.shared.playback.drm.PlaybackQualityLine? = null,
@@ -1458,6 +1473,7 @@ private fun PluginConfigSheet(
     onMetadataOn: (Boolean) -> Unit = {},
     onRecommendationsOn: (Boolean) -> Unit = {},
     onLibraryOn: (Boolean) -> Unit = {},
+    onOfflineOn: (Boolean) -> Unit = {},
     pluginStatus: com.parachord.shared.plugin.PluginStatusEntry? = null,
     /** Shared `signedInMap`'s verdict for this plug-in; null = none. */
     pluginAccount: Boolean? = null,
@@ -1695,6 +1711,26 @@ private fun PluginConfigSheet(
                         enabled = !libraryState.disabled,
                         nested = isResolver,
                         onCheckedChange = onLibraryOn,
+                    )
+                }
+                // "Allow offline downloads": shown for any music plug-in declaring
+                // `capabilities.offline`. Default ON (`offline_off_resolvers`).
+                val offlineState = com.parachord.shared.plugin.offlineSwitchState(
+                    info,
+                    active = isResolver && enableState.checked,
+                    offlineOff = offlineOff,
+                    playbackOff = playbackOff,
+                    limit = playbackLimit,
+                    signedIn = signedIn,
+                )
+                if (offlineState.shown) {
+                    PluginSwitchRow(
+                        label = com.parachord.shared.plugin.offlineSwitchLabel,
+                        hint = offlineState.hint,
+                        checked = offlineState.checked,
+                        enabled = !offlineState.disabled,
+                        nested = true,
+                        onCheckedChange = onOfflineOn,
                     )
                 }
                 // "Playback quality": whether this plug-in follows Settings ›
@@ -4008,6 +4044,12 @@ private fun GeneralTab(
     streamCacheUsageBytes: Long,
     onClearStreamCache: () -> Unit,
     onRefreshStreamCacheUsage: () -> Unit,
+    preferDownloadedOverPriority: Boolean,
+    onPreferDownloadedOverPriorityChanged: (Boolean) -> Unit,
+    offlineStorageBytes: Long,
+    offlineDownloadedTrackCount: Int,
+    offlinePlaylistCount: Int,
+    onClearAllOfflineDownloads: () -> Unit,
     volumeRows: List<VolumeRow>,
     resolverVolumeOffsets: Map<String, Int>,
     onResolverVolumeOffsetChanged: (String, Int) -> Unit,
@@ -4016,6 +4058,30 @@ private fun GeneralTab(
 ) {
     LaunchedEffect(Unit) {
         onRefreshStreamCacheUsage()
+    }
+    var showClearOfflineConfirm by remember { mutableStateOf(false) }
+    if (showClearOfflineConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearOfflineConfirm = false },
+            title = { Text(com.parachord.shared.offline.OfflineCopy.CLEAR_ALL_CONFIRM_TITLE) },
+            text = { Text(com.parachord.shared.offline.OfflineCopy.CLEAR_ALL_CONFIRM_BODY) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearOfflineConfirm = false
+                    onClearAllOfflineDownloads()
+                }) {
+                    Text(
+                        com.parachord.shared.offline.OfflineCopy.CLEAR_ALL_CONFIRM_BUTTON,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearOfflineConfirm = false }) {
+                    Text(com.parachord.shared.offline.OfflineCopy.CANCEL)
+                }
+            },
+        )
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { SettingsGroupLabel("Appearance") }
@@ -4187,6 +4253,58 @@ private fun GeneralTab(
                         Text(
                             com.parachord.shared.playback.PlaybackCacheCopy.CLEAR_ACTION,
                             color = if (streamCacheUsageBytes > 0L) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        // Offline Playback (shared settings and copy).
+        item { SettingsGroupLabel(com.parachord.shared.offline.OfflineCopy.SETTINGS_SECTION_TITLE) }
+        item {
+            Text(
+                text = com.parachord.shared.offline.OfflineCopy.SETTINGS_DESCRIPTION,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.offline.OfflineCopy.PREFER_DOWNLOADED_LABEL) },
+                supportingContent = { Text(com.parachord.shared.offline.OfflineCopy.PREFER_DOWNLOADED_HINT) },
+                trailingContent = {
+                    Switch(
+                        checked = preferDownloadedOverPriority,
+                        onCheckedChange = onPreferDownloadedOverPriorityChanged,
+                    )
+                },
+            )
+        }
+        item {
+            val hasOfflineData = offlineStorageBytes > 0L || offlineDownloadedTrackCount > 0 || offlinePlaylistCount > 0
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.offline.OfflineCopy.STORAGE_TITLE) },
+                supportingContent = {
+                    Text(
+                        com.parachord.shared.offline.OfflineCopy.storageSummary(
+                            totalBytes = offlineStorageBytes,
+                            downloadedTrackCount = offlineDownloadedTrackCount,
+                            offlinePlaylistCount = offlinePlaylistCount,
+                        ),
+                    )
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = { showClearOfflineConfirm = true },
+                        enabled = hasOfflineData,
+                    ) {
+                        Text(
+                            com.parachord.shared.offline.OfflineCopy.CLEAR_ALL_ACTION,
+                            color = if (hasOfflineData) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)

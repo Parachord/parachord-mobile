@@ -511,18 +511,31 @@ final class PlaylistsListModel {
     private var raw: [Playlist] = []
     var sort: PlaylistSort = PlaylistSort.companion.DEFAULT
     var playlists: [Playlist] { sorted(raw) }
+    var offlinePlaylistIds: Set<String> = []
     private var sub: Cancellable?
+    private var offlineSub: Cancellable?
 
     func start() {
         guard sub == nil else { return }
         sub = container.watchSavedPlaylists { [weak self] list in
             self?.raw = list
         }
+        offlinePlaylistIds = Set(container.offlineManager.offlinePlaylistIds())
+        offlineSub = container.offlineManager.watch { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.offlinePlaylistIds = Set(self.container.offlineManager.offlinePlaylistIds())
+            }
+        }
         Task {
             if let s = try? await container.getPlaylistsSort() {
                 sort = PlaylistSort.companion.fromName(name: s)
             }
         }
+    }
+
+    func setAvailableOffline(_ playlistId: String, _ enabled: Bool) {
+        Task { try? await container.offlineManager.setPlaylistOffline(playlistId: playlistId, enabled: enabled) }
     }
 
     func setSort(_ s: PlaylistSort) {
@@ -611,6 +624,11 @@ struct PlaylistsScreen: View {
                                 Button { path.append(p.id) } label: { row(p) }.buttonStyle(.plain)
                                     .contextMenu {
                                         Button { playPlaylist(p) } label: { Label("Play Playlist", systemImage: "play.fill") }
+                                        let isOffline = model.offlinePlaylistIds.contains(p.id)
+                                        Button { model.setAvailableOffline(p.id, !isOffline) } label: {
+                                            Label(isOffline ? OfflineCopy.shared.REMOVE_OFFLINE : OfflineCopy.shared.MAKE_AVAILABLE_OFFLINE,
+                                                  systemImage: "arrow.down.circle")
+                                        }
                                         Button { shareFlow.share(localId: p.id, name: p.name) } label: { Label("Share…", systemImage: "square.and.arrow.up") }
                                         Button { syncTarget = p } label: { Label("Sync…", systemImage: "arrow.triangle.2.circlepath") }
                                         Button { renameTarget = p; renameText = p.name } label: { Label("Rename", systemImage: "pencil") }
@@ -670,6 +688,9 @@ struct PlaylistsScreen: View {
                 if PlaylistUpdateModeKt.isHostedXspf(playlist: p) { hostedChip }
             }
             Spacer(minLength: 8)
+            if model.offlinePlaylistIds.contains(p.id) {
+                PCIcon(icon: .download, size: 14, tint: PC.accent)
+            }
             Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(PC.fg3)
         }
         .padding(.horizontal, 20).padding(.vertical, 8).contentShape(Rectangle())
@@ -944,6 +965,8 @@ final class SavedPlaylistModel {
     var entities: [Track] = []
     private var pSub: Cancellable?
     private var tSub: Cancellable?
+    private var offlineSub: Cancellable?
+    var offlineProgress: OfflinePlaylistProgress?
 
     /// The services it pushes to (not the one it's pulled from), and its "Source: X" line.
     var mirrors: [IosPlaylistMirrorLink] = []
@@ -979,7 +1002,20 @@ final class SavedPlaylistModel {
                 self?.recountDuplicates()
             }
         }
+        if offlineSub == nil {
+            offlineSub = container.offlineManager.watchPlaylist(playlistId: playlistId) { [weak self] p in
+                self?.offlineProgress = p
+            }
+        }
         loadMirrors()
+    }
+
+    func setAvailableOffline(_ enabled: Bool) {
+        Task { try? await container.offlineManager.setPlaylistOffline(playlistId: playlistId, enabled: enabled) }
+    }
+
+    func retryOfflineDownloads() {
+        Task { try? await container.offlineManager.retryPlaylist(playlistId: playlistId) }
     }
 
     /// Refresh the source/mirror chips — called on start and after the Sync
@@ -1121,6 +1157,10 @@ struct SavedPlaylistDetailView: View {
         .navigationDestination(item: $navAlbum) { AlbumScreen(title: $0.title, artist: $0.artist) }
         .task { model.start() }
         .confirmationDialog(model.name, isPresented: $showMenu, titleVisibility: .visible) {
+            let isOffline = model.offlineProgress?.enabled == true
+            Button(isOffline ? OfflineCopy.shared.REMOVE_OFFLINE : OfflineCopy.shared.MAKE_AVAILABLE_OFFLINE) {
+                model.setAvailableOffline(!isOffline)
+            }
             Button("Share…") { shareFlow.share(localId: model.playlistId, name: model.name) }
             Button("Sync…") { showSync = true }
             Button("Edit Playlist") { editing = true }
@@ -1231,6 +1271,21 @@ struct SavedPlaylistDetailView: View {
                         .foregroundStyle(.white).padding(.horizontal, 22).frame(height: 40)
                         .background(PC.fillAccent, in: Capsule())
                 }.buttonStyle(.plain).disabled(model.entities.isEmpty)
+                let isOffline = model.offlineProgress?.enabled == true
+                let isSyncing = model.offlineProgress?.isSyncing == true
+                Button { model.setAvailableOffline(!isOffline) } label: {
+                    Group {
+                        if isSyncing {
+                            ProgressView().controlSize(.small).tint(PC.accent)
+                        } else {
+                            PCIcon(icon: .download, size: 18, tint: isOffline ? PC.accent : PC.fg2)
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+                    .overlay(Circle().strokeBorder(isOffline ? PC.accent : PC.border))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isOffline ? OfflineCopy.shared.REMOVE_OFFLINE : OfflineCopy.shared.MAKE_AVAILABLE_OFFLINE)
                 if editing {
                     Button { renameText = model.name; showRename = true } label: {
                         Label("Rename", systemImage: "pencil").font(.system(size: 15, weight: .medium))
@@ -1241,6 +1296,20 @@ struct SavedPlaylistDetailView: View {
                         Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(PC.error)
                             .frame(width: 40, height: 40).overlay(Circle().strokeBorder(PC.border))
                     }.buttonStyle(.plain)
+                }
+            }
+            if let progress = model.offlineProgress, progress.enabled {
+                HStack(spacing: 8) {
+                    Text(OfflineCopy.shared.playlistStatusLine(progress: progress))
+                        .font(.system(size: 12))
+                        .foregroundStyle(progress.hasIssues ? PC.textWarning : PC.fg2)
+                        .multilineTextAlignment(.center)
+                    if progress.hasIssues && !progress.isSyncing {
+                        Button(OfflineCopy.shared.RETRY_DOWNLOADS) { model.retryOfflineDownloads() }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(PC.accent)
+                            .buttonStyle(.plain)
+                    }
                 }
             }
         }
