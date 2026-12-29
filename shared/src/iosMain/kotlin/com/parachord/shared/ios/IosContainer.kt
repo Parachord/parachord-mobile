@@ -2321,6 +2321,9 @@ class IosContainer private constructor() {
                 freshDrops = homeSources.freshDrops,
                 criticalDarlings = homeSources.criticalDarlings,
                 friends = friendDao.getAllFriends(),
+                tileArtUpdates = carBrowse.homeTileArtUpdates,
+                recentContexts = recentContextsStore.entries,
+                playlists = playlistDao.getAll(),
             ).collect {
                 com.parachord.shared.car.carHomeParents.forEach { carChildrenChanges.notify(it) }
             }
@@ -2391,6 +2394,16 @@ class IosContainer private constructor() {
                 loadFeeds = { homeSources.loadFeeds(force = false) },
                 recentContexts = { recentContextsStore.entries.value },
                 refreshListened = { listenedAlbumsRefresher.refreshInBackground() },
+                unsavedPlaylistArt = { context ->
+                    com.parachord.shared.home.unsavedPlaylistArt(
+                        context,
+                        albumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
+                        artistImage = { artist -> metadataService.getArtistImage(artist) },
+                        weeklyTracks = ::homeWeeklyTracks,
+                        resolve = { providerPlaylistResolver.resolve(it) },
+                    )
+                },
+                lookupAlbumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
                 queues = homeQueues,
             ),
             // For You, on the car: the same cached page and the same shared

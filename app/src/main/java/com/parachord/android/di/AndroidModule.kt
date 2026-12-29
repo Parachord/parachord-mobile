@@ -1219,6 +1219,24 @@ val androidModule = module {
                     loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
                     recentContexts = { recentContexts.entries.value },
                     refreshListened = { get<com.parachord.shared.home.ListenedAlbumsRefresher>().refreshInBackground() },
+                    unsavedPlaylistArt = { context ->
+                        val images: com.parachord.shared.metadata.ImageEnrichmentService = get()
+                        val metadata: com.parachord.shared.metadata.MetadataService = get()
+                        val playlists: com.parachord.shared.deeplink.ProviderPlaylistResolver = get()
+                        val weekly: com.parachord.shared.repository.WeeklyPlaylistsRepository = get()
+                        com.parachord.shared.home.unsavedPlaylistArt(
+                            context,
+                            albumArt = { album, artist -> images.lookupAlbumArt(album, artist) },
+                            artistImage = { artist -> metadata.getArtistImage(artist) },
+                            weeklyTracks = { id ->
+                                com.parachord.shared.recommendations.weeklyTracksById(id) { weekly.loadPlaylistTracks(it) }
+                            },
+                            resolve = { url -> playlists.resolve(url) },
+                        )
+                    },
+                    lookupAlbumArt = { album, artist ->
+                        get<com.parachord.shared.metadata.ImageEnrichmentService>().lookupAlbumArt(album, artist)
+                    },
                     queues = com.parachord.shared.home.HomeQueues(
                         lovedTracks = {
                             com.parachord.shared.repository.recentLoves(
