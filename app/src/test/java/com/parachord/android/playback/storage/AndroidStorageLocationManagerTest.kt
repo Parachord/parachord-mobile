@@ -38,12 +38,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -119,6 +124,11 @@ class AndroidStorageLocationManagerTest {
     private var failCopyOnFileName: String? = null
     private var onCopyStarted: (() -> Unit)? = null
     private var copyGate: java.util.concurrent.CountDownLatch? = null
+    private lateinit var isUnmeteredFlow: MutableStateFlow<Boolean>
+    private var resolvedSourcesHandler: (PlaylistTrack, Set<String>) -> List<ResolvedSource> = { _, _ -> emptyList() }
+    private var streamUrlHandler: suspend (String, String) -> String? = { _, _ -> null }
+    private var httpDownloadBytes: ByteArray? = null
+    private var httpDownloadCount: Int = 0
 
     private val subsonicPlugin = PluginManager.PluginInfo(
         id = "subsonic",
@@ -148,6 +158,11 @@ class AndroidStorageLocationManagerTest {
         failCopyOnFileName = null
         onCopyStarted = null
         copyGate = null
+        isUnmeteredFlow = MutableStateFlow(true)
+        resolvedSourcesHandler = { _, _ -> emptyList() }
+        streamUrlHandler = { _, _ -> null }
+        httpDownloadBytes = null
+        httpDownloadCount = 0
 
         lateinit var mgrRef: AndroidStorageLocationManager
         lateinit var cacheRef: ExoPlayerStreamCache
@@ -182,8 +197,24 @@ class AndroidStorageLocationManagerTest {
         )
         cacheRef = streamCache
 
+        val testHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val payload = httpDownloadBytes
+                    ?: throw IOException("No mock HTTP audio payload configured")
+                httpDownloadCount++
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .addHeader("Content-Type", "audio/mpeg")
+                    .body(payload.toResponseBody("audio/mpeg".toMediaType()))
+                    .build()
+            }
+            .build()
+
         audioIo = AndroidOfflineAudioIo(
-            baseHttpClient = OkHttpClient(),
+            baseHttpClient = testHttpClient,
             directoryProvider = mgrRef::currentOfflineAudioDir,
             awaitReady = mgrRef::awaitReady,
         )
@@ -197,13 +228,14 @@ class AndroidStorageLocationManagerTest {
                 override suspend fun resolveForOffline(
                     track: PlaylistTrack,
                     eligibleResolvers: Set<String>,
-                ): List<ResolvedSource> = emptyList()
+                ): List<ResolvedSource> = resolvedSourcesHandler(track, eligibleResolvers)
             },
             hostPaths = HostPlayback.ANDROID,
             getNotPlaying = { emptySet() },
             pluginsProvider = { listOf(subsonicPlugin) },
-            streamUrlFetcher = { _, _ -> null },
+            streamUrlFetcher = { resolverId, trackJson -> streamUrlHandler(resolverId, trackJson) },
             scope = managerScope,
+            isUnmeteredNetwork = isUnmeteredFlow,
         )
         offlineRef = offlineManager
     }
@@ -511,5 +543,167 @@ class AndroidStorageLocationManagerTest {
         assertTrue(storageManager.sdCardVolume.value.available)
         assertNotNull(streamCache.getOrCreateCache())
         assertTrue(audioIo.isStorageAvailable())
+    }
+
+    @Test
+    fun `startSwitchLocation delegates to injected migrationScheduler and completes via executeMigration`() = runBlocking {
+        seedDownloadedTrack(fileName = "worker_track.mp3")
+        val scheduledTargets = mutableListOf<StorageLocation>()
+        val scheduledManager = AndroidStorageLocationManager(
+            settingsStore = settingsStore,
+            volumeProvider = volumeProvider,
+            streamCache = lazy { streamCache },
+            offlinePlaylistManager = lazy { offlineManager },
+            stopActiveLocalPlayback = { stopPlaybackCalls++ },
+            ioDispatcher = Dispatchers.Unconfined,
+            migrationScheduler = StorageMigrationScheduler { target -> scheduledTargets += target },
+        )
+        try {
+            scheduledManager.awaitReady()
+
+            scheduledManager.startSwitchLocation(StorageLocation.SD_CARD)
+            assertEquals(listOf(StorageLocation.SD_CARD), scheduledTargets)
+            // Nothing ran in-process until the worker invokes executeMigration.
+            assertEquals(StorageLocation.INTERNAL, settingsStore.getStorageLocation())
+
+            val outcome = scheduledManager.executeMigration(StorageLocation.SD_CARD)
+            assertTrue(outcome is StorageMigrationState.Completed)
+            assertEquals(StorageLocation.SD_CARD, settingsStore.getStorageLocation())
+            assertTrue(File(volumeProvider.sdCardVolume()!!.offlineAudioDir, "worker_track.mp3").isFile)
+        } finally {
+            scheduledManager.closeForTests()
+        }
+    }
+
+    @Test
+    fun `migration cleans leftover part and unreferenced files on target volume`() = runBlocking {
+        seedDownloadedTrack(fileName = "current_track.mp3")
+        val sdOfflineDir = AndroidStorageVolumeProvider.ensureDirWithNoMedia(
+            volumeProvider.sdCardVolume()!!.offlineAudioDir,
+        )
+        val stalePart = File(sdOfflineDir, "aborted_download.mp3.part").apply { writeBytes(ByteArray(2048) { 5 }) }
+        val staleOrphan = File(sdOfflineDir, "stale_deleted_playlist.mp3").apply { writeBytes(ByteArray(4096) { 6 }) }
+        val noMedia = File(sdOfflineDir, AndroidStorageVolumeProvider.NO_MEDIA_FILE)
+        assertTrue(stalePart.exists())
+        assertTrue(staleOrphan.exists())
+        assertTrue(noMedia.exists())
+
+        val result = storageManager.switchLocation(StorageLocation.SD_CARD)
+        assertTrue(result is StorageMigrationState.Completed)
+
+        // Leftover .part and stale unreferenced files removed; moved file and .nomedia preserved.
+        assertFalse(stalePart.exists())
+        assertFalse(staleOrphan.exists())
+        assertTrue(File(sdOfflineDir, "current_track.mp3").isFile)
+        assertTrue(noMedia.exists())
+    }
+
+    @Test
+    fun `switching from unmounted SD card back to internal re-downloads pinned offline tracks`() = runBlocking {
+        val redownloadedBytes = ByteArray(12 * 1024) { ((it * 13) % 251).toByte() }
+        httpDownloadBytes = redownloadedBytes
+        settingsStore.setActiveResolvers(listOf("subsonic"))
+        settingsStore.setResolverOrder(listOf("subsonic"))
+        resolvedSourcesHandler = { track, _ ->
+            listOf(
+                ResolvedSource(
+                    url = "subsonic:track:sub_1",
+                    resolver = "subsonic",
+                    sourceType = "stream",
+                    matchedTitle = track.trackTitle,
+                    matchedArtist = track.trackArtist,
+                    confidence = 1.0,
+                    pluginTrackId = "sub_1",
+                ),
+            )
+        }
+        streamUrlHandler = { _, _ -> "https://subsonic.test/rest/stream?id=sub_1" }
+
+        seedDownloadedTrack(fileName = "song.mp3")
+        assertTrue(storageManager.switchLocation(StorageLocation.SD_CARD) is StorageMigrationState.Completed)
+
+        // Eject SD card so source is unavailable when switching back to Internal.
+        volumeProvider.sdCardMounted = false
+        storageManager.onExternalMediaStateChanged().join()
+        assertFalse(audioIo.isStorageAvailable())
+
+        // Switch back to Internal; OfflinePlaylistManager should automatically re-download.
+        val backResult = storageManager.switchLocation(StorageLocation.INTERNAL)
+        assertTrue(backResult is StorageMigrationState.Completed)
+        assertEquals(StorageLocation.INTERNAL, settingsStore.getStorageLocation())
+
+        val key = OfflineRules.trackKey("Track A", "Artist A")
+        val redownloaded = withTimeout(5_000L) {
+            offlineManager.offlineTracks.first { entries ->
+                val entry = entries[key]
+                entry != null &&
+                    entry.status == OfflineTrackStatus.DOWNLOADED &&
+                    entry.sizeBytes == redownloadedBytes.size.toLong()
+            }[key]
+        }
+        assertNotNull(redownloaded)
+        assertEquals(1, httpDownloadCount)
+        val downloadedFile = offlineManager.downloadedFileFor("Track A", "Artist A")
+        assertNotNull(downloadedFile)
+        assertTrue(downloadedFile!!.fileUri.contains(internalRoot.name))
+        val internalFile = File(volumeProvider.internalVolume().offlineAudioDir, downloadedFile.fileName)
+        assertTrue(internalFile.isFile)
+        assertArrayEquals(redownloadedBytes, internalFile.readBytes())
+    }
+
+    @Test
+    fun `switching from unmounted SD card back to internal on metered network resets missing tracks to pending until wifi returns`() = runBlocking {
+        val redownloadedBytes = ByteArray(8 * 1024) { ((it * 17) % 251).toByte() }
+        httpDownloadBytes = redownloadedBytes
+        settingsStore.setActiveResolvers(listOf("subsonic"))
+        settingsStore.setResolverOrder(listOf("subsonic"))
+        settingsStore.setOfflineWifiOnly(true)
+        resolvedSourcesHandler = { track, _ ->
+            listOf(
+                ResolvedSource(
+                    url = "subsonic:track:sub_2",
+                    resolver = "subsonic",
+                    sourceType = "stream",
+                    matchedTitle = track.trackTitle,
+                    matchedArtist = track.trackArtist,
+                    confidence = 1.0,
+                    pluginTrackId = "sub_2",
+                ),
+            )
+        }
+        streamUrlHandler = { _, _ -> "https://subsonic.test/rest/stream?id=sub_2" }
+
+        seedDownloadedTrack(fileName = "song_metered.mp3")
+        assertTrue(storageManager.switchLocation(StorageLocation.SD_CARD) is StorageMigrationState.Completed)
+
+        // Start observers before dropping to cellular and ejecting SD card.
+        offlineManager.start()
+        isUnmeteredFlow.value = false
+        volumeProvider.sdCardMounted = false
+        storageManager.onExternalMediaStateChanged().join()
+
+        // Switch back to Internal while metered: missing file must become PENDING (no download yet).
+        val backResult = storageManager.switchLocation(StorageLocation.INTERNAL)
+        assertTrue(backResult is StorageMigrationState.Completed)
+
+        val key = OfflineRules.trackKey("Track A", "Artist A")
+        val pendingRow = offlineDao.getTrack(key)
+        assertNotNull(pendingRow)
+        assertEquals(OfflineTrackStatus.PENDING, pendingRow!!.status)
+        assertEquals(0, httpDownloadCount)
+
+        // Reconnect to Wi-Fi: pending track automatically downloads to Internal storage.
+        isUnmeteredFlow.value = true
+        val redownloaded = withTimeout(5_000L) {
+            offlineManager.offlineTracks.first { entries ->
+                val entry = entries[key]
+                entry != null &&
+                    entry.status == OfflineTrackStatus.DOWNLOADED &&
+                    entry.sizeBytes == redownloadedBytes.size.toLong()
+            }[key]
+        }
+        assertNotNull(redownloaded)
+        assertEquals(1, httpDownloadCount)
+        assertNotNull(offlineManager.downloadedFileFor("Track A", "Artist A"))
     }
 }

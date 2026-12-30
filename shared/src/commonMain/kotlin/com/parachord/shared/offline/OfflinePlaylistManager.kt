@@ -310,7 +310,9 @@ class OfflinePlaylistManager(
             }
         }
         if (resumeAfter) {
-            onStorageAvailableAgain()
+            withContext(NonCancellable) {
+                onStorageAvailableAgain()
+            }
         }
         return result
     }
@@ -907,7 +909,7 @@ class OfflinePlaylistManager(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (isBlockedByWifiPolicy()) {
+            if (isBlockedByWifiPolicy() || !audioIo.isStorageAvailable()) {
                 revertDownloadingToPendingIfReferenced(trackKey)
                 return
             }
@@ -1072,23 +1074,42 @@ class OfflinePlaylistManager(
     }
 
     private suspend fun resumeIncompletePlaylists() {
-        if (isBlockedByWifiPolicy()) return
         if (!audioIo.isStorageAvailable()) return
         val enabledIds = offlineDao.getOfflinePlaylistIds()
         if (enabledIds.isEmpty()) return
         val entries = offlineDao.getAllTracks().associateBy { it.trackKey }
+        val now = nowMs()
+        val blockedByWifi = isBlockedByWifiPolicy()
+        val resetKeys = mutableSetOf<String>()
         for (pid in enabledIds) {
             val tracks = playlistTrackDao.getByPlaylistIdSync(pid)
-            val needsWork = tracks.any { pt ->
+            var needsWork = false
+            for (pt in tracks) {
                 val key = OfflineRules.trackKey(pt.trackTitle, pt.trackArtist)
                 val entry = entries[key]
-                entry == null ||
+                val missingFile = entry?.status == OfflineTrackStatus.DOWNLOADED &&
+                    (entry.fileName == null || !audioIo.exists(entry.fileName))
+                if (missingFile && entry != null) {
+                    if (resetKeys.add(key)) {
+                        upsertTrackIfReferenced(
+                            entry.copy(
+                                fileName = null,
+                                sizeBytes = 0L,
+                                status = OfflineTrackStatus.PENDING,
+                                errorMessage = null,
+                                updatedAt = now,
+                            ),
+                        )
+                    }
+                    needsWork = true
+                } else if (entry == null ||
                     entry.status == OfflineTrackStatus.PENDING ||
-                    entry.status == OfflineTrackStatus.DOWNLOADING ||
-                    (entry.status == OfflineTrackStatus.DOWNLOADED &&
-                        (entry.fileName == null || !audioIo.exists(entry.fileName)))
+                    entry.status == OfflineTrackStatus.DOWNLOADING
+                ) {
+                    needsWork = true
+                }
             }
-            if (needsWork) {
+            if (needsWork && !blockedByWifi) {
                 scheduleSyncPlaylist(pid, retryFailed = false)
             }
         }

@@ -18,15 +18,20 @@ import com.parachord.shared.storage.StorageVolumeStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -58,6 +63,7 @@ class AndroidStorageLocationManager(
     private val stopActiveLocalPlayback: suspend () -> Unit = {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val fileCopier: (source: File, tempDest: File) -> Unit = ::defaultCopyFile,
+    private val migrationScheduler: StorageMigrationScheduler? = null,
 ) {
     companion object {
         private const val TAG = "AndroidStorageLocation"
@@ -78,7 +84,10 @@ class AndroidStorageLocationManager(
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Uncaught storage manager coroutine error: ${throwable::class.simpleName}")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + exceptionHandler)
     private val migrationMutex = Mutex()
     private val initialReady = CompletableDeferred<Unit>()
 
@@ -110,15 +119,22 @@ class AndroidStorageLocationManager(
                 _selectedLocation.value = settingsStore.getStorageLocation()
                 val (_, sd) = refreshVolumesInternal()
                 lastReconciledSdAvailable = sd != null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to load initial storage location: ${e.message}")
             } finally {
                 initialReady.complete(Unit)
             }
 
-            settingsStore.storageLocationFlow.collectLatest { loc ->
-                _selectedLocation.value = loc
-            }
+            settingsStore.storageLocationFlow
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "storageLocationFlow error: ${e::class.simpleName}")
+                }
+                .collectLatest { loc ->
+                    _selectedLocation.value = loc
+                }
         }
     }
 
@@ -201,12 +217,34 @@ class AndroidStorageLocationManager(
     }
 
     /**
-     * Start switching storage to [target] on the application-scoped [scope] so
-     * navigating away from Settings cannot cancel an in-flight migration.
+     * Schedule switching storage to [target] via [migrationScheduler] (WorkManager
+     * in production, matching #957) so migrating offline files survives navigating
+     * away from Settings, app backgrounding, and screen sleep. Falls back to the
+     * application-scoped [scope] when no scheduler is injected (e.g. unit tests).
      */
-    fun startSwitchLocation(target: StorageLocation): Job = scope.launch {
-        switchLocationInternal(target)
+    fun startSwitchLocation(target: StorageLocation) {
+        val scheduler = migrationScheduler
+        if (scheduler != null) {
+            try {
+                scheduler.enqueue(target)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to schedule storage migration to $target: ${e::class.simpleName}")
+                _migrationState.value = StorageMigrationState.Failed(target, StorageMigrationError.IO_ERROR)
+            }
+        } else {
+            scope.launch {
+                switchLocationInternal(target)
+            }
+        }
     }
+
+    /**
+     * Execute a storage location migration directly on the caller's coroutine.
+     * Invoked by [StorageMigrationWorker.doWork] so WorkManager tracks the full
+     * lifetime of the copy/commit/cleanup.
+     */
+    suspend fun executeMigration(target: StorageLocation): StorageMigrationState =
+        switchLocationInternal(target)
 
     /**
      * Move offline downloads to [target], switch & clear the stream cache to
@@ -265,6 +303,13 @@ class AndroidStorageLocationManager(
                     is StorageSwitchDecision.Ready -> Unit
                 }
 
+                _migrationState.value = StorageMigrationState.Migrating(
+                    target = target,
+                    filesMoved = 0,
+                    totalFiles = preflightFiles.size,
+                    bytesMoved = 0L,
+                    totalBytes = preflightBytes,
+                )
                 streamCache.value.setPausedForMigration(true)
                 var outcome: StorageMigrationState? = null
                 try {
@@ -272,8 +317,13 @@ class AndroidStorageLocationManager(
                     // write or commit while files are being copied across volumes.
                     outcome = offlinePlaylistManager.value.runExclusiveStorageOperation(resumeAfter = true) {
                         // Release ExoPlayer file handles on old offline files / SimpleCache.
-                        runCatching { stopActiveLocalPlayback() }
-                            .onFailure { Log.w(TAG, "stopActiveLocalPlayback failed: ${it.message}") }
+                        try {
+                            stopActiveLocalPlayback()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "stopActiveLocalPlayback failed: ${e.message}")
+                        }
 
                         // Re-scan source files now that all download workers have stopped.
                         val filesToMove = listMovableOfflineFiles(sourceDirs?.offlineAudioDir)
@@ -285,6 +335,11 @@ class AndroidStorageLocationManager(
                             bytesMoved = 0L,
                             totalBytes = totalBytes,
                         )
+
+                        // Remove any abandoned `.part` files on the target volume before
+                        // re-checking free space so a prior interrupted transfer cannot
+                        // consume space or linger after a failed switch.
+                        cleanPartialFiles(targetDirs?.offlineAudioDir)
 
                         // Re-verify target availability and free space after downloads
                         // stopped (in case the SD card was ejected or a download finished
@@ -320,6 +375,7 @@ class AndroidStorageLocationManager(
                         var filesMoved = 0
                         try {
                             for (srcFile in filesToMove) {
+                                currentCoroutineContext().ensureActive()
                                 val destFile = File(targetOfflineDir, srcFile.name)
                                 val expectedLen = srcFile.length()
                                 if (destFile.isFile && destFile.length() == expectedLen) {
@@ -378,25 +434,48 @@ class AndroidStorageLocationManager(
                             )
                         }
 
-                        // Post-commit cleanup: re-release any local handles, switch & clear
-                        // the stream cache on the new volume, and remove old offline copies.
-                        runCatching { stopActiveLocalPlayback() }
-                            .onFailure { Log.w(TAG, "post-commit stopActiveLocalPlayback failed: ${it.message}") }
-                        runCatching { streamCache.value.switchCacheDirectory(freshTarget.streamCacheDir) }
-                            .onFailure { Log.w(TAG, "switchCacheDirectory failed: ${it.message}") }
+                        // Post-commit cleanup runs under NonCancellable so once the new
+                        // storage setting has been persisted, handles, stream cache, old
+                        // source copies, and any stale target files are always reconciled.
+                        withContext(NonCancellable) {
+                            try {
+                                stopActiveLocalPlayback()
+                            } catch (e: Exception) {
+                                Log.w(TAG, "post-commit stopActiveLocalPlayback failed: ${e.message}")
+                            }
+                            runCatching { streamCache.value.switchCacheDirectory(freshTarget.streamCacheDir) }
+                                .onFailure { Log.w(TAG, "switchCacheDirectory failed: ${it.message}") }
 
-                        val oldOfflineDir = sourceDirs?.offlineAudioDir
-                        if (oldOfflineDir != null && !sameDirectory(oldOfflineDir, targetOfflineDir) && oldOfflineDir.isDirectory) {
-                            oldOfflineDir.listFiles()?.forEach { oldFile ->
-                                if (oldFile.isFile && oldFile.name != AndroidStorageVolumeProvider.NO_MEDIA_FILE) {
-                                    runCatching { oldFile.delete() }
+                            // Clean any leftover `.part` files on target, and when we copied
+                            // from an available source, remove any stale unreferenced files
+                            // that were already sitting on the target volume.
+                            cleanPartialFiles(targetOfflineDir)
+                            val oldOfflineDir = sourceDirs?.offlineAudioDir
+                            if (oldOfflineDir != null && !sameDirectory(oldOfflineDir, targetOfflineDir)) {
+                                val expectedNames = filesToMove.mapTo(HashSet()) { it.name }
+                                if (targetOfflineDir.isDirectory) {
+                                    targetOfflineDir.listFiles()?.forEach { targetFile ->
+                                        if (targetFile.isFile &&
+                                            targetFile.name != AndroidStorageVolumeProvider.NO_MEDIA_FILE &&
+                                            targetFile.name !in expectedNames
+                                        ) {
+                                            runCatching { targetFile.delete() }
+                                        }
+                                    }
+                                }
+                                if (oldOfflineDir.isDirectory) {
+                                    oldOfflineDir.listFiles()?.forEach { oldFile ->
+                                        if (oldFile.isFile && oldFile.name != AndroidStorageVolumeProvider.NO_MEDIA_FILE) {
+                                            runCatching { oldFile.delete() }
+                                        }
+                                    }
                                 }
                             }
-                        }
 
-                        runCatching {
-                            val (_, postSd) = refreshVolumesInternal()
-                            lastReconciledSdAvailable = postSd != null
+                            runCatching {
+                                val (_, postSd) = refreshVolumesInternal()
+                                lastReconciledSdAvailable = postSd != null
+                            }
                         }
                         StorageMigrationState.Completed(target, filesMoved)
                     }
@@ -461,37 +540,62 @@ class AndroidStorageLocationManager(
     }
 
     internal fun onExternalMediaStateChanged(): Job = scope.launch {
-        awaitReady()
-        val shouldResumeOffline = migrationMutex.withLock {
-            val wasSdAvailable = lastReconciledSdAvailable
-            val (_, sd) = refreshVolumesInternal()
-            val isSdAvailable = sd != null
-            lastReconciledSdAvailable = isSdAvailable
-            val selected = _selectedLocation.value
-            streamCache.value.refreshUsage()
-            if (selected == StorageLocation.SD_CARD && !wasSdAvailable && isSdAvailable) {
-                // SD card came back: ensure ExoPlayerStreamCache points at it and
-                // resume any incomplete offline playlists.
-                runCatching {
-                    streamCache.value.switchCacheDirectory(sd.streamCacheDir, deleteOldDir = false)
-                }.onFailure { Log.w(TAG, "Failed to reopen stream cache on mounted SD card: ${it.message}") }
-                true
-            } else if (selected == StorageLocation.SD_CARD && wasSdAvailable && !isSdAvailable) {
-                // SD card was removed: stop local ExoPlayer handles and release SimpleCache
-                // cleanly without touching internal storage.
-                runCatching { stopActiveLocalPlayback() }
-                    .onFailure { Log.w(TAG, "stopActiveLocalPlayback on SD eject failed: ${it.message}") }
-                runCatching {
-                    streamCache.value.switchCacheDirectory(null, deleteOldDir = false)
-                }.onFailure { Log.w(TAG, "Failed to release stream cache on SD eject: ${it.message}") }
-                false
-            } else {
-                false
+        try {
+            awaitReady()
+            val shouldResumeOffline = migrationMutex.withLock {
+                val wasSdAvailable = lastReconciledSdAvailable
+                val (_, sd) = refreshVolumesInternal()
+                val isSdAvailable = sd != null
+                lastReconciledSdAvailable = isSdAvailable
+                val selected = _selectedLocation.value
+                streamCache.value.refreshUsage()
+                if (selected == StorageLocation.SD_CARD && !wasSdAvailable && isSdAvailable) {
+                    // SD card came back: ensure ExoPlayerStreamCache points at it and
+                    // resume any incomplete offline playlists.
+                    runCatching {
+                        streamCache.value.switchCacheDirectory(sd.streamCacheDir, deleteOldDir = false)
+                    }.onFailure { Log.w(TAG, "Failed to reopen stream cache on mounted SD card: ${it.message}") }
+                    true
+                } else if (selected == StorageLocation.SD_CARD && wasSdAvailable && !isSdAvailable) {
+                    // SD card was removed: stop local ExoPlayer handles and release SimpleCache
+                    // cleanly without touching internal storage.
+                    try {
+                        stopActiveLocalPlayback()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "stopActiveLocalPlayback on SD eject failed: ${e.message}")
+                    }
+                    runCatching {
+                        streamCache.value.switchCacheDirectory(null, deleteOldDir = false)
+                    }.onFailure { Log.w(TAG, "Failed to release stream cache on SD eject: ${it.message}") }
+                    false
+                } else {
+                    false
+                }
             }
+            if (shouldResumeOffline) {
+                try {
+                    offlinePlaylistManager.value.onStorageAvailableAgain()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "onStorageAvailableAgain failed: ${e.message}")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "onExternalMediaStateChanged failed: ${e::class.simpleName}")
         }
-        if (shouldResumeOffline) {
-            runCatching { offlinePlaylistManager.value.onStorageAvailableAgain() }
-                .onFailure { Log.w(TAG, "onStorageAvailableAgain failed: ${it.message}") }
+    }
+
+    private fun cleanPartialFiles(dir: File?) {
+        if (dir == null || !dir.isDirectory) return
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.endsWith(".part")) {
+                runCatching { file.delete() }
+            }
         }
     }
 

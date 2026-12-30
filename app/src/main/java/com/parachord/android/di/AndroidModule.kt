@@ -718,6 +718,9 @@ val androidModule = module {
     single<com.parachord.android.playback.storage.StorageVolumeProvider> {
         com.parachord.android.playback.storage.AndroidStorageVolumeProvider(androidContext())
     }
+    single<com.parachord.android.playback.storage.StorageMigrationScheduler> {
+        com.parachord.android.playback.storage.WorkManagerStorageMigrationScheduler(androidContext())
+    }
     single {
         val playbackController = lazy { get<PlaybackController>() }
         com.parachord.android.playback.storage.AndroidStorageLocationManager(
@@ -726,6 +729,7 @@ val androidModule = module {
             streamCache = lazy { get<com.parachord.android.playback.cache.ExoPlayerStreamCache>() },
             offlinePlaylistManager = lazy { get<com.parachord.shared.offline.OfflinePlaylistManager>() },
             stopActiveLocalPlayback = { playbackController.value.releaseLocalStorageHandlesForMigration() },
+            migrationScheduler = get(),
         )
     }
     single {
