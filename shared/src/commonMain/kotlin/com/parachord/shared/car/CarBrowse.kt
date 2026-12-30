@@ -832,6 +832,10 @@ class CarBrowse(
     val recommendationCoverUpdates: kotlinx.coroutines.flow.Flow<String>
         get() = recommendations?.weeklyCoverUpdates ?: kotlinx.coroutines.flow.emptyFlow()
 
+    /** Fires when async Jump back in tile art loads after tiles were served. */
+    val homeTileArtUpdates: kotlinx.coroutines.flow.Flow<Unit>
+        get() = home?.tileArtUpdates ?: kotlinx.coroutines.flow.emptyFlow()
+
     suspend fun children(parentId: String): List<CarItem> {
         CarIds.seeAllKeyOrNull(parentId)?.let { return seeAllChildren(it) }
         // A Home tile opened as a page (Settings → Auto: Opens its page) lists that page.
@@ -927,6 +931,19 @@ class CarBrowse(
         CarIds.homePlaylistIdOrNull(id)?.let { playlistId ->
             val item = source.playlist(playlistId)?.let { homePlaylistItem(it) } ?: return null
             return if (homeTileTap() == CarHomeTileTap.OPEN) item.copy(isBrowsable = true, isPlayable = false) else item
+        }
+        CarIds.jumpKeyOrNull(id)?.let { key ->
+            val rows = homeRows() ?: return null
+            val tile = rows.jump.firstOrNull { com.parachord.shared.home.jumpTileKey(it) == key } ?: return null
+            val art = com.parachord.shared.home.jumpTilesArt(
+                listOf(tile), rows.loves, home?.tileArtFound().orEmpty(),
+            )[key] ?: com.parachord.shared.home.JumpTileArt()
+            val item = homeItem(tile, art)
+            return if (homeTileTap() == CarHomeTileTap.OPEN && homeTilePage(id, rows) != null) {
+                item.copy(isBrowsable = true, isPlayable = false)
+            } else {
+                item
+            }
         }
         return null
     }
@@ -1392,20 +1409,39 @@ class CarBrowse(
         }
     }
 
-    /** Jump back in, then Made from your listening (Recent Loves, then the mixes). */
-    /** Home's Jump back in tiles (the section's pinned radio tile is added by [homeSections]). */
-    private fun homeItems(rows: CarHomeRows): List<CarItem> =
-        rows.jump.map { tile ->
-            val art = com.parachord.shared.home.jumpTileArt(tile, rows.loves)
-            CarItem(
-                id = CarIds.jump(com.parachord.shared.home.jumpTileKey(tile)),
-                title = com.parachord.shared.home.jumpTileTitle(tile),
-                subtitle = tile.subtitle,
-                artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
-                album = (tile as? com.parachord.shared.home.JumpTile.Album)?.album?.album,
-                isBrowsable = false, isPlayable = true, kind = CarItemKind.RECOMMENDATION,
-            )
+    private fun homeItem(
+        tile: com.parachord.shared.home.JumpTile,
+        art: com.parachord.shared.home.JumpTileArt,
+        notifyShown: Boolean = false,
+    ): CarItem {
+        if (notifyShown && art.isEmpty) home?.tileShown(tile, art)
+        val kind = when (tile) {
+            is com.parachord.shared.home.JumpTile.Playlist,
+            is com.parachord.shared.home.JumpTile.UnsavedPlaylist -> CarItemKind.PLAYLIST
+            is com.parachord.shared.home.JumpTile.Album,
+            is com.parachord.shared.home.JumpTile.Loves,
+            is com.parachord.shared.home.JumpTile.Mix -> CarItemKind.RECOMMENDATION
         }
+        return CarItem(
+            id = CarIds.jump(com.parachord.shared.home.jumpTileKey(tile)),
+            title = com.parachord.shared.home.jumpTileTitle(tile),
+            subtitle = tile.subtitle,
+            artworkUrl = art.imageUrl ?: art.mosaic.firstOrNull(),
+            album = (tile as? com.parachord.shared.home.JumpTile.Album)?.album?.album,
+            isBrowsable = false, isPlayable = true, kind = kind,
+        )
+    }
+
+    /** Home's Jump back in tiles (the section's pinned radio tile is added by [homeSections]). */
+    private fun homeItems(rows: CarHomeRows): List<CarItem> {
+        val artByKey = com.parachord.shared.home.jumpTilesArt(
+            rows.jump, rows.loves, home?.tileArtFound().orEmpty(),
+        )
+        return rows.jump.map { tile ->
+            val key = com.parachord.shared.home.jumpTileKey(tile)
+            homeItem(tile, artByKey[key] ?: com.parachord.shared.home.JumpTileArt(), notifyShown = true)
+        }
+    }
 
     /** Made from your listening: every mix, in Home's own order. */
     private fun carMixItems(rows: CarHomeRows): List<CarItem> =

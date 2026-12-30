@@ -7,6 +7,9 @@ import com.parachord.shared.home.HomeQueue
 import com.parachord.shared.home.HomeQueues
 import com.parachord.shared.home.ActiveContexts
 import com.parachord.shared.home.JumpTile
+import com.parachord.shared.home.JumpTileArt
+import com.parachord.shared.home.JumpTileArtLookup
+import com.parachord.shared.home.RecentContext
 import com.parachord.shared.home.jumpBackInTiles
 import com.parachord.shared.model.Friend
 import com.parachord.shared.model.Playlist
@@ -21,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -62,6 +66,16 @@ interface CarHomeSource {
 
     /** A Your playlists card: the playlist, as the phone's Home card's Play plays it. */
     suspend fun playPlaylist(id: String, name: String): HomeQueue
+
+    /** Art found asynchronously for Jump back in tiles that had none (album or unsaved playlist). */
+    fun tileArtFound(): Map<String, JumpTileArt> = emptyMap()
+
+    /** A Jump back in tile came on screen showing [art]; look up missing art for an album or unsaved playlist. */
+    fun tileShown(tile: JumpTile, art: JumpTileArt) = Unit
+
+    /** Emits whenever an async Jump back in tile art lookup finds art. */
+    val tileArtUpdates: Flow<Unit>
+        get() = emptyFlow()
 }
 
 /**
@@ -90,12 +104,28 @@ class RepositoryCarHome(
     private val recentContexts: () -> List<com.parachord.shared.home.RecentContext> = { emptyList() },
     /** Asks, in the background, for albums in progress from listening history ([com.parachord.shared.home.ListenedAlbumsRefresher], #1034). */
     private val refreshListened: () -> Unit = {},
+    /** Looks up art for an unsaved Jump back in playlist tile (shared [com.parachord.shared.home.unsavedPlaylistArt]). */
+    unsavedPlaylistArt: (suspend (PlaybackContext) -> JumpTileArt)? = null,
+    /** Looks up a cover for a Jump back in album tile with none in Recent Loves. */
+    lookupAlbumArt: (suspend (album: String, artist: String) -> String?)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /** Shared Jump back in art lookup (both phone and car Home share one instance per app). When null, falls back to [unsavedPlaylistArt]/[lookupAlbumArt]. */
+    tileArtLookup: JumpTileArtLookup? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) : CarHomeSource {
 
     private var lastAskMs: Long? = null
     private var lastFeedsAskMs: Long? = null
+    private val tileArtLookup: JumpTileArtLookup? = tileArtLookup ?:
+        if (unsavedPlaylistArt != null || lookupAlbumArt != null) {
+            JumpTileArtLookup(
+                scope = scope,
+                unsavedArt = unsavedPlaylistArt ?: { JumpTileArt() },
+                lookup = lookupAlbumArt ?: { _, _ -> null },
+            )
+        } else {
+            null
+        }
 
     override suspend fun rows(): CarHomeRows {
         refreshListened()
@@ -155,6 +185,19 @@ class RepositoryCarHome(
     override suspend fun playLoves() = queues.loves()
     override suspend fun playAlbum(title: String, artist: String) = queues.album(title, artist)
     override suspend fun playPlaylist(id: String, name: String) = queues.playlist(id, name)
+
+    override fun tileArtFound(): Map<String, JumpTileArt> = tileArtLookup?.found?.value.orEmpty()
+
+    override fun tileShown(tile: JumpTile, art: JumpTileArt) {
+        tileArtLookup?.shown(tile, art)
+    }
+
+    override val tileArtUpdates: Flow<Unit>
+        get() = tileArtLookup?.found?.map { found ->
+            found.entries.map { (key, art) ->
+                "$key|${art.imageUrl.orEmpty()}|${art.mosaic.firstOrNull().orEmpty()}"
+            }
+        }?.distinctUntilChanged()?.dropInitialEmpty() ?: emptyFlow()
 }
 
 /**
@@ -173,13 +216,17 @@ val carHomeParents: List<String>
 
 /**
  * Emits whenever the car's Home tab (or its See all folders) should be re-read:
- * on mix/mosaic changes, feed item/cover changes, or on-air friend track changes.
+ * on mix/mosaic changes, feed item/cover changes, on-air friend track changes,
+ * Jump back in tile art lookups, recent-context updates, or playlist changes.
  */
 fun carHomeRefreshSignals(
     mixes: Flow<HistoryMixesState>,
     freshDrops: Flow<HomeFeed<FreshDrop>>,
     criticalDarlings: Flow<HomeFeed<CriticsPickAlbum>>,
     friends: Flow<List<Friend>>,
+    tileArtUpdates: Flow<Unit> = emptyFlow(),
+    recentContexts: Flow<List<RecentContext>> = emptyFlow(),
+    playlists: Flow<List<Playlist>> = emptyFlow(),
     debounceMs: Long = CAR_REFRESH_DEBOUNCE_MS,
 ): Flow<Unit> = merge(
     mixes.map { state ->
@@ -195,5 +242,12 @@ fun carHomeRefreshSignals(
         carOnAirFriends(list).map { f ->
             "${f.id}|${f.displayName}|${f.cachedTrackName.orEmpty()}|${f.cachedTrackArtist.orEmpty()}|${f.avatarUrl.orEmpty()}"
         }
+    }.distinctUntilChanged().dropInitialEmpty(),
+    tileArtUpdates,
+    recentContexts.map { list ->
+        list.map { e -> "${e.key}|${e.lastPlayedAt}|${e.played.size}|${e.total}|${e.resumeKey.orEmpty()}" }
+    }.distinctUntilChanged().dropInitialEmpty(),
+    playlists.map { list ->
+        list.map { p -> "${p.id}|${p.name}|${p.ownerName.orEmpty()}|${p.artworkUrl.orEmpty()}|${p.tracksChangedAt ?: 0L}" }
     }.distinctUntilChanged().dropInitialEmpty(),
 ).debounceCarSignals(debounceMs)

@@ -2321,6 +2321,9 @@ class IosContainer private constructor() {
                 freshDrops = homeSources.freshDrops,
                 criticalDarlings = homeSources.criticalDarlings,
                 friends = friendDao.getAllFriends(),
+                tileArtUpdates = carBrowse.homeTileArtUpdates,
+                recentContexts = recentContextsStore.entries,
+                playlists = playlistDao.getAll(),
             ).collect {
                 com.parachord.shared.car.carHomeParents.forEach { carChildrenChanges.notify(it) }
             }
@@ -2391,6 +2394,7 @@ class IosContainer private constructor() {
                 loadFeeds = { homeSources.loadFeeds(force = false) },
                 recentContexts = { recentContextsStore.entries.value },
                 refreshListened = { listenedAlbumsRefresher.refreshInBackground() },
+                tileArtLookup = jumpTileArtLookup,
                 queues = homeQueues,
             ),
             // For You, on the car: the same cached page and the same shared
@@ -3189,6 +3193,23 @@ class IosContainer private constructor() {
     /** The queue Swift passed to [startRecentContexts]; Home's resumed plays read its shuffle setting. */
     private var homeQueueManager: com.parachord.shared.playback.QueueManager? = null
 
+    /** Shared Jump back in art lookup for both phone Home and CarPlay Home so lookups are deduplicated per session. */
+    private val jumpTileArtLookup: com.parachord.shared.home.JumpTileArtLookup by lazy {
+        com.parachord.shared.home.JumpTileArtLookup(
+            scope = appScope,
+            unsavedArt = { context ->
+                com.parachord.shared.home.unsavedPlaylistArt(
+                    context,
+                    albumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
+                    artistImage = { artist -> metadataService.getArtistImage(artist) },
+                    weeklyTracks = ::homeWeeklyTracks,
+                    resolve = { providerPlaylistResolver.resolve(it) },
+                )
+            },
+            lookup = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
+        )
+    }
+
     /**
      * Home's one session for the whole app, so coming back to Home keeps the
      * loads' throttles and the Ask example (see [IosHomeSession]).
@@ -3214,6 +3235,7 @@ class IosContainer private constructor() {
             ctaClicked = { announcementsRepository.trackCtaClick(it) },
             playlistArt = ::playlistArtworkUrl,
             today = ::todayLocal,
+            tileArtLookup = jumpTileArtLookup,
         )
     }
 

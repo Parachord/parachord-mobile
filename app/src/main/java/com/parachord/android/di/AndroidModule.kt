@@ -1176,6 +1176,36 @@ val androidModule = module {
         )
     }
 
+    // Shared Jump back in art lookup for both phone Home and car Home so lookups are deduplicated per session.
+    single {
+        com.parachord.shared.home.JumpTileArtLookup(
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+                        android.util.Log.w("JumpTileArtLookup", "Jump back in art lookup failed: ${e.message}", e)
+                    },
+            ),
+            unsavedArt = { context ->
+                val images: com.parachord.shared.metadata.ImageEnrichmentService = get()
+                val metadata: com.parachord.shared.metadata.MetadataService = get()
+                val playlists: com.parachord.shared.deeplink.ProviderPlaylistResolver = get()
+                val weekly: com.parachord.shared.repository.WeeklyPlaylistsRepository = get()
+                com.parachord.shared.home.unsavedPlaylistArt(
+                    context,
+                    albumArt = { album, artist -> images.lookupAlbumArt(album, artist) },
+                    artistImage = { artist -> metadata.getArtistImage(artist) },
+                    weeklyTracks = { id ->
+                        com.parachord.shared.recommendations.weeklyTracksById(id) { weekly.loadPlaylistTracks(it) }
+                    },
+                    resolve = { url -> playlists.resolve(url) },
+                )
+            },
+            lookup = { album, artist ->
+                get<com.parachord.shared.metadata.ImageEnrichmentService>().lookupAlbumArt(album, artist)
+            },
+        )
+    }
+
     single { com.parachord.shared.car.CarChildrenChanges() }
     // The car browse tree (Android Auto, and CarPlay through the same logic).
     single {
@@ -1219,6 +1249,7 @@ val androidModule = module {
                     loadFeeds = { get<com.parachord.shared.home.HomeSources>().loadFeeds(force = false) },
                     recentContexts = { recentContexts.entries.value },
                     refreshListened = { get<com.parachord.shared.home.ListenedAlbumsRefresher>().refreshInBackground() },
+                    tileArtLookup = get(),
                     queues = com.parachord.shared.home.HomeQueues(
                         lovedTracks = {
                             com.parachord.shared.repository.recentLoves(

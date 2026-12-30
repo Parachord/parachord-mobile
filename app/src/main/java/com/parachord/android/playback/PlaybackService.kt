@@ -588,6 +588,12 @@ class PlaybackService : MediaLibraryService() {
             val collection: com.parachord.shared.library.CollectionRepository = org.koin.java.KoinJavaComponent.get(
                 com.parachord.shared.library.CollectionRepository::class.java,
             )
+            val recentContexts: com.parachord.shared.home.RecentContextsStore = org.koin.java.KoinJavaComponent.get(
+                com.parachord.shared.home.RecentContextsStore::class.java,
+            )
+            val playlists: com.parachord.shared.db.dao.PlaylistDao = org.koin.java.KoinJavaComponent.get(
+                com.parachord.shared.db.dao.PlaylistDao::class.java,
+            )
             launch {
                 com.parachord.shared.car.carRecommendationRefreshSignals(
                     page = recs.page,
@@ -604,6 +610,9 @@ class PlaybackService : MediaLibraryService() {
                     freshDrops = home.freshDrops,
                     criticalDarlings = home.criticalDarlings,
                     friends = friends.getAllFriends(),
+                    tileArtUpdates = carBrowse.homeTileArtUpdates,
+                    recentContexts = recentContexts.entries,
+                    playlists = playlists.getAll(),
                 ).collect {
                     com.parachord.shared.car.carHomeParents.forEach { parent ->
                         mediaSession?.notifyChildrenChanged(parent, Int.MAX_VALUE, null)
@@ -1224,7 +1233,11 @@ class PlaybackService : MediaLibraryService() {
                         null
                     }
                     if (item == null) future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
-                    else future.set(LibraryResult.ofItem(carItemToMediaItem(item), null))
+                    else {
+                        val mediaItem = carItemToMediaItem(item)
+                        grantArtworkUriPermissions(listOf(mediaItem), browser.packageName)
+                        future.set(LibraryResult.ofItem(mediaItem, null))
+                    }
                 }
                 future
             }

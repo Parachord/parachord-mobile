@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.parachord.android.data.db.entity.AlbumEntity
 import com.parachord.android.data.db.entity.PlaylistEntity
 import com.parachord.android.data.db.entity.TrackEntity
-import com.parachord.android.data.metadata.MetadataService
 import com.parachord.android.data.repository.LibraryRepository
 import com.parachord.android.data.store.SettingsStore
 import com.parachord.android.playback.PlaybackController
@@ -32,7 +31,6 @@ import com.parachord.shared.home.halfCardArtKey
 import com.parachord.shared.home.jumpTilesArt
 import com.parachord.shared.home.jumpTileKey
 import com.parachord.shared.home.jumpTileContext
-import com.parachord.shared.home.unsavedPlaylistArt
 import com.parachord.shared.metadata.ImageEnrichmentService
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -74,7 +72,7 @@ class HomeViewModel(
     private val collectionRepository: com.parachord.shared.library.CollectionRepository,
     private val weeklyPlaylistsRepository: com.parachord.shared.repository.WeeklyPlaylistsRepository,
     private val queueManager: com.parachord.shared.playback.QueueManager,
-    private val metadataService: MetadataService,
+    private val artLookup: JumpTileArtLookup,
 ) : ViewModel() {
 
     private companion object {
@@ -88,21 +86,7 @@ class HomeViewModel(
 
     // ── Jump back in art ─────────────────────────────────────────────
 
-    /** Art looked up for album and unsaved playlist tiles that came without any (shared rule, both apps). */
-    private val artLookup = JumpTileArtLookup(
-        viewModelScope,
-        unsavedArt = { context ->
-            unsavedPlaylistArt(
-                context,
-                albumArt = { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) },
-                artistImage = { artist -> metadataService.getArtistImage(artist) },
-                weeklyTracks = ::weeklyTracks,
-                resolve = { providerPlaylistResolver.resolve(it) },
-            )
-        },
-    ) { album, artist -> imageEnrichmentService.lookupAlbumArt(album, artist) }
-
-    /** A ListenBrainz weekly playlist's tracks by its id, for the unsaved weekly tile: its play and its art. */
+    /** A ListenBrainz weekly playlist's tracks by its id, for the unsaved weekly tile: its play. */
     private suspend fun weeklyTracks(id: String): List<TrackEntity> =
         com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylistsRepository.loadPlaylistTracks(it) }
 
