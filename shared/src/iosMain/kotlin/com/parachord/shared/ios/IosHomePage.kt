@@ -633,7 +633,7 @@ class IosHomeSession internal constructor(
     private val tileArt: StateFlow<Map<String, JumpTileArt>> = combine(
         session.state.map { it.tiles }.distinctUntilChanged(),
         loves,
-        tileArtLookup.found,
+        this.tileArtLookup.found,
     ) { tiles, l, found -> jumpTilesArt(tiles, l, found) }
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
