@@ -1,10 +1,20 @@
 package com.parachord.shared.cache
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PersistentJsonCacheTest {
     private var disk: String? = null
@@ -66,5 +76,84 @@ class PersistentJsonCacheTest {
         first.flush()
         now += 5_000L
         assertEquals(mapOf("new" to "N"), cache(ttl = 10_000L).all())
+    }
+
+    @Test
+    fun concurrentFlushesCannotOverwriteNewerSnapshot() = runTest {
+        val firstWriteStarted = CompletableDeferred<Unit>()
+        val releaseFirstWrite = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val c = PersistentJsonCache(
+            String.serializer(),
+            read = { disk },
+            write = { blob ->
+                if (writes.isEmpty()) {
+                    firstWriteStarted.complete(Unit)
+                    releaseFirstWrite.await()
+                }
+                writes += blob
+                disk = blob
+            },
+            ttlMs = 10_000L,
+            maxEntries = 10,
+            scope = backgroundScope,
+            nowMs = { now },
+        )
+
+        c.put("a", "A")
+        val firstFlush = launch { c.flush() }
+        firstWriteStarted.await()
+
+        // put() must not block on disk I/O, and the second flush must wait for
+        // the first write to finish before encoding and writing its snapshot.
+        c.put("b", "B")
+        val secondFlush = launch { c.flush() }
+        testScheduler.runCurrent()
+        assertFalse(secondFlush.isCompleted)
+
+        releaseFirstWrite.complete(Unit)
+        firstFlush.join()
+        secondFlush.join()
+
+        assertEquals(2, writes.size)
+        assertTrue(writes[1].contains("\"a\"") && writes[1].contains("\"b\""))
+        assertEquals(mapOf("a" to "A", "b" to "B"), cache().all())
+    }
+
+    @Test
+    fun flushRethrowsCancellationException() = runTest {
+        val c = PersistentJsonCache(
+            String.serializer(),
+            read = { null },
+            write = { throw CancellationException("cancelled") },
+            ttlMs = 10_000L,
+            maxEntries = 10,
+            scope = backgroundScope,
+            nowMs = { now },
+        )
+        c.put("a", "A")
+        assertFailsWith<CancellationException> { c.flush() }
+    }
+
+    @Test
+    fun zeroDelaySaveOnUnconfinedDispatcherPersists() = runTest {
+        val unconfined = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val c = PersistentJsonCache(
+                String.serializer(),
+                read = { disk },
+                write = { disk = it },
+                ttlMs = 10_000L,
+                maxEntries = 10,
+                saveDelayMs = 0L,
+                scope = unconfined,
+                nowMs = { now },
+            )
+            c.put("a", "A")
+            c.put("b", "B")
+            assertEquals(mapOf("a" to "A", "b" to "B"), cache().all())
+        } finally {
+            unconfined.cancel()
+        }
     }
 }

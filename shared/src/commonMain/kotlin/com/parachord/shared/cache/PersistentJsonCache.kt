@@ -2,7 +2,9 @@ package com.parachord.shared.cache
 
 import com.parachord.shared.platform.Log
 import com.parachord.shared.platform.currentTimeMillis
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +47,7 @@ class PersistentJsonCache<V>(
     private val mapSerializer = MapSerializer(String.serializer(), Entry.serializer(valueSerializer))
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
+    private val writeMutex = Mutex()
     private var entries: MutableMap<String, Entry<V>>? = null
     private var saveJob: Job? = null
 
@@ -80,7 +83,7 @@ class PersistentJsonCache<V>(
     }
 
     suspend fun put(key: String, value: V) {
-        mutex.withLock {
+        val (previous, next) = mutex.withLock {
             val map = loaded()
             map[key] = Entry(value, nowMs())
             if (map.size > maxEntries) {
@@ -88,38 +91,55 @@ class PersistentJsonCache<V>(
                     .take(map.size - maxEntries)
                     .forEach { map.remove(it.key) }
             }
+            scheduleSaveLocked()
         }
-        scheduleSave()
+        previous?.cancel()
+        next.start()
     }
 
     /** Drop [keys] (and save). */
     suspend fun remove(keys: Collection<String>) {
         if (keys.isEmpty()) return
-        mutex.withLock {
+        val (previous, next) = mutex.withLock {
             val map = loaded()
             keys.forEach { map.remove(it) }
+            scheduleSaveLocked()
         }
-        scheduleSave()
+        previous?.cancel()
+        next.start()
     }
 
-    private fun scheduleSave() {
-        saveJob?.cancel()
-        saveJob = scope.launch {
+    /**
+     * Create the next debounced save lazily under [mutex]; the caller cancels
+     * the previous job and starts the new one outside the lock so even an
+     * unconfined dispatcher with `saveDelayMs = 0` cannot enter [flush] while holding [mutex].
+     */
+    private fun scheduleSaveLocked(): Pair<Job?, Job> {
+        val previous = saveJob
+        val next = scope.launch(start = CoroutineStart.LAZY) {
             delay(saveDelayMs)
             flush()
         }
+        saveJob = next
+        return previous to next
     }
 
     /** Write the cache now (also what the debounced save calls). */
     suspend fun flush() {
-        val blob = mutex.withLock {
-            val map = entries ?: return
-            json.encodeToString(mapSerializer, map)
-        }
-        try {
-            write(blob)
-        } catch (e: Exception) {
-            Log.w(TAG, "$name: save failed (${e.message})")
+        // Serialize encode+write so an older snapshot can never finish last and
+        // overwrite a newer one, without holding [mutex] across disk I/O.
+        writeMutex.withLock {
+            val blob = mutex.withLock {
+                val map = entries ?: return
+                json.encodeToString(mapSerializer, map)
+            }
+            try {
+                write(blob)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "$name: save failed (${e.message})")
+            }
         }
     }
 
