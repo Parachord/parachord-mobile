@@ -129,7 +129,7 @@ private val OLDEST_CUE = Regex(
     RegexOption.IGNORE_CASE,
 )
 private val BEST_CUE = Regex("""\bbest\s+of\b""", RegexOption.IGNORE_CASE)
-private val DECADE_CUE = Regex("""\b(19[5-9]0|20[0-2]0)s\b""", RegexOption.IGNORE_CASE)
+private val DECADE_CUE = Regex("""\b(19[5-9]0|20[0-2]0|[5-9]0|[0-2]0)s\b""", RegexOption.IGNORE_CASE)
 private val QUALIFIED_YEAR_CUE = Regex(
     """\b(19[0-9]{2}|20[0-9]{2})\s+(?:album|record|lp|ep|release|music|songs?|tracks?|hits?)\b""",
     RegexOption.IGNORE_CASE,
@@ -150,6 +150,14 @@ private val POSSESSIVE_SORT_ALBUM = Regex(
 )
 private val YEAR_ALBUM_BY = Regex(
     """^(?:the\s+)?((?:19|20)[0-9]{2})\s+(?:album|record|lp|ep|release)\s+(?:by|from)\s+(.+)$""",
+    RegexOption.IGNORE_CASE,
+)
+private val BARE_SORT_ALBUM = Regex(
+    """^(?:the\s+)?(latest|newest|new|most\s+recent|first|debut|oldest|earliest)\s+(?:album|record|lp|ep|release)$""",
+    RegexOption.IGNORE_CASE,
+)
+private val BARE_YEAR_ALBUM = Regex(
+    """^(?:the\s+)?((?:19|20)[0-9]{2})\s+(?:album|record|lp|ep|release)$""",
     RegexOption.IGNORE_CASE,
 )
 private val ALBUM_PREFIX_BY = Regex("""^(?:the\s+)?album\s+(.+?)\s+(?:by|from)\s+(.+)$""", RegexOption.IGNORE_CASE)
@@ -175,6 +183,7 @@ fun stripVoiceInvocation(raw: String, appName: String = "Parachord"): String {
     if (appName.isNotBlank()) {
         val tail = Regex("""\s+(?:on|in|with|using|from)\s+${Regex.escape(appName)}\s*$""", RegexOption.IGNORE_CASE)
         s = tail.replaceFirst(s, "").trim()
+        if (normalizeStr(s) == normalizeStr(appName)) return ""
     }
     return s
 }
@@ -199,7 +208,12 @@ private fun extractVoiceHints(text: String, base: CarVoiceHints = CarVoiceHints(
     var yearStart = base.releaseYearStart
     var yearEnd = base.releaseYearEnd
     if (yearStart == null) {
-        DECADE_CUE.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { d ->
+        DECADE_CUE.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { raw ->
+            val d = when {
+                raw >= 1000 -> raw
+                raw >= 50 -> 1900 + raw
+                else -> 2000 + raw
+            }
             yearStart = d
             yearEnd = d + 9
         } ?: QUALIFIED_YEAR_CUE.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { y ->
@@ -228,7 +242,9 @@ private fun looksLikeExplicitAlbumCue(text: String): Boolean {
         ALBUM_PREFIX.matches(clean) ||
         SORT_ALBUM_BY.matches(clean) ||
         POSSESSIVE_SORT_ALBUM.matches(clean) ||
-        YEAR_ALBUM_BY.matches(clean)
+        YEAR_ALBUM_BY.matches(clean) ||
+        BARE_SORT_ALBUM.matches(clean) ||
+        BARE_YEAR_ALBUM.matches(clean)
 }
 
 private fun parseExplicitSpokenRequest(raw: String, hints: CarVoiceHints): CarVoiceRequest? {
@@ -259,6 +275,14 @@ private fun parseExplicitSpokenRequest(raw: String, hints: CarVoiceHints): CarVo
         val year = m.groupValues[1].toIntOrNull()
         val artist = m.groupValues[2].trim()
         return CarVoiceRequest.Album("", artist, h.copy(releaseYearStart = year, releaseYearEnd = year))
+    }
+    BARE_SORT_ALBUM.matchEntire(text)?.let { m ->
+        val sort = sortFromCueWord(m.groupValues[1])
+        return CarVoiceRequest.Album("", null, h.copy(sortOrder = sort))
+    }
+    BARE_YEAR_ALBUM.matchEntire(text)?.let { m ->
+        val year = m.groupValues[1].toIntOrNull()
+        return CarVoiceRequest.Album("", null, h.copy(releaseYearStart = year, releaseYearEnd = year))
     }
 
     ALBUM_PREFIX_BY.matchEntire(text)?.let { m ->
@@ -330,6 +354,7 @@ private fun buildCarVoiceRequest(
     genre: String?,
     userQuery: String?,
     baseHints: CarVoiceHints,
+    appName: String = "Parachord",
 ): CarVoiceRequest {
     val q = query?.trim().orEmpty()
     val a = artist?.trim()?.ifEmpty { null }
@@ -337,7 +362,7 @@ private fun buildCarVoiceRequest(
     val t = title?.trim()?.ifEmpty { null }
     val pl = playlist?.trim()?.ifEmpty { null }
     val g = genre?.trim()?.ifEmpty { null } ?: baseHints.genre
-    val strippedUserQuery = userQuery?.let(::stripVoiceInvocation)?.ifBlank { null }
+    val strippedUserQuery = userQuery?.let { stripVoiceInvocation(it, appName) }?.ifBlank { null }
 
     val hintSource = listOfNotNull(strippedUserQuery, q.ifEmpty { null }).joinToString(" ")
     val hints = extractVoiceHints(
@@ -353,10 +378,10 @@ private fun buildCarVoiceRequest(
         parseExplicitSpokenRequest(strippedUserQuery, hints)?.let { parsed ->
             val keepStructuredPlaylist = focus == CAR_VOICE_FOCUS_PLAYLIST && parsed is CarVoiceRequest.Playlist && pl != null
             val keepStructuredAlbum = focus == CAR_VOICE_FOCUS_ALBUM && parsed is CarVoiceRequest.Album && parsed.title.isNotBlank() && al != null
-            if (!keepStructuredPlaylist && !keepStructuredAlbum) return parsed
+            if (!keepStructuredPlaylist && !keepStructuredAlbum) return withArtistFallback(parsed, a)
         }
     } else if (q.isNotEmpty() && focus != CAR_VOICE_FOCUS_PLAYLIST && focus != CAR_VOICE_FOCUS_ALBUM) {
-        parseExplicitSpokenRequest(q, hints)?.let { return it }
+        parseExplicitSpokenRequest(q, hints)?.let { return withArtistFallback(it, a) }
     }
 
     // Step 2: exact focus.
@@ -397,12 +422,28 @@ private fun buildCarVoiceRequest(
             CarVoiceRequest.Resume
         }
     }
+    if (appName.isNotBlank() &&
+        (normalizeStr(effectiveQ) == normalizeStr(appName) ||
+            stripVoiceInvocation(effectiveQ, appName).isEmpty()) &&
+        hints.reference == VoiceReference.NONE
+    ) {
+        return CarVoiceRequest.Resume
+    }
     val cleanedQ = LIBRARY_CLAUSE.replace(effectiveQ, "").trim().ifEmpty { effectiveQ }
     parseExplicitSpokenRequest(effectiveQ, hints)?.let { return it }
     BY_SPLIT.matchEntire(cleanedQ)?.let { m ->
         return CarVoiceRequest.Track(m.groupValues[1].trim(), m.groupValues[2].trim(), effectiveQ, explicitSong = false, hints = hints)
     }
     return CarVoiceRequest.Words(cleanedQ, hints)
+}
+
+private fun withArtistFallback(parsed: CarVoiceRequest, artist: String?): CarVoiceRequest {
+    if (artist.isNullOrBlank()) return parsed
+    return when (parsed) {
+        is CarVoiceRequest.Album -> if (parsed.artist.isNullOrBlank()) parsed.copy(artist = artist) else parsed
+        is CarVoiceRequest.Track -> if (parsed.artist.isNullOrBlank()) parsed.copy(artist = artist) else parsed
+        else -> parsed
+    }
 }
 
 private val KNOWN_FOCUSES = setOf(
@@ -483,19 +524,29 @@ fun siriVoiceRequest(
         SiriMediaKind.PLAYLIST -> CarVoiceRequest.Playlist(n, hints)
         SiriMediaKind.ARTIST -> CarVoiceRequest.Artist(a ?: n, hints)
         SiriMediaKind.ALBUM -> CarVoiceRequest.Album(n, a, hints)
-        SiriMediaKind.SONG -> CarVoiceRequest.Track(
-            title = n,
-            artist = a,
-            query = if (a == null) n else null,
-            explicitSong = a != null && !looksLikeExplicitAlbumCue(n),
-            albumHint = al,
-            hints = hints,
-        )
+        SiriMediaKind.SONG -> {
+            if (looksLikeExplicitAlbumCue(n)) {
+                parseExplicitSpokenRequest(n, hints)?.let { return withArtistFallback(it, a) }
+            }
+            CarVoiceRequest.Track(
+                title = n,
+                artist = a,
+                query = if (a == null) n else null,
+                explicitSong = a != null && !looksLikeExplicitAlbumCue(n),
+                albumHint = al,
+                hints = hints,
+            )
+        }
         SiriMediaKind.GENRE -> CarVoiceRequest.Genre(g ?: m ?: n, query = n, hints = hints)
         SiriMediaKind.UNKNOWN -> when {
-            a != null -> CarVoiceRequest.Track(n, a, albumHint = al, explicitSong = false, hints = hints)
+            a != null -> {
+                if (looksLikeExplicitAlbumCue(n)) {
+                    parseExplicitSpokenRequest(n, hints)?.let { return withArtistFallback(it, a) }
+                }
+                CarVoiceRequest.Track(n, a, albumHint = al, explicitSong = false, hints = hints)
+            }
             normalizeStr(n) == normalizeStr(appName) -> CarVoiceRequest.Resume
-            else -> buildCarVoiceRequest(n, null, null, al, null, null, g, null, hints)
+            else -> buildCarVoiceRequest(n, null, null, al, null, null, g, null, hints, appName = appName)
         }
     }
 }
@@ -531,6 +582,8 @@ data class CarVoiceMatch(
     val fallback: CarVoiceMatch? = null,
     /** Track seeds for [CarVoiceKind.TRACKS] vibe/genre queues from Shuffleupagus. */
     val tracks: List<CarVoiceTrackSeed> = emptyList(),
+    /** When true, prefer tracks from the user's collection before streaming catalog. */
+    val preferLibrary: Boolean = false,
 )
 
 private val matchJson = Json { ignoreUnknownKeys = true }
@@ -671,7 +724,7 @@ class CarVoice(
         val albums: List<AlbumSearchResult>,
     )
 
-    private data class CollectionAlbum(val title: String, val artist: String)
+    private data class CollectionAlbum(val title: String, val artist: String, val year: Int? = null)
 
     /** Runs track and album search concurrently; throws [NotReadyException] only when no usable answer arrived. */
     private suspend fun searchBothBounded(query: String, limit: Int): DualSearchResult = coroutineScope {
@@ -712,11 +765,20 @@ class CarVoice(
 
     private suspend fun collectionAlbums(): List<CollectionAlbum> {
         val all = boundedOrNull(topSongsWaitMs) { songs() }.orEmpty()
-        return all.mapNotNull { t ->
-            val albumTitle = t.album?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (t.artist.isBlank()) return@mapNotNull null
-            CollectionAlbum(albumTitle, t.artist)
-        }.distinctBy { normalizeStr(it.title) + "\u0000" + normalizeStr(it.artist) }
+        val byKey = linkedMapOf<String, CollectionAlbum>()
+        for (t in all) {
+            val albumTitle = t.album?.takeIf { it.isNotBlank() } ?: continue
+            if (t.artist.isBlank()) continue
+            val key = normalizeStr(albumTitle) + "\u0000" + normalizeStr(t.artist)
+            val existing = byKey[key]
+            val trackYear = t.year?.takeIf { it > 0 }
+            if (existing == null) {
+                byKey[key] = CollectionAlbum(albumTitle, t.artist, trackYear)
+            } else if (existing.year == null && trackYear != null) {
+                byKey[key] = existing.copy(year = trackYear)
+            }
+        }
+        return byKey.values.toList()
     }
 
     /** A hit, a miss, or not ready. */
@@ -757,8 +819,8 @@ class CarVoice(
     @Throws(Throwable::class)
     suspend fun play(match: CarVoiceMatch): CarPlayRequest? {
         val own = when (match.kind) {
-            CarVoiceKind.ARTIST -> artist(match.title)
-            CarVoiceKind.ALBUM -> albumQueue(match.title, match.artist.orEmpty())
+            CarVoiceKind.ARTIST -> artist(match.title, preferLibrary = match.preferLibrary)
+            CarVoiceKind.ALBUM -> albumQueue(match.title, match.artist.orEmpty(), preferLibrary = match.preferLibrary)
             CarVoiceKind.SONG -> CarPlayRequest(listOf(songTrack(match)), 0, null)
             CarVoiceKind.PLAYLIST -> match.playlistId?.let { id -> boundedOrNull(topSongsWaitMs) { playlistPlay(id) } }
             CarVoiceKind.TRACKS -> match.tracks.takeIf { it.isNotEmpty() }?.let { seeds ->
@@ -772,9 +834,17 @@ class CarVoice(
         return own ?: match.fallback?.let { play(it) }
     }
 
-    private suspend fun albumQueue(title: String, artist: String): CarPlayRequest? {
+    private suspend fun albumQueue(title: String, artist: String, preferLibrary: Boolean = false): CarPlayRequest? {
+        if (preferLibrary) {
+            collectionAlbumQueue(title, artist)?.let { return it }
+            return queueOf(boundedOrNull(albumWaitMs) { album(title, artist) })
+        }
         queueOf(boundedOrNull(albumWaitMs) { album(title, artist) })?.let { return it }
         // Offline / catalog miss fallback: build the album queue from matching collection songs.
+        return collectionAlbumQueue(title, artist)
+    }
+
+    private suspend fun collectionAlbumQueue(title: String, artist: String): CarPlayRequest? {
         val all = boundedOrNull(topSongsWaitMs) { songs() }.orEmpty()
         val matching = all.filter { t ->
             val tAlbum = t.album ?: return@filter false
@@ -837,6 +907,9 @@ class CarVoice(
                 val ar = currentTrack?.artist?.takeIf { it.isNotBlank() } ?: return null
                 CarVoiceRequest.Artist(ar, hints)
             } else request
+            is CarVoiceRequest.Words -> if (isBareCurrentTrackQuery(request.query) && currentTrack == null) {
+                null
+            } else request
             else -> request
         }
     }
@@ -862,7 +935,7 @@ class CarVoice(
         if (hints.sortOrder == VoiceSortOrder.NEWEST || hints.sortOrder == VoiceSortOrder.OLDEST || hints.releaseYearStart != null) {
             findAlbum("", name, hints)?.let { return it }
         }
-        return CarVoiceMatch(CarVoiceKind.ARTIST, name)
+        return CarVoiceMatch(CarVoiceKind.ARTIST, name, preferLibrary = hints.reference == VoiceReference.MY_LIBRARY)
     }
 
     private suspend fun findGenreFallback(name: String): CarVoiceMatch? {
@@ -885,34 +958,75 @@ class CarVoice(
     private fun queueOf(q: CatalogQueue?): CarPlayRequest? =
         q?.takeIf { it.tracks.isNotEmpty() }?.let { CarPlayRequest(it.tracks, 0, null, it.context) }
 
-    private suspend fun artist(name: String): CarPlayRequest? {
+    private suspend fun artist(name: String, preferLibrary: Boolean = false): CarPlayRequest? {
+        if (preferLibrary) {
+            collectionArtistQueue(name)?.let { return it }
+            return queueOf(boundedOrNull(topSongsWaitMs) { artistTopSongs(name) })
+        }
         queueOf(boundedOrNull(topSongsWaitMs) { artistTopSongs(name) })?.let { return it }
+        return collectionArtistQueue(name)
+    }
+
+    private suspend fun collectionArtistQueue(name: String): CarPlayRequest? {
         val all = boundedOrNull(topSongsWaitMs) { songs() }.orEmpty()
         val own = all.filter { voiceArtistsMatch(name, it.artist) }
         return own.takeIf { it.isNotEmpty() }?.let { CarPlayRequest(it, 0, null) }
     }
 
     private suspend fun findAlbum(title: String, artist: String?, hints: CarVoiceHints): CarVoiceMatch? {
+        val preferLibrary = hints.reference == VoiceReference.MY_LIBRARY
         // "latest / debut / 1997 album by Deafheaven"
         if (title.isBlank() && !artist.isNullOrBlank()) {
-            val catalog = if (hints.reference == VoiceReference.MY_LIBRARY) {
-                emptyList()
-            } else {
-                searchAlbumsBounded(artist, SEARCH_LIMIT)
+            val needsYear = hints.sortOrder == VoiceSortOrder.NEWEST ||
+                hints.sortOrder == VoiceSortOrder.OLDEST ||
+                hints.releaseYearStart != null
+            if (preferLibrary) {
+                val localMatching = collectionAlbums().filter { voiceArtistsMatch(artist, it.artist) }
+                if (localMatching.isNotEmpty()) {
+                    val localAsResults = localMatching.map {
+                        AlbumSearchResult(title = it.title, artist = it.artist, year = it.year)
+                    }
+                    val hasAnyYear = localMatching.any { it.year != null && it.year > 0 }
+                    if (!needsYear || hasAnyYear) {
+                        val localPicked = pickAlbumByHints(localAsResults, artist, hints)
+                            ?: if (!needsYear) localAsResults.firstOrNull() else null
+                        if (localPicked != null) {
+                            return CarVoiceMatch(
+                                CarVoiceKind.ALBUM,
+                                localPicked.title,
+                                artist = localPicked.artist,
+                                preferLibrary = true,
+                            )
+                        }
+                    }
+                }
+                val catalog = searchAlbumsBounded(artist, SEARCH_LIMIT)
+                if (localMatching.isNotEmpty()) {
+                    val localCatalog = catalog.filter { cat ->
+                        localMatching.any { loc ->
+                            voiceAlbumTitlesMatch(loc.title, cat.title) && voiceArtistsMatch(loc.artist, cat.artist)
+                        }
+                    }
+                    pickAlbumByHints(localCatalog, artist, hints)?.let { picked ->
+                        return CarVoiceMatch(CarVoiceKind.ALBUM, picked.title, artist = picked.artist, preferLibrary = true)
+                    }
+                }
+                return pickAlbumByHints(catalog, artist, hints)?.let { picked ->
+                    CarVoiceMatch(CarVoiceKind.ALBUM, picked.title, artist = picked.artist, preferLibrary = true)
+                }
             }
-            val picked = pickAlbumByHints(catalog, artist, hints)
-            if (picked != null) {
-                return CarVoiceMatch(CarVoiceKind.ALBUM, picked.title, artist = picked.artist)
+            val catalog = searchAlbumsBounded(artist, SEARCH_LIMIT)
+            return pickAlbumByHints(catalog, artist, hints)?.let { picked ->
+                CarVoiceMatch(CarVoiceKind.ALBUM, picked.title, artist = picked.artist)
             }
-            return null
         }
         if (title.isBlank()) return null
 
         val localAlbums = collectionAlbums()
-        if (hints.reference == VoiceReference.MY_LIBRARY) {
+        if (preferLibrary) {
             localAlbums.firstOrNull {
                 voiceAlbumTitlesMatch(title, it.title) && (artist == null || voiceArtistsMatch(artist, it.artist))
-            }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist) }
+            }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, preferLibrary = true) }
         }
 
         val query = listOfNotNull(artist, title).joinToString(" ")
@@ -921,7 +1035,7 @@ class CarVoice(
         } catch (e: NotReadyException) {
             localAlbums.firstOrNull {
                 voiceAlbumTitlesMatch(title, it.title) && (artist == null || voiceArtistsMatch(artist, it.artist))
-            }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist) }
+            }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, preferLibrary = preferLibrary) }
             throw e
         }
 
@@ -935,7 +1049,7 @@ class CarVoice(
             } else {
                 matchingAlbums.first()
             }
-            return CarVoiceMatch(CarVoiceKind.ALBUM, chosen.title, artist = chosen.artist)
+            return CarVoiceMatch(CarVoiceKind.ALBUM, chosen.title, artist = chosen.artist, preferLibrary = preferLibrary)
         }
 
         // Check album fields on returned tracks.
@@ -943,16 +1057,16 @@ class CarVoice(
             it.album != null &&
                 voiceAlbumTitlesMatch(title, it.album) &&
                 (artist == null || voiceArtistsMatch(artist, it.artist))
-        }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.album!!, artist = it.artist) }
+        }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.album!!, artist = it.artist, preferLibrary = preferLibrary) }
 
         // Check collection albums.
         localAlbums.firstOrNull {
             voiceAlbumTitlesMatch(title, it.title) && (artist == null || voiceArtistsMatch(artist, it.artist))
-        }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist) }
+        }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, preferLibrary = preferLibrary) }
 
         // Caller gave both title and artist explicitly; keep canonical request as a fallback.
         if (artist != null) {
-            return CarVoiceMatch(CarVoiceKind.ALBUM, title, artist = artist)
+            return CarVoiceMatch(CarVoiceKind.ALBUM, title, artist = artist, preferLibrary = preferLibrary)
         }
         return null
     }
@@ -988,7 +1102,7 @@ class CarVoice(
             if (!explicitSong && artist != null) {
                 collectionAlbums().firstOrNull {
                     voiceAlbumTitlesMatch(title, it.title) && voiceArtistsMatch(artist, it.artist)
-                }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist) }
+                }?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, preferLibrary = true) }
             }
         }
 
@@ -1042,13 +1156,14 @@ class CarVoice(
         val playlistName = carVoicePlaylistName(query)
         playlistName?.let { findPlaylist(it) }?.let { return it }
 
-        if (hints.reference == VoiceReference.MY_LIBRARY) {
+        val preferLibrary = hints.reference == VoiceReference.MY_LIBRARY
+        if (preferLibrary) {
             findPlaylist(query)?.let { return it }
             collectionAlbums().firstOrNull { voiceAlbumTitlesMatch(query, it.title) }
-                ?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist) }
+                ?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, preferLibrary = true) }
             val all = boundedOrNull(topSongsWaitMs) { songs() }.orEmpty()
             all.firstOrNull { voiceArtistsMatch(query, it.artist) }
-                ?.let { return CarVoiceMatch(CarVoiceKind.ARTIST, it.artist) }
+                ?.let { return CarVoiceMatch(CarVoiceKind.ARTIST, it.artist, preferLibrary = true) }
             all.firstOrNull { voiceNamesMatch(query, it.title) }
                 ?.let {
                     return CarVoiceMatch(
@@ -1075,17 +1190,17 @@ class CarVoice(
             // Exact / fuzzy artist.
             val titled = result.tracks.firstOrNull { voiceNamesMatch(query, it.title) }?.let { songMatch(it) }
             val albumFromCatalog = result.albums.firstOrNull { voiceAlbumTitlesMatch(query, it.title) }
-                ?.let { CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, fallback = titled) }
+                ?.let { CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, fallback = titled, preferLibrary = preferLibrary) }
             val albumFromTracks = result.tracks.firstOrNull { it.album != null && voiceAlbumTitlesMatch(query, it.album) }
-                ?.let { CarVoiceMatch(CarVoiceKind.ALBUM, it.album!!, artist = it.artist, fallback = titled) }
+                ?.let { CarVoiceMatch(CarVoiceKind.ALBUM, it.album!!, artist = it.artist, fallback = titled, preferLibrary = preferLibrary) }
             val ofAlbum = albumFromCatalog ?: albumFromTracks
 
             result.tracks.firstOrNull { voiceArtistsMatch(query, it.artist) }
                 ?.let { matchedTrack ->
-                    return CarVoiceMatch(CarVoiceKind.ARTIST, matchedTrack.artist, fallback = ofAlbum ?: titled ?: songMatch(matchedTrack))
+                    return CarVoiceMatch(CarVoiceKind.ARTIST, matchedTrack.artist, fallback = ofAlbum ?: titled ?: songMatch(matchedTrack), preferLibrary = preferLibrary)
                 }
             result.albums.firstOrNull { voiceArtistsMatch(query, it.artist) }
-                ?.let { return CarVoiceMatch(CarVoiceKind.ARTIST, it.artist, fallback = ofAlbum ?: titled) }
+                ?.let { return CarVoiceMatch(CarVoiceKind.ARTIST, it.artist, fallback = ofAlbum ?: titled, preferLibrary = preferLibrary) }
 
             (ofAlbum ?: titled)?.let { return it }
         }
@@ -1096,7 +1211,7 @@ class CarVoice(
 
         // Check collection albums before fuzzy tail.
         collectionAlbums().firstOrNull { voiceAlbumTitlesMatch(query, it.title) }
-            ?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist) }
+            ?.let { return CarVoiceMatch(CarVoiceKind.ALBUM, it.title, artist = it.artist, preferLibrary = preferLibrary) }
 
         if (!allowFuzzyTail) return null
 
@@ -1112,7 +1227,7 @@ class CarVoice(
 
         return when {
             bestAlbum != null && (bestTrack == null || bestAlbum.second > bestTrack.second) ->
-                CarVoiceMatch(CarVoiceKind.ALBUM, bestAlbum.first.title, artist = bestAlbum.first.artist)
+                CarVoiceMatch(CarVoiceKind.ALBUM, bestAlbum.first.title, artist = bestAlbum.first.artist, preferLibrary = preferLibrary)
             bestTrack != null -> songMatch(bestTrack.first)
             else -> null
         }
@@ -1147,7 +1262,7 @@ class CarVoice(
             }
             "artist" -> {
                 val ar = (interpreted.artist ?: interpreted.title)?.takeIf { it.isNotBlank() } ?: return null
-                CarVoiceMatch(CarVoiceKind.ARTIST, ar)
+                CarVoiceMatch(CarVoiceKind.ARTIST, ar, preferLibrary = hints.reference == VoiceReference.MY_LIBRARY)
             }
             "playlist" -> {
                 val pl = (interpreted.playlist ?: interpreted.title)?.takeIf { it.isNotBlank() } ?: return null

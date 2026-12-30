@@ -929,6 +929,7 @@ class PlaybackService : MediaLibraryService() {
                 "Voice payload: query=$query focus=$focus artist=$artist album=$album title=$title playlist=$playlist genre=$genre user_query=$userQuery -> $request",
             )
         }
+        val requestLabel = if (appConfig.isDebug) request.toString() else request::class.simpleName
         // Start-up (the controller, the plug-in host) has its own cap, outside the
         // search's clock: a cold car is "not ready", never "not found".
         val plan = kotlinx.coroutines.withTimeoutOrNull(com.parachord.shared.car.CAR_VOICE_START_WAIT_MS) {
@@ -937,7 +938,7 @@ class PlaybackService : MediaLibraryService() {
                 if (it == com.parachord.shared.car.CarVoicePlan.SEARCH) pluginManager.ensureInitialized()
             }
         } ?: run {
-            Log.w(TAG, "Voice: app not ready for $request")
+            Log.w(TAG, "Voice: app not ready for $requestLabel")
             return VoiceOutcome.NotReady
         }
         return try {
@@ -954,10 +955,13 @@ class PlaybackService : MediaLibraryService() {
                         com.parachord.shared.car.CarVoiceAnswer.NotReady -> VoiceOutcome.NotReady
                     }
                 }
-            }.also { Log.d(TAG, "Voice: $request -> $it") }
+            }.also { outcome ->
+                val outcomeLabel = if (appConfig.isDebug) outcome.toString() else outcome::class.simpleName
+                Log.d(TAG, "Voice: $requestLabel -> $outcomeLabel")
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e(TAG, "Voice: lookup failed for $request", e)
+            Log.e(TAG, "Voice: lookup failed for $requestLabel", e)
             VoiceOutcome.NotReady
         }
     }

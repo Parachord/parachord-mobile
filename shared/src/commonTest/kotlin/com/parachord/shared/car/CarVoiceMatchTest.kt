@@ -265,4 +265,25 @@ class CarVoiceMatchTest {
         assertEquals("voice", play.context?.type)
         assertEquals("90s jazz", play.context?.name)
     }
+
+    @Test
+    fun `preferLibrary survives match serialization round trip`() {
+        val artistMatch = CarVoiceMatch(CarVoiceKind.ARTIST, "Radiohead", preferLibrary = true)
+        val albumMatch = CarVoiceMatch(CarVoiceKind.ALBUM, "Kid A", artist = "Radiohead", preferLibrary = true)
+        assertEquals(artistMatch, carVoiceMatchOrNull(carVoiceMatchId(artistMatch)))
+        assertEquals(albumMatch, carVoiceMatchOrNull(carVoiceMatchId(albumMatch)))
+        assertEquals(true, carVoiceMatchOrNull(carVoiceMatchId(albumMatch))?.preferLibrary)
+    }
+
+    @Test
+    fun `siri parses explicit album and sort phrases even when artist is set`() {
+        assertEquals(
+            CarVoiceRequest.Album("Master of Puppets", "Metallica"),
+            siri("the album Master of Puppets", artist = "Metallica", kind = SiriMediaKind.SONG),
+        )
+        assertEquals(
+            CarVoiceRequest.Album("", "Deafheaven", CarVoiceHints(sortOrder = VoiceSortOrder.NEWEST)),
+            siri("the latest album", artist = "Deafheaven", kind = SiriMediaKind.UNKNOWN),
+        )
+    }
 }

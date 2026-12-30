@@ -3,6 +3,7 @@ package com.parachord.shared.car
 import com.parachord.shared.ai.ActiveAiProvider
 import com.parachord.shared.ai.ChatMessage
 import com.parachord.shared.ai.ChatRole
+import com.parachord.shared.ai.ResolvedAiProvider
 import com.parachord.shared.platform.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,8 +35,15 @@ data class CarVoiceIntentResult(
 
 /** Smart-trigger rules deciding when to call Shuffleupagus before deterministic search. */
 object CarVoiceAiIntent {
+    private val STRUCTURAL_CUES = Regex(
+        """\b(?:title\s+track|the\s+whole|full\s+album|best\s+of)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val SOMETHING_PHRASE = Regex("""\bsomething\s+(\S+)""", RegexOption.IGNORE_CASE)
+
     private val NATURAL_LANGUAGE_CUES = Regex(
-        """\b(?:something|music\s+(?:for|like)|songs?\s+(?:for|like)|similar\s+to|more\s+like|vibe|vibes|mood|chill|upbeat|workout|relaxing|mellow|energetic|focus|study|party|sad|happy|calm|ambient|title\s+track|the\s+whole|full\s+album|best\s+of|(?:19)?[5-9]0s|(?:20)?[0-2]0s)\b""",
+        """\b(?:(?:chill|sad|happy|party|mood|focus|study|calm|ambient|mellow|workout|relaxing|upbeat|energetic|vibes?)\s+(?:music|songs?|tracks?|vibes?|beats?|mix|playlist|tunes)|(?:music|songs?|tracks?)\s+(?:for|to|like)|similar\s+to|more\s+like|like\s+this|(?:best|top)\s+of|title\s+track|the\s+whole|full\s+album|(?:19)?[5-9]0s|(?:20)?[0-2]0s)\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -48,7 +56,7 @@ object CarVoiceAiIntent {
         CarVoiceRequest.Resume -> false
         is CarVoiceRequest.Genre -> true
         is CarVoiceRequest.Playlist -> false
-        is CarVoiceRequest.Artist -> hasCurationHints(request.hints) || hasNaturalCue(request.hints.rawUtterance)
+        is CarVoiceRequest.Artist -> hasCurationHints(request.hints) || hasStructuralCue(request.hints.rawUtterance)
         is CarVoiceRequest.Album -> {
             // Deterministic "latest/oldest/year album by X" tries catalog years first.
             if (request.title.isBlank() && !request.artist.isNullOrBlank() &&
@@ -60,10 +68,10 @@ object CarVoiceAiIntent {
             } else {
                 hasCurationHints(request.hints) ||
                     (request.title.isBlank() && request.artist.isNullOrBlank() && request.hints.releaseYearStart != null) ||
-                    hasNaturalCue(request.hints.rawUtterance)
+                    hasStructuralCue(request.hints.rawUtterance)
             }
         }
-        is CarVoiceRequest.Track -> hasCurationHints(request.hints) || hasNaturalCue(request.hints.rawUtterance)
+        is CarVoiceRequest.Track -> hasCurationHints(request.hints) || hasStructuralCue(request.hints.rawUtterance)
         is CarVoiceRequest.Words -> {
             if (request.query.isNotBlank() && carVoicePlaylistName(request.query) != null) {
                 false
@@ -83,8 +91,14 @@ object CarVoiceAiIntent {
             hints.sortOrder == VoiceSortOrder.TRENDING ||
             !hints.mood.isNullOrBlank()
 
-    private fun hasNaturalCue(text: String?): Boolean =
-        !text.isNullOrBlank() && NATURAL_LANGUAGE_CUES.containsMatchIn(text)
+    private fun hasStructuralCue(text: String?): Boolean =
+        !text.isNullOrBlank() && STRUCTURAL_CUES.containsMatchIn(text)
+
+    private fun hasNaturalCue(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        if (NATURAL_LANGUAGE_CUES.containsMatchIn(text)) return true
+        return SOMETHING_PHRASE.findAll(text).any { !it.groupValues[1].equals("by", ignoreCase = true) }
+    }
 }
 
 /**
@@ -92,17 +106,27 @@ object CarVoiceAiIntent {
  * JSON-only prompt carrying the full [CarVoiceHints] and current track context.
  */
 class CarVoiceIntentInterpreter(
-    private val activeAiProvider: ActiveAiProvider,
+    private val resolveProvider: suspend () -> ResolvedAiProvider?,
     private val isEnabled: suspend () -> Boolean,
     private val timeoutMs: Long = CAR_VOICE_AI_WAIT_MS,
 ) {
+    constructor(
+        activeAiProvider: ActiveAiProvider,
+        isEnabled: suspend () -> Boolean,
+        timeoutMs: Long = CAR_VOICE_AI_WAIT_MS,
+    ) : this(
+        resolveProvider = activeAiProvider::resolve,
+        isEnabled = isEnabled,
+        timeoutMs = timeoutMs,
+    )
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     suspend fun interpret(input: CarVoiceIntentInput): CarVoiceIntentResult? {
         if (!isEnabled()) return null
         return try {
             withTimeoutOrNull(timeoutMs) {
-                val active = activeAiProvider.resolve() ?: return@withTimeoutOrNull null
+                val active = resolveProvider() ?: return@withTimeoutOrNull null
                 val prompt = buildVoiceIntentPrompt(input)
                 val messages = buildList {
                     add(ChatMessage(role = ChatRole.SYSTEM, content = SYSTEM_PROMPT))

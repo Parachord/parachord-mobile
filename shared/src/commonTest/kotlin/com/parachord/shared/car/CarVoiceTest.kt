@@ -477,4 +477,123 @@ class CarVoiceTest {
             carVoicePlan(CarVoiceRequest.Words("", CarVoiceHints(reference = VoiceReference.MY_LIBRARY)), hasCurrentTrack = true),
         )
     }
+
+    @Test
+    fun `invocation naming only the app resumes`() {
+        assertEquals("", stripVoiceInvocation("Hey Google, play Parachord"))
+        assertEquals("", stripVoiceInvocation("play Parachord"))
+        assertEquals(
+            CarVoiceRequest.Resume,
+            carVoiceRequest(
+                query = "",
+                focus = null,
+                artist = null,
+                album = null,
+                title = null,
+                userQuery = "Hey Google, play Parachord",
+            ),
+        )
+        assertEquals(
+            CarVoiceRequest.Resume,
+            carVoiceRequest(
+                query = "play Parachord",
+                focus = null,
+                artist = null,
+                album = null,
+                title = null,
+            ),
+        )
+    }
+
+    @Test
+    fun `my library newest album uses collection years when present and falls back to catalog years`() = runTest {
+        var catalogCalls = 0
+        val datedLibrary = listOf(
+            Track(id = "1", title = "A", artist = "Deafheaven", album = "Roads to Judah", year = 2011),
+            Track(id = "2", title = "B", artist = "Deafheaven", album = "Sunbather", year = 2013),
+        )
+        val localVoice = CarVoice(
+            search = { _, _ -> emptyList() },
+            artistTopSongs = { null },
+            album = { _, _ -> null },
+            songs = { datedLibrary },
+            playlists = { emptyList() },
+            playlistPlay = { null },
+            searchAlbums = { _, _ ->
+                catalogCalls++
+                listOf(com.parachord.shared.metadata.AlbumSearchResult("Lonely People with Power", "Deafheaven", year = 2025))
+            },
+        )
+        val req = CarVoiceRequest.Album("", "Deafheaven", CarVoiceHints(sortOrder = VoiceSortOrder.NEWEST, reference = VoiceReference.MY_LIBRARY))
+        val localMatch = (localVoice.match(req) as CarVoiceMatchAnswer.Found).match
+        assertEquals("Sunbather", localMatch.title)
+        assertEquals(true, localMatch.preferLibrary)
+        assertEquals(0, catalogCalls)
+
+        val undatedLibrary = listOf(
+            Track(id = "1", title = "A", artist = "Deafheaven", album = "Roads to Judah"),
+            Track(id = "2", title = "B", artist = "Deafheaven", album = "Sunbather"),
+        )
+        val catalogAssistVoice = CarVoice(
+            search = { _, _ -> emptyList() },
+            artistTopSongs = { null },
+            album = { _, _ -> null },
+            songs = { undatedLibrary },
+            playlists = { emptyList() },
+            playlistPlay = { null },
+            searchAlbums = { _, _ ->
+                catalogCalls++
+                listOf(
+                    com.parachord.shared.metadata.AlbumSearchResult("Lonely People with Power", "Deafheaven", year = 2025),
+                    com.parachord.shared.metadata.AlbumSearchResult("Sunbather", "Deafheaven", year = 2013),
+                    com.parachord.shared.metadata.AlbumSearchResult("Roads to Judah", "Deafheaven", year = 2011),
+                )
+            },
+        )
+        val assistedMatch = (catalogAssistVoice.match(req) as CarVoiceMatchAnswer.Found).match
+        assertEquals("Sunbather", assistedMatch.title)
+        assertEquals(true, assistedMatch.preferLibrary)
+        assertEquals(1, catalogCalls)
+    }
+
+    @Test
+    fun `my library prefers collection tracks over streaming catalog for artist and album`() = runTest {
+        val localTracks = listOf(
+            Track(id = "l1", title = "Local One", artist = "Radiohead", album = "Kid A", discNumber = 1, trackNumber = 1),
+            Track(id = "l2", title = "Local Two", artist = "Radiohead", album = "Kid A", discNumber = 1, trackNumber = 2),
+        )
+        val v = CarVoice(
+            search = { _, _ -> listOf(TrackSearchResult("Stream Song", "Radiohead", album = "Kid A")) },
+            artistTopSongs = { queue("Stream Top") },
+            album = { _, _ -> queue("Stream Track") },
+            songs = { localTracks },
+            playlists = { emptyList() },
+            playlistPlay = { null },
+        )
+        val artistPlay = v.play(CarVoiceRequest.Artist("Radiohead", CarVoiceHints(reference = VoiceReference.MY_LIBRARY)))
+        assertEquals(listOf("Local One", "Local Two"), artistPlay?.tracks?.map { it.title })
+
+        val albumPlay = v.play(CarVoiceRequest.Album("Kid A", "Radiohead", CarVoiceHints(reference = VoiceReference.MY_LIBRARY)))
+        assertEquals(listOf("Local One", "Local Two"), albumPlay?.tracks?.map { it.title })
+    }
+
+    @Test
+    fun `two digit decades extract release year ranges without false positives`() {
+        val jazz = carVoiceRequest("90s jazz", null, null, null, null) as CarVoiceRequest.Words
+        assertEquals(1990, jazz.hints.releaseYearStart)
+        assertEquals(1999, jazz.hints.releaseYearEnd)
+
+        val rock = carVoiceRequest("80s rock", null, null, null, null) as CarVoiceRequest.Words
+        assertEquals(1980, rock.hints.releaseYearStart)
+        assertEquals(1989, rock.hints.releaseYearEnd)
+
+        val pop = carVoiceRequest("00s pop", null, null, null, null) as CarVoiceRequest.Words
+        assertEquals(2000, pop.hints.releaseYearStart)
+        assertEquals(2009, pop.hints.releaseYearEnd)
+
+        val fiveHundreds = carVoiceRequest("500s chant", null, null, null, null) as CarVoiceRequest.Words
+        assertNull(fiveHundreds.hints.releaseYearStart)
+        val oneHundreds = carVoiceRequest("100s hits", null, null, null, null) as CarVoiceRequest.Words
+        assertNull(oneHundreds.hints.releaseYearStart)
+    }
 }

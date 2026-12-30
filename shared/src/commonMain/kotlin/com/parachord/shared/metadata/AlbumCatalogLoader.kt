@@ -1,6 +1,7 @@
 package com.parachord.shared.metadata
 
 import com.parachord.shared.platform.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -119,8 +120,20 @@ class AlbumCatalogLoader(
         if (all.isEmpty()) return@coroutineScope emptyList()
         val orderedIds = AlbumCatalog.orderCatalogResolvers(
             all.map { it.first },
-            activeIds = runCatching { activeResolverIds() }.getOrDefault(emptyList()),
-            order = runCatching { resolverOrder() }.getOrDefault(emptyList()),
+            activeIds = try {
+                activeResolverIds()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            },
+            order = try {
+                resolverOrder()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            },
         )
         val perResolver = orderedIds.map { resolverId ->
             async {
