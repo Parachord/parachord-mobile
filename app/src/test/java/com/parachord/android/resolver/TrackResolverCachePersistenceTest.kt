@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -21,6 +22,7 @@ import org.junit.Test
  */
 class TrackResolverCachePersistenceTest {
 
+    @Volatile
     private var disk: String? = null
 
     private val library = mockk<com.parachord.android.data.repository.LibraryRepository>(relaxed = true)
@@ -69,7 +71,16 @@ class TrackResolverCachePersistenceTest {
         val other = ResolvedSource(url = "spotify:track:x", sourceType = "spotify", resolver = "spotify", matchedTitle = "Worth Your Wild", matchedArtist = "Russell Dickerson", confidence = 1.0)
         first.putSources("Clover", "Tundra 212", listOf(local, other))
         first.putSources("Alive", "Tundra 212", listOf(local))
-        repeat(50) { if (disk?.contains("alive") != true) kotlinx.coroutines.delay(20) }
+        var saved = false
+        for (i in 0 until 50) {
+            val snapshot = disk
+            if (snapshot?.contains("clover|tundra 212") == true && snapshot.contains("alive|tundra 212")) {
+                saved = true
+                break
+            }
+            kotlinx.coroutines.delay(20)
+        }
+        assertTrue("Expected both clover and alive to be persisted before restart", saved)
 
         val second = cache(wrongSongsDropped = false)
         second.awaitLoaded()
