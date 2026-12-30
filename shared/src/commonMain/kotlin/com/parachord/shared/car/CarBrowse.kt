@@ -1412,8 +1412,9 @@ class CarBrowse(
     private fun homeItem(
         tile: com.parachord.shared.home.JumpTile,
         art: com.parachord.shared.home.JumpTileArt,
+        notifyShown: Boolean = false,
     ): CarItem {
-        if (art.isEmpty) home?.tileShown(tile, art)
+        if (notifyShown && art.isEmpty) home?.tileShown(tile, art)
         val kind = when (tile) {
             is com.parachord.shared.home.JumpTile.Playlist,
             is com.parachord.shared.home.JumpTile.UnsavedPlaylist -> CarItemKind.PLAYLIST
@@ -1438,7 +1439,7 @@ class CarBrowse(
         )
         return rows.jump.map { tile ->
             val key = com.parachord.shared.home.jumpTileKey(tile)
-            homeItem(tile, artByKey[key] ?: com.parachord.shared.home.JumpTileArt())
+            homeItem(tile, artByKey[key] ?: com.parachord.shared.home.JumpTileArt(), notifyShown = true)
         }
     }
 

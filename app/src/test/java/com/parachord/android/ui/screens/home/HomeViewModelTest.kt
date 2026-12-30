@@ -18,9 +18,11 @@ import com.parachord.shared.home.HomeRecsLoad
 import com.parachord.shared.home.HomeSources
 import com.parachord.shared.home.JumpTile
 import com.parachord.shared.home.JumpTileArt
+import com.parachord.shared.home.JumpTileArtLookup
 import com.parachord.shared.home.RecentContext
 import com.parachord.shared.home.WEEKLY_JAM_CONTEXT
 import com.parachord.shared.home.jumpTileKey
+import com.parachord.shared.home.unsavedPlaylistArt
 import com.parachord.shared.metadata.ImageEnrichmentService
 import com.parachord.shared.model.ChartAlbum
 import com.parachord.shared.model.Playlist
@@ -116,21 +118,37 @@ class HomeViewModelTest {
         val library = mockk<LibraryRepository>(relaxed = true)
         every { library.getAllTracks() } returns flowOf(emptyList())
         every { library.getAllPlaylists() } returns flowOf(emptyList())
+        val images = mockk<ImageEnrichmentService>(relaxed = true)
+        val metadata = mockk<MetadataService>(relaxed = true)
         return HomeViewModel(
             sources = sources,
             settingsStore = settings,
             repository = library,
             playbackController = controller,
-            catalogQueues = CatalogQueues(mockk<MetadataService>(relaxed = true), collectionSongs = { emptyList() }),
+            catalogQueues = CatalogQueues(metadata, collectionSongs = { emptyList() }),
             carBrowse = carBrowse,
             providerPlaylistResolver = playlistResolver,
             announcementsRepository = mockk<AnnouncementsRepository>(relaxed = true),
-            imageEnrichmentService = mockk<ImageEnrichmentService>(relaxed = true),
+            imageEnrichmentService = images,
             recommendationsRepository = mockk<RecommendationsRepository>(relaxed = true),
             collectionRepository = mockk(relaxed = true),
             weeklyPlaylistsRepository = weeklyPlaylists,
             queueManager = mockk(relaxed = true),
-            metadataService = mockk(relaxed = true),
+            artLookup = JumpTileArtLookup(
+                scope = kotlinx.coroutines.CoroutineScope(dispatcher),
+                unsavedArt = { context ->
+                    unsavedPlaylistArt(
+                        context,
+                        albumArt = { album, artist -> images.lookupAlbumArt(album, artist) },
+                        artistImage = { artist -> metadata.getArtistImage(artist) },
+                        weeklyTracks = { id ->
+                            com.parachord.shared.recommendations.weeklyTracksById(id) { weeklyPlaylists.loadPlaylistTracks(it) }
+                        },
+                        resolve = { url -> playlistResolver.resolve(url) },
+                    )
+                },
+                lookup = { album, artist -> images.lookupAlbumArt(album, artist) },
+            ),
         )
     }
 

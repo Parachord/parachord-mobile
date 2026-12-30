@@ -24,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -110,12 +109,14 @@ class RepositoryCarHome(
     /** Looks up a cover for a Jump back in album tile with none in Recent Loves. */
     lookupAlbumArt: (suspend (album: String, artist: String) -> String?)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /** Shared Jump back in art lookup (both phone and car Home share one instance per app). When null, falls back to [unsavedPlaylistArt]/[lookupAlbumArt]. */
+    tileArtLookup: JumpTileArtLookup? = null,
     private val nowMs: () -> Long = { com.parachord.shared.platform.currentTimeMillis() },
 ) : CarHomeSource {
 
     private var lastAskMs: Long? = null
     private var lastFeedsAskMs: Long? = null
-    private val tileArtLookup: JumpTileArtLookup? =
+    private val tileArtLookup: JumpTileArtLookup? = tileArtLookup ?:
         if (unsavedPlaylistArt != null || lookupAlbumArt != null) {
             JumpTileArtLookup(
                 scope = scope,
@@ -192,7 +193,11 @@ class RepositoryCarHome(
     }
 
     override val tileArtUpdates: Flow<Unit>
-        get() = tileArtLookup?.found?.drop(1)?.map { } ?: emptyFlow()
+        get() = tileArtLookup?.found?.map { found ->
+            found.entries.map { (key, art) ->
+                "$key|${art.imageUrl.orEmpty()}|${art.mosaic.firstOrNull().orEmpty()}"
+            }
+        }?.distinctUntilChanged()?.dropInitialEmpty() ?: emptyFlow()
 }
 
 /**
@@ -243,6 +248,6 @@ fun carHomeRefreshSignals(
         list.map { e -> "${e.key}|${e.lastPlayedAt}|${e.played.size}|${e.total}|${e.resumeKey.orEmpty()}" }
     }.distinctUntilChanged().dropInitialEmpty(),
     playlists.map { list ->
-        list.map { p -> "${p.id}|${p.name}|${p.artworkUrl.orEmpty()}|${p.tracksChangedAt ?: 0L}" }
+        list.map { p -> "${p.id}|${p.name}|${p.ownerName.orEmpty()}|${p.artworkUrl.orEmpty()}|${p.tracksChangedAt ?: 0L}" }
     }.distinctUntilChanged().dropInitialEmpty(),
 ).debounceCarSignals(debounceMs)

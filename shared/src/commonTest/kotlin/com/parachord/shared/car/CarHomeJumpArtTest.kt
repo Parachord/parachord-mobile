@@ -1,9 +1,11 @@
 package com.parachord.shared.car
 
+import com.parachord.shared.home.HistoryMix
 import com.parachord.shared.home.HomeFeed
 import com.parachord.shared.home.HomeQueues
 import com.parachord.shared.home.JumpTile
 import com.parachord.shared.home.JumpTileArt
+import com.parachord.shared.home.JumpTileArtLookup
 import com.parachord.shared.home.RecentContext
 import com.parachord.shared.home.WEEKLY_JAM_CONTEXT
 import com.parachord.shared.home.jumpTileKey
@@ -26,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -229,14 +232,191 @@ class CarHomeJumpArtTest {
     }
 
     @Test
-    fun `carHomeRefreshSignals notices tileArtUpdates — recentContexts — and playlists`() = runTest {
+    fun `CarBrowse item handles unknown keys — unsaved playlists — albums — mixes — and skips lookup`() = runTest {
+        val albumEntry = RecentContext(
+            key = "album:pinegrove|cardinal",
+            context = PlaybackContext(ALBUM_CONTEXT, "Cardinal", "Pinegrove"),
+            lastPlayedAt = now - 1_000L,
+            total = 8,
+            played = listOf("pinegrove|old friends"),
+            resumeKey = "pinegrove|aphasia",
+        )
+        val weeklyEntry = RecentContext(
+            key = "playlist-lb:wj-1",
+            context = PlaybackContext(WEEKLY_JAM_CONTEXT, "Weekly Jams", "wj-1"),
+            lastPlayedAt = now - 2_000L,
+            total = 20,
+            played = listOf("a|b"),
+            resumeKey = "c|d",
+        )
+        val mix = HistoryMix(
+            id = "m1", name = "m1", title = "Daily Mix", url = "https://example.com/m1",
+            resolverId = "listenbrainz", resolverName = "ListenBrainz",
+        )
+        val mixEntry = RecentContext(
+            key = "mix:m1",
+            context = PlaybackContext("mix", "Daily Mix", "m1"),
+            lastPlayedAt = now - 3_000L,
+            total = 10,
+            played = listOf("x|y"),
+            resumeKey = "z|w",
+        )
+        var albumCalls = 0
+        var unsavedCalls = 0
+        val home = RepositoryCarHome(
+            playlists = { emptyList() },
+            collectionTracks = { emptyList() },
+            mixesSnapshot = { HistoryMixesState(flat = listOf(mix)) },
+            loadMixes = {},
+            playing = { null },
+            recentContexts = { listOf(albumEntry, weeklyEntry, mixEntry) },
+            lookupAlbumArt = { _, _ -> albumCalls++; "https://art/unused.jpg" },
+            unsavedPlaylistArt = { unsavedCalls++; JumpTileArt(imageUrl = "https://art/unused-pl.jpg") },
+            queues = emptyQueues(),
+            scope = backgroundScope,
+            nowMs = { now },
+        )
+        val openBrowse = CarBrowse(
+            TestLibrarySource(),
+            home = home,
+            nowMs = { now },
+            homeTileTap = { CarHomeTileTap.OPEN },
+        )
+
+        assertNull(openBrowse.item(CarIds.jump("does-not-exist")))
+
+        val tiles = home.rows().jump
+        val albumId = CarIds.jump(jumpTileKey(tiles.single { it is JumpTile.Album }))
+        val albumItem = openBrowse.item(albumId)
+        assertNotNull(albumItem)
+        assertEquals(CarItemKind.RECOMMENDATION, albumItem.kind)
+        assertTrue(albumItem.isBrowsable && !albumItem.isPlayable)
+
+        val unsavedId = CarIds.jump(jumpTileKey(tiles.single { it is JumpTile.UnsavedPlaylist }))
+        val unsavedItem = openBrowse.item(unsavedId)
+        assertNotNull(unsavedItem)
+        assertEquals(CarItemKind.PLAYLIST, unsavedItem.kind)
+        assertTrue(unsavedItem.isPlayable && !unsavedItem.isBrowsable)
+
+        val mixId = CarIds.jump(jumpTileKey(tiles.single { it is JumpTile.Mix }))
+        val mixItem = openBrowse.item(mixId)
+        assertNotNull(mixItem)
+        assertTrue(mixItem.isPlayable && !mixItem.isBrowsable)
+
+        // item() is a pure getter and must not kick off async art lookups.
+        runCurrent()
+        assertEquals(0, albumCalls)
+        assertEquals(0, unsavedCalls)
+    }
+
+    @Test
+    fun `shared JumpTileArtLookup deduplicates lookups across phone and car Home`() = runTest {
+        val albumEntry = RecentContext(
+            key = "album:pinegrove|cardinal",
+            context = PlaybackContext(ALBUM_CONTEXT, "Cardinal", "Pinegrove"),
+            lastPlayedAt = now - 1_000L,
+            total = 8,
+            played = listOf("pinegrove|old friends"),
+            resumeKey = "pinegrove|aphasia",
+        )
+        var calls = 0
+        val sharedLookup = JumpTileArtLookup(
+            scope = backgroundScope,
+            unsavedArt = { JumpTileArt() },
+            lookup = { _, _ -> calls++; "https://art/shared.jpg" },
+        )
+        val home = RepositoryCarHome(
+            playlists = { emptyList() },
+            collectionTracks = { emptyList() },
+            mixesSnapshot = { HistoryMixesState() },
+            loadMixes = {},
+            playing = { null },
+            recentContexts = { listOf(albumEntry) },
+            tileArtLookup = sharedLookup,
+            queues = emptyQueues(),
+            scope = backgroundScope,
+            nowMs = { now },
+        )
+        val browse = CarBrowse(TestLibrarySource(), home = home, nowMs = { now })
+
+        // Simulate phone Home discovering the tile first.
+        val tile = home.rows().jump.single { it is JumpTile.Album }
+        sharedLookup.shown(tile, JumpTileArt())
+        runCurrent()
+        assertEquals(1, calls)
+
+        // Car Home gets the art immediately and makes no second lookup.
+        val carTile = browse.children(CarIds.HOME).single { it.title == "Cardinal" }
+        assertEquals("https://art/shared.jpg", carTile.artworkUrl)
+        runCurrent()
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `tileArtUpdates emits even if art landed before subscribing`() = runTest {
+        val albumEntry = RecentContext(
+            key = "album:pinegrove|cardinal",
+            context = PlaybackContext(ALBUM_CONTEXT, "Cardinal", "Pinegrove"),
+            lastPlayedAt = now - 1_000L,
+            total = 8,
+            played = listOf("pinegrove|old friends"),
+            resumeKey = "pinegrove|aphasia",
+        )
+        val home = RepositoryCarHome(
+            playlists = { emptyList() },
+            collectionTracks = { emptyList() },
+            mixesSnapshot = { HistoryMixesState() },
+            loadMixes = {},
+            playing = { null },
+            recentContexts = { listOf(albumEntry) },
+            lookupAlbumArt = { _, _ -> "https://art/fast.jpg" },
+            queues = emptyQueues(),
+            scope = backgroundScope,
+            nowMs = { now },
+        )
+        val browse = CarBrowse(TestLibrarySource(), home = home, nowMs = { now })
+
+        // Browse and let lookup complete BEFORE subscribing to tileArtUpdates.
+        browse.children(CarIds.HOME)
+        runCurrent()
+
+        var signals = 0
+        val job = backgroundScope.launch { home.tileArtUpdates.collect { signals++ } }
+        runCurrent()
+        assertEquals(1, signals)
+        job.cancel()
+    }
+
+    @Test
+    fun `carHomeRefreshSignals notices real tileArtUpdates — recentContexts — and playlists`() = runTest {
         val mixes = MutableStateFlow(HistoryMixesState())
         val fresh = MutableStateFlow(HomeFeed<FreshDrop>())
         val critical = MutableStateFlow(HomeFeed<CriticsPickAlbum>())
         val friends = MutableStateFlow<List<Friend>>(emptyList())
-        val tileArtUpdates = MutableStateFlow(0)
         val recentContexts = MutableStateFlow<List<RecentContext>>(emptyList())
         val playlists = MutableStateFlow<List<Playlist>>(emptyList())
+
+        val entry = RecentContext(
+            key = "album:pinegrove|cardinal",
+            context = PlaybackContext(ALBUM_CONTEXT, "Cardinal", "Pinegrove"),
+            lastPlayedAt = now,
+            total = 8,
+            played = listOf("pinegrove|old friends"),
+            resumeKey = "pinegrove|aphasia",
+        )
+        val home = RepositoryCarHome(
+            playlists = { playlists.value },
+            collectionTracks = { emptyList() },
+            mixesSnapshot = { mixes.value },
+            loadMixes = {},
+            playing = { null },
+            recentContexts = { recentContexts.value },
+            lookupAlbumArt = { _, _ -> "https://art/cardinal.jpg" },
+            queues = emptyQueues(),
+            scope = backgroundScope,
+            nowMs = { now },
+        )
+        val browse = CarBrowse(TestLibrarySource(), home = home, nowMs = { now })
 
         var signals = 0
         val job = backgroundScope.launch {
@@ -245,12 +425,7 @@ class CarHomeJumpArtTest {
                 freshDrops = fresh,
                 criticalDarlings = critical,
                 friends = friends,
-                tileArtUpdates = kotlinx.coroutines.flow.flow {
-                    var first = true
-                    tileArtUpdates.collect {
-                        if (first) first = false else emit(Unit)
-                    }
-                },
+                tileArtUpdates = browse.homeTileArtUpdates,
                 recentContexts = recentContexts,
                 playlists = playlists,
                 debounceMs = 0L,
@@ -261,30 +436,34 @@ class CarHomeJumpArtTest {
         runCurrent()
         assertEquals(0, signals)
 
-        tileArtUpdates.value = 1
+        recentContexts.value = listOf(entry)
         runCurrent()
         assertEquals(1, signals)
 
-        val entry = RecentContext(
-            key = "album:pinegrove|cardinal",
-            context = PlaybackContext(ALBUM_CONTEXT, "Cardinal", "Pinegrove"),
-            lastPlayedAt = now,
-            total = 8,
-            played = listOf("pinegrove|old friends"),
-            resumeKey = "pinegrove|aphasia",
-        )
-        recentContexts.value = listOf(entry)
+        // Browsing triggers the real RepositoryCarHome.tileArtUpdates signal.
+        browse.children(CarIds.HOME)
         runCurrent()
         assertEquals(2, signals)
 
-        val playlist = Playlist(id = "p1", name = "Mix", tracksChangedAt = 1L, artworkUrl = null)
+        val playlist = Playlist(id = "p1", name = "Mix", ownerName = "Alice", tracksChangedAt = 1L, artworkUrl = null, updatedAt = 10L)
         playlists.value = listOf(playlist)
         runCurrent()
         assertEquals(3, signals)
 
-        playlists.value = listOf(playlist.copy(artworkUrl = "file:/data/playlist_mosaics/p1.jpg?v=1"))
+        // Untracked updatedAt change alone must not trigger a refresh.
+        playlists.value = listOf(playlist.copy(updatedAt = 20L))
+        runCurrent()
+        assertEquals(3, signals)
+
+        // Owner change triggers a refresh (shown in subtitle when tracksChangedAt is null).
+        playlists.value = listOf(playlist.copy(ownerName = "Bob"))
         runCurrent()
         assertEquals(4, signals)
+
+        // Artwork change triggers a refresh.
+        playlists.value = listOf(playlist.copy(ownerName = "Bob", artworkUrl = "file:/data/playlist_mosaics/p1.jpg?v=1"))
+        runCurrent()
+        assertEquals(5, signals)
 
         assertFalse(carHomeParents.isEmpty())
         job.cancel()

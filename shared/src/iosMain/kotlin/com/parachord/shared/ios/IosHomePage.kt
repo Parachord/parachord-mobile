@@ -608,6 +608,7 @@ class IosHomeSession internal constructor(
     private val ctaClicked: (id: String) -> Unit,
     private val playlistArt: (String) -> String,
     private val today: () -> LocalDate,
+    tileArtLookup: JumpTileArtLookup? = null,
 ) {
     private companion object {
         const val TAG = "IosHomeSession"
@@ -620,7 +621,7 @@ class IosHomeSession internal constructor(
 
     private val session = HomeSession(sources, settings, scope)
 
-    private val tileArtLookup = JumpTileArtLookup(scope, unsavedPlaylistArt, lookupAlbumArt)
+    private val tileArtLookup = tileArtLookup ?: JumpTileArtLookup(scope, unsavedPlaylistArt, lookupAlbumArt)
     private val halfArtLookup = ShownAlbumArtLookup(scope, lookupAlbumArt)
     private val pickedStep = MutableStateFlow<String?>(null)
 
