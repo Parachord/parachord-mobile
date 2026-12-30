@@ -112,8 +112,9 @@ final class SettingsViewModel {
     var streamCacheEnabled = false
     var streamCacheMaxBytes: Int64 = PlaybackCacheLimitPreset.companion.DEFAULT.bytes
     var streamCacheUsage = ""
-    /// Settings → General → Offline Playback: precedence toggle + storage usage.
+    /// Settings → General → Offline Playback: precedence + Wi-Fi-only toggles + storage usage.
     var preferDownloadedOverPriority = true
+    var offlineWifiOnly = true
     var offlineStorageSummary = ""
     var hasOfflineDownloads = false
     /// Settings → CarPlay: what a Home or Recommendations tile does (`play` / `open`, shared `CarHomeTileTap`).
@@ -441,6 +442,10 @@ final class SettingsViewModel {
         subs.append(watcher.watch(flow: store.preferDownloadedOverPriorityFlow) { [weak self] v in
             if let b = v as? Bool { self?.preferDownloadedOverPriority = b }
             else if let kb = v as? KotlinBoolean { self?.preferDownloadedOverPriority = kb.boolValue }
+        })
+        subs.append(watcher.watch(flow: store.offlineWifiOnlyFlow) { [weak self] v in
+            if let b = v as? Bool { self?.offlineWifiOnly = b }
+            else if let kb = v as? KotlinBoolean { self?.offlineWifiOnly = kb.boolValue }
         })
         offlineStorageSummary = container.offlineManager.storageSummaryText()
         hasOfflineDownloads = container.offlineManager.hasOfflineDownloads()
@@ -815,6 +820,10 @@ final class SettingsViewModel {
     func setPreferDownloadedOverPriority(_ prefer: Bool) {
         preferDownloadedOverPriority = prefer
         Task { try? await container.offlineManager.setPreferDownloadedOverPriority(prefer: prefer) }
+    }
+    func setOfflineWifiOnly(_ wifiOnly: Bool) {
+        offlineWifiOnly = wifiOnly
+        Task { try? await container.offlineManager.setWifiOnly(wifiOnly: wifiOnly) }
     }
     func clearAllOfflineDownloads() { Task { try? await container.offlineManager.clearAllDownloads() } }
     func setCarHomeTileTap(_ key: String) {
@@ -2002,6 +2011,15 @@ private struct GeneralTab: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(OfflineCopy.shared.PREFER_DOWNLOADED_LABEL).font(.system(size: 15)).foregroundStyle(PC.fg1)
                 Text(OfflineCopy.shared.PREFER_DOWNLOADED_HINT)
+                    .font(.system(size: 12)).foregroundStyle(PC.fg3)
+            }
+        }
+        .tint(PC.accent)
+        .padding(.horizontal, 20).padding(.top, 4)
+        Toggle(isOn: Binding(get: { model.offlineWifiOnly }, set: { model.setOfflineWifiOnly($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(OfflineCopy.shared.WIFI_ONLY_LABEL).font(.system(size: 15)).foregroundStyle(PC.fg1)
+                Text(OfflineCopy.shared.WIFI_ONLY_HINT)
                     .font(.system(size: 12)).foregroundStyle(PC.fg3)
             }
         }

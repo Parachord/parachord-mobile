@@ -29,8 +29,7 @@
     "playbackTelemetry": true,
     "lovedTracks": true,
     "library": true,
-    "playlists": true,
-    "offline": true
+    "playlists": true
   },
   "loves": {
     "contract": 1,

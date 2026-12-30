@@ -125,6 +125,7 @@ class AndroidOfflineAudioIo(
             } catch (e: Throwable) {
                 call.cancel()
                 runCatching { if (tempFile.exists()) tempFile.delete() }
+                if (!isActive) throw kotlinx.coroutines.CancellationException("Download cancelled")
                 throw e
             } finally {
                 cancelHandle?.dispose()

@@ -289,6 +289,7 @@ class PlaylistDao(private val db: ParachordDb) {
     suspend fun delete(playlist: Playlist): Unit = withContext(Dispatchers.Default) {
         db.transaction {
             db.playlistTrackQueries.deleteByPlaylistId(playlist.id)
+            db.offlinePlaylistQueries.deleteById(playlist.id)
             queries.deleteById(playlist.id)
         }
     }

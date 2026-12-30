@@ -329,6 +329,7 @@ object OfflineRules {
         enabled: Boolean,
         trackKeys: List<String>,
         entries: Map<String, OfflineTrackEntry>,
+        waitingForWifi: Boolean = false,
     ): OfflinePlaylistProgress {
         val uniqueKeys = trackKeys.distinct()
         var downloaded = 0
@@ -363,6 +364,7 @@ object OfflineRules {
             unavailableTracks = unavailable,
             failedTracks = failed,
             totalBytes = bytes,
+            waitingForWifi = enabled && downloading > 0 && waitingForWifi,
         )
     }
 }

@@ -12,11 +12,18 @@ import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.settings.SettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -24,6 +31,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /**
  * Shared KMP coordinator for generic offline playlists across Android and iOS.
@@ -34,10 +42,14 @@ import kotlinx.coroutines.sync.withPermit
  *   source using the user's normal playback priority order (`resolver_order`),
  *   filtered to active, playing, offline-capable resolvers (including
  *   `localfiles` in its normal priority position)
+ * - Enforce the Wi-Fi-only download policy (`SettingsStore.OFFLINE_WIFI_ONLY`,
+ *   default ON) by pausing downloads on metered networks and automatically
+ *   resuming when an unmetered network becomes available (or Wi-Fi-only is disabled)
  * - Download tracks from `capabilities.offline` plugins (e.g. Subsonic) into
  *   persistent app storage via [OfflineAudioIo] (never the stream cache)
  * - Keep offline playlists in sync automatically when tracks are added,
- *   removed, or replaced via [PlaylistTrackDao.changes]
+ *   removed, or replaced via [PlaylistTrackDao.changes], and prune files when
+ *   playlists are deleted via any path (`PlaylistDao.delete`)
  * - Deduplicate tracks shared across multiple offline playlists and prune
  *   unreferenced files when playlists are unmarked or edited
  * - Answer playback queries ([pickPlayback], [downloadedFileFor]) so both
@@ -56,6 +68,7 @@ class OfflinePlaylistManager(
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = ::currentTimeMillis,
     maxConcurrentDownloads: Int = 2,
+    private val isUnmeteredNetwork: StateFlow<Boolean> = MutableStateFlow(true),
 ) {
     companion object {
         private const val TAG = "OfflinePlaylistManager"
@@ -73,6 +86,7 @@ class OfflinePlaylistManager(
         scope: CoroutineScope,
         nowMs: () -> Long = ::currentTimeMillis,
         maxConcurrentDownloads: Int = 2,
+        isUnmeteredNetwork: StateFlow<Boolean> = MutableStateFlow(true),
     ) : this(
         offlineDao = offlineDao,
         playlistTrackDao = playlistTrackDao,
@@ -86,6 +100,7 @@ class OfflinePlaylistManager(
         scope = scope,
         nowMs = nowMs,
         maxConcurrentDownloads = maxConcurrentDownloads,
+        isUnmeteredNetwork = isUnmeteredNetwork,
     )
 
     private val downloadSemaphore = Semaphore(maxConcurrentDownloads.coerceAtLeast(1))
@@ -93,6 +108,8 @@ class OfflinePlaylistManager(
     private val stateMutex = Mutex()
     private val playlistJobs = mutableMapOf<String, Job>()
     private val trackJobs = mutableMapOf<String, Job>()
+    private var cachedOfflinePlaylistIds: Set<String>? = null
+    private var cachedReferencedTrackKeys: Set<String>? = null
     private var started = false
 
     /** IDs of all playlists currently marked "Available offline". */
@@ -120,7 +137,8 @@ class OfflinePlaylistManager(
         .stateIn(scope, SharingStarted.Eagerly, 0)
 
     /**
-     * Start background observers for playlist track mutations and sweep any
+     * Start background observers for playlist track mutations, playlist
+     * deletions, Wi-Fi-only policy / network transitions, and sweep any
      * orphaned files left from an earlier crash or interrupted removal.
      * Safe to call multiple times; subsequent calls are no-ops.
      */
@@ -128,17 +146,88 @@ class OfflinePlaylistManager(
         if (started) return
         started = true
         scope.launch {
-            runCatching { sweepOrphans() }
-                .onFailure { Log.w(TAG, "sweepOrphans failed: ${it::class.simpleName}") }
-            runCatching { resumeIncompletePlaylists() }
-                .onFailure { Log.w(TAG, "resumeIncompletePlaylists failed: ${it::class.simpleName}") }
+            try {
+                sweepOrphans()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "sweepOrphans failed: ${e::class.simpleName}")
+            }
+            try {
+                resumeIncompletePlaylists()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "resumeIncompletePlaylists failed: ${e::class.simpleName}")
+            }
         }
         scope.launch {
             playlistTrackDao.changes.collect { playlistId ->
-                if (offlineDao.isPlaylistOffline(playlistId)) {
-                    scheduleSyncPlaylist(playlistId, retryFailed = false)
+                    try {
+                        invalidateReferencedCache()
+                        if (offlineDao.isPlaylistOffline(playlistId)) {
+                            scheduleSyncPlaylist(playlistId, retryFailed = false)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "playlistTrackDao.changes($playlistId) failed: ${e::class.simpleName}")
+                    }
                 }
+        }
+        scope.launch {
+            var previousIds: Set<String>? = null
+            offlineDao.observeOfflinePlaylistIds()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "offlinePlaylistIds stream error: ${e::class.simpleName}")
+                }
+                .collect { currentIds ->
+                    try {
+                        val prev = previousIds
+                        previousIds = currentIds
+                        if (prev != null && prev != currentIds) {
+                            invalidateReferencedCache()
+                            val removed = prev - currentIds
+                            if (removed.isNotEmpty()) {
+                                for (pid in removed) {
+                                    cancelPlaylistJob(pid)
+                                }
+                                pruneUnreferencedTracks()
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "offlinePlaylistIds change handling failed: ${e::class.simpleName}")
+                    }
+                }
+        }
+        scope.launch {
+            var firstEmission = true
+            combine(settingsStore.offlineWifiOnlyFlow, isUnmeteredNetwork) { wifiOnly, unmetered ->
+                wifiOnly && !unmetered
             }
+                .distinctUntilChanged()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "wifiPolicy stream error: ${e::class.simpleName}")
+                }
+                .collect { blocked ->
+                    val isInitial = firstEmission
+                    firstEmission = false
+                    try {
+                        if (blocked) {
+                            pauseActiveDownloads()
+                        } else if (!isInitial) {
+                            resumeIncompletePlaylists()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "wifiPolicy transition(blocked=$blocked) failed: ${e::class.simpleName}")
+                    }
+                }
         }
     }
 
@@ -148,13 +237,16 @@ class OfflinePlaylistManager(
             offlinePlaylistIds,
             playlistTrackDao.getByPlaylistId(playlistId),
             offlineTracks,
-        ) { enabledIds, tracks, entries ->
+            settingsStore.offlineWifiOnlyFlow,
+            isUnmeteredNetwork,
+        ) { enabledIds, tracks, entries, wifiOnly, unmetered ->
             val keys = tracks.map { OfflineRules.trackKey(it.trackTitle, it.trackArtist) }
             OfflineRules.computePlaylistProgress(
                 playlistId = playlistId,
                 enabled = playlistId in enabledIds,
                 trackKeys = keys,
                 entries = entries,
+                waitingForWifi = wifiOnly && !unmetered,
             )
         }
 
@@ -165,17 +257,29 @@ class OfflinePlaylistManager(
         val tracks = playlistTrackDao.getByPlaylistIdSync(playlistId)
         val entries = offlineDao.getAllTracks().associateBy { it.trackKey }
         val keys = tracks.map { OfflineRules.trackKey(it.trackTitle, it.trackArtist) }
-        return OfflineRules.computePlaylistProgress(playlistId, enabled, keys, entries)
+        return OfflineRules.computePlaylistProgress(
+            playlistId = playlistId,
+            enabled = enabled,
+            trackKeys = keys,
+            entries = entries,
+            waitingForWifi = isBlockedByWifiPolicy(),
+        )
     }
 
     /** Mark or unmark [playlistId] as available offline. */
     @Throws(Throwable::class)
     suspend fun setPlaylistOffline(playlistId: String, enabled: Boolean) {
         if (enabled) {
-            offlineDao.setPlaylistOffline(playlistId, nowMs())
+            stateMutex.withLock {
+                offlineDao.setPlaylistOffline(playlistId, nowMs())
+                invalidateReferencedCacheLocked()
+            }
             scheduleSyncPlaylist(playlistId, retryFailed = true)
         } else {
-            offlineDao.removeOfflinePlaylist(playlistId)
+            stateMutex.withLock {
+                offlineDao.removeOfflinePlaylist(playlistId)
+                invalidateReferencedCacheLocked()
+            }
             cancelPlaylistJob(playlistId)
             pruneUnreferencedTracks()
         }
@@ -211,6 +315,7 @@ class OfflinePlaylistManager(
     @Throws(Throwable::class)
     suspend fun syncPlaylist(playlistId: String, retryFailed: Boolean = true) {
         if (!offlineDao.isPlaylistOffline(playlistId)) return
+        invalidateReferencedCache()
         val tracks = playlistTrackDao.getByPlaylistIdSync(playlistId)
         val distinctTracks = LinkedHashMap<String, PlaylistTrack>()
         for (pt in tracks) {
@@ -219,9 +324,12 @@ class OfflinePlaylistManager(
         }
 
         val now = nowMs()
+        val existingByKey = offlineDao.getAllTracks().associateBy { it.trackKey }
         val toProcess = mutableListOf<Pair<String, PlaylistTrack>>()
+        val pendingToUpsert = mutableListOf<OfflineTrackEntry>()
+
         for ((key, pt) in distinctTracks) {
-            val existing = offlineDao.getTrack(key)
+            val existing = existingByKey[key]
             val alreadyReady = when (existing?.status) {
                 OfflineTrackStatus.DOWNLOADED -> {
                     val fn = existing.fileName
@@ -234,25 +342,40 @@ class OfflinePlaylistManager(
             if (!retryFailed && (existing?.status == OfflineTrackStatus.FAILED || existing?.status == OfflineTrackStatus.UNAVAILABLE)) {
                 continue
             }
-            // Mark PENDING immediately so UI shows progress count right away.
+            // Mark PENDING immediately so UI shows progress / "Waiting for Wi-Fi" right away.
             if (existing == null || existing.status != OfflineTrackStatus.DOWNLOADING) {
-                upsertTrackIfReferenced(
-                    OfflineTrackEntry(
-                        trackKey = key,
-                        title = pt.trackTitle,
-                        artist = pt.trackArtist,
-                        resolver = existing?.resolver.orEmpty(),
-                        pluginTrackId = existing?.pluginTrackId,
-                        fileName = existing?.fileName,
-                        mimeType = existing?.mimeType,
-                        sizeBytes = existing?.sizeBytes ?: 0L,
-                        status = OfflineTrackStatus.PENDING,
-                        errorMessage = null,
-                        updatedAt = now,
-                    ),
+                pendingToUpsert += OfflineTrackEntry(
+                    trackKey = key,
+                    title = pt.trackTitle,
+                    artist = pt.trackArtist,
+                    resolver = existing?.resolver.orEmpty(),
+                    pluginTrackId = existing?.pluginTrackId,
+                    fileName = existing?.fileName,
+                    mimeType = existing?.mimeType,
+                    sizeBytes = existing?.sizeBytes ?: 0L,
+                    status = OfflineTrackStatus.PENDING,
+                    errorMessage = null,
+                    updatedAt = now,
                 )
             }
             toProcess += key to pt
+        }
+
+        if (pendingToUpsert.isNotEmpty()) {
+            stateMutex.withLock {
+                val referenced = getReferencedTrackKeysLocked()
+                for (entry in pendingToUpsert) {
+                    if (entry.trackKey in referenced) {
+                        offlineDao.upsertTrack(entry)
+                    }
+                }
+            }
+        }
+
+        // Respect Wi-Fi-only policy before touching remote resolvers or downloading bytes.
+        if (isBlockedByWifiPolicy()) {
+            pruneUnreferencedTracks()
+            return
         }
 
         // Launch bounded concurrent downloads and wait for them to finish.
@@ -276,6 +399,7 @@ class OfflinePlaylistManager(
         // avoid deadlocking workers waiting on stateMutex during teardown.
         val jobsToCancel = stateMutex.withLock {
             offlineDao.clearAllOfflinePlaylists()
+            invalidateReferencedCacheLocked()
             val all = jobMutex.withLock {
                 val snapshot = playlistJobs.values.toList() + trackJobs.values.toList()
                 playlistJobs.clear()
@@ -287,7 +411,7 @@ class OfflinePlaylistManager(
             all
         }
         for (job in jobsToCancel) {
-            runCatching { job.join() }
+            job.join()
         }
         var shouldSweep = false
         stateMutex.withLock {
@@ -392,11 +516,28 @@ class OfflinePlaylistManager(
 
     /* ---- Internal scheduling & download worker ---- */
 
+    private suspend fun isBlockedByWifiPolicy(): Boolean =
+        settingsStore.getOfflineWifiOnly() && !isUnmeteredNetwork.value
+
+    private suspend fun pauseActiveDownloads() {
+        val jobsToCancel = jobMutex.withLock {
+            val snapshot = playlistJobs.values.toList() + trackJobs.values.toList()
+            playlistJobs.clear()
+            trackJobs.clear()
+            snapshot
+        }
+        jobsToCancel.forEach { it.cancel() }
+        for (job in jobsToCancel) {
+            job.join()
+        }
+    }
+
     private fun scheduleSyncPlaylist(playlistId: String, retryFailed: Boolean) {
         scope.launch {
             val job = jobMutex.withLock {
                 playlistJobs[playlistId]?.cancel()
-                scope.launch {
+                lateinit var launched: Job
+                launched = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         syncPlaylist(playlistId, retryFailed = retryFailed)
                     } catch (e: CancellationException) {
@@ -404,13 +545,18 @@ class OfflinePlaylistManager(
                     } catch (e: Exception) {
                         Log.w(TAG, "syncPlaylist($playlistId) failed: ${e::class.simpleName}")
                     } finally {
-                        jobMutex.withLock {
-                            if (playlistJobs[playlistId]?.isActive != true) {
-                                playlistJobs.remove(playlistId)
+                        withContext(NonCancellable) {
+                            jobMutex.withLock {
+                                if (playlistJobs[playlistId] === launched) {
+                                    playlistJobs.remove(playlistId)
+                                }
                             }
                         }
                     }
-                }.also { playlistJobs[playlistId] = it }
+                }
+                playlistJobs[playlistId] = launched
+                launched.start()
+                launched
             }
             job.join()
         }
@@ -425,20 +571,66 @@ class OfflinePlaylistManager(
         jobMutex.withLock {
             val existing = trackJobs[trackKey]
             if (existing != null && existing.isActive) return@withLock existing
-            scope.launch {
+            lateinit var launched: Job
+            launched = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     downloadSemaphore.withPermit {
                         processTrack(trackKey, track)
                     }
                 } finally {
-                    jobMutex.withLock { trackJobs.remove(trackKey) }
+                    withContext(NonCancellable) {
+                        jobMutex.withLock {
+                            if (trackJobs[trackKey] === launched) {
+                                trackJobs.remove(trackKey)
+                            }
+                        }
+                    }
                 }
-            }.also { trackJobs[trackKey] = it }
+            }
+            trackJobs[trackKey] = launched
+            launched.start()
+            launched
         }
 
     private suspend fun processTrack(trackKey: String, track: PlaylistTrack) {
+        try {
+            processTrackInternal(trackKey, track)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { revertDownloadingToPendingIfReferenced(trackKey) }
+            }
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (isBlockedByWifiPolicy()) {
+                withContext(NonCancellable) {
+                    runCatching { revertDownloadingToPendingIfReferenced(trackKey) }
+                }
+                return
+            }
+            Log.w(TAG, "processTrack($trackKey) unexpected failure: ${e::class.simpleName}")
+            withContext(NonCancellable) {
+                runCatching {
+                    upsertTrackIfReferenced(
+                        OfflineTrackEntry(
+                            trackKey = trackKey,
+                            title = track.trackTitle,
+                            artist = track.trackArtist,
+                            resolver = "",
+                            status = OfflineTrackStatus.FAILED,
+                            errorMessage = "Download failed",
+                            updatedAt = nowMs(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun processTrackInternal(trackKey: String, track: PlaylistTrack) {
         // Re-check that at least one enabled offline playlist still needs this track.
         if (!isTrackStillReferenced(trackKey)) return
+        if (isBlockedByWifiPolicy()) return
 
         val plugins = pluginsProvider()
         val eligible = currentEligibleResolvers()
@@ -459,11 +651,18 @@ class OfflinePlaylistManager(
             return
         }
 
+        if (isBlockedByWifiPolicy()) return
+
         val sources = try {
             sourceProvider.resolveForOffline(track, eligible)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (isBlockedByWifiPolicy()) {
+                revertDownloadingToPendingIfReferenced(trackKey)
+                return
+            }
             Log.w(TAG, "resolveForOffline failed for '${track.trackTitle}': ${e::class.simpleName}")
             upsertTrackIfReferenced(
                 OfflineTrackEntry(
@@ -481,6 +680,10 @@ class OfflinePlaylistManager(
 
         val winner = OfflineRules.selectOfflineSource(sources, resolverOrder, eligible)
         if (winner == null) {
+            if (isBlockedByWifiPolicy()) {
+                revertDownloadingToPendingIfReferenced(trackKey)
+                return
+            }
             upsertTrackIfReferenced(
                 OfflineTrackEntry(
                     trackKey = trackKey,
@@ -498,7 +701,7 @@ class OfflinePlaylistManager(
         // Local files outranked downloadable resolvers -> already available offline, no copy needed.
         if (OfflineRules.isLocalResolverId(winner.resolver, plugins)) {
             val previousFile = stateMutex.withLock {
-                if (!isTrackStillReferenced(trackKey)) return@withLock null
+                if (!isTrackStillReferencedLocked(trackKey)) return@withLock null
                 val prev = offlineDao.getTrack(trackKey)?.fileName
                 offlineDao.upsertTrack(
                     OfflineTrackEntry(
@@ -516,7 +719,9 @@ class OfflinePlaylistManager(
                 prev
             }
             if (previousFile != null) {
-                runCatching { audioIo.deleteFile(previousFile) }
+                withContext(NonCancellable) {
+                    runCatching { audioIo.deleteFile(previousFile) }
+                }
             }
             return
         }
@@ -536,6 +741,8 @@ class OfflinePlaylistManager(
             )
             return
         }
+
+        if (isBlockedByWifiPolicy()) return
 
         val stillReferenced = upsertTrackIfReferenced(
             OfflineTrackEntry(
@@ -567,8 +774,18 @@ class OfflinePlaylistManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (isBlockedByWifiPolicy()) {
+                revertDownloadingToPendingIfReferenced(trackKey)
+                return
+            }
             Log.w(TAG, "getStreamUrl(${winner.resolver}) failed for '${track.trackTitle}': ${e::class.simpleName}")
             null
+        }
+
+        if (isBlockedByWifiPolicy()) {
+            revertDownloadingToPendingIfReferenced(trackKey)
+            return
         }
 
         if (streamUrl.isNullOrBlank() || !PluginStreamUrl.isPlayable(streamUrl)) {
@@ -596,6 +813,11 @@ class OfflinePlaylistManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (isBlockedByWifiPolicy()) {
+                revertDownloadingToPendingIfReferenced(trackKey)
+                return
+            }
             Log.w(
                 TAG,
                 "Download failed for '${track.trackTitle}' from ${winner.resolver} (${PluginStreamUrl.redact(streamUrl)}): ${e::class.simpleName}",
@@ -617,80 +839,147 @@ class OfflinePlaylistManager(
 
         // Guard against a playlist having been unmarked while this download was in flight.
         // Serialized with pruneUnreferencedTracks() via stateMutex so an in-flight
-        // commit can never resurrect a row/file after unmarking.
-        val fileToDeleteAfterCommit: String? = stateMutex.withLock {
-            if (!isTrackStillReferenced(trackKey)) {
-                result.fileName
-            } else {
-                val oldFile = offlineDao.getTrack(trackKey)?.fileName
+        // commit can never resurrect a row/file after unmarking. Clean up under
+        // NonCancellable so cancelling while awaiting stateMutex never leaks the
+        // newly downloaded file on disk, and commit under NonCancellable so an
+        // in-flight upsertTrack cannot commit DOWNLOADED and then delete the file.
+        val fileToDeleteAfterCommit: String? = try {
+            stateMutex.withLock {
+                if (!isTrackStillReferencedLocked(trackKey)) {
+                    result.fileName
+                } else {
+                    withContext(NonCancellable) {
+                        val oldFile = offlineDao.getTrack(trackKey)?.fileName
+                        offlineDao.upsertTrack(
+                            OfflineTrackEntry(
+                                trackKey = trackKey,
+                                title = track.trackTitle,
+                                artist = track.trackArtist,
+                                resolver = winner.resolver,
+                                pluginTrackId = pluginTrackId,
+                                fileName = result.fileName,
+                                mimeType = result.mimeType,
+                                sizeBytes = result.sizeBytes,
+                                status = OfflineTrackStatus.DOWNLOADED,
+                                errorMessage = null,
+                                updatedAt = nowMs(),
+                            ),
+                        )
+                        if (oldFile != null && oldFile != result.fileName) oldFile else null
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { audioIo.deleteFile(result.fileName) }
+            }
+            throw e
+        }
+        if (fileToDeleteAfterCommit != null) {
+            withContext(NonCancellable) {
+                runCatching { audioIo.deleteFile(fileToDeleteAfterCommit) }
+            }
+        }
+    }
+
+    private suspend fun revertDownloadingToPendingIfReferenced(trackKey: String) {
+        stateMutex.withLock {
+            if (!isTrackStillReferencedLocked(trackKey)) return
+            val existing = offlineDao.getTrack(trackKey) ?: return
+            if (existing.status == OfflineTrackStatus.DOWNLOADING) {
                 offlineDao.upsertTrack(
-                    OfflineTrackEntry(
-                        trackKey = trackKey,
-                        title = track.trackTitle,
-                        artist = track.trackArtist,
-                        resolver = winner.resolver,
-                        pluginTrackId = pluginTrackId,
-                        fileName = result.fileName,
-                        mimeType = result.mimeType,
-                        sizeBytes = result.sizeBytes,
-                        status = OfflineTrackStatus.DOWNLOADED,
+                    existing.copy(
+                        status = OfflineTrackStatus.PENDING,
                         errorMessage = null,
                         updatedAt = nowMs(),
                     ),
                 )
-                if (oldFile != null && oldFile != result.fileName) oldFile else null
             }
-        }
-        if (fileToDeleteAfterCommit != null) {
-            runCatching { audioIo.deleteFile(fileToDeleteAfterCommit) }
         }
     }
 
     private suspend fun upsertTrackIfReferenced(entry: OfflineTrackEntry): Boolean =
         stateMutex.withLock {
-            if (!isTrackStillReferenced(entry.trackKey)) return@withLock false
+            if (!isTrackStillReferencedLocked(entry.trackKey)) return@withLock false
             offlineDao.upsertTrack(entry)
             true
         }
 
-    private suspend fun isTrackStillReferenced(trackKey: String): Boolean {
-        val enabledIds = offlineDao.getOfflinePlaylistIds()
-        for (pid in enabledIds) {
-            val tracks = playlistTrackDao.getByPlaylistIdSync(pid)
-            if (tracks.any { OfflineRules.trackKey(it.trackTitle, it.trackArtist) == trackKey }) {
-                return true
-            }
+    private suspend fun invalidateReferencedCache() {
+        stateMutex.withLock { invalidateReferencedCacheLocked() }
+    }
+
+    private fun invalidateReferencedCacheLocked() {
+        cachedOfflinePlaylistIds = null
+        cachedReferencedTrackKeys = null
+    }
+
+    private suspend fun isTrackStillReferenced(trackKey: String): Boolean =
+        stateMutex.withLock { isTrackStillReferencedLocked(trackKey) }
+
+    private suspend fun isTrackStillReferencedLocked(trackKey: String): Boolean =
+        trackKey in getReferencedTrackKeysLocked()
+
+    /**
+     * Returns the set of canonical track keys referenced by all enabled offline
+     * playlists. Cached under [stateMutex] and automatically invalidated whenever
+     * the enabled offline playlist set changes (including direct `PlaylistDao.delete`),
+     * `PlaylistTrackDao.changes` fires, or a sync/prune runs — avoiding O(N^2)
+     * per-track table scans on large playlists.
+     */
+    private suspend fun getReferencedTrackKeysLocked(): Set<String> {
+        val currentEnabled = offlineDao.getOfflinePlaylistIds()
+        val cached = cachedReferencedTrackKeys
+        if (cached != null && currentEnabled == cachedOfflinePlaylistIds) {
+            return cached
         }
-        return false
+        val fresh = if (currentEnabled.isEmpty()) {
+            emptySet()
+        } else {
+            offlineDao.getReferencedTrackPairs()
+                .mapTo(HashSet()) { (title, artist) -> OfflineRules.trackKey(title, artist) }
+        }
+        cachedOfflinePlaylistIds = currentEnabled
+        cachedReferencedTrackKeys = fresh
+        return fresh
     }
 
     private suspend fun pruneUnreferencedTracks() {
         val filesToDelete = mutableListOf<String>()
+        val jobsToJoin = mutableListOf<Job>()
         stateMutex.withLock {
-            val enabledIds = offlineDao.getOfflinePlaylistIds()
-            val referenced = HashSet<String>()
-            for (pid in enabledIds) {
-                val tracks = playlistTrackDao.getByPlaylistIdSync(pid)
-                for (pt in tracks) {
-                    referenced += OfflineRules.trackKey(pt.trackTitle, pt.trackArtist)
-                }
-            }
+            invalidateReferencedCacheLocked()
+            val referenced = getReferencedTrackKeysLocked()
 
             val allEntries = offlineDao.getAllTracks()
             for (entry in allEntries) {
                 if (entry.trackKey !in referenced) {
-                    jobMutex.withLock { trackJobs.remove(entry.trackKey) }?.cancel()
+                    jobMutex.withLock { trackJobs.remove(entry.trackKey) }?.let { job ->
+                        job.cancel()
+                        jobsToJoin += job
+                    }
                     offlineDao.deleteTrack(entry.trackKey)
                     entry.fileName?.let { filesToDelete += it }
                 }
             }
         }
-        for (fn in filesToDelete) {
-            runCatching { audioIo.deleteFile(fn) }
+        try {
+            for (job in jobsToJoin) {
+                job.join()
+            }
+        } finally {
+            if (filesToDelete.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    for (fn in filesToDelete) {
+                        runCatching { audioIo.deleteFile(fn) }
+                    }
+                }
+            }
         }
     }
 
     private suspend fun resumeIncompletePlaylists() {
+        if (isBlockedByWifiPolicy()) return
         val enabledIds = offlineDao.getOfflinePlaylistIds()
         if (enabledIds.isEmpty()) return
         val entries = offlineDao.getAllTracks().associateBy { it.trackKey }

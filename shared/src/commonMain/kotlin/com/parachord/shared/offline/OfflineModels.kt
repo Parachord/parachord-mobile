@@ -88,12 +88,13 @@ data class OfflinePlaylistProgress(
     val unavailableTracks: Int,
     val failedTracks: Int,
     val totalBytes: Long,
+    val waitingForWifi: Boolean = false,
 ) {
     val isComplete: Boolean
         get() = enabled && totalTracks > 0 && downloadingTracks == 0 && readyTracks == totalTracks
 
     val isSyncing: Boolean
-        get() = enabled && downloadingTracks > 0
+        get() = enabled && downloadingTracks > 0 && !waitingForWifi
 
     val hasIssues: Boolean
         get() = enabled && downloadingTracks == 0 && (unavailableTracks > 0 || failedTracks > 0)

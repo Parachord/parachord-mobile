@@ -299,8 +299,31 @@ class OfflineRulesTest {
         assertTrue("1 failed" in issueLine)
         assertTrue("1 unavailable" in issueLine)
 
+        val waitingPartial = OfflineRules.computePlaylistProgress(
+            playlistId = "p1",
+            enabled = true,
+            trackKeys = listOf("a|x", "c|x"),
+            entries = entries,
+            waitingForWifi = true,
+        )
+        assertTrue(waitingPartial.waitingForWifi)
+        assertFalse(waitingPartial.isSyncing)
+        assertTrue(OfflineCopy.playlistStatusLine(waitingPartial).startsWith("${OfflineCopy.WAITING_FOR_WIFI} \u00B7 1 of 2"))
+
+        val waitingNoneReady = OfflineRules.computePlaylistProgress(
+            playlistId = "p1",
+            enabled = true,
+            trackKeys = listOf("c|x"),
+            entries = entries,
+            waitingForWifi = true,
+        )
+        assertTrue(waitingNoneReady.waitingForWifi)
+        assertFalse(waitingNoneReady.isSyncing)
+        assertEquals(OfflineCopy.WAITING_FOR_WIFI, OfflineCopy.playlistStatusLine(waitingNoneReady))
+
         assertEquals("No offline downloads", OfflineCopy.storageSummary(0L, 0, 0))
         assertTrue(OfflineCopy.storageSummary(5_242_880L, 1, 1).contains("1 track across 1 playlist"))
+        assertTrue(OfflineCopy.storageSummary(5_242_880L, 1_250, 2).contains("1,250 tracks across 2 playlists"))
     }
 
     @Test

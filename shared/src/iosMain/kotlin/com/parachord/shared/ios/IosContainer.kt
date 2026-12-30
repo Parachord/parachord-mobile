@@ -550,27 +550,39 @@ class IosContainer private constructor() {
         com.parachord.shared.db.dao.OfflineDao(database)
     }
 
+    private val _isUnmetered = MutableStateFlow(false)
+
+    /**
+     * Kept current by Swift's `IosNetworkStatus` (`NWPathMonitor` — satisfied,
+     * non-expensive, non-constrained). Drives the shared Wi-Fi-only offline
+     * download policy.
+     */
+    fun updateNetworkUnmetered(unmetered: Boolean) {
+        _isUnmetered.value = unmetered
+    }
+
+    /**
+     * Set from Swift at start-up (`AppBootstrap`): reads `IosTrackResolverCache`
+     * on the main actor so offline downloads reuse already-resolved sources
+     * instead of re-querying plugins.
+     */
+    @Volatile
+    var offlineCachedSourcesLookup: ((artist: String, title: String, album: String?) -> List<ResolvedSource>)? = null
+
     /** Generic offline playlists (shared OfflinePlaylistManager over Application Support/OfflineAudio). */
     val offlineManager: IosOfflineManager by lazy {
         val audioIo = IosOfflineAudioIo(httpClient)
-        val sourceProvider = object : com.parachord.shared.offline.OfflineSourceProvider {
-            override suspend fun resolveForOffline(
-                track: PlaylistTrack,
-                eligibleResolvers: Set<String>,
-            ): List<ResolvedSource> {
-                val rowSource = com.parachord.shared.offline.OfflineRules.rowSourceForTrack(track)
-                val library = pluginLibraries.sourcesFor(track.trackTitle, track.trackArtist)
-                val initial = com.parachord.shared.offline.OfflineRules.mergeSourcesForOffline(
-                    rowSource = rowSource,
-                    resolved = library,
-                )
-                val missing = com.parachord.shared.offline.OfflineRules.missingEligibleResolvers(
-                    eligibleResolvers = eligibleResolvers,
-                    knownSources = initial,
-                )
-                if (missing.isEmpty()) return initial
+        val sourceProvider = com.parachord.shared.offline.SharedOfflineSourceProvider(
+            pluginLibraries = pluginLibraries,
+            cachedSources = { track ->
+                val lookup = offlineCachedSourcesLookup ?: return@SharedOfflineSourceProvider emptyList()
+                withContext(Dispatchers.Main) {
+                    lookup(track.trackArtist, track.trackTitle, track.trackAlbum)
+                }
+            },
+            resolveMissing = { track, missing ->
                 pluginManager.ensureInitialized()
-                val live = sharedResolverCoordinator.resolveScoredReport(
+                sharedResolverCoordinator.resolveScoredReport(
                     query = "${track.trackArtist} ${track.trackTitle}",
                     targetTitle = track.trackTitle,
                     targetArtist = track.trackArtist,
@@ -579,9 +591,8 @@ class IosContainer private constructor() {
                     targetIsrc = track.trackIsrc,
                     targetMbid = track.trackRecordingMbid,
                 ).sources
-                return com.parachord.shared.offline.OfflineRules.combineSourcesForOffline(live, initial)
-            }
-        }
+            },
+        )
         val manager = com.parachord.shared.offline.OfflinePlaylistManager(
             offlineDao = offlineDao,
             playlistTrackDao = playlistTrackDao,
@@ -592,6 +603,7 @@ class IosContainer private constructor() {
             hostPaths = com.parachord.shared.plugin.HostPlayback.IOS,
             getNotPlaying = { pluginStatusStore.notPlayingNow().toSet() },
             scope = appScope,
+            isUnmeteredNetwork = _isUnmetered,
         )
         IosOfflineManager(manager, audioIo, settingsStore, appScope)
     }

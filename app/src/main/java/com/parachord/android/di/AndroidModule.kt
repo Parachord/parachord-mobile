@@ -719,10 +719,37 @@ val androidModule = module {
         com.parachord.android.playback.offline.AndroidOfflineAudioIo(androidContext(), get())
     }
     single<com.parachord.shared.offline.OfflineSourceProvider> {
-        com.parachord.android.playback.offline.AndroidOfflineSourceProvider(get(), get(), get())
+        val trackResolverCache: TrackResolverCache = get()
+        val resolverManager: ResolverManager = get()
+        com.parachord.shared.offline.SharedOfflineSourceProvider(
+            pluginLibraries = get(),
+            cachedSources = { track ->
+                trackResolverCache.awaitLoaded()
+                val key = com.parachord.android.resolver.trackKey(track.trackTitle, track.trackArtist)
+                trackResolverCache.trackSources.value[key].orEmpty()
+            },
+            resolveMissing = { track, missingEligible ->
+                resolverManager.resolveReport(
+                    query = "${track.trackArtist} ${track.trackTitle}",
+                    targetTitle = track.trackTitle,
+                    targetArtist = track.trackArtist,
+                    onlyResolvers = missingEligible,
+                    targetIsrc = track.trackIsrc,
+                    targetMbid = track.trackRecordingMbid,
+                    album = track.trackAlbum,
+                ).sources
+            },
+        )
     }
     single {
         val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        val networkMonitor: NetworkMonitor = get()
+        val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+            com.parachord.shared.platform.Log.e(
+                "OfflinePlaylistManager",
+                "Uncaught offline coroutine error: ${throwable::class.simpleName}",
+            )
+        }
         com.parachord.shared.offline.OfflinePlaylistManager(
             offlineDao = get(),
             playlistTrackDao = get(),
@@ -733,8 +760,9 @@ val androidModule = module {
             hostPaths = com.parachord.shared.plugin.HostPlayback.ANDROID,
             getNotPlaying = { get<com.parachord.shared.plugin.PluginStatusStore>().notPlayingNow().toSet() },
             scope = kotlinx.coroutines.CoroutineScope(
-                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + exceptionHandler,
             ),
+            isUnmeteredNetwork = networkMonitor.isUnmetered,
         )
     }
     // The plugin-supplied Widevine path (capabilities.widevine: Amazon Music).

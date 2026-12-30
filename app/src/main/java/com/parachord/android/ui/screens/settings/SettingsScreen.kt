@@ -319,6 +319,7 @@ fun SettingsScreen(
     val streamCacheEnabled by viewModel.streamCacheEnabled.collectAsStateWithLifecycle()
     val streamCacheMaxBytes by viewModel.streamCacheMaxBytes.collectAsStateWithLifecycle()
     val streamCacheUsageBytes by viewModel.streamCacheUsageBytes.collectAsStateWithLifecycle()
+    val offlineWifiOnly by viewModel.offlineWifiOnly.collectAsStateWithLifecycle()
     val preferDownloadedOverPriority by viewModel.preferDownloadedOverPriority.collectAsStateWithLifecycle()
     val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsStateWithLifecycle()
     val offlineDownloadedTrackCount by viewModel.offlineDownloadedTrackCount.collectAsStateWithLifecycle()
@@ -497,6 +498,8 @@ fun SettingsScreen(
                     streamCacheUsageBytes = streamCacheUsageBytes,
                     onClearStreamCache = { viewModel.clearStreamCache() },
                     onRefreshStreamCacheUsage = { viewModel.refreshStreamCacheUsage() },
+                    offlineWifiOnly = offlineWifiOnly,
+                    onOfflineWifiOnlyChanged = { viewModel.setOfflineWifiOnly(it) },
                     preferDownloadedOverPriority = preferDownloadedOverPriority,
                     onPreferDownloadedOverPriorityChanged = { viewModel.setPreferDownloadedOverPriority(it) },
                     offlineStorageBytes = offlineStorageBytes,
@@ -4044,6 +4047,8 @@ private fun GeneralTab(
     streamCacheUsageBytes: Long,
     onClearStreamCache: () -> Unit,
     onRefreshStreamCacheUsage: () -> Unit,
+    offlineWifiOnly: Boolean,
+    onOfflineWifiOnlyChanged: (Boolean) -> Unit,
     preferDownloadedOverPriority: Boolean,
     onPreferDownloadedOverPriorityChanged: (Boolean) -> Unit,
     offlineStorageBytes: Long,
@@ -4270,6 +4275,18 @@ private fun GeneralTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.offline.OfflineCopy.WIFI_ONLY_LABEL) },
+                supportingContent = { Text(com.parachord.shared.offline.OfflineCopy.WIFI_ONLY_HINT) },
+                trailingContent = {
+                    Switch(
+                        checked = offlineWifiOnly,
+                        onCheckedChange = onOfflineWifiOnlyChanged,
+                    )
+                },
             )
         }
         item {

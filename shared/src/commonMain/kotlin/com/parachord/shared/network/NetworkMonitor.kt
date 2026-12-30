@@ -11,4 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 interface NetworkMonitor {
     /** Reactive connectivity state. True when the device has internet access. */
     val isOnline: StateFlow<Boolean>
+
+    /** Reactive unmetered connectivity state (e.g. Wi-Fi, not cellular/metered). */
+    val isUnmetered: StateFlow<Boolean>
 }

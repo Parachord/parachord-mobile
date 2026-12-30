@@ -1,5 +1,6 @@
 package com.parachord.shared.offline
 
+import com.parachord.shared.format.countOf
 import com.parachord.shared.playback.PlaybackCacheCopy
 
 /**
@@ -13,12 +14,16 @@ object OfflineCopy {
     const val REMOVE_OFFLINE = "Remove offline downloads"
     const val AVAILABLE_OFFLINE = "Available offline"
     const val RETRY_DOWNLOADS = "Try again"
+    const val WAITING_FOR_WIFI = "Waiting for Wi-Fi"
 
     // Settings -> General -> Offline Playback
     const val SETTINGS_SECTION_TITLE = "Offline Playback"
     const val SETTINGS_DESCRIPTION =
         "Download tracks from supported services for offline playlists. " +
             "Downloaded tracks play directly from device storage without using the stream cache."
+    const val WIFI_ONLY_LABEL = "Download on Wi-Fi only"
+    const val WIFI_ONLY_HINT =
+        "Pause offline downloads when using mobile data"
     const val PREFER_DOWNLOADED_LABEL = "Prefer downloaded tracks over playback priority"
     const val PREFER_DOWNLOADED_HINT =
         "Play downloaded tracks from device storage even when a higher-priority online service is available"
@@ -35,9 +40,6 @@ object OfflineCopy {
     fun playlistStatusLine(progress: OfflinePlaylistProgress): String {
         if (!progress.enabled) return ""
         if (progress.totalTracks == 0) return AVAILABLE_OFFLINE
-        if (progress.isSyncing) {
-            return "Downloading ${progress.readyTracks} of ${progress.totalTracks}\u2026"
-        }
         val sizeSuffix = if (progress.totalBytes > 0L) {
             " \u00B7 ${PlaybackCacheCopy.formatBytes(progress.totalBytes)}"
         } else {
@@ -45,6 +47,16 @@ object OfflineCopy {
         }
         if (progress.isComplete) {
             return "$AVAILABLE_OFFLINE$sizeSuffix"
+        }
+        if (progress.waitingForWifi) {
+            return if (progress.readyTracks > 0) {
+                "$WAITING_FOR_WIFI \u00B7 ${progress.readyTracks} of ${progress.totalTracks}$sizeSuffix"
+            } else {
+                WAITING_FOR_WIFI
+            }
+        }
+        if (progress.isSyncing) {
+            return "Downloading ${progress.readyTracks} of ${progress.totalTracks}\u2026"
         }
         val parts = mutableListOf<String>()
         parts += "${progress.readyTracks} of ${progress.totalTracks} available offline"
@@ -62,8 +74,8 @@ object OfflineCopy {
         if (downloadedTrackCount == 0 && offlinePlaylistCount == 0) {
             return "No offline downloads"
         }
-        val tracksLabel = if (downloadedTrackCount == 1) "1 track" else "$downloadedTrackCount tracks"
-        val playlistsLabel = if (offlinePlaylistCount == 1) "1 playlist" else "$offlinePlaylistCount playlists"
+        val tracksLabel = countOf(downloadedTrackCount, "track")
+        val playlistsLabel = countOf(offlinePlaylistCount, "playlist")
         return "${PlaybackCacheCopy.formatBytes(totalBytes)} \u00B7 $tracksLabel across $playlistsLabel"
     }
 }

@@ -1235,14 +1235,21 @@ final class IosNetworkStatus {
     static let shared = IosNetworkStatus()
     @ObservationIgnored private let monitor = NWPathMonitor()
     private(set) var isOnline = true
+    private(set) var isUnmetered = false
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let now = path.status == .satisfied
-            guard self.isOnline != now else { return }
-            self.isOnline = now
-            NSLog("NETWORK \(now ? "online" : "offline")")
+            let unmetered = now && !path.isExpensive && !path.isConstrained
+            if self.isOnline != now {
+                self.isOnline = now
+                NSLog("NETWORK \(now ? "online" : "offline")")
+            }
+            if self.isUnmetered != unmetered {
+                self.isUnmetered = unmetered
+                IosContainer.companion.shared.updateNetworkUnmetered(unmetered: unmetered)
+            }
         }
         monitor.start(queue: .main)
     }

@@ -608,6 +608,9 @@ class SettingsViewModel constructor(
 
     // ── Offline Playback ─────────────────────────────────────────────
 
+    val offlineWifiOnly: StateFlow<Boolean> = settingsStore.offlineWifiOnlyFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
     val preferDownloadedOverPriority: StateFlow<Boolean> = settingsStore.preferDownloadedOverPriorityFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -616,6 +619,10 @@ class SettingsViewModel constructor(
     val offlinePlaylistCount: StateFlow<Int> = offlinePlaylistManager.offlinePlaylistIds
         .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun setOfflineWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch { settingsStore.setOfflineWifiOnly(wifiOnly) }
+    }
 
     fun setPreferDownloadedOverPriority(prefer: Boolean) {
         viewModelScope.launch { settingsStore.setPreferDownloadedOverPriority(prefer) }

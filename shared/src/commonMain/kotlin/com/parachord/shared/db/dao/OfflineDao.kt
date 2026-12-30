@@ -64,6 +64,14 @@ class OfflineDao(private val db: ParachordDb) {
         playlistQueries.deleteAll()
     }
 
+    /**
+     * Distinct `(trackTitle, trackArtist)` pairs across all playlists currently
+     * marked "Available offline", fetched in a single SQL JOIN.
+     */
+    suspend fun getReferencedTrackPairs(): List<Pair<String, String>> = withContext(Dispatchers.Default) {
+        playlistQueries.selectReferencedTrackPairs().executeAsList().map { it.trackTitle to it.trackArtist }
+    }
+
     /* ---- Offline tracks ---- */
 
     fun observeAllTracks(): Flow<Map<String, OfflineTrackEntry>> =

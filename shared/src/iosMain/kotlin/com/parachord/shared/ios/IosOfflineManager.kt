@@ -79,6 +79,14 @@ class IosOfflineManager internal constructor(
     suspend fun setPreferDownloadedOverPriority(prefer: Boolean) =
         guarded("setPreferDownloadedOverPriority", Unit) { settingsStore.setPreferDownloadedOverPriority(prefer) }
 
+    @Throws(Throwable::class)
+    suspend fun wifiOnly(): Boolean =
+        guarded("wifiOnly", true) { settingsStore.getOfflineWifiOnly() }
+
+    @Throws(Throwable::class)
+    suspend fun setWifiOnly(wifiOnly: Boolean) =
+        guarded("setWifiOnly", Unit) { settingsStore.setOfflineWifiOnly(wifiOnly) }
+
     fun storageSummaryText(): String = OfflineCopy.storageSummary(
         totalBytes = manager.totalStorageBytes.value,
         downloadedTrackCount = manager.downloadedTrackCount.value,
@@ -135,7 +143,8 @@ class IosOfflineManager internal constructor(
                 manager.offlinePlaylistIds,
                 manager.offlineTracks,
                 settingsStore.preferDownloadedOverPriorityFlow,
-            ) { a, b, c -> Triple(a, b, c) },
+                settingsStore.offlineWifiOnlyFlow,
+            ) { a, b, c, d -> listOf(a, b, c, d) },
         ) { onChange() }
 
     /** Fires whenever [playlistId]'s offline progress changes. */

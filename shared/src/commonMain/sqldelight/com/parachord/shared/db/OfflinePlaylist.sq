@@ -18,3 +18,8 @@ DELETE FROM offline_playlists WHERE playlistId = ?;
 
 deleteAll:
 DELETE FROM offline_playlists;
+
+selectReferencedTrackPairs:
+SELECT DISTINCT pt.trackTitle, pt.trackArtist
+FROM playlist_tracks pt
+INNER JOIN offline_playlists op ON pt.playlistId = op.playlistId;

@@ -126,6 +126,8 @@ class SettingsStore(
         const val OFFLINE_OFF_RESOLVERS = "offline_off_resolvers"
         /** Whether downloaded offline files take precedence over resolver priority when online (default true). */
         const val PREFER_DOWNLOADED_OVER_PRIORITY = "prefer_downloaded_over_priority"
+        /** Whether offline playlist downloads are restricted to unmetered (Wi-Fi) networks (default true). */
+        const val OFFLINE_WIFI_ONLY = "offline_wifi_only"
         /** Music plug-ins whose "Play from X" is off (CSV, #707, desktop parachord#1505). */
         const val PLAYBACK_OFF_RESOLVERS = "playback_off_resolvers"
         /** Music plug-ins whose "Use metadata from X" is off (CSV, #707). */
@@ -399,6 +401,23 @@ class SettingsStore(
     suspend fun setPreferDownloadedOverPriority(prefer: Boolean) {
         ensureMigrated()
         kv.setBoolean(PREFER_DOWNLOADED_OVER_PRIORITY, prefer)
+    }
+
+    /** Restrict offline playlist downloads to unmetered (Wi-Fi) networks (default ON). */
+    val offlineWifiOnlyFlow: Flow<Boolean> = migratedFlow().flatMapConcat {
+        kv.observeBoolean(OFFLINE_WIFI_ONLY, default = true)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun getOfflineWifiOnly(): Boolean {
+        ensureMigrated()
+        return kv.getBoolean(OFFLINE_WIFI_ONLY, default = true)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setOfflineWifiOnly(wifiOnly: Boolean) {
+        ensureMigrated()
+        kv.setBoolean(OFFLINE_WIFI_ONLY, wifiOnly)
     }
 
     // ── Sort preferences ─────────────────────────────────────────────
