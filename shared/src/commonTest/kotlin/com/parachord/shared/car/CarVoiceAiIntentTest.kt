@@ -328,4 +328,13 @@ class CarVoiceAiIntentTest {
             cancelling.interpret(CarVoiceIntentInput("play something"))
         }
     }
+
+    @Test
+    fun `system prompt instructs different artists and no invented titles for similar music`() {
+        val prompt = CarVoiceIntentInterpreter.SYSTEM_PROMPT
+        assertTrue(prompt.contains("different artists", ignoreCase = true))
+        assertTrue(prompt.contains("at most one track by the seed artist", ignoreCase = true))
+        assertTrue(prompt.contains("never repeat the currently playing track", ignoreCase = true))
+        assertTrue(prompt.contains("never invent track titles", ignoreCase = true))
+    }
 }

@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** Timeout for Shuffleupagus voice intent interpretation on Android. */
-const val CAR_VOICE_AI_WAIT_MS = 4_000L
+const val CAR_VOICE_AI_WAIT_MS = 8_000L
 
 /** Input passed to [CarVoiceIntentInterpreter] when interpreting a voice request. */
 data class CarVoiceIntentInput(
@@ -125,8 +125,13 @@ class CarVoiceIntentInterpreter(
     suspend fun interpret(input: CarVoiceIntentInput): CarVoiceIntentResult? {
         if (!isEnabled()) return null
         return try {
-            withTimeoutOrNull(timeoutMs) {
-                val active = resolveProvider() ?: return@withTimeoutOrNull null
+            var completed = false
+            val result = withTimeoutOrNull(timeoutMs) {
+                val active = resolveProvider()
+                if (active == null) {
+                    completed = true
+                    return@withTimeoutOrNull null
+                }
                 val prompt = buildVoiceIntentPrompt(input)
                 val messages = buildList {
                     add(ChatMessage(role = ChatRole.SYSTEM, content = SYSTEM_PROMPT))
@@ -141,8 +146,14 @@ class CarVoiceIntentInterpreter(
                 } else {
                     response.content
                 }
-                parseVoiceIntentResult(raw, json)
+                val parsed = parseVoiceIntentResult(raw, json)
+                completed = true
+                parsed
             }
+            if (!completed) {
+                Log.w(TAG, "Voice intent interpretation timed out after ${timeoutMs}ms")
+            }
+            result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -164,7 +175,9 @@ class CarVoiceIntentInterpreter(
                 "\"tracks\":[{\"title\":\"...\",\"artist\":\"...\"}]}. " +
                 "Fix speech-to-text typos when confident. " +
                 "For genres, moods, eras, \"more like this\", or open-ended requests, set kind to \"tracks\" " +
-                "and return 10 real, specific tracks by real artists (never genre names as titles). " +
+                "and return 10 real, existing tracks by real artists (never genre names as titles, never invent track titles). " +
+                "For \"more like this\", \"similar to X\", or \"songs like X\", pick tracks by different artists " +
+                "(at most one track by the seed artist, never repeat the currently playing track, and only one version per song). " +
                 "If the request clearly matches a listed playlist, set kind to \"playlist\". " +
                 "If you cannot determine a real musical target, set kind to \"unknown\"."
     }
