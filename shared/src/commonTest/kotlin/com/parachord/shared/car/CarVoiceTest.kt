@@ -1,5 +1,6 @@
 package com.parachord.shared.car
 
+import com.parachord.shared.metadata.AlbumSearchResult
 import com.parachord.shared.metadata.TrackSearchResult
 import com.parachord.shared.model.Track
 import com.parachord.shared.playback.CatalogQueue
@@ -595,5 +596,78 @@ class CarVoiceTest {
         assertNull(fiveHundreds.hints.releaseYearStart)
         val oneHundreds = carVoiceRequest("100s hits", null, null, null, null) as CarVoiceRequest.Words
         assertNull(oneHundreds.hints.releaseYearStart)
+    }
+
+    @Test
+    fun `voiceArtistsMatch rejects substring cover stems and pronoun collisions`() {
+        assertEquals(false, voiceArtistsMatch("Me", "Me'Kayla De'Siree"))
+        assertEquals(false, voiceArtistsMatch("Metallica", "Metallica (First to Eleven Stems)"))
+        assertEquals(true, voiceArtistsMatch("Metallica", "Metallica & San Francisco Symphony"))
+        assertEquals(true, voiceArtistsMatch("Daft Punk", "Daft Punk feat. Pharrell Williams"))
+        assertEquals(true, voiceArtistsMatch("deafhaven", "Deafheaven"))
+        assertEquals(true, voiceArtistsMatch("Beatles", "The Beatles"))
+        assertEquals(true, voiceArtistsMatch("The Beatles", "Beatles"))
+        assertEquals(true, voiceArtistsMatch("Who", "The Who"))
+        assertEquals(true, voiceArtistsMatch("The The", "The The"))
+        assertEquals(true, voiceArtistsMatch("Beatles", "The Beatles & Billy Preston"))
+        assertEquals(true, voiceArtistsMatch("Weeknd", "Daft Punk feat. The Weeknd"))
+        assertEquals(true, voiceArtistsMatch("Mamas and Papas", "The Mamas & The Papas"))
+    }
+
+    @Test
+    fun `Stand by Me and Side by Side do not split into false artists`() {
+        assertEquals(CarVoiceRequest.Words("Stand by Me"), carVoiceRequest("Stand by Me", null, null, null, null))
+        assertEquals(CarVoiceRequest.Words("Stand by Me."), carVoiceRequest("Stand by Me.", null, null, null, null))
+        assertEquals(CarVoiceRequest.Words("Side by Side"), carVoiceRequest("Side by Side", null, null, null, null))
+
+        val explicitSong = carVoiceRequest("the song Stand by Me", null, null, null, null) as CarVoiceRequest.Track
+        assertEquals("Stand by Me", explicitSong.title)
+        assertNull(explicitSong.artist)
+        assertEquals(true, explicitSong.explicitSong)
+
+        val explicitAlbum = carVoiceRequest("the album Side by Side", null, null, null, null) as CarVoiceRequest.Album
+        assertEquals("Side by Side", explicitAlbum.title)
+        assertNull(explicitAlbum.artist)
+
+        val suffixAlbum = carVoiceRequest("Stand by Me album", null, null, null, null) as CarVoiceRequest.Album
+        assertEquals("Stand by Me", suffixAlbum.title)
+        assertNull(suffixAlbum.artist)
+
+        val selfTitledAlbum = carVoiceRequest("the album Metallica by Metallica", null, null, null, null) as CarVoiceRequest.Album
+        assertEquals("Metallica", selfTitledAlbum.title)
+        assertEquals("Metallica", selfTitledAlbum.artist)
+
+        val selfTitledSong = carVoiceRequest("the song Black Sabbath by Black Sabbath", null, null, null, null) as CarVoiceRequest.Track
+        assertEquals("Black Sabbath", selfTitledSong.title)
+        assertEquals("Black Sabbath", selfTitledSong.artist)
+
+        val selfTitledBare = carVoiceRequest("Bad Company by Bad Company", null, null, null, null) as CarVoiceRequest.Track
+        assertEquals("Bad Company", selfTitledBare.title)
+        assertEquals("Bad Company", selfTitledBare.artist)
+
+        val realSplit = carVoiceRequest("Karma Police by Radiohead", null, null, null, null) as CarVoiceRequest.Track
+        assertEquals("Karma Police", realSplit.title)
+        assertEquals("Radiohead", realSplit.artist)
+
+        val himSplit = carVoiceRequest("Join Me in Death by HIM", null, null, null, null) as CarVoiceRequest.Track
+        assertEquals("Join Me in Death", himSplit.title)
+        assertEquals("HIM", himSplit.artist)
+    }
+
+    @Test
+    fun `pickAlbumByHints skips title tagged EPs singles and live releases when studio albums exist`() {
+        val albums = listOf(
+            AlbumSearchResult("Lonely People With Power", "Deafheaven", year = 2025, releaseType = "Album"),
+            AlbumSearchResult("At Work In The Fields Of The Bomb - EP", "Deafheaven", year = 2026, releaseType = "Album"),
+            AlbumSearchResult("At Work In The Fields Of The Bomb - EP (Explicit)", "Deafheaven", year = 2026, releaseType = "Album"),
+            AlbumSearchResult("10 Years Gone (Live) [Deluxe Edition]", "Deafheaven", year = 2026, releaseType = "Album"),
+            AlbumSearchResult("Show - Live at Red Rocks", "Deafheaven", year = 2026, releaseType = "Album"),
+            AlbumSearchResult("Black Brick - Single", "Deafheaven", year = 2026, releaseType = "Album"),
+            AlbumSearchResult("Sunbather", "Deafheaven", year = 2013, releaseType = "Album"),
+        )
+        val newest = pickAlbumByHints(albums, "Deafheaven", CarVoiceHints(sortOrder = VoiceSortOrder.NEWEST))
+        assertEquals("Lonely People With Power", newest?.title)
+        val oldest = pickAlbumByHints(albums, "Deafheaven", CarVoiceHints(sortOrder = VoiceSortOrder.OLDEST))
+        assertEquals("Sunbather", oldest?.title)
     }
 }

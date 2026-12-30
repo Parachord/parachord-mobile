@@ -188,8 +188,11 @@ private val ARTIST_CREDIT_JOIN = Regex(",|&| (?:and|x) | [(\\[]?(?:feat\\.?|ft\\
  */
 private val TRAILING_TITLE_CREDIT = Regex(" *[(\\[] *(?:feat|ft|featuring)[. ][^)\\]]*[)\\]] *$")
 
+internal fun creditedRawNames(artist: String?): List<String> =
+    foldStr(artist).split(ARTIST_CREDIT_JOIN).map { it.trim() }.filter { it.isNotEmpty() }
+
 internal fun creditedNames(artist: String?): Set<String> =
-    foldStr(artist).split(ARTIST_CREDIT_JOIN).map { normalizeStr(it) }.filter { it.isNotEmpty() }.toSet()
+    creditedRawNames(artist).map { normalizeStr(it) }.filter { it.isNotEmpty() }.toSet()
 
 /**
  * Is this the same artist credit? Containment, or every credited name on one side

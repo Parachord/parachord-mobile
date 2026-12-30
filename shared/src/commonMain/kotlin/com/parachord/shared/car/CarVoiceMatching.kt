@@ -2,8 +2,7 @@ package com.parachord.shared.car
 
 import com.parachord.shared.metadata.AlbumSearchResult
 import com.parachord.shared.metadata.FuzzyMatch
-import com.parachord.shared.resolver.artistsMatch
-import com.parachord.shared.resolver.creditedNames
+import com.parachord.shared.resolver.creditedRawNames
 import com.parachord.shared.resolver.normalizeAlbumTitle
 import com.parachord.shared.resolver.normalizeStr
 
@@ -50,16 +49,33 @@ internal fun voiceAlbumTitlesMatch(spoken: String, candidate: String): Boolean {
     }
 }
 
+private val LEADING_THE = Regex("""^the\s+""", RegexOption.IGNORE_CASE)
+
+private fun stripLeadingThe(name: String): String {
+    val trimmed = name.trim()
+    val stripped = trimmed.replace(LEADING_THE, "").trim()
+    return if (stripped.isEmpty() || stripped.equals("the", ignoreCase = true)) trimmed else stripped
+}
+
+private fun voiceArtistSegmentMatch(spoken: String, candidate: String): Boolean =
+    voiceNamesMatch(spoken, candidate) ||
+        voiceNamesMatch(stripLeadingThe(spoken), stripLeadingThe(candidate))
+
 /**
- * True when [spoken] matches [candidate] via multi-artist credit matching
- * ([artistsMatch]) or STT-tolerant comparison against any credited artist segment.
+ * True when [spoken] matches [candidate] as a whole normalized name (with STT
+ * tolerance and optional leading "The " article) or matches credited artist
+ * segments via [creditedRawNames]. Avoids bare substring containment so short
+ * words ("Me") don't match "Me'Kayla" and "Metallica" doesn't match cover-band
+ * suffixes like "Metallica (First to Eleven Stems)".
  */
 internal fun voiceArtistsMatch(spoken: String, candidate: String): Boolean {
     if (spoken.isBlank() || candidate.isBlank()) return false
-    if (artistsMatch(spoken, candidate)) return true
-    if (voiceNamesMatch(spoken, candidate)) return true
-    val segments = creditedNames(candidate)
-    return segments.any { voiceNamesMatch(spoken, it) }
+    if (voiceArtistSegmentMatch(spoken, candidate)) return true
+    val candSegments = creditedRawNames(candidate)
+    if (candSegments.any { voiceArtistSegmentMatch(spoken, it) }) return true
+    val spokenSegments = creditedRawNames(spoken)
+    return spokenSegments.size > 1 && candSegments.isNotEmpty() &&
+        spokenSegments.all { sp -> candSegments.any { cand -> voiceArtistSegmentMatch(sp, cand) } }
 }
 
 /**
@@ -79,9 +95,20 @@ internal fun isReasonableSubstringTrack(targetTitle: String, candidateTitle: Str
 private val NON_STUDIO_TYPES = setOf("live", "compilation", "soundtrack", "remix", "dj-mix", "mixtape/street", "demo", "interview", "spokenword")
 
 /**
+ * Title markers used by catalogs (notably iTunes Search, which sets
+ * `collectionType = "Album"` on all releases) for EPs, singles, and live albums.
+ * Allows optional trailing bracketed edition tags (e.g. `- EP (Explicit)`, `(Live) [Deluxe]`).
+ */
+private val NON_STUDIO_TITLE = Regex(
+    """(?:(?:\s*[-–—]\s*(?:ep|single|live(?:\s+(?:at|in|from|on)\b[^(\[]*)?)|\s*[(\[]\s*(?:ep|single|live(?:\b[^)\]]*)?)\s*[)\]])(?:\s*[(\[][^)\]]*[)\]])*$|^live\s+(?:at|in|from|on)\b)""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
  * Picks an album for [hints] (`NEWEST`, `OLDEST`, or `releaseYearStart..releaseYearEnd`)
  * among [albums] filtered by [artist] (when non-null). Prefers studio albums
- * (non-live/non-compilation [AlbumSearchResult.secondaryTypes]) with a valid year.
+ * (non-live/non-compilation [AlbumSearchResult.secondaryTypes] and without
+ * EP/Single/Live title markers) with a valid year.
  */
 internal fun pickAlbumByHints(
     albums: List<AlbumSearchResult>,
@@ -107,7 +134,8 @@ internal fun pickAlbumByHints(
     val studio = yearFiltered.filter { album ->
         val primaryOk = album.releaseType == null || album.releaseType.equals("album", ignoreCase = true)
         val secondaryOk = album.secondaryTypes.none { it.lowercase() in NON_STUDIO_TYPES }
-        primaryOk && secondaryOk
+        val titleOk = !NON_STUDIO_TITLE.containsMatchIn(album.title.trim())
+        primaryOk && secondaryOk && titleOk
     }
     val pool = studio.ifEmpty { yearFiltered }
     val dated = pool.filter { it.year != null && it.year > 0 }

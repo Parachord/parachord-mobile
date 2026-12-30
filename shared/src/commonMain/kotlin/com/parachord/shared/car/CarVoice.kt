@@ -286,13 +286,21 @@ private fun parseExplicitSpokenRequest(raw: String, hints: CarVoiceHints): CarVo
     }
 
     ALBUM_PREFIX_BY.matchEntire(text)?.let { m ->
-        return CarVoiceRequest.Album(m.groupValues[1].trim(), m.groupValues[2].trim(), h)
+        val left = m.groupValues[1].trim()
+        val right = m.groupValues[2].trim()
+        if (isLikelyArtistBySplit(left, right)) {
+            return CarVoiceRequest.Album(left, right, h)
+        }
     }
     ALBUM_MIDDLE_BY.matchEntire(text)?.let { m ->
         return CarVoiceRequest.Album(m.groupValues[1].trim(), m.groupValues[2].trim(), h)
     }
     ALBUM_SUFFIX_BY.matchEntire(text)?.let { m ->
-        return CarVoiceRequest.Album(m.groupValues[1].trim(), m.groupValues[2].trim(), h)
+        val left = m.groupValues[1].trim()
+        val right = m.groupValues[2].trim()
+        if (isLikelyArtistBySplit(left, right)) {
+            return CarVoiceRequest.Album(left, right, h)
+        }
     }
     ALBUM_PREFIX.matchEntire(text)?.let { m ->
         return CarVoiceRequest.Album(m.groupValues[1].trim(), null, h)
@@ -305,7 +313,11 @@ private fun parseExplicitSpokenRequest(raw: String, hints: CarVoiceHints): CarVo
     }
 
     SONG_PREFIX_BY.matchEntire(text)?.let { m ->
-        return CarVoiceRequest.Track(m.groupValues[1].trim(), m.groupValues[2].trim(), query = null, explicitSong = true, hints = h)
+        val left = m.groupValues[1].trim()
+        val right = m.groupValues[2].trim()
+        if (isLikelyArtistBySplit(left, right)) {
+            return CarVoiceRequest.Track(left, right, query = null, explicitSong = true, hints = h)
+        }
     }
     SONG_MIDDLE_BY.matchEntire(text)?.let { m ->
         return CarVoiceRequest.Track(m.groupValues[1].trim(), m.groupValues[2].trim(), query = null, explicitSong = true, hints = h)
@@ -432,10 +444,47 @@ private fun buildCarVoiceRequest(
     val cleanedQ = LIBRARY_CLAUSE.replace(effectiveQ, "").trim().ifEmpty { effectiveQ }
     parseExplicitSpokenRequest(effectiveQ, hints)?.let { return it }
     BY_SPLIT.matchEntire(cleanedQ)?.let { m ->
-        return CarVoiceRequest.Track(m.groupValues[1].trim(), m.groupValues[2].trim(), effectiveQ, explicitSong = false, hints = hints)
+        val left = m.groupValues[1].trim()
+        val right = m.groupValues[2].trim()
+        if (isLikelyArtistBySplit(left, right)) {
+            return CarVoiceRequest.Track(left, right, effectiveQ, explicitSong = false, hints = hints)
+        }
     }
     return CarVoiceRequest.Words(cleanedQ, hints)
 }
+
+/**
+ * False for English pronoun/idiom objects after "by" ("Stand by Me", "Side by Side")
+ * so titles containing "by" aren't split into false (title, artist) pairs.
+ * Keeps "HIM" and "H.E.R." splittable and trims trailing sentence punctuation only.
+ */
+private fun isLikelyArtistBySplit(left: String, right: String): Boolean {
+    val cleanRight = right.trim().trimEnd { it == '.' || it == '!' || it == '?' }.trim()
+    if (cleanRight.isEmpty()) return false
+    val lower = cleanRight.lowercase()
+    if (lower in NON_ARTIST_BY_OBJECTS) return false
+    if (normalizeStr(left) == normalizeStr(cleanRight) && lower in REDUPLICATIVE_BY_WORDS) return false
+    return true
+}
+
+/** English pronouns and idioms after "by" ("Stand by Me") that aren't artist names. */
+private val NON_ARTIST_BY_OBJECTS = setOf(
+    "me", "you", "us", "them", "it",
+    "myself", "yourself", "ourselves", "themselves",
+    "now", "heart", "chance", "design", "mistake",
+    "night", "day", "fire", "force", "hand", "sight",
+)
+
+/**
+ * Reduplicative "X by X" English idioms ("Side by Side", "Step by Step") that
+ * shouldn't split on "by", while preserving self-titled works ("Metallica by Metallica",
+ * "Black Sabbath by Black Sabbath").
+ */
+private val REDUPLICATIVE_BY_WORDS = setOf(
+    "side", "step", "piece", "one", "bit", "inch", "brick", "line",
+    "word", "little", "drop", "stone", "two", "play", "blow", "frame",
+    "case", "year", "time", "song",
+)
 
 private fun withArtistFallback(parsed: CarVoiceRequest, artist: String?): CarVoiceRequest {
     if (artist.isNullOrBlank()) return parsed
