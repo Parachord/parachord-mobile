@@ -52,6 +52,8 @@ class CarVoiceMatchTest {
     fun `words naming a playlist give its name`() {
         assertEquals("Road Trip", carVoicePlaylistName("my Road Trip playlist"))
         assertEquals("1989", carVoicePlaylistName("the 1989 Playlist"))
+        assertEquals("Road Trip", carVoicePlaylistName("playlist Road Trip"))
+        assertEquals("Road Trip", carVoicePlaylistName("my playlist Road Trip"))
         assertNull(carVoicePlaylistName("Road Trip"))
         assertNull(carVoicePlaylistName("my playlist"))
         assertNull(carVoicePlaylistName("playlist"))
@@ -142,7 +144,8 @@ class CarVoiceMatchTest {
     @Test
     fun `a failed playlist read counts as none`() = runTest {
         val voice = voice(unrelated, playlists = { error("db") })
-        assertEquals("Unrelated", voice.found(said("something else")).title)
+        assertEquals("Unrelated", voice.found(said("unrelated")).title)
+        assertEquals(CarVoiceMatchAnswer.NotFound, voice.match(said("something else")))
     }
 
     @Test
@@ -210,5 +213,56 @@ class CarVoiceMatchTest {
         assertEquals(CarVoiceRequest.Resume, siri("parachord"))
         assertEquals(CarVoiceRequest.Resume, siri())
         assertEquals(CarVoiceRequest.Resume, siri("  "))
+    }
+
+    @Test
+    fun `siri extra fields build Genre Album and Hints`() {
+        assertEquals(
+            CarVoiceRequest.Genre(
+                name = "Shoegaze",
+                hints = CarVoiceHints(genre = "Shoegaze", mood = "Dreamy"),
+            ),
+            siriVoiceRequest(null, null, null, SiriMediaKind.GENRE, "Parachord", genre = "Shoegaze", mood = "Dreamy"),
+        )
+        assertEquals(
+            CarVoiceRequest.Album(
+                title = "",
+                artist = "Deafheaven",
+                hints = CarVoiceHints(sortOrder = VoiceSortOrder.NEWEST),
+            ),
+            siriVoiceRequest(null, "Deafheaven", null, SiriMediaKind.ALBUM, "Parachord", sortOrder = VoiceSortOrder.NEWEST),
+        )
+        assertEquals(
+            CarVoiceRequest.Words(
+                query = "",
+                hints = CarVoiceHints(reference = VoiceReference.CURRENTLY_PLAYING),
+            ),
+            siriVoiceRequest(null, null, null, SiriMediaKind.UNKNOWN, "Parachord", reference = VoiceReference.CURRENTLY_PLAYING),
+        )
+    }
+
+    @Test
+    fun `genre falls back to matching user playlist when AI is off`() = runTest {
+        val v = voice(playlists = lists("Shoegaze"))
+        val match = v.found(CarVoiceRequest.Genre("shoegaze"))
+        assertEquals(CarVoiceKind.PLAYLIST to "id-Shoegaze", match.kind to match.playlistId)
+    }
+
+    @Test
+    fun `multi-track voice match survives serialization and builds queue`() = runTest {
+        val match = CarVoiceMatch(
+            kind = CarVoiceKind.TRACKS,
+            title = "90s jazz",
+            tracks = listOf(
+                CarVoiceTrackSeed("Song One", "Artist One", "Album One"),
+                CarVoiceTrackSeed("Song Two", "Artist Two"),
+            ),
+        )
+        val roundTripped = carVoiceMatchOrNull(carVoiceMatchId(match))!!
+        assertEquals(match, roundTripped)
+        val play = voice(search = offline).play(roundTripped)!!
+        assertEquals(listOf("Song One", "Song Two"), play.tracks.map { it.title })
+        assertEquals("voice", play.context?.type)
+        assertEquals("90s jazz", play.context?.name)
     }
 }

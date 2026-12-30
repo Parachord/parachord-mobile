@@ -1550,7 +1550,14 @@ come from the shared `CarBrowse` (`shared/.../car/CarBrowse.kt`), which Android
 Auto renders too. The Swift side only draws it. Siri ("play X on Parachord", #932)
 goes through the shared `CarVoice`, handled by `Siri/SiriKitPlay.swift` in the app
 itself (no extension): `SiriAppDelegate` only hands Siri that handler and does no
-start-up work. Siri doesn't run in the simulator's CarPlay window, so test it on a
+start-up work. `SiriKitPlay.swift` forwards `INMediaSearch`'s `mediaName`,
+`artistName`, `albumName`, `mediaType` (including `.genre`), `genreNames`,
+`moodNames`, `sortOrder`, `reference` (`.my` / `.currentlyPlaying`), and
+`releaseDate` year range (as non-boxed `Int32`, `0` = unset) to
+`IosContainer.siriMatch`, and maps `CarVoiceKind.tracks` to `.station`.
+Settings → CarPlay (`GeneralTab.carPlaySection`) also exposes the shared
+Shuffleupagus voice-intent toggle (`car_voice_ai_intent`, default ON, copy from
+`CarSettingsCopy`). Siri doesn't run in the simulator's CarPlay window, so test it on a
 device. See `docs/agents/car-auto-carplay.md` → "Siri".
 
 - **Scene.** `Info.plist` declares only the CarPlay role

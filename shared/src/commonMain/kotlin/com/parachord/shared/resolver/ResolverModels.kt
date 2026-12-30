@@ -188,7 +188,7 @@ private val ARTIST_CREDIT_JOIN = Regex(",|&| (?:and|x) | [(\\[]?(?:feat\\.?|ft\\
  */
 private val TRAILING_TITLE_CREDIT = Regex(" *[(\\[] *(?:feat|ft|featuring)[. ][^)\\]]*[)\\]] *$")
 
-private fun creditedNames(artist: String?): Set<String> =
+internal fun creditedNames(artist: String?): Set<String> =
     foldStr(artist).split(ARTIST_CREDIT_JOIN).map { normalizeStr(it) }.filter { it.isNotEmpty() }.toSet()
 
 /**
@@ -197,7 +197,7 @@ private fun creditedNames(artist: String?): Set<String> =
  * Schuster" isn't "Simon & Garfunkel" and "Paul Simon" isn't either. Port of
  * desktop's `_artistsMatch`.
  */
-private fun artistsMatch(a: String?, b: String?): Boolean {
+internal fun artistsMatch(a: String?, b: String?): Boolean {
     if (stringsMatch(normalizeStr(a), normalizeStr(b))) return true
     val namesA = creditedNames(a)
     val namesB = creditedNames(b)
@@ -227,7 +227,7 @@ fun sameArtistCredit(a: String?, b: String?): Boolean {
  * second check is equality on purpose: containment would let "Hello (feat. A)"
  * reach "Hello Goodbye". Port of desktop's `_titlesMatch`.
  */
-private fun titlesMatch(a: String?, b: String?): Boolean {
+internal fun titlesMatch(a: String?, b: String?): Boolean {
     if (stringsMatch(normalizeStr(a), normalizeStr(b))) return true
     val bareA = normalizeStr(foldStr(a).replace(TRAILING_TITLE_CREDIT, ""))
     val bareB = normalizeStr(foldStr(b).replace(TRAILING_TITLE_CREDIT, ""))

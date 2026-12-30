@@ -105,16 +105,27 @@ class AlbumCatalogLoader(
 
     /**
      * Free-text album search across every album-search resolver, in parallel,
-     * each capped at [stepTimeoutMs]. Used when MusicBrainz returns few or no
-     * albums (desktop: fewer than three). Each hit is remembered so opening it
-     * loads from its resolver without a second search.
+     * ordered by [AlbumCatalog.orderCatalogResolvers] and each capped at
+     * [timeoutMs]. Used when MusicBrainz returns few or no albums (desktop:
+     * fewer than three) and concurrently during voice search. Each hit is
+     * remembered so opening it loads from its resolver without a second search.
      */
-    suspend fun search(query: String, limitPerResolver: Int = 10): List<AlbumSearchResult> = coroutineScope {
+    suspend fun search(
+        query: String,
+        limitPerResolver: Int = 10,
+        timeoutMs: Long = stepTimeoutMs,
+    ): List<AlbumSearchResult> = coroutineScope {
         val all = try { resolvers() } catch (e: Exception) { emptyList() }
-        val perResolver = all.map { (resolverId, _) ->
+        if (all.isEmpty()) return@coroutineScope emptyList()
+        val orderedIds = AlbumCatalog.orderCatalogResolvers(
+            all.map { it.first },
+            activeIds = runCatching { activeResolverIds() }.getOrDefault(emptyList()),
+            order = runCatching { resolverOrder() }.getOrDefault(emptyList()),
+        )
+        val perResolver = orderedIds.map { resolverId ->
             async {
                 val raw = try {
-                    withTimeoutOrNull(stepTimeoutMs) { searchAlbums(resolverId, null, null, query) }
+                    withTimeoutOrNull(timeoutMs) { searchAlbums(resolverId, null, null, query) }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {

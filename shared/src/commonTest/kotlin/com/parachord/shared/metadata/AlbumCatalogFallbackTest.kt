@@ -184,4 +184,14 @@ class AlbumCatalogFallbackTest {
         catalogEmpty = true
         assertNull(service(Provider("musicbrainz", delayMs = 100)).loadAlbumTrackList("Dulling the Horns", "Wild Pink"))
     }
+
+    @Test
+    fun searchAlbumsForVoiceRunsCatalogConcurrentlyWithoutMbThresholdAndBoundsSlowProvider() = runTest {
+        catalogSearches = 0
+        val slowMb = Provider("musicbrainz", delayMs = 5_000, albums = 5)
+        val results = service(slowMb).searchAlbumsForVoice("dulling the horns", limit = 10, sourceWaitMs = 1_000)
+        assertEquals(1, catalogSearches)
+        assertTrue(results.any { it.provider == "applemusic" && it.title == "Dulling the Horns" })
+        assertTrue(testScheduler.currentTime < 5_000, "didn't wait for slow provider: ${testScheduler.currentTime}")
+    }
 }

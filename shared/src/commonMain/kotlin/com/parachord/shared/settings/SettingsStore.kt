@@ -84,6 +84,8 @@ class SettingsStore(
         const val PERSIST_QUEUE = "persist_queue"
         /** What a tile on the car's Home does when tapped (`play` / `open`, [com.parachord.shared.car.CarHomeTileTap]). */
         const val CAR_HOME_TILE_TAP = "car_home_tile_tap"
+        /** Use Shuffleupagus to interpret natural-language car/Siri voice requests (default on). */
+        const val CAR_VOICE_AI_INTENT = "car_voice_ai_intent"
         /** Plugin Widevine streams' quality tier (`max`/`high`/`standard`/`saver`), desktop's key. */
         const val PLAYBACK_QUALITY = "playback_quality"
         /** Adapt the stream's quality to the connection (at or below the tier), desktop's key. */
@@ -709,6 +711,20 @@ class SettingsStore(
     @Throws(Throwable::class)
     suspend fun setCarHomeTileTap(tap: com.parachord.shared.car.CarHomeTileTap) {
         ensureMigrated(); kv.setString(CAR_HOME_TILE_TAP, tap.key)
+    }
+
+    val carVoiceAiIntent: Flow<Boolean> = migratedFlow().flatMapConcat {
+        kv.observeBoolean(CAR_VOICE_AI_INTENT, default = true)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun getCarVoiceAiIntent(): Boolean {
+        ensureMigrated(); return kv.getBoolean(CAR_VOICE_AI_INTENT, default = true)
+    }
+
+    @Throws(Throwable::class)
+    suspend fun setCarVoiceAiIntent(enabled: Boolean) {
+        ensureMigrated(); kv.setBoolean(CAR_VOICE_AI_INTENT, enabled)
     }
 
     // ── Queue persistence ────────────────────────────────────────────

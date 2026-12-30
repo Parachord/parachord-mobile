@@ -312,6 +312,7 @@ fun SettingsScreen(
     val appleMusicConnecting by viewModel.appleMusicConnecting.collectAsStateWithLifecycle()
     val persistQueue by viewModel.persistQueue.collectAsStateWithLifecycle()
     val carHomeTileTap by viewModel.carHomeTileTap.collectAsStateWithLifecycle()
+    val carVoiceAiIntent by viewModel.carVoiceAiIntent.collectAsStateWithLifecycle()
     val playbackQuality by viewModel.playbackQuality.collectAsStateWithLifecycle()
     val playbackAbr by viewModel.playbackAbr.collectAsStateWithLifecycle()
     val playbackSpatial by viewModel.playbackSpatial.collectAsStateWithLifecycle()
@@ -498,6 +499,8 @@ fun SettingsScreen(
                     onResolverVolumeOffsetChanged = viewModel::setResolverVolumeOffset,
                     carHomeTileTap = carHomeTileTap,
                     onCarHomeTileTapChanged = { viewModel.setCarHomeTileTap(it) },
+                    carVoiceAiIntent = carVoiceAiIntent,
+                    onCarVoiceAiIntentChanged = { viewModel.setCarVoiceAiIntent(it) },
                 )
                 3 -> AboutTab()
                 4 -> BackupTab()
@@ -4013,6 +4016,8 @@ private fun GeneralTab(
     onResolverVolumeOffsetChanged: (String, Int) -> Unit,
     carHomeTileTap: com.parachord.shared.car.CarHomeTileTap,
     onCarHomeTileTapChanged: (com.parachord.shared.car.CarHomeTileTap) -> Unit,
+    carVoiceAiIntent: Boolean,
+    onCarVoiceAiIntentChanged: (Boolean) -> Unit,
 ) {
     LaunchedEffect(Unit) {
         onRefreshStreamCacheUsage()
@@ -4297,6 +4302,19 @@ private fun GeneralTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text(com.parachord.shared.car.CarSettingsCopy.VOICE_AI_TITLE) },
+                supportingContent = { Text(com.parachord.shared.car.CarSettingsCopy.VOICE_AI_HINT) },
+                trailingContent = {
+                    Switch(
+                        checked = carVoiceAiIntent,
+                        onCheckedChange = onCarVoiceAiIntentChanged,
+                    )
+                },
+                modifier = Modifier.clickable { onCarVoiceAiIntentChanged(!carVoiceAiIntent) },
             )
         }
     }

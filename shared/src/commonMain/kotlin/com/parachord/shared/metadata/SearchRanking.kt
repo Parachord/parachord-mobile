@@ -77,7 +77,7 @@ object FuzzyMatch {
         return (fuzzyScore * 0.6) + (standing / 100.0 * 0.4)
     }
 
-    private fun levenshtein(a: String, b: String): Int {
+    internal fun levenshtein(a: String, b: String): Int {
         val m = a.length
         val n = b.length
         val dp = Array(m + 1) { IntArray(n + 1) }

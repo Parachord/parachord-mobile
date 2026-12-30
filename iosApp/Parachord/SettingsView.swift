@@ -114,6 +114,8 @@ final class SettingsViewModel {
     var streamCacheUsage = ""
     /// Settings → CarPlay: what a Home or Recommendations tile does (`play` / `open`, shared `CarHomeTileTap`).
     var carHomeTileTap = "play"
+    /// Settings → CarPlay: use Shuffleupagus to interpret natural-language voice requests.
+    var carVoiceAiIntent = true
     /// Its choices and words, from the shared `CarSettingsCopy`.
     let carHomeTileChoices: [IosCarHomeTileChoice] = IosContainer.companion.shared.carHomeTileChoices()
     var spotifyConnected = false
@@ -436,6 +438,7 @@ final class SettingsViewModel {
         })
         Task { [weak self] in
             if let key = try? await self?.container.carHomeTileTap() { self?.carHomeTileTap = key }
+            if let enabled = try? await self?.container.carVoiceAiIntent() { self?.carVoiceAiIntent = enabled.boolValue }
         }
         subs.append(watcher.watch(flow: store.getDisabledPluginsFlow()) { [weak self] v in self?.disabledPlugins = (v as? Set<String>) ?? [] })
         subs.append(watcher.watch(flow: container.pluginStatusStore.statuses) { [weak self] _ in self?.statusTick += 1 })
@@ -798,6 +801,10 @@ final class SettingsViewModel {
     func setCarHomeTileTap(_ key: String) {
         carHomeTileTap = key
         Task { try? await container.setCarHomeTileTap(key: key) }
+    }
+    func setCarVoiceAiIntent(_ on: Bool) {
+        carVoiceAiIntent = on
+        Task { try? await container.setCarVoiceAiIntent(enabled: on) }
     }
 
     // ── Spotify OAuth (BYO Client ID) ─────────────────────────────────
@@ -1909,6 +1916,15 @@ private struct GeneralTab: View {
         }
         Text(CarSettingsCopy.shared.HOME_TILES_HINT).font(.system(size: 12)).foregroundStyle(PC.fg3)
             .padding(.horizontal, 20).padding(.top, 4)
+        Toggle(isOn: Binding(get: { model.carVoiceAiIntent }, set: { model.setCarVoiceAiIntent($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(CarSettingsCopy.shared.VOICE_AI_TITLE).font(.system(size: 15)).foregroundStyle(PC.fg1)
+                Text(CarSettingsCopy.shared.VOICE_AI_HINT)
+                    .font(.system(size: 12)).foregroundStyle(PC.fg3)
+            }
+        }
+        .tint(PC.accent)
+        .padding(.horizontal, 20).padding(.top, 12)
     }
 
     /// Stream Cache (#974): opt-in disk cache for plug-in streams. Words and presets are the

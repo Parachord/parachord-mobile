@@ -129,6 +129,7 @@ class PlaybackService : MediaLibraryService() {
     private val queueManager: QueueManager by inject()
     private val carBrowse: CarBrowse by inject()
     private val carVoice: com.parachord.shared.car.CarVoice by inject()
+    private val appConfig: com.parachord.shared.config.AppConfig by inject()
     private val SWALLOW_PLAY_WINDOW_MS = 1_500L
     private val pluginManager: com.parachord.shared.plugin.PluginManager by inject()
     private val pluginSyncService: com.parachord.shared.plugin.PluginSyncService by inject()
@@ -904,15 +905,30 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun voiceOutcome(query: String?, extras: android.os.Bundle?): VoiceOutcome {
+        val focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS)
+        val artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST)
+        val album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM)
+        val title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE)
+        // MediaStore.EXTRA_MEDIA_PLAYLIST, deprecated with its table but still the contract's name.
+        val playlist = extras?.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_PLAYLIST)
+        val genre = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_GENRE)
+        val userQuery = extras?.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_USER_QUERY)
         val request = com.parachord.shared.car.carVoiceRequest(
             query = query,
-            focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS),
-            artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST),
-            album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
-            title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
-            // MediaStore.EXTRA_MEDIA_PLAYLIST, deprecated with its table but still the contract's name.
-            playlist = extras?.getString("android.intent.extra.playlist"),
+            focus = focus,
+            artist = artist,
+            album = album,
+            title = title,
+            playlist = playlist,
+            genre = genre,
+            userQuery = userQuery,
         )
+        if (appConfig.isDebug) {
+            Log.d(
+                TAG,
+                "Voice payload: query=$query focus=$focus artist=$artist album=$album title=$title playlist=$playlist genre=$genre user_query=$userQuery -> $request",
+            )
+        }
         // Start-up (the controller, the plug-in host) has its own cap, outside the
         // search's clock: a cold car is "not ready", never "not found".
         val plan = kotlinx.coroutines.withTimeoutOrNull(com.parachord.shared.car.CAR_VOICE_START_WAIT_MS) {
@@ -930,10 +946,13 @@ class PlaybackService : MediaLibraryService() {
                 com.parachord.shared.car.CarVoicePlan.COLLECTION_RADIO ->
                     carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO)
                         ?.let { VoiceOutcome.Play(it) } ?: VoiceOutcome.NotFound
-                com.parachord.shared.car.CarVoicePlan.SEARCH -> when (val answer = carVoice.answer(request)) {
-                    is com.parachord.shared.car.CarVoiceAnswer.Play -> VoiceOutcome.Play(answer.request)
-                    com.parachord.shared.car.CarVoiceAnswer.NotFound -> VoiceOutcome.NotFound
-                    com.parachord.shared.car.CarVoiceAnswer.NotReady -> VoiceOutcome.NotReady
+                com.parachord.shared.car.CarVoicePlan.SEARCH -> {
+                    val currentTrack = stateHolder.state.value.currentTrack
+                    when (val answer = carVoice.answer(request, currentTrack)) {
+                        is com.parachord.shared.car.CarVoiceAnswer.Play -> VoiceOutcome.Play(answer.request)
+                        com.parachord.shared.car.CarVoiceAnswer.NotFound -> VoiceOutcome.NotFound
+                        com.parachord.shared.car.CarVoiceAnswer.NotReady -> VoiceOutcome.NotReady
+                    }
                 }
             }.also { Log.d(TAG, "Voice: $request -> $it") }
         } catch (e: Exception) {
@@ -1540,9 +1559,25 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        /** A voice request: no media id, and a search query (blank for a bare "play Parachord"). */
+        /** True when any structured Assistant/MediaStore voice extra is present. */
+        private fun hasVoiceExtras(extras: android.os.Bundle?): Boolean {
+            if (extras == null) return false
+            return extras.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_GENRE) != null ||
+                extras.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_PLAYLIST) != null ||
+                extras.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_USER_QUERY) != null
+        }
+
+        /** A voice request: no media id, and a search query or structured voice extras. */
         private fun isVoiceRequest(item: MediaItem): Boolean =
-            item.mediaId.isBlank() && item.requestMetadata.searchQuery != null
+            com.parachord.shared.car.isCarVoiceMediaItem(
+                mediaId = item.mediaId,
+                searchQuery = item.requestMetadata.searchQuery,
+                hasVoiceExtras = hasVoiceExtras(item.requestMetadata.extras),
+            )
 
         private fun isBrowseTreeMediaId(mediaId: String): Boolean =
             carBrowse.isBrowseTreeId(mediaId) || mediaId.startsWith(SEARCH_TRACK_PREFIX)
