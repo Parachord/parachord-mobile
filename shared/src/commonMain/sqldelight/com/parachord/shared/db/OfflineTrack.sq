@@ -1,0 +1,34 @@
+CREATE TABLE IF NOT EXISTS offline_tracks (
+    trackKey      TEXT NOT NULL PRIMARY KEY,
+    title         TEXT NOT NULL,
+    artist        TEXT NOT NULL,
+    resolver      TEXT NOT NULL,
+    pluginTrackId TEXT,
+    fileName      TEXT,
+    mimeType      TEXT,
+    sizeBytes     INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL,
+    errorMessage  TEXT,
+    updatedAt     INTEGER NOT NULL
+);
+
+selectAll:
+SELECT * FROM offline_tracks;
+
+selectByKey:
+SELECT * FROM offline_tracks WHERE trackKey = ?;
+
+selectByStatus:
+SELECT * FROM offline_tracks WHERE status = ?;
+
+upsert:
+INSERT OR REPLACE INTO offline_tracks (
+    trackKey, title, artist, resolver, pluginTrackId,
+    fileName, mimeType, sizeBytes, status, errorMessage, updatedAt
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteByKey:
+DELETE FROM offline_tracks WHERE trackKey = ?;
+
+deleteAll:
+DELETE FROM offline_tracks;

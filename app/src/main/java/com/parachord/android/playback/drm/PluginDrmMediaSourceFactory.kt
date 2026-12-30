@@ -62,8 +62,11 @@ class PluginDrmMediaSourceFactory(
     override fun getSupportedTypes(): IntArray =
         (fallback.supportedTypes.toSet() + C.CONTENT_TYPE_DASH).toIntArray()
 
-    private fun fallbackFor(mediaItem: MediaItem): MediaSource.Factory {
-        val useCache = cachedFallback != null &&
+    internal fun fallbackFor(mediaItem: MediaItem): MediaSource.Factory {
+        val scheme = mediaItem.localConfiguration?.uri?.scheme?.lowercase()
+        val isLocalUri = scheme == "file" || scheme == "content"
+        val useCache = !isLocalUri &&
+            cachedFallback != null &&
             isCacheEnabled() &&
             PlaybackCacheRules.isSupportedCacheKey(mediaItem.localConfiguration?.customCacheKey)
         return if (useCache) cachedFallback!! else fallback

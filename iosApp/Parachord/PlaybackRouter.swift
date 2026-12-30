@@ -295,6 +295,17 @@ struct PlaybackRouter {
                                   album: String?, trackId: String, durationMs: Int64,
                                   startAtSec: Double, hasOther: Bool = false, retried: Bool = false) async -> PluginStep {
         let container = IosContainer.companion.shared
+        // Defense in depth: if this track is already downloaded for offline
+        // playback from the same resolver, play the verified local file
+        // directly with cacheKey: nil so it never re-streams or enters the
+        // stream cache.
+        if let downloaded = try? await container.offlineManager.downloadedFile(title: title, artist: artist),
+           downloaded.resolver == resolver {
+            if Task.isCancelled { return .superseded }
+            avPlayer.load(url: downloaded.fileUri, title: title, artist: artist, resolver: downloaded.resolver,
+                          tag: avLoadTag, startAtSec: startAtSec, cacheKey: nil)
+            return .played
+        }
         let stream = try? await container.pluginStream(source: source, trackId: trackId, title: title,
                                                        artist: artist, album: album, durationMs: durationMs)
         // A newer play took over while the plug-in (or its stream check, #980) answered.

@@ -386,6 +386,31 @@ val androidModule = module {
             )""".trimIndent(),
             0,
         )
+        driver.execute(
+            null,
+            """CREATE TABLE IF NOT EXISTS offline_playlists (
+                playlistId TEXT NOT NULL PRIMARY KEY,
+                enabledAt  INTEGER NOT NULL
+            )""".trimIndent(),
+            0,
+        )
+        driver.execute(
+            null,
+            """CREATE TABLE IF NOT EXISTS offline_tracks (
+                trackKey      TEXT NOT NULL PRIMARY KEY,
+                title         TEXT NOT NULL,
+                artist        TEXT NOT NULL,
+                resolver      TEXT NOT NULL,
+                pluginTrackId TEXT,
+                fileName      TEXT,
+                mimeType      TEXT,
+                sizeBytes     INTEGER NOT NULL DEFAULT 0,
+                status        TEXT NOT NULL,
+                errorMessage  TEXT,
+                updatedAt     INTEGER NOT NULL
+            )""".trimIndent(),
+            0,
+        )
         // Track rows left behind by playlist deletes from before PlaylistDao.delete
         // removed them (foreign keys are off, so the cascade never ran).
         driver.execute(null, com.parachord.shared.db.OrphanPlaylistTracks.DELETE_ORPHANS, 0)
@@ -430,6 +455,7 @@ val androidModule = module {
     single { com.parachord.shared.db.dao.SyncPlaylistBaselineDao(get()) }
     single { com.parachord.shared.db.dao.SyncPlaylistNwayDao(get()) }
     single { com.parachord.shared.db.dao.TrackProviderIdCacheDao(get()) }
+    single { com.parachord.shared.db.dao.OfflineDao(get()) }
 
     // ── Settings & Auth ──────────────────────────────────────────────
 
@@ -535,7 +561,27 @@ val androidModule = module {
     singleOf(::QueueManager)
     singleOf(::QueuePersistence)
     singleOf(::PlaybackRouter)
-    singleOf(::PlaybackController)
+    single {
+        PlaybackController(
+            context = androidContext(),
+            stateHolder = get(),
+            router = get(),
+            queueManager = get(),
+            queuePersistence = get(),
+            scrobbleManager = get(),
+            recentContextsTracker = get(),
+            imageEnrichment = get(),
+            mbidEnrichment = get(),
+            lastFmClient = get(),
+            resolverManager = get(),
+            resolverScoring = get(),
+            trackResolverCache = get(),
+            widgetUpdater = get(),
+            settingsStore = get(),
+            networkMonitor = get(),
+            offlinePlaylistManager = get(),
+        )
+    }
     singleOf(::JsScrobblePluginDispatcher)
     // Unfinished playlists, albums and mixes for Jump back in (#977). The store
     // shares SettingsStore's KvStore, the one a backup reads (RECENT_PLAY_CONTEXTS
@@ -668,6 +714,57 @@ val androidModule = module {
         )
     }
     single { com.parachord.android.playback.cache.ExoPlayerStreamCache(androidContext(), get()) }
+    // Generic offline playlists (shared OfflinePlaylistManager over persistent filesDir/offline_audio).
+    single<com.parachord.shared.offline.OfflineAudioIo> {
+        com.parachord.android.playback.offline.AndroidOfflineAudioIo(androidContext(), get())
+    }
+    single<com.parachord.shared.offline.OfflineSourceProvider> {
+        val trackResolverCache: TrackResolverCache = get()
+        val resolverManager: ResolverManager = get()
+        com.parachord.shared.offline.SharedOfflineSourceProvider(
+            pluginLibraries = get(),
+            cachedSources = { track ->
+                trackResolverCache.awaitLoaded()
+                val key = com.parachord.android.resolver.trackKey(track.trackTitle, track.trackArtist)
+                trackResolverCache.trackSources.value[key].orEmpty()
+            },
+            resolveMissing = { track, missingEligible ->
+                resolverManager.resolveReport(
+                    query = "${track.trackArtist} ${track.trackTitle}",
+                    targetTitle = track.trackTitle,
+                    targetArtist = track.trackArtist,
+                    onlyResolvers = missingEligible,
+                    targetIsrc = track.trackIsrc,
+                    targetMbid = track.trackRecordingMbid,
+                    album = track.trackAlbum,
+                ).sources
+            },
+        )
+    }
+    single {
+        val pluginManager: com.parachord.shared.plugin.PluginManager = get()
+        val networkMonitor: NetworkMonitor = get()
+        val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+            com.parachord.shared.platform.Log.e(
+                "OfflinePlaylistManager",
+                "Uncaught offline coroutine error: ${throwable::class.simpleName}",
+            )
+        }
+        com.parachord.shared.offline.OfflinePlaylistManager(
+            offlineDao = get(),
+            playlistTrackDao = get(),
+            settingsStore = get(),
+            pluginManager = pluginManager,
+            audioIo = get(),
+            sourceProvider = get(),
+            hostPaths = com.parachord.shared.plugin.HostPlayback.ANDROID,
+            getNotPlaying = { get<com.parachord.shared.plugin.PluginStatusStore>().notPlayingNow().toSet() },
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + exceptionHandler,
+            ),
+            isUnmeteredNetwork = networkMonitor.isUnmetered,
+        )
+    }
     // The plugin-supplied Widevine path (capabilities.widevine: Amazon Music).
     single<com.parachord.android.playback.drm.PluginDrmJs> { com.parachord.android.playback.drm.PluginManagerDrmJs(get()) }
     single { com.parachord.android.playback.drm.PluginDrmSessions(get()) }

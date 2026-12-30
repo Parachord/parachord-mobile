@@ -83,6 +83,7 @@ fun PlaylistsScreen(
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val sharePlaylistById = com.parachord.android.share.rememberSharePlaylistById()
     val sortedPlaylists by viewModel.sortedPlaylists.collectAsStateWithLifecycle()
+    val offlinePlaylistIds by viewModel.offlinePlaylistIds.collectAsStateWithLifecycle()
     val currentSort by viewModel.sort.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
 
@@ -287,6 +288,14 @@ fun PlaylistsScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
+                                        if (playlist.id in offlinePlaylistIds) {
+                                            com.parachord.android.ui.components.ParachordIcon(
+                                                com.parachord.shared.ui.icons.AppIcon.Download,
+                                                contentDescription = com.parachord.shared.offline.OfflineCopy.AVAILABLE_OFFLINE,
+                                                size = 13.dp,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
                                         if (com.parachord.shared.playlist.isHostedXspf(playlist)) {
                                             HostedBadge()
                                         }
@@ -296,6 +305,7 @@ fun PlaylistsScreen(
                         }
 
                         if (showMenu) {
+                            val isOffline = playlist.id in offlinePlaylistIds
                             PlaylistContextMenu(
                                 playlistName = playlist.name,
                                 artworkUrl = playlist.artworkUrl,
@@ -304,6 +314,11 @@ fun PlaylistsScreen(
                                 onPlayPlaylist = {
                                     showMenu = false
                                     viewModel.playPlaylist(playlist.id, playlist.name)
+                                },
+                                isOffline = isOffline,
+                                onToggleOffline = {
+                                    showMenu = false
+                                    viewModel.setAvailableOffline(playlist.id, !isOffline)
                                 },
                                 onDeletePlaylist = {
                                     showMenu = false

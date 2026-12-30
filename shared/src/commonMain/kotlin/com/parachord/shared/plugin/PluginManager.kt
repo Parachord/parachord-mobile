@@ -1069,6 +1069,21 @@ class PluginManager constructor(
         resolverId?.let { id -> plugins.value.find { it.id == id && it.capabilities["html5Stream"] == true } }
 
     /**
+     * Loaded plugins that declare `capabilities.offline` and can provide a direct
+     * stream URL for download (`capabilities.html5Stream` or `getStreamUrl`).
+     */
+    fun offlineDownloadPlugins(): List<PluginInfo> =
+        plugins.value.filter { it.capabilities["offline"] == true && (it.capabilities["html5Stream"] == true || it.hasStreamUrl) }
+
+    /** The loaded plugin behind [resolverId] when it can download tracks for offline playback, else null. */
+    fun offlineDownloadPlugin(resolverId: String?): PluginInfo? =
+        resolverId?.let { id ->
+            plugins.value.find {
+                it.id == id && it.capabilities["offline"] == true && (it.capabilities["html5Stream"] == true || it.hasStreamUrl)
+            }
+        }
+
+    /**
      * An `html5Stream` plugin's `getStreamUrl(track, config)` (plan
      * parachord-mobile#664): the plain stream URL the host plays for [trackJson]
      * — a JSON object shaped like the plugin's own results (`{ "subsonicId": … }`) —

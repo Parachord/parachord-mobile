@@ -23,6 +23,7 @@ class PlaylistsViewModel constructor(
     private val playbackController: PlaybackController,
     private val imageEnrichmentService: ImageEnrichmentService,
     private val settingsStore: SettingsStore,
+    private val offlinePlaylistManager: com.parachord.shared.offline.OfflinePlaylistManager,
 ) : ViewModel() {
 
     init {
@@ -36,6 +37,14 @@ class PlaylistsViewModel constructor(
 
     val playlists: StateFlow<List<PlaylistEntity>> = libraryRepository.getAllPlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val offlinePlaylistIds: StateFlow<Set<String>> = offlinePlaylistManager.offlinePlaylistIds
+
+    fun setAvailableOffline(playlistId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            offlinePlaylistManager.setPlaylistOffline(playlistId, enabled)
+        }
+    }
 
     /** All remotes a playlist mirrors to (source + links) — drives the per-mirror
      *  delete dialog. */
@@ -87,6 +96,7 @@ class PlaylistsViewModel constructor(
 
     fun deletePlaylist(playlist: PlaylistEntity, deleteFromProviders: Set<String>) {
         viewModelScope.launch {
+            offlinePlaylistManager.setPlaylistOffline(playlist.id, false)
             val attempts = libraryRepository.deletePlaylistWithSync(playlist, deleteFromProviders)
             val unsupported = attempts.filter {
                 it.result is com.parachord.shared.sync.DeleteResult.Unsupported

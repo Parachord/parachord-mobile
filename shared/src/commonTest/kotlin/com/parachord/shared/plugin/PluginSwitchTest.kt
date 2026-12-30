@@ -190,4 +190,38 @@ class PluginSwitchTest {
         )
         assertTrue(librarySwitchState(subsonic, active = true, libraryOff = false, signedIn = true).checked)
     }
+
+    private val subsonicOffline = plugin("subsonic", "", "resolve", "search", "stream", "html5Stream", "offline")
+
+    @Test
+    fun `offline switch is shown only for active plugins declaring offline capability and defaults on`() {
+        assertEquals("Allow offline downloads", offlineSwitchLabel)
+        assertFalse(offlineSwitchState(subsonicOffline, active = false, offlineOff = false).shown)
+        assertFalse(offlineSwitchState(spotify, active = true, offlineOff = false).shown)
+
+        val onState = offlineSwitchState(subsonicOffline, active = true, offlineOff = false)
+        assertTrue(onState.shown)
+        assertTrue(onState.checked)
+        assertFalse(onState.disabled)
+
+        val offState = offlineSwitchState(subsonicOffline, active = true, offlineOff = true)
+        assertTrue(offState.shown)
+        assertFalse(offState.checked)
+        assertFalse(offState.disabled)
+    }
+
+    @Test
+    fun `offline switch is off and locked when signed out playback off or host cannot play`() {
+        val signedOut = offlineSwitchState(subsonicOffline, active = true, offlineOff = false, signedIn = false)
+        assertFalse(signedOut.checked)
+        assertTrue(signedOut.disabled)
+
+        val playbackDisabled = offlineSwitchState(subsonicOffline, active = true, offlineOff = false, playbackOff = true)
+        assertFalse(playbackDisabled.checked)
+        assertTrue(playbackDisabled.disabled)
+
+        val cannotPlay = offlineSwitchState(subsonicOffline, active = true, offlineOff = false, hostCannotPlay = true)
+        assertFalse(cannotPlay.checked)
+        assertTrue(cannotPlay.disabled)
+    }
 }

@@ -45,6 +45,7 @@ class PlaylistDetailViewModel constructor(
     private val syncPlaylistSourceDao: com.parachord.shared.db.dao.SyncPlaylistSourceDao,
     private val linkUpdater: com.parachord.shared.playlist.PlaylistLinkUpdater,
     private val syncSourceDao: com.parachord.shared.db.dao.SyncSourceDao,
+    private val offlinePlaylistManager: com.parachord.shared.offline.OfflinePlaylistManager,
 ) : ViewModel() {
 
     companion object {
@@ -75,6 +76,38 @@ class PlaylistDetailViewModel constructor(
     val tracks: StateFlow<List<PlaylistTrackEntity>> =
         libraryRepository.getPlaylistTracks(playlistId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Offline availability & download progress for this playlist. */
+    val offlineProgress: StateFlow<com.parachord.shared.offline.OfflinePlaylistProgress> =
+        offlinePlaylistManager.observePlaylistProgress(playlistId)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                com.parachord.shared.offline.OfflinePlaylistProgress(
+                    playlistId = playlistId,
+                    enabled = false,
+                    totalTracks = 0,
+                    readyTracks = 0,
+                    downloadedTracks = 0,
+                    localTracks = 0,
+                    downloadingTracks = 0,
+                    unavailableTracks = 0,
+                    failedTracks = 0,
+                    totalBytes = 0L,
+                ),
+            )
+
+    fun setAvailableOffline(enabled: Boolean) {
+        viewModelScope.launch {
+            offlinePlaylistManager.setPlaylistOffline(playlistId, enabled)
+        }
+    }
+
+    fun retryOfflineDownloads() {
+        viewModelScope.launch {
+            offlinePlaylistManager.retryPlaylist(playlistId)
+        }
+    }
 
     /** Resolver badge names for UI display — shared across all screens via TrackResolverCache. */
     val trackResolvers: StateFlow<Map<String, List<String>>> = trackResolverCache.trackResolvers
@@ -345,6 +378,7 @@ class PlaylistDetailViewModel constructor(
     fun deletePlaylist(deleteFromProviders: Set<String>) {
         viewModelScope.launch {
             val pl = playlist.value ?: return@launch
+            offlinePlaylistManager.setPlaylistOffline(pl.id, false)
             val attempts = libraryRepository.deletePlaylistWithSync(pl, deleteFromProviders)
             val unsupported = attempts.filter {
                 it.result is com.parachord.shared.sync.DeleteResult.Unsupported

@@ -76,6 +76,20 @@ final class AppBootstrap {
         // the additive re-resolve when a resolver is enabled, which a CarPlay-only
         // session needs too. Idempotent.
         ResolverPrefs.shared.start()
+        // Bridge the resolver cache + unmetered network state into the shared
+        // offline download manager so it reuses cached resolutions and honors
+        // the Wi-Fi-only policy.
+        container.offlineCachedSourcesLookup = { artist, title, album in
+            MainActor.assumeIsolated {
+                IosTrackResolverCache.shared.resolvedOnly(artist: artist, title: title, album: album)
+                    ?? (album != nil ? IosTrackResolverCache.shared.resolvedOnly(artist: artist, title: title, album: nil) : nil)
+                    ?? []
+            }
+        }
+        container.updateNetworkUnmetered(unmetered: IosNetworkStatus.shared.isUnmetered)
+        // Generic offline playlist download manager: sweeps orphaned audio
+        // files, resumes pending downloads, and watches playlist track edits.
+        container.offlineManager.start()
 
         let coordinator = AppPlayback.shared.coordinator
         ListenAlongController.shared.bind(coordinator)

@@ -5,6 +5,7 @@ import com.parachord.android.data.db.entity.TrackEntity
 import com.parachord.android.playback.handlers.DirectStreamHandler
 import com.parachord.android.playback.handlers.ExternalPlaybackHandler
 import com.parachord.android.playback.handlers.LocalFileHandler
+import com.parachord.android.playback.handlers.OfflineFileHandler
 import com.parachord.android.playback.handlers.PlaybackAction
 import com.parachord.android.playback.handlers.AppleMusicPlaybackHandler
 import com.parachord.android.playback.handlers.BandcampPlaybackHandler
@@ -39,6 +40,7 @@ class PlaybackRouter constructor(
         private const val TAG = "PlaybackRouter"
     }
 
+    private val offlineFileHandler = OfflineFileHandler()
     private val localFileHandler = LocalFileHandler()
     private val directStreamHandler = DirectStreamHandler()
 
@@ -67,6 +69,17 @@ class PlaybackRouter constructor(
         suspend fun stopExternalPlayback() {
             if (stopActive) this.stopExternalPlayback()
         }
+        // Downloaded offline audio files play directly from persistent local
+        // storage without touching the stream cache or network handlers — even
+        // though `track.resolver` stays set to the originating plugin (e.g.
+        // "subsonic") for volume offsets, scrobbling, and UI attribution.
+        if (offlineFileHandler.canHandle(track)) {
+            Log.d(TAG, "Routing '${track.title}' to OfflineFileHandler")
+            val mediaItem = offlineFileHandler.createMediaItem(track)
+            stopExternalPlayback()
+            return PlaybackAction.ExoPlayerItem(mediaItem)
+        }
+
         // Capability lookups below (the html5Stream handler's, the
         // stream:false browser check) read the loaded plugin list; a cold start
         // with no screen yet (Android Auto) must not route on an empty list.

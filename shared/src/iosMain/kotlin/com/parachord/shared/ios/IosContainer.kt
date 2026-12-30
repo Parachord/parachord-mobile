@@ -546,6 +546,68 @@ class IosContainer private constructor() {
     /** The stream cache for plug-in streams (#974); Swift's resource loader writes the bytes. */
     val streamCache: IosStreamCache by lazy { IosStreamCache.create(settingsStore, appScope) }
 
+    val offlineDao: com.parachord.shared.db.dao.OfflineDao by lazy {
+        com.parachord.shared.db.dao.OfflineDao(database)
+    }
+
+    private val _isUnmetered = MutableStateFlow(false)
+
+    /**
+     * Kept current by Swift's `IosNetworkStatus` (`NWPathMonitor` — satisfied,
+     * non-expensive, non-constrained). Drives the shared Wi-Fi-only offline
+     * download policy.
+     */
+    fun updateNetworkUnmetered(unmetered: Boolean) {
+        _isUnmetered.value = unmetered
+    }
+
+    /**
+     * Set from Swift at start-up (`AppBootstrap`): reads `IosTrackResolverCache`
+     * on the main actor so offline downloads reuse already-resolved sources
+     * instead of re-querying plugins.
+     */
+    @Volatile
+    var offlineCachedSourcesLookup: ((artist: String, title: String, album: String?) -> List<ResolvedSource>)? = null
+
+    /** Generic offline playlists (shared OfflinePlaylistManager over Application Support/OfflineAudio). */
+    val offlineManager: IosOfflineManager by lazy {
+        val audioIo = IosOfflineAudioIo(httpClient)
+        val sourceProvider = com.parachord.shared.offline.SharedOfflineSourceProvider(
+            pluginLibraries = pluginLibraries,
+            cachedSources = { track ->
+                val lookup = offlineCachedSourcesLookup ?: return@SharedOfflineSourceProvider emptyList()
+                withContext(Dispatchers.Main) {
+                    lookup(track.trackArtist, track.trackTitle, track.trackAlbum)
+                }
+            },
+            resolveMissing = { track, missing ->
+                pluginManager.ensureInitialized()
+                sharedResolverCoordinator.resolveScoredReport(
+                    query = "${track.trackArtist} ${track.trackTitle}",
+                    targetTitle = track.trackTitle,
+                    targetArtist = track.trackArtist,
+                    album = track.trackAlbum,
+                    onlyResolvers = missing,
+                    targetIsrc = track.trackIsrc,
+                    targetMbid = track.trackRecordingMbid,
+                ).sources
+            },
+        )
+        val manager = com.parachord.shared.offline.OfflinePlaylistManager(
+            offlineDao = offlineDao,
+            playlistTrackDao = playlistTrackDao,
+            settingsStore = settingsStore,
+            pluginManager = pluginManager,
+            audioIo = audioIo,
+            sourceProvider = sourceProvider,
+            hostPaths = com.parachord.shared.plugin.HostPlayback.IOS,
+            getNotPlaying = { pluginStatusStore.notPlayingNow().toSet() },
+            scope = appScope,
+            isUnmeteredNetwork = _isUnmetered,
+        )
+        IosOfflineManager(manager, audioIo, settingsStore, appScope)
+    }
+
     val appConfig: AppConfig by lazy {
         // Built-in app keys come from Info.plist (same mechanism as Android's
         // BuildConfig). The Last.fm API key powers metadata — album art,
@@ -5239,18 +5301,20 @@ class IosContainer private constructor() {
             "metadata" -> com.parachord.shared.settings.SettingsStore.METADATA_OFF_RESOLVERS
             "recommendations" -> com.parachord.shared.settings.SettingsStore.RECOMMENDATIONS_OFF_RESOLVERS
             "library" -> com.parachord.shared.settings.SettingsStore.LIBRARY_OFF_RESOLVERS
+            "offline" -> com.parachord.shared.settings.SettingsStore.OFFLINE_OFF_RESOLVERS
             else -> return
         }
         settingsStore.setPluginSwitchOn(key, id, on)
     }
 
-    /** The three switch lists, for the Settings sheet. */
+    /** The plug-in switch lists, for the Settings sheet. */
     @Throws(Exception::class)
     suspend fun pluginSwitchLists(): IosPluginSwitchLists = IosPluginSwitchLists(
         playbackOff = settingsStore.getPlaybackOffResolvers().toList(),
         metadataOff = settingsStore.getMetadataOffResolvers().toList(),
         recommendationsOff = settingsStore.getRecommendationsOffResolvers().toList(),
         libraryOff = settingsStore.getLibraryOffResolvers().toList(),
+        offlineOff = settingsStore.getOfflineOffResolvers().toList(),
     )
 
     /**
@@ -5309,6 +5373,16 @@ class IosContainer private constructor() {
             recommendations = com.parachord.shared.plugin.recommendationsSwitchState(info, shownActive, id in lists.recommendationsOff, signedIn),
             libraryLabel = com.parachord.shared.plugin.librarySwitchLabel,
             library = com.parachord.shared.plugin.librarySwitchState(info, shownActive, id in lists.libraryOff, signedIn),
+            offlineLabel = com.parachord.shared.plugin.offlineSwitchLabel,
+            offline = com.parachord.shared.plugin.offlineSwitchState(
+                info,
+                active = shownActive,
+                offlineOff = id in lists.offlineOff,
+                playbackOff = id in lists.playbackOff,
+                limit = limit,
+                hostCannotPlay = com.parachord.shared.plugin.hostCannotPlay(info, com.parachord.shared.plugin.HostPlayback.IOS),
+                signedIn = signedIn,
+            ),
             hasStatus = info.capabilities["status"] == true,
             canSignIn = info.hasSignIn,
             canSignOut = info.hasSignOut,
@@ -6104,6 +6178,7 @@ class IosContainer private constructor() {
      *  manually. */
     @Throws(Throwable::class)
     suspend fun deletePlaylistFromMirrors(id: String, fromProviders: List<String>): List<String> {
+        offlineManager.setPlaylistOffline(id, false)
         val pl = playlistDao.getById(id) ?: run {
             playlistTrackDao.deleteByPlaylistId(id)
             return emptyList()
@@ -6935,6 +7010,8 @@ data class IosPluginSwitchLists(
     val recommendationsOff: List<String>,
     /** "Show my library in the Collection" off (`library_off_resolvers`, #872). */
     val libraryOff: List<String> = emptyList(),
+    /** "Allow offline downloads" off (`offline_off_resolvers`). */
+    val offlineOff: List<String> = emptyList(),
 )
 
 /** A plugin sheet's switches and account buttons ([IosContainer.pluginSheet], #707). */
@@ -6954,6 +7031,9 @@ data class IosPluginSheet(
     /** "Show my library in the Collection" (#872): shown for a plug-in with `capabilities.library`. */
     val libraryLabel: String,
     val library: com.parachord.shared.plugin.PluginSwitchState,
+    /** "Allow offline downloads": shown for a music plug-in with `capabilities.offline`. */
+    val offlineLabel: String,
+    val offline: com.parachord.shared.plugin.PluginSwitchState,
     val hasStatus: Boolean,
     val canSignIn: Boolean,
     val canSignOut: Boolean,

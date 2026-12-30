@@ -55,6 +55,8 @@ fun PlaylistContextMenu(
     trackCount: Int,
     onDismiss: () -> Unit,
     onPlayPlaylist: () -> Unit,
+    isOffline: Boolean = false,
+    onToggleOffline: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onOpenSync: (() -> Unit)? = null,
     onSavePlaylist: (() -> Unit)? = null,
@@ -120,6 +122,35 @@ fun PlaylistContextMenu(
                 label = "Play Playlist",
                 onClick = { onPlayPlaylist(); onDismiss() },
             )
+
+            if (onToggleOffline != null) {
+                val offlineLabel = if (isOffline) {
+                    com.parachord.shared.offline.OfflineCopy.REMOVE_OFFLINE
+                } else {
+                    com.parachord.shared.offline.OfflineCopy.MAKE_AVAILABLE_OFFLINE
+                }
+                HorizontalDivider(color = ModalDivider, modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .hapticClickable(onClick = { onToggleOffline(); onDismiss() })
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ParachordIcon(
+                        icon = com.parachord.shared.ui.icons.AppIcon.Download,
+                        contentDescription = offlineLabel,
+                        size = 22.dp,
+                        tint = if (isOffline) com.parachord.android.ui.theme.PurpleDark else ModalIconTint,
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = offlineLabel,
+                        fontSize = 14.sp,
+                        color = ModalTextPrimary,
+                    )
+                }
+            }
 
             if (onShare != null) {
                 HorizontalDivider(color = ModalDivider, modifier = Modifier.padding(vertical = 4.dp))

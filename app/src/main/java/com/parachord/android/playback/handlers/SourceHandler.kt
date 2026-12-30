@@ -108,6 +108,22 @@ class LocalFileHandler : SourceHandler {
 }
 
 /**
+ * Plays a downloaded offline audio file directly from persistent device storage
+ * (`file://` URI). Explicitly sets NO `customCacheKey` so ExoPlayer plays it
+ * straight from disk and never double-caches it in `ExoPlayerStreamCache`.
+ */
+class OfflineFileHandler : SourceHandler {
+    override fun canHandle(track: TrackEntity): Boolean =
+        track.sourceType == "offline" && track.sourceUrl?.startsWith("file://", ignoreCase = true) == true
+
+    override suspend fun createMediaItem(track: TrackEntity): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(track.sourceUrl ?: "")
+            .build()
+}
+
+/**
  * A handler's play didn't start within its time limit: usually the network
  * dropped mid-start. [com.parachord.android.playback.PlaybackController]
  * catches it, stops the spinner and says so, instead of holding the playback

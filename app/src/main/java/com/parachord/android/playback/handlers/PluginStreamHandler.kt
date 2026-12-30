@@ -41,9 +41,9 @@ class PluginStreamHandler(
         private const val TAG = "PluginStream"
     }
 
-    /** Capability-driven, never resolver-id: any `html5Stream` plugin routes here. */
+    /** Capability-driven, never resolver-id: any `html5Stream` plugin routes here (except already-downloaded offline files). */
     override fun canHandle(track: TrackEntity): Boolean =
-        pluginManager.html5StreamPlugin(track.resolver) != null
+        track.sourceType != "offline" && pluginManager.html5StreamPlugin(track.resolver) != null
 
     override suspend fun createMediaItem(track: TrackEntity): MediaItem {
         val resolver = track.resolver
