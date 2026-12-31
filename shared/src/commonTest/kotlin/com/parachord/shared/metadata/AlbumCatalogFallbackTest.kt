@@ -1,11 +1,13 @@
 package com.parachord.shared.metadata
 
 import com.parachord.shared.cache.PersistentJsonCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -17,12 +19,13 @@ class AlbumCatalogFallbackTest {
         val delayMs: Long = 0,
         val tracks: List<String> = emptyList(),
         val albums: Int = 0,
+        val score: Int? = null,
     ) : MetadataProvider {
         override val priority = 0
         override suspend fun isAvailable() = true
         override suspend fun searchTracks(query: String, limit: Int) = emptyList<TrackSearchResult>()
         override suspend fun searchAlbums(query: String, limit: Int) =
-            List(albums) { AlbumSearchResult("MB Album $it", "Wild Pink", provider = name) }
+            List(albums) { AlbumSearchResult("MB Album $it", "Wild Pink", provider = name, score = score) }
         override suspend fun searchArtists(query: String, limit: Int) = emptyList<ArtistInfo>()
         override suspend fun getArtistInfo(artistName: String): ArtistInfo? = null
         override suspend fun getAlbumTracks(albumTitle: String, artistName: String): AlbumDetail? {
@@ -183,5 +186,39 @@ class AlbumCatalogFallbackTest {
     fun anActionGetsNullWhenNeitherSideHasAList() = runTest {
         catalogEmpty = true
         assertNull(service(Provider("musicbrainz", delayMs = 100)).loadAlbumTrackList("Dulling the Horns", "Wild Pink"))
+    }
+
+    @Test
+    fun searchAlbumsForVoiceRunsCatalogConcurrentlyWithoutMbThresholdAndBoundsSlowProvider() = runTest {
+        catalogSearches = 0
+        val slowMb = Provider("musicbrainz", delayMs = 5_000, albums = 5)
+        val results = service(slowMb).searchAlbumsForVoice("dulling the horns", limit = 10, sourceWaitMs = 1_000)
+        assertEquals(1, catalogSearches)
+        assertTrue(results.any { it.provider == "applemusic" && it.title == "Dulling the Horns" })
+        assertTrue(testScheduler.currentTime < 5_000, "didn't wait for slow provider: ${testScheduler.currentTime}")
+    }
+
+    @Test
+    fun searchAlbumsForVoiceOrdersProvidersBeforeCatalog() = runTest {
+        val mb = Provider("musicbrainz", albums = 2, score = 100)
+        val nonMb = Provider("spotify", albums = 1, score = null)
+        // Equal fuzzy score on artist; spotify (position 0 -> 100) and musicbrainz (100) outrank catalog (position 1 -> 95).
+        val results = service(mb, nonMb).searchAlbumsForVoice("wild pink", limit = 10, sourceWaitMs = 1_000)
+        assertEquals("applemusic", results.last().provider)
+        assertTrue(results.take(2).all { it.provider != "applemusic" })
+    }
+
+    @Test
+    fun albumCatalogSearchRethrowsCancellationFromResolverSettings() = runTest {
+        val cancelling = AlbumCatalogLoader(
+            resolvers = { listOf("applemusic" to "Apple Music") },
+            searchAlbums = { _, _, _, _ -> searchJson },
+            lookupAlbumFrom = { _, _ -> lookupJson },
+            activeResolverIds = { throw CancellationException("cancelled") },
+            scope = backgroundScope,
+        )
+        assertFailsWith<CancellationException> {
+            cancelling.search("dulling the horns")
+        }
     }
 }

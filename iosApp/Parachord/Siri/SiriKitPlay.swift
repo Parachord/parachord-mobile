@@ -39,16 +39,30 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
             defer { hold.end() }
             await AppBootstrap.shared.start()
             let found = try? await container.siriMatch(
-                name: asked?.mediaName ?? asked?.genreNames?.first ?? asked?.moodNames?.first,
+                name: asked?.mediaName,
                 artist: asked?.artistName,
                 album: asked?.albumName,
                 kind: Self.kind(asked?.mediaType),
-                currentTrack: AppPlayback.shared.coordinator.currentTrack)
+                currentTrack: AppPlayback.shared.coordinator.currentTrack,
+                genre: asked?.genreNames?.first,
+                mood: asked?.moodNames?.first,
+                sortOrder: Self.sortOrder(asked?.sortOrder),
+                reference: Self.reference(asked?.reference),
+                releaseYearStart: Int32(asked?.releaseDate?.startDateComponents?.year ?? 0),
+                releaseYearEnd: Int32(asked?.releaseDate?.endDateComponents?.year ?? 0))
             guard let found, !found.notReady else {
                 NSLog("SIRI not ready")
                 return completion([.unsupported(forReason: .serviceUnavailable)])
             }
             guard let match = found.match, let id = found.id else {
+                if found.aiUnavailable {
+                    NSLog("SIRI ai unavailable")
+                    if let message = found.message, !message.isEmpty {
+                        AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(
+                            message: message, showInCar: true)
+                    }
+                    return completion([.unsupported(forReason: .serviceUnavailable)])
+                }
                 NSLog("SIRI nothing found")
                 return completion([.unsupported()])
             }
@@ -159,7 +173,28 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
         case .album: .album
         case .artist: .artist
         case .playlist: .playlist
+        case .genre: .genre
         default: .unknown
+        }
+    }
+
+    private static func sortOrder(_ order: INMediaSortOrder?) -> VoiceSortOrder {
+        switch order {
+        case .newest: .newest
+        case .oldest: .oldest
+        case .best: .best
+        case .popular: .popular
+        case .trending: .trending
+        case .recommended: .recommended
+        default: .none
+        }
+    }
+
+    private static func reference(_ ref: INMediaReference?) -> VoiceReference {
+        switch ref {
+        case .my: .myLibrary
+        case .currentlyPlaying: .currentlyPlaying
+        default: .none
         }
     }
 
@@ -167,7 +202,7 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
         if kind == .artist { return .artist }
         if kind == .album { return .album }
         if kind == .playlist { return .playlist }
-        if kind == .collectionRadio { return .station }
+        if kind == .collectionRadio || kind == .tracks { return .station }
         return .song
     }
 }

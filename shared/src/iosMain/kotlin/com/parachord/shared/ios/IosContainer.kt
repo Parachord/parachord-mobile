@@ -1,5 +1,6 @@
 package com.parachord.shared.ios
 
+import com.parachord.shared.car.failureMessage
 import com.parachord.shared.deeplink.startsPlayback
 import com.parachord.shared.playback.ListenAlongPollResult
 import com.parachord.shared.playback.ResolverVolume
@@ -2345,6 +2346,15 @@ class IosContainer private constructor() {
         com.parachord.shared.car.carTileTapParents.forEach { carChildrenChanges.notify(it) }
     }
 
+    /** Settings → CarPlay: use Shuffleupagus to interpret natural-language voice requests. */
+    @Throws(Throwable::class)
+    suspend fun carVoiceAiIntent(): Boolean = settingsStore.getCarVoiceAiIntent()
+
+    @Throws(Throwable::class)
+    suspend fun setCarVoiceAiIntent(enabled: Boolean) {
+        settingsStore.setCarVoiceAiIntent(enabled)
+    }
+
     /** Settings → CarPlay's words and choices, from the shared [com.parachord.shared.car.CarSettingsCopy]. */
     fun carHomeTileChoices(): List<IosCarHomeTileChoice> = com.parachord.shared.car.CarHomeTileTap.entries.map {
         IosCarHomeTileChoice(
@@ -2499,6 +2509,23 @@ class IosContainer private constructor() {
     // "Play X on Parachord": Siri asks what the words mean, then plays it. The
     // same CarVoice as Android's voice play.
 
+    private val activeAiProvider: com.parachord.shared.ai.ActiveAiProvider by lazy {
+        com.parachord.shared.ai.ActiveAiProvider(
+            nativeProviders = chatProviders,
+            pluginManager = pluginManager,
+            pluginUserConfig = pluginUserConfig,
+            settingsStore = settingsStore,
+        )
+    }
+
+    private val carVoiceIntentInterpreter: com.parachord.shared.car.CarVoiceIntentInterpreter by lazy {
+        com.parachord.shared.car.CarVoiceIntentInterpreter(
+            activeAiProvider = activeAiProvider,
+            isEnabled = { settingsStore.getCarVoiceAiIntent() },
+            timeoutMs = com.parachord.shared.car.SIRI_VOICE_AI_WAIT_MS,
+        )
+    }
+
     private val carVoice by lazy {
         com.parachord.shared.car.CarVoice(
             search = { query, limit ->
@@ -2511,6 +2538,11 @@ class IosContainer private constructor() {
             playlistPlay = { id -> carBrowse.playRequest(com.parachord.shared.car.CarIds.playlistPlay(id)) },
             searchWaitMs = com.parachord.shared.car.SIRI_SEARCH_WAIT_MS,
             answerWaitMs = com.parachord.shared.car.SIRI_FIND_WAIT_MS,
+            searchAlbums = { query, limit ->
+                metadataService.searchAlbumsForVoice(query, limit, com.parachord.shared.car.SIRI_SOURCE_WAIT_MS)
+            },
+            interpretIntent = carVoiceIntentInterpreter::interpret,
+            localFiles = { trackDao.getLocalFiles() },
         )
     }
 
@@ -2520,6 +2552,10 @@ class IosContainer private constructor() {
         val match: com.parachord.shared.car.CarVoiceMatch?,
         /** The app couldn't answer (offline, slow), which isn't the same as a miss. */
         val notReady: Boolean,
+        /** Shuffleupagus couldn't answer (error, timeout, or cooling down) and normal search missed. */
+        val aiUnavailable: Boolean = false,
+        /** Shared [CarMessages] wording to show in the car/phone when [aiUnavailable] is true. */
+        val message: String? = null,
     )
 
     @Throws(Throwable::class)
@@ -2529,11 +2565,29 @@ class IosContainer private constructor() {
         album: String?,
         kind: com.parachord.shared.car.SiriMediaKind,
         currentTrack: com.parachord.shared.model.Track?,
+        genre: String? = null,
+        mood: String? = null,
+        sortOrder: com.parachord.shared.car.VoiceSortOrder = com.parachord.shared.car.VoiceSortOrder.NONE,
+        reference: com.parachord.shared.car.VoiceReference = com.parachord.shared.car.VoiceReference.NONE,
+        releaseYearStart: Int = 0,
+        releaseYearEnd: Int = 0,
     ): IosSiriMatch {
         fun found(m: com.parachord.shared.car.CarVoiceMatch) =
             IosSiriMatch(com.parachord.shared.car.carVoiceMatchId(m), m, notReady = false)
 
-        val request = com.parachord.shared.car.siriVoiceRequest(name, artist, album, kind, appName = "Parachord")
+        val request = com.parachord.shared.car.siriVoiceRequest(
+            name = name,
+            artist = artist,
+            album = album,
+            kind = kind,
+            appName = "Parachord",
+            genre = genre,
+            mood = mood,
+            sortOrder = sortOrder,
+            reference = reference,
+            releaseYearStart = releaseYearStart.takeIf { it > 0 },
+            releaseYearEnd = releaseYearEnd.takeIf { it > 0 },
+        )
         return when (com.parachord.shared.car.carVoicePlan(request, hasCurrentTrack = currentTrack != null)) {
             com.parachord.shared.car.CarVoicePlan.RESUME_CURRENT -> found(
                 com.parachord.shared.car.CarVoiceMatch(
@@ -2545,10 +2599,17 @@ class IosContainer private constructor() {
                     com.parachord.shared.car.CarVoiceKind.COLLECTION_RADIO, com.parachord.shared.home.HomeCopy.COLLECTION_RADIO,
                 ),
             )
-            com.parachord.shared.car.CarVoicePlan.SEARCH -> when (val answer = carVoice.match(request)) {
+            com.parachord.shared.car.CarVoicePlan.SEARCH -> when (val answer = carVoice.match(request, currentTrack)) {
                 is com.parachord.shared.car.CarVoiceMatchAnswer.Found -> found(answer.match)
                 com.parachord.shared.car.CarVoiceMatchAnswer.NotFound -> IosSiriMatch(null, null, notReady = false)
                 com.parachord.shared.car.CarVoiceMatchAnswer.NotReady -> IosSiriMatch(null, null, notReady = true)
+                com.parachord.shared.car.CarVoiceMatchAnswer.AiUnavailable -> IosSiriMatch(
+                    id = null,
+                    match = null,
+                    notReady = false,
+                    aiUnavailable = true,
+                    message = answer.failureMessage(),
+                )
             }
         }
     }

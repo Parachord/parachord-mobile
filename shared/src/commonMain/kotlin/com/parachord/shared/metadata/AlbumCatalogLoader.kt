@@ -1,6 +1,7 @@
 package com.parachord.shared.metadata
 
 import com.parachord.shared.platform.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -105,16 +106,39 @@ class AlbumCatalogLoader(
 
     /**
      * Free-text album search across every album-search resolver, in parallel,
-     * each capped at [stepTimeoutMs]. Used when MusicBrainz returns few or no
-     * albums (desktop: fewer than three). Each hit is remembered so opening it
-     * loads from its resolver without a second search.
+     * ordered by [AlbumCatalog.orderCatalogResolvers] and each capped at
+     * [timeoutMs]. Used when MusicBrainz returns few or no albums (desktop:
+     * fewer than three) and concurrently during voice search. Each hit is
+     * remembered so opening it loads from its resolver without a second search.
      */
-    suspend fun search(query: String, limitPerResolver: Int = 10): List<AlbumSearchResult> = coroutineScope {
+    suspend fun search(
+        query: String,
+        limitPerResolver: Int = 10,
+        timeoutMs: Long = stepTimeoutMs,
+    ): List<AlbumSearchResult> = coroutineScope {
         val all = try { resolvers() } catch (e: Exception) { emptyList() }
-        val perResolver = all.map { (resolverId, _) ->
+        if (all.isEmpty()) return@coroutineScope emptyList()
+        val orderedIds = AlbumCatalog.orderCatalogResolvers(
+            all.map { it.first },
+            activeIds = try {
+                activeResolverIds()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            },
+            order = try {
+                resolverOrder()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            },
+        )
+        val perResolver = orderedIds.map { resolverId ->
             async {
                 val raw = try {
-                    withTimeoutOrNull(stepTimeoutMs) { searchAlbums(resolverId, null, null, query) }
+                    withTimeoutOrNull(timeoutMs) { searchAlbums(resolverId, null, null, query) }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {

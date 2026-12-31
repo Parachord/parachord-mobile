@@ -35,6 +35,9 @@ object CarSettingsCopy {
     const val HOME_TILES_TITLE = "Tapping a tile on Home or Recommendations"
     const val HOME_TILES_HINT =
         "Mixes and Collection Radio always play."
+    const val VOICE_AI_TITLE = "Use Shuffleupagus for voice requests"
+    const val VOICE_AI_HINT =
+        "Interprets natural-language requests, moods, and typos using your configured AI plugin."
 
     fun label(tap: CarHomeTileTap): String = when (tap) {
         CarHomeTileTap.PLAY -> "Plays it"

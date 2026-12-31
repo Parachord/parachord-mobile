@@ -30,4 +30,10 @@ object CarMessages {
 
     /** A voice request the app couldn't answer yet: still starting, offline, or a slow search. Not a "not found". */
     const val VOICE_NOT_READY = "Parachord is still starting. Try again in a moment."
+
+    /**
+     * A voice request where Shuffleupagus couldn't answer (error, timeout, or cooling down
+     * after a quota/key error) and the normal music search also missed.
+     */
+    const val VOICE_AI_UNAVAILABLE = "Shuffleupagus couldn’t answer. Check your AI settings."
 }

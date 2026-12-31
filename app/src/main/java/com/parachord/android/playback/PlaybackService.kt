@@ -1,5 +1,6 @@
 package com.parachord.android.playback
 
+import com.parachord.shared.car.failureMessage
 import com.parachord.shared.playback.LISTEN_ALONG_CONTEXT
 import android.app.Notification
 import android.app.NotificationChannel
@@ -129,6 +130,7 @@ class PlaybackService : MediaLibraryService() {
     private val queueManager: QueueManager by inject()
     private val carBrowse: CarBrowse by inject()
     private val carVoice: com.parachord.shared.car.CarVoice by inject()
+    private val appConfig: com.parachord.shared.config.AppConfig by inject()
     private val SWALLOW_PLAY_WINDOW_MS = 1_500L
     private val pluginManager: com.parachord.shared.plugin.PluginManager by inject()
     private val pluginSyncService: com.parachord.shared.plugin.PluginSyncService by inject()
@@ -908,20 +910,35 @@ class PlaybackService : MediaLibraryService() {
         /** Carry on with what's queued: the session's own play does it. */
         data object Resume : VoiceOutcome
         data class Play(val request: com.parachord.shared.car.CarPlayRequest) : VoiceOutcome
-        data object NotFound : VoiceOutcome
-        data object NotReady : VoiceOutcome
+        data class Failure(val message: String) : VoiceOutcome
     }
 
     private suspend fun voiceOutcome(query: String?, extras: android.os.Bundle?): VoiceOutcome {
+        val focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS)
+        val artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST)
+        val album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM)
+        val title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE)
+        // MediaStore.EXTRA_MEDIA_PLAYLIST, deprecated with its table but still the contract's name.
+        val playlist = extras?.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_PLAYLIST)
+        val genre = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_GENRE)
+        val userQuery = extras?.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_USER_QUERY)
         val request = com.parachord.shared.car.carVoiceRequest(
             query = query,
-            focus = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS),
-            artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST),
-            album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
-            title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
-            // MediaStore.EXTRA_MEDIA_PLAYLIST, deprecated with its table but still the contract's name.
-            playlist = extras?.getString("android.intent.extra.playlist"),
+            focus = focus,
+            artist = artist,
+            album = album,
+            title = title,
+            playlist = playlist,
+            genre = genre,
+            userQuery = userQuery,
         )
+        if (appConfig.isDebug) {
+            Log.d(
+                TAG,
+                "Voice payload: query=$query focus=$focus artist=$artist album=$album title=$title playlist=$playlist genre=$genre user_query=$userQuery -> $request",
+            )
+        }
+        val requestLabel = if (appConfig.isDebug) request.toString() else request::class.simpleName
         // Start-up (the controller, the plug-in host) has its own cap, outside the
         // search's clock: a cold car is "not ready", never "not found".
         val plan = kotlinx.coroutines.withTimeoutOrNull(com.parachord.shared.car.CAR_VOICE_START_WAIT_MS) {
@@ -930,36 +947,39 @@ class PlaybackService : MediaLibraryService() {
                 if (it == com.parachord.shared.car.CarVoicePlan.SEARCH) pluginManager.ensureInitialized()
             }
         } ?: run {
-            Log.w(TAG, "Voice: app not ready for $request")
-            return VoiceOutcome.NotReady
+            Log.w(TAG, "Voice: app not ready for $requestLabel")
+            return VoiceOutcome.Failure(com.parachord.shared.car.CarMessages.VOICE_NOT_READY)
         }
         return try {
             when (plan) {
                 com.parachord.shared.car.CarVoicePlan.RESUME_CURRENT -> VoiceOutcome.Resume
                 com.parachord.shared.car.CarVoicePlan.COLLECTION_RADIO ->
                     carBrowse.playRequest(com.parachord.shared.car.CarIds.COLLECTION_RADIO)
-                        ?.let { VoiceOutcome.Play(it) } ?: VoiceOutcome.NotFound
-                com.parachord.shared.car.CarVoicePlan.SEARCH -> when (val answer = carVoice.answer(request)) {
-                    is com.parachord.shared.car.CarVoiceAnswer.Play -> VoiceOutcome.Play(answer.request)
-                    com.parachord.shared.car.CarVoiceAnswer.NotFound -> VoiceOutcome.NotFound
-                    com.parachord.shared.car.CarVoiceAnswer.NotReady -> VoiceOutcome.NotReady
+                        ?.let { VoiceOutcome.Play(it) }
+                        ?: VoiceOutcome.Failure(com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE)
+                com.parachord.shared.car.CarVoicePlan.SEARCH -> {
+                    val currentTrack = stateHolder.state.value.currentTrack
+                    when (val answer = carVoice.answer(request, currentTrack)) {
+                        is com.parachord.shared.car.CarVoiceAnswer.Play -> VoiceOutcome.Play(answer.request)
+                        else -> VoiceOutcome.Failure(
+                            answer.failureMessage() ?: com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE,
+                        )
+                    }
                 }
-            }.also { Log.d(TAG, "Voice: $request -> $it") }
+            }.also { outcome ->
+                val outcomeLabel = if (appConfig.isDebug) outcome.toString() else outcome::class.simpleName
+                Log.d(TAG, "Voice: $requestLabel -> $outcomeLabel")
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e(TAG, "Voice: lookup failed for $request", e)
-            VoiceOutcome.NotReady
+            Log.e(TAG, "Voice: lookup failed for $requestLabel", e)
+            VoiceOutcome.Failure(com.parachord.shared.car.CarMessages.VOICE_NOT_READY)
         }
     }
 
-    /** A miss or a not-ready changes nothing that plays; it only tells the car. */
-    private fun announceVoiceFailure(outcome: VoiceOutcome) {
-        val message = if (outcome == VoiceOutcome.NotReady) {
-            com.parachord.shared.car.CarMessages.VOICE_NOT_READY
-        } else {
-            com.parachord.shared.car.CarMessages.NOTHING_FOUND_FOR_VOICE
-        }
-        stateHolder.update { copy(playbackError = message) }
+    /** A miss, not-ready, or AI failure changes nothing that plays; it only tells the car. */
+    private fun announceVoiceFailure(outcome: VoiceOutcome.Failure) {
+        stateHolder.update { copy(playbackError = outcome.message) }
     }
 
     /**
@@ -995,7 +1015,7 @@ class PlaybackService : MediaLibraryService() {
             when (val outcome = voiceOutcome(query, extras)) {
                 VoiceOutcome.Resume ->
                     if (!stateHolder.state.value.isPlaying) playbackController.togglePlayPause()
-                VoiceOutcome.NotFound, VoiceOutcome.NotReady -> announceVoiceFailure(outcome)
+                is VoiceOutcome.Failure -> announceVoiceFailure(outcome)
                 is VoiceOutcome.Play -> {
                     browseTapGeneration.incrementAndGet()
                     playbackController.notePlayRequested()
@@ -1030,7 +1050,7 @@ class PlaybackService : MediaLibraryService() {
                     VoiceOutcome.Resume -> armVoiceEcho(
                         voiceEchoArming(VoiceAnswerKind.RESUME, mediaFollowsWithPlay, stateHolder.state.value.isPlaying),
                     )
-                    VoiceOutcome.NotFound, VoiceOutcome.NotReady -> {
+                    is VoiceOutcome.Failure -> {
                         armVoiceEcho(voiceEchoArming(VoiceAnswerKind.MISS, mediaFollowsWithPlay, stateHolder.state.value.isPlaying))
                         announceVoiceFailure(outcome)
                     }
@@ -1553,9 +1573,25 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        /** A voice request: no media id, and a search query (blank for a bare "play Parachord"). */
+        /** True when any structured Assistant/MediaStore voice extra is present. */
+        private fun hasVoiceExtras(extras: android.os.Bundle?): Boolean {
+            if (extras == null) return false
+            return extras.getString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE) != null ||
+                extras.getString(android.provider.MediaStore.EXTRA_MEDIA_GENRE) != null ||
+                extras.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_PLAYLIST) != null ||
+                extras.getString(com.parachord.shared.car.CAR_VOICE_EXTRA_USER_QUERY) != null
+        }
+
+        /** A voice request: no media id, and a search query or structured voice extras. */
         private fun isVoiceRequest(item: MediaItem): Boolean =
-            item.mediaId.isBlank() && item.requestMetadata.searchQuery != null
+            com.parachord.shared.car.isCarVoiceMediaItem(
+                mediaId = item.mediaId,
+                searchQuery = item.requestMetadata.searchQuery,
+                hasVoiceExtras = hasVoiceExtras(item.requestMetadata.extras),
+            )
 
         private fun isBrowseTreeMediaId(mediaId: String): Boolean =
             carBrowse.isBrowseTreeId(mediaId) || mediaId.startsWith(SEARCH_TRACK_PREFIX)

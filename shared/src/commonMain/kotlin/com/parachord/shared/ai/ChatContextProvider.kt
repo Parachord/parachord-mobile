@@ -13,6 +13,25 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
 
 /**
+ * Shared Shuffleupagus prompt rules matching desktop's `AI_CHAT_SYSTEM_PROMPT`
+ * word for word (parachord#1596, #1780). Read by both [ChatContextProvider]
+ * and [com.parachord.shared.car.CarVoiceIntentInterpreter] so the two prompts
+ * cannot drift apart. Change desktop and mobile together.
+ */
+object AiPromptRules {
+    const val HOW_MANY_TRACKS =
+        "- HOW MANY TRACKS: A mix, playlist or \"some songs\" with no number given gets 10 tracks. " +
+            "If the user names a number, use exactly that number. An album gets all of its tracks."
+
+    const val MUSIC_LIKE_X =
+        "- MUSIC LIKE X: \"Something like X\", \"more like X\", \"songs like X\" or \"similar to X\" is a mix, " +
+            "so it gets 10 tracks unless the user names a number. Choose the tracks yourself, from what you know of X's sound, scene and influences. " +
+            "Do NOT search for X: search only looks up names, so it returns X, its remixes and its artist's best-known songs. " +
+            "Use different artists, at most one track by X's artist, and never two versions of one song (a remix, live or alternate version is the same song). " +
+            "Then queue them all with ONE queue_add call."
+}
+
+/**
  * Snapshot of playback state needed by [ChatContextProvider]. The full
  * `PlaybackStateHolder` lives in `app/` (depends on Android-specific Track
  * + queue types), so the chat context only consumes what it needs through
@@ -146,8 +165,8 @@ class ChatContextProvider(
             |- "Add X to queue" / "Queue X" → queue_add tool (adds to end, does NOT interrupt current playback)
             |- "Play me 15 songs" / "Play some jazz" / "Give me something like X" / any multi-track request → use ONE queue_add call with ALL tracks. queue_add auto-plays the first track if nothing is playing.
             |  CRITICAL: Do NOT also call the play tool — that causes the first song to play twice.
-            |- HOW MANY TRACKS: A mix, playlist or "some songs" with no number given gets 10 tracks. If the user names a number, use exactly that number. An album gets all of its tracks.
-            |- MUSIC LIKE X: "Something like X", "more like X", "songs like X" or "similar to X" is a mix, so it gets 10 tracks unless the user names a number. Choose the tracks yourself, from what you know of X's sound, scene and influences. Do NOT search for X: search only looks up names, so it returns X, its remixes and its artist's best-known songs. Use different artists, at most one track by X's artist, and never two versions of one song (a remix, live or alternate version is the same song). Then queue them all with ONE queue_add call.
+            |${AiPromptRules.HOW_MANY_TRACKS}
+            |${AiPromptRules.MUSIC_LIKE_X}
             |- Always confirm what you did AFTER the tool executes
             |
             |CONTENT TYPE - MATCH EXACTLY WHAT USER ASKS FOR:

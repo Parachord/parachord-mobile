@@ -35,3 +35,6 @@ const val SIRI_SEARCH_WAIT_MS = 4_500L
 
 /** One slow service is left out rather than holding up the ones that answered. */
 const val SIRI_SOURCE_WAIT_MS = 3_500L
+
+/** Timeout for Shuffleupagus voice intent interpretation inside Siri's find window. */
+const val SIRI_VOICE_AI_WAIT_MS = 2_500L

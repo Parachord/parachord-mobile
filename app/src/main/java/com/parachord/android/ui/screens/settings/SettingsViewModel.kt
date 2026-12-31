@@ -539,6 +539,14 @@ class SettingsViewModel constructor(
         viewModelScope.launch { settingsStore.setCarHomeTileTap(tap) }
     }
 
+    /** Settings → Auto: use Shuffleupagus to interpret natural-language voice requests. */
+    val carVoiceAiIntent: StateFlow<Boolean> = settingsStore.carVoiceAiIntent
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    fun setCarVoiceAiIntent(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setCarVoiceAiIntent(enabled) }
+    }
+
     /** Playback Quality for plugin Widevine streams (desktop's keys and defaults). */
     val playbackQuality: StateFlow<com.parachord.shared.playback.drm.PlaybackQualityTier> = settingsStore.playbackQuality
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.parachord.shared.playback.drm.PlaybackQualityTier.DEFAULT)

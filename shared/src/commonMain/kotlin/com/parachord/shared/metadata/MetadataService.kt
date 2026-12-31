@@ -177,6 +177,51 @@ class MetadataService constructor(
         }
     }
 
+    /**
+     * Voice-fast album search: runs every available metadata album provider AND
+     * the plugins' [albumCatalog] concurrently, each capped at [sourceWaitMs],
+     * without gating behind MusicBrainz finding fewer than [CATALOG_SEARCH_BELOW]
+     * albums. Deduplicates and ranks with [SearchRanking.rankAlbums], and
+     * [albumCatalog] remembers its hits for the subsequent track-list load.
+     */
+    suspend fun searchAlbumsForVoice(
+        query: String,
+        limit: Int = 10,
+        sourceWaitMs: Long = PROVIDER_TIMEOUT_MS,
+    ): List<AlbumSearchResult> = coroutineScope {
+        val active = availableProviders(forSearch = true)
+        val nonMb = active.filter { it.name != MUSICBRAINZ }
+        val providerJobs = active.map { provider ->
+            async {
+                val found = try {
+                    withTimeoutOrNull(sourceWaitMs) { provider.searchAlbums(query, limit) } ?: emptyList()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (provider.name == MUSICBRAINZ) found
+                else found.rankScored(nonMb.indexOf(provider), albumWithScore)
+            }
+        }
+        val catalogJob = albumCatalog?.let { catalog ->
+            async {
+                val found = try {
+                    withTimeoutOrNull(sourceWaitMs) {
+                        catalog.search(query, limitPerResolver = limit, timeoutMs = sourceWaitMs)
+                    } ?: emptyList()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                found.rankScored(nonMb.size, albumWithScore)
+            }
+        }
+        val all = providerJobs.awaitAll().flatten() + catalogJob?.await().orEmpty()
+        SearchRanking.rankAlbums(query, deduplicateAlbums(all)).take(limit)
+    }
+
     private val albumWithScore: (AlbumSearchResult, Int) -> AlbumSearchResult =
         { a, score -> a.copy(score = a.score ?: score) }
 

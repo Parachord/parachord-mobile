@@ -1821,11 +1821,35 @@ val androidModule = module {
         )
     }
 
+    // Active configured AI provider (native or `.axe`), shared with iOS.
+    single {
+        com.parachord.shared.ai.ActiveAiProvider(
+            nativeProviders = listOf(
+                get<ChatGptProvider>(),
+                get<ClaudeProvider>(),
+                get<GeminiProvider>(),
+            ),
+            pluginManager = get(),
+            pluginUserConfig = get(),
+            settingsStore = get(),
+        )
+    }
+    single {
+        val settingsStore: com.parachord.shared.settings.SettingsStore = get()
+        com.parachord.shared.car.CarVoiceIntentInterpreter(
+            activeAiProvider = get(),
+            isEnabled = { settingsStore.getCarVoiceAiIntent() },
+            timeoutMs = com.parachord.shared.car.CAR_VOICE_AI_WAIT_MS,
+        )
+    }
+
     // "Hey Google, play X on Parachord": the shared voice rules over the
-    // streaming search, the catalog queues and the Collection's songs.
+    // streaming search, parallel album search, catalog queues, Collection, and Shuffleupagus.
     single {
         val resolverSearch: com.parachord.shared.resolver.ResolverSearch = get()
         val catalogQueues = get<com.parachord.shared.playback.CatalogQueues>()
+        val metadataService: com.parachord.shared.metadata.MetadataService = get()
+        val voiceIntentInterpreter: com.parachord.shared.car.CarVoiceIntentInterpreter = get()
         com.parachord.shared.car.CarVoice(
             search = { query, limit ->
                 resolverSearch.search(query, limit, sourceWaitMs = com.parachord.shared.car.CAR_VOICE_SOURCE_WAIT_MS)
@@ -1837,6 +1861,11 @@ val androidModule = module {
             playlistPlay = { id ->
                 get<com.parachord.shared.car.CarBrowse>().playRequest(com.parachord.shared.car.CarIds.playlistPlay(id))
             },
+            searchAlbums = { query, limit ->
+                metadataService.searchAlbumsForVoice(query, limit, com.parachord.shared.car.CAR_VOICE_SOURCE_WAIT_MS)
+            },
+            interpretIntent = voiceIntentInterpreter::interpret,
+            localFiles = { get<com.parachord.android.data.repository.LibraryRepository>().getLocalFiles() },
         )
     }
 
