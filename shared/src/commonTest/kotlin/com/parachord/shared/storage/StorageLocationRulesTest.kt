@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class StorageLocationRulesTest {
@@ -158,5 +159,92 @@ class StorageLocationRulesTest {
             totalBytes = 250L,
         )
         assertEquals("Moving downloads (2 of 5)\u2026", StorageLocationCopy.migratingLabel(migrating))
+    }
+
+    @Test
+    fun `evaluateSwitch excludes already copied target bytes from free space requirement`() {
+        val margin = StorageLocationRules.SAFETY_MARGIN_BYTES
+        val totalBytes = 200L * 1024L * 1024L
+        val alreadyCopied = 150L * 1024L * 1024L
+        val remainingBytes = 50L * 1024L * 1024L
+
+        // Free space covers remaining + margin, even though less than total + margin.
+        val resumedReady = StorageLocationRules.evaluateSwitch(
+            current = StorageLocation.INTERNAL,
+            target = StorageLocation.SD_CARD,
+            targetStatus = StorageVolumeStatus(
+                StorageLocation.SD_CARD,
+                available = true,
+                freeBytes = remainingBytes + margin,
+            ),
+            sourceAvailable = true,
+            offlineBytesToMove = totalBytes,
+            offlineFilesToMove = 10,
+            streamCacheBytes = 0L,
+            alreadyOnTargetBytes = alreadyCopied,
+        )
+        assertIs<StorageSwitchDecision.Ready>(resumedReady)
+        assertEquals(totalBytes, resumedReady.bytesToMove)
+
+        // When free space is below remaining + margin, still rejects with remaining required bytes.
+        val stillTooSmall = StorageLocationRules.evaluateSwitch(
+            current = StorageLocation.INTERNAL,
+            target = StorageLocation.SD_CARD,
+            targetStatus = StorageVolumeStatus(
+                StorageLocation.SD_CARD,
+                available = true,
+                freeBytes = remainingBytes + margin - 1L,
+            ),
+            sourceAvailable = true,
+            offlineBytesToMove = totalBytes,
+            offlineFilesToMove = 10,
+            streamCacheBytes = 0L,
+            alreadyOnTargetBytes = alreadyCopied,
+        )
+        assertIs<StorageSwitchDecision.InsufficientSpace>(stillTooSmall)
+        assertEquals(remainingBytes + margin, stillTooSmall.requiredBytes)
+
+        // When all bytes are already on target, 0 extra bytes are required.
+        assertEquals(0L, StorageLocationRules.remainingRequiredBytes(totalBytes, totalBytes))
+        val allCopied = StorageLocationRules.evaluateSwitch(
+            current = StorageLocation.INTERNAL,
+            target = StorageLocation.SD_CARD,
+            targetStatus = StorageVolumeStatus(StorageLocation.SD_CARD, available = true, freeBytes = 0L),
+            sourceAvailable = true,
+            offlineBytesToMove = totalBytes,
+            offlineFilesToMove = 10,
+            streamCacheBytes = 0L,
+            alreadyOnTargetBytes = totalBytes,
+        )
+        assertIs<StorageSwitchDecision.Ready>(allCopied)
+    }
+
+    @Test
+    fun `migrationProgressPermille handles multi GB values without overflow and formats subtitle`() {
+        assertNull(StorageLocationRules.migrationProgressPermille(0L, 0L))
+        assertEquals(0, StorageLocationRules.migrationProgressPermille(0L, 1_000L))
+        assertEquals(500, StorageLocationRules.migrationProgressPermille(3L * 1024L * 1024L * 1024L, 6L * 1024L * 1024L * 1024L))
+        assertEquals(1000, StorageLocationRules.migrationProgressPermille(8L * 1024L * 1024L * 1024L, 6L * 1024L * 1024L * 1024L))
+
+        val preparing = StorageMigrationState.Migrating(
+            target = StorageLocation.SD_CARD,
+            filesMoved = 0,
+            totalFiles = 0,
+            bytesMoved = 0L,
+            totalBytes = 0L,
+        )
+        assertEquals("Preparing SD card\u2026", StorageLocationCopy.migrationNotificationSubtitle(preparing))
+
+        val copying = StorageMigrationState.Migrating(
+            target = StorageLocation.SD_CARD,
+            filesMoved = 2,
+            totalFiles = 4,
+            bytesMoved = 50L * 1024L * 1024L,
+            totalBytes = 100L * 1024L * 1024L,
+        )
+        val subtitle = StorageLocationCopy.migrationNotificationSubtitle(copying)
+        assertTrue(subtitle.contains("50 MB"))
+        assertTrue(subtitle.contains("100 MB"))
+        assertTrue(subtitle.contains("SD card"))
     }
 }

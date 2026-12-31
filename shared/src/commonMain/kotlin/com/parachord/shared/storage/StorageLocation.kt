@@ -93,10 +93,45 @@ object StorageLocationRules {
      */
     const val SAFETY_MARGIN_BYTES: Long = 32L * 1024L * 1024L
 
+    /** Scale ceiling for byte-weighted foreground notification progress bars. */
+    const val PROGRESS_PERMILLE_MAX: Int = 1000
+
+    /**
+     * Compute additional free space required on the destination volume for a
+     * migration, excluding files that already exist intact on the target (e.g.
+     * from a previously cancelled WorkManager attempt). Returns `0L` when all
+     * bytes are already present on the destination.
+     */
+    fun remainingRequiredBytes(
+        totalBytes: Long,
+        alreadyOnTargetBytes: Long = 0L,
+    ): Long {
+        val remaining = (totalBytes.coerceAtLeast(0L) - alreadyOnTargetBytes.coerceAtLeast(0L))
+            .coerceAtLeast(0L)
+        return if (remaining > 0L) remaining + SAFETY_MARGIN_BYTES else 0L
+    }
+
+    /**
+     * Scale byte migration progress into `0..1000` so multi-GB transfers never
+     * overflow 32-bit `Int` progress APIs. Returns `null` when [totalBytes] is
+     * unknown (`<= 0L`) so callers render an indeterminate indicator.
+     */
+    fun migrationProgressPermille(bytesMoved: Long, totalBytes: Long): Int? {
+        if (totalBytes <= 0L) return null
+        val clamped = bytesMoved.coerceIn(0L, totalBytes)
+        return ((clamped.toDouble() / totalBytes.toDouble()) * PROGRESS_PERMILLE_MAX)
+            .toInt()
+            .coerceIn(0, PROGRESS_PERMILLE_MAX)
+    }
+
     /**
      * Evaluate whether the user can switch from [current] to [target] given
      * [targetStatus], whether the source volume is currently mounted, and the
      * size of existing offline downloads / stream cache.
+     *
+     * Pass [alreadyOnTargetBytes] when resuming an interrupted migration so
+     * files already copied onto the destination volume are not double-counted
+     * against remaining free space.
      */
     fun evaluateSwitch(
         current: StorageLocation,
@@ -106,6 +141,7 @@ object StorageLocationRules {
         offlineBytesToMove: Long,
         offlineFilesToMove: Int,
         streamCacheBytes: Long,
+        alreadyOnTargetBytes: Long = 0L,
     ): StorageSwitchDecision {
         if (current == target) return StorageSwitchDecision.AlreadySelected
         if (!targetStatus.available) return StorageSwitchDecision.TargetUnavailable
@@ -113,14 +149,15 @@ object StorageLocationRules {
         val safeOfflineBytes = if (sourceAvailable) offlineBytesToMove.coerceAtLeast(0L) else 0L
         val safeOfflineFiles = if (sourceAvailable) offlineFilesToMove.coerceAtLeast(0) else 0
 
-        if (safeOfflineBytes > 0L) {
-            val required = safeOfflineBytes + SAFETY_MARGIN_BYTES
-            if (targetStatus.freeBytes < required) {
-                return StorageSwitchDecision.InsufficientSpace(
-                    requiredBytes = required,
-                    availableBytes = targetStatus.freeBytes.coerceAtLeast(0L),
-                )
-            }
+        val required = remainingRequiredBytes(
+            totalBytes = safeOfflineBytes,
+            alreadyOnTargetBytes = if (sourceAvailable) alreadyOnTargetBytes else 0L,
+        )
+        if (required > 0L && targetStatus.freeBytes < required) {
+            return StorageSwitchDecision.InsufficientSpace(
+                requiredBytes = required,
+                availableBytes = targetStatus.freeBytes.coerceAtLeast(0L),
+            )
         }
 
         return StorageSwitchDecision.Ready(
@@ -223,12 +260,24 @@ object StorageLocationCopy {
         }
     }
 
+    const val MIGRATION_CHANNEL_NAME = "Storage migration"
+
     fun migratingLabel(state: StorageMigrationState.Migrating): String =
         if (state.totalFiles > 0) {
             "Moving downloads (${state.filesMoved} of ${state.totalFiles})\u2026"
         } else {
             "Switching storage\u2026"
         }
+
+    fun migrationNotificationSubtitle(state: StorageMigrationState.Migrating): String {
+        val targetPhrase = locationLowerName(state.target)
+        return if (state.totalBytes > 0L) {
+            "${PlaybackCacheCopy.formatBytes(state.bytesMoved.coerceAtLeast(0L))} of " +
+                "${PlaybackCacheCopy.formatBytes(state.totalBytes)} to $targetPhrase"
+        } else {
+            "Preparing $targetPhrase\u2026"
+        }
+    }
 
     fun insufficientSpaceMessage(
         requiredBytes: Long,

@@ -62,18 +62,19 @@ class AndroidStorageLocationManager(
     private val offlinePlaylistManager: Lazy<OfflinePlaylistManager>,
     private val stopActiveLocalPlayback: suspend () -> Unit = {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val fileCopier: (source: File, tempDest: File) -> Unit = ::defaultCopyFile,
+    private val fileCopier: suspend (source: File, tempDest: File) -> Unit = ::defaultCopyFile,
     private val migrationScheduler: StorageMigrationScheduler? = null,
 ) {
     companion object {
         private const val TAG = "AndroidStorageLocation"
         private const val COPY_BUFFER_SIZE = 64 * 1024
 
-        private fun defaultCopyFile(source: File, tempDest: File) {
+        private suspend fun defaultCopyFile(source: File, tempDest: File) {
             source.inputStream().use { input ->
                 tempDest.outputStream().use { output ->
                     val buf = ByteArray(COPY_BUFFER_SIZE)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buf)
                         if (read == -1) break
                         output.write(buf, 0, read)
@@ -202,6 +203,7 @@ class AndroidStorageLocationManager(
                 ?: StorageVolumeStatus(location = target, available = false)
             val files = listMovableOfflineFiles(sourceDirs?.offlineAudioDir)
             val offlineBytes = files.sumOf { it.length() }
+            val alreadyCopiedBytes = alreadyCopiedBytesOnTarget(files, targetDirs?.offlineAudioDir)
             val cacheBytes = streamCache.value.currentUsageBytes()
 
             StorageLocationRules.evaluateSwitch(
@@ -212,6 +214,7 @@ class AndroidStorageLocationManager(
                 offlineBytesToMove = offlineBytes,
                 offlineFilesToMove = files.size,
                 streamCacheBytes = cacheBytes,
+                alreadyOnTargetBytes = alreadyCopiedBytes,
             )
         }
     }
@@ -268,6 +271,10 @@ class AndroidStorageLocationManager(
                     ?: StorageVolumeStatus(location = target, available = false)
                 val preflightFiles = listMovableOfflineFiles(sourceDirs?.offlineAudioDir)
                 val preflightBytes = preflightFiles.sumOf { it.length() }
+                val preflightAlreadyCopied = alreadyCopiedBytesOnTarget(
+                    preflightFiles,
+                    targetDirs?.offlineAudioDir,
+                )
                 val cacheBytes = streamCache.value.currentUsageBytes()
 
                 val decision = StorageLocationRules.evaluateSwitch(
@@ -278,6 +285,7 @@ class AndroidStorageLocationManager(
                     offlineBytesToMove = preflightBytes,
                     offlineFilesToMove = preflightFiles.size,
                     streamCacheBytes = cacheBytes,
+                    alreadyOnTargetBytes = preflightAlreadyCopied,
                 )
 
                 when (decision) {
@@ -352,16 +360,21 @@ class AndroidStorageLocationManager(
                                 StorageMigrationError.TARGET_UNAVAILABLE,
                             )
                         }
-                        if (totalBytes > 0L) {
-                            val required = totalBytes + StorageLocationRules.SAFETY_MARGIN_BYTES
-                            if (freshTarget.freeBytes < required) {
-                                return@runExclusiveStorageOperation StorageMigrationState.Failed(
-                                    target = target,
-                                    reason = StorageMigrationError.INSUFFICIENT_SPACE,
-                                    requiredBytes = required,
-                                    availableBytes = freshTarget.freeBytes,
-                                )
-                            }
+                        val alreadyCopied = alreadyCopiedBytesOnTarget(
+                            filesToMove,
+                            freshTarget.offlineAudioDir,
+                        )
+                        val required = StorageLocationRules.remainingRequiredBytes(
+                            totalBytes = totalBytes,
+                            alreadyOnTargetBytes = alreadyCopied,
+                        )
+                        if (required > 0L && freshTarget.freeBytes < required) {
+                            return@runExclusiveStorageOperation StorageMigrationState.Failed(
+                                target = target,
+                                reason = StorageMigrationError.INSUFFICIENT_SPACE,
+                                requiredBytes = required,
+                                availableBytes = freshTarget.freeBytes,
+                            )
                         }
 
                         val targetOfflineDir = AndroidStorageVolumeProvider.ensureDirWithNoMedia(
@@ -421,12 +434,19 @@ class AndroidStorageLocationManager(
 
                             settingsStore.setStorageLocation(target)
                             _selectedLocation.value = target
+                        } catch (e: CancellationException) {
+                            // Keep completed renamed copies on the target volume so a WorkManager
+                            // retry skips them (same name + length) and continues where this
+                            // attempt stopped. Any in-progress `.part` file was already deleted
+                            // in the inner catch block. Post-commit cleanup on the next move to
+                            // this volume sweeps any unreferenced files if the move is abandoned.
+                            throw e
                         } catch (e: Throwable) {
-                            // Roll back any newly created target files; keep source & setting untouched.
+                            // Roll back any newly created target files on a real failure; keep
+                            // source & setting untouched.
                             for (f in createdOnTarget) {
                                 runCatching { if (f.exists()) f.delete() }
                             }
-                            if (e is CancellationException) throw e
                             Log.w(TAG, "Storage migration to $target failed: ${e::class.simpleName}: ${e.message}")
                             return@runExclusiveStorageOperation StorageMigrationState.Failed(
                                 target,
@@ -596,6 +616,15 @@ class AndroidStorageLocationManager(
             if (file.isFile && file.name.endsWith(".part")) {
                 runCatching { file.delete() }
             }
+        }
+    }
+
+    private fun alreadyCopiedBytesOnTarget(files: List<File>, targetOfflineDir: File?): Long {
+        if (targetOfflineDir == null || !targetOfflineDir.isDirectory) return 0L
+        return files.sumOf { srcFile ->
+            val destFile = File(targetOfflineDir, srcFile.name)
+            val expectedLen = srcFile.length()
+            if (destFile.isFile && destFile.length() == expectedLen) expectedLen else 0L
         }
     }
 

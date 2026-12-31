@@ -32,8 +32,12 @@ import com.parachord.shared.store.KvStore
 import com.parachord.shared.store.SecureTokenStore
 import com.russhwolf.settings.ExperimentalSettingsApi
 import com.russhwolf.settings.MapSettings
+import androidx.work.ListenableWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import org.w3c.dom.Element
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -705,5 +709,182 @@ class AndroidStorageLocationManagerTest {
         assertNotNull(redownloaded)
         assertEquals(1, httpDownloadCount)
         assertNotNull(offlineManager.downloadedFileFor("Track A", "Artist A"))
+    }
+
+    @Test
+    fun `cancelling executeMigration partway keeps completed copies and retry copies only remaining files`() = runBlocking {
+        // Seed 3 files on Internal storage (30 KiB each, 90 KiB total).
+        val bytes1 = ByteArray(30 * 1024) { ((it + 1) % 127).toByte() }
+        val bytes2 = ByteArray(30 * 1024) { ((it + 2) % 127).toByte() }
+        val bytes3 = ByteArray(30 * 1024) { ((it + 3) % 127).toByte() }
+        val internalDir = AndroidStorageVolumeProvider.ensureDirWithNoMedia(
+            storageManager.currentOfflineAudioDir()!!,
+        )
+        PlaylistDao(db).insert(Playlist(id = "p_resume", name = "Resume Mix"))
+        playlistTrackDao.replaceAll(
+            "p_resume",
+            listOf(
+                PlaylistTrack(playlistId = "p_resume", position = 0, trackTitle = "Track 1", trackArtist = "Artist 1"),
+                PlaylistTrack(playlistId = "p_resume", position = 1, trackTitle = "Track 2", trackArtist = "Artist 2"),
+                PlaylistTrack(playlistId = "p_resume", position = 2, trackTitle = "Track 3", trackArtist = "Artist 3"),
+            ),
+        )
+        offlineDao.setPlaylistOffline("p_resume", 1000L)
+        listOf(
+            Triple("Track 1", "01_first.mp3", bytes1),
+            Triple("Track 2", "02_second.mp3", bytes2),
+            Triple("Track 3", "03_third.mp3", bytes3),
+        ).forEachIndexed { idx, (title, fileName, content) ->
+            File(internalDir, fileName).writeBytes(content)
+            offlineDao.upsertTrack(
+                OfflineTrackEntry(
+                    trackKey = OfflineRules.trackKey(title, "Artist ${idx + 1}"),
+                    title = title,
+                    artist = "Artist ${idx + 1}",
+                    resolver = "subsonic",
+                    pluginTrackId = "s_${idx + 1}",
+                    fileName = fileName,
+                    mimeType = "audio/mpeg",
+                    sizeBytes = content.size.toLong(),
+                    status = OfflineTrackStatus.DOWNLOADED,
+                    updatedAt = 1000L,
+                ),
+            )
+        }
+
+        val attempt1Copied = mutableListOf<String>()
+        val attempt2Copied = mutableListOf<String>()
+        var cancelOnSecond = true
+
+        val resumableManager = AndroidStorageLocationManager(
+            settingsStore = settingsStore,
+            volumeProvider = volumeProvider,
+            streamCache = lazy { streamCache },
+            offlinePlaylistManager = lazy { offlineManager },
+            stopActiveLocalPlayback = { stopPlaybackCalls++ },
+            ioDispatcher = Dispatchers.Unconfined,
+            fileCopier = { src, tmp ->
+                if (cancelOnSecond) {
+                    attempt1Copied += src.name
+                    if (src.name == "02_second.mp3") {
+                        // Simulate partial write before WorkManager stops the worker.
+                        tmp.writeBytes(ByteArray(1024))
+                        throw CancellationException("Simulated WorkManager 10-minute stop")
+                    }
+                } else {
+                    attempt2Copied += src.name
+                }
+                src.copyTo(tmp, overwrite = true)
+            },
+        )
+        try {
+            resumableManager.awaitReady()
+
+            // Attempt 1 copies 01_first.mp3, then gets cancelled mid-copy on 02_second.mp3.
+            var caughtCancellation = false
+            try {
+                resumableManager.executeMigration(StorageLocation.SD_CARD)
+            } catch (_: CancellationException) {
+                caughtCancellation = true
+            }
+            assertTrue("executeMigration must rethrow CancellationException for WorkManager retry", caughtCancellation)
+
+            val sdDir = volumeProvider.sdCardVolume()!!.offlineAudioDir
+            // Completed copy is kept; in-progress `.part` file is deleted; remaining files not copied yet.
+            assertTrue("Completed copy must be preserved across cancellation", File(sdDir, "01_first.mp3").isFile)
+            assertArrayEquals(bytes1, File(sdDir, "01_first.mp3").readBytes())
+            assertFalse("In-progress .part file must be cleaned on cancellation", File(sdDir, "02_second.mp3.part").exists())
+            assertFalse(File(sdDir, "02_second.mp3").exists())
+            assertFalse(File(sdDir, "03_third.mp3").exists())
+            // Source files and persisted location stay intact until all files finish.
+            assertEquals(StorageLocation.INTERNAL, settingsStore.getStorageLocation())
+            assertEquals(StorageLocation.INTERNAL, resumableManager.selectedLocation.value)
+            assertEquals(StorageMigrationState.Idle, resumableManager.migrationState.value)
+            assertTrue(File(internalDir, "01_first.mp3").isFile)
+
+            // Even if free space now only covers the remaining 2 files + safety margin
+            // (less than all 3 files + safety margin), the retry must succeed instead of
+            // double-counting the already-copied 01_first.mp3.
+            volumeProvider.sdFreeBytes = bytes2.size.toLong() + bytes3.size.toLong() +
+                StorageLocationRules.SAFETY_MARGIN_BYTES + 1024L
+
+            // Attempt 2 completes and copies ONLY the remaining 2 files.
+            cancelOnSecond = false
+            val retryOutcome = resumableManager.executeMigration(StorageLocation.SD_CARD)
+            assertEquals(StorageMigrationState.Completed(StorageLocation.SD_CARD, 3), retryOutcome)
+            assertEquals(listOf("01_first.mp3", "02_second.mp3"), attempt1Copied)
+            assertEquals(listOf("02_second.mp3", "03_third.mp3"), attempt2Copied)
+            assertEquals(StorageLocation.SD_CARD, settingsStore.getStorageLocation())
+            assertEquals(StorageLocation.SD_CARD, resumableManager.selectedLocation.value)
+            assertArrayEquals(bytes1, File(sdDir, "01_first.mp3").readBytes())
+            assertArrayEquals(bytes2, File(sdDir, "02_second.mp3").readBytes())
+            assertArrayEquals(bytes3, File(sdDir, "03_third.mp3").readBytes())
+            // Post-commit cleanup removed the old source files on Internal.
+            assertFalse(File(internalDir, "01_first.mp3").exists())
+            assertFalse(File(internalDir, "02_second.mp3").exists())
+            assertFalse(File(internalDir, "03_third.mp3").exists())
+        } finally {
+            resumableManager.closeForTests()
+        }
+    }
+
+    @Test
+    fun `StorageMigrationWorker maps outcomes including Migrating to retry`() {
+        assertEquals(
+            ListenableWorker.Result.success(),
+            StorageMigrationWorker.mapOutcomeToResult(StorageMigrationState.Completed(StorageLocation.SD_CARD, 2)),
+        )
+        assertEquals(
+            ListenableWorker.Result.success(),
+            StorageMigrationWorker.mapOutcomeToResult(StorageMigrationState.Idle),
+        )
+        assertEquals(
+            ListenableWorker.Result.retry(),
+            StorageMigrationWorker.mapOutcomeToResult(
+                StorageMigrationState.Migrating(
+                    target = StorageLocation.SD_CARD,
+                    filesMoved = 1,
+                    totalFiles = 4,
+                    bytesMoved = 1024L,
+                    totalBytes = 4096L,
+                ),
+            ),
+        )
+        assertEquals(
+            ListenableWorker.Result.failure(),
+            StorageMigrationWorker.mapOutcomeToResult(
+                StorageMigrationState.Failed(StorageLocation.SD_CARD, StorageMigrationError.IO_ERROR),
+            ),
+        )
+    }
+
+    @Test
+    fun `manifest declares FOREGROUND_SERVICE_DATA_SYNC and dataSync SystemForegroundService`() {
+        val manifest = File("src/main/AndroidManifest.xml")
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(manifest)
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val toolsNs = "http://schemas.android.com/tools"
+
+        val permissions = (0 until doc.getElementsByTagName("uses-permission").length)
+            .map { doc.getElementsByTagName("uses-permission").item(it) as Element }
+        assertTrue(
+            "AndroidManifest.xml must declare FOREGROUND_SERVICE_DATA_SYNC for foreground storage migration",
+            permissions.any {
+                it.getAttributeNS(androidNs, "name") == "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+            },
+        )
+
+        val services = (0 until doc.getElementsByTagName("service").length)
+            .map { doc.getElementsByTagName("service").item(it) as Element }
+        assertTrue(
+            "AndroidManifest.xml must declare WorkManager SystemForegroundService with foregroundServiceType=\"dataSync\"",
+            services.any {
+                it.getAttributeNS(androidNs, "name") == "androidx.work.impl.foreground.SystemForegroundService" &&
+                    it.getAttributeNS(androidNs, "foregroundServiceType") == "dataSync" &&
+                    it.getAttributeNS(toolsNs, "node") == "merge"
+            },
+        )
     }
 }
