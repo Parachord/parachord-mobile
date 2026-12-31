@@ -47,9 +47,11 @@ import java.util.TreeSet
 class ExoPlayerStreamCache(
     context: Context,
     private val settingsStore: SettingsStore,
-    cacheDirOverride: File? = null,
+    private val cacheDirOverride: File? = null,
     private val databaseProviderOverride: DatabaseProvider? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val cacheDirProvider: (() -> File?)? = null,
+    private val awaitStorageReady: (suspend () -> Unit)? = null,
 ) {
     companion object {
         private const val TAG = "ExoPlayerStreamCache"
@@ -57,12 +59,17 @@ class ExoPlayerStreamCache(
     }
 
     private val appContext = context.applicationContext
-    private val cacheDir = cacheDirOverride ?: File(appContext.cacheDir, CACHE_DIR_NAME)
+    private val defaultCacheDir = File(appContext.cacheDir, CACHE_DIR_NAME)
+    @Volatile
+    private var activeCacheDir: File? = cacheDirOverride ?: if (cacheDirProvider == null) defaultCacheDir else null
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val cacheLock = Any()
 
     @Volatile
     private var enabled: Boolean = DEFAULT_STREAM_CACHE_ENABLED
+
+    @Volatile
+    private var pausedForMigration: Boolean = false
 
     @Volatile
     private var maxBytes: Long = PlaybackCacheLimitPreset.DEFAULT.bytes
@@ -79,9 +86,16 @@ class ExoPlayerStreamCache(
     init {
         scope.launch {
             try {
-                // Load initial settings together and apply maxBytes BEFORE enabled
-                // so SimpleCache never opens on cold start with the default 250 MB cap
-                // when the user configured a larger limit.
+                // Load initial settings and storage volume together and apply maxBytes
+                // BEFORE enabled so SimpleCache never opens on cold start with the wrong
+                // volume or the default 250 MB cap.
+                awaitStorageReady?.invoke()
+                synchronized(cacheLock) {
+                    if (cacheDirOverride == null && cacheDirProvider != null) {
+                        activeCacheDir = cacheDirProvider.invoke()
+                    }
+                    _cacheUsageBytes.value = measureDiskUsageBytesLocked()
+                }
                 val initial = settingsStore.getStreamCacheSettings()
                 applyMaxBytes(initial.maxBytes)
                 enabled = initial.enabled
@@ -90,8 +104,6 @@ class ExoPlayerStreamCache(
             } finally {
                 initialSettingsReady.complete(Unit)
             }
-
-            _cacheUsageBytes.value = measureDiskUsageBytes()
 
             launch {
                 settingsStore.streamCacheEnabled.collectLatest { isEnabled ->
@@ -110,6 +122,31 @@ class ExoPlayerStreamCache(
         if (!initialSettingsReady.isCompleted) {
             runBlocking { initialSettingsReady.await() }
         }
+    }
+
+    private suspend fun awaitInitialSettingsSuspend() {
+        if (!initialSettingsReady.isCompleted) {
+            initialSettingsReady.await()
+        }
+    }
+
+    /**
+     * Temporarily bypass [SimpleCache] while storage migration is running so
+     * streams started mid-migration cannot reopen or hold locks on the old volume.
+     */
+    fun setPausedForMigration(paused: Boolean) {
+        synchronized(cacheLock) {
+            pausedForMigration = paused
+        }
+    }
+
+    /**
+     * Suspend until initial storage/settings load completes and return the
+     * current cache size on disk (also updating [cacheUsageBytes]).
+     */
+    suspend fun currentUsageBytes(): Long = withContext(ioDispatcher) {
+        awaitInitialSettingsSuspend()
+        measureDiskUsageBytes().also { _cacheUsageBytes.value = it }
     }
 
     /**
@@ -132,6 +169,7 @@ class ExoPlayerStreamCache(
 
     fun refreshUsage() {
         scope.launch {
+            awaitInitialSettingsSuspend()
             _cacheUsageBytes.value = measureDiskUsageBytes()
         }
     }
@@ -144,7 +182,7 @@ class ExoPlayerStreamCache(
     fun wrapStreamDataSourceFactory(upstream: DataSource.Factory): DataSource.Factory =
         DataSource.Factory {
             awaitInitialSettings()
-            if (!enabled) {
+            if (!enabled || pausedForMigration) {
                 upstream.createDataSource()
             } else {
                 val cache = getOrCreateCache()
@@ -171,7 +209,7 @@ class ExoPlayerStreamCache(
     fun wrapAmazonDashDataSourceFactory(upstream: DataSource.Factory): DataSource.Factory =
         DataSource.Factory {
             awaitInitialSettings()
-            if (!enabled) {
+            if (!enabled || pausedForMigration) {
                 upstream.createDataSource()
             } else {
                 val cache = getOrCreateCache()
@@ -202,16 +240,18 @@ class ExoPlayerStreamCache(
     internal fun getOrCreateCache(): SimpleCache? {
         awaitInitialSettings()
         synchronized(cacheLock) {
+            if (pausedForMigration) return null
             simpleCache?.let { return it }
+            val dir = activeCacheDir ?: return null
             return try {
-                if (!cacheDir.exists()) cacheDir.mkdirs()
+                if (!dir.exists()) dir.mkdirs()
                 val db = databaseProviderOverride ?: databaseProvider ?: StandaloneDatabaseProvider(appContext).also {
                     databaseProvider = it
                 }
                 val ev = DynamicLruCacheEvictor(maxBytes) { size ->
                     _cacheUsageBytes.value = size
                 }
-                val cache = SimpleCache(cacheDir, ev, db)
+                val cache = SimpleCache(dir, ev, db)
                 evictor = ev
                 simpleCache = cache
                 _cacheUsageBytes.value = cache.cacheSpace
@@ -221,6 +261,49 @@ class ExoPlayerStreamCache(
                 null
             }
         }
+    }
+
+    /**
+     * Switch the stream cache directory to [newDir] (e.g. when moving storage
+     * between Internal storage and a removable SD card, or when an SD card is
+     * unmounted and [newDir] is `null`).
+     *
+     * Safely releases the current [SimpleCache] instance first so folder locks
+     * are freed, optionally deletes the previous cache directory, and updates
+     * live usage.
+     */
+    suspend fun switchCacheDirectory(newDir: File?, deleteOldDir: Boolean = true) = withContext(ioDispatcher) {
+        awaitInitialSettingsSuspend()
+        synchronized(cacheLock) {
+            val oldDir = activeCacheDir
+            val sameDir = sameDirectory(oldDir, newDir)
+            if (sameDir && !deleteOldDir) {
+                _cacheUsageBytes.value = measureDiskUsageBytesLocked()
+                return@withContext
+            }
+            val oldCache = simpleCache
+            if (oldCache != null) {
+                try {
+                    oldCache.release()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to release SimpleCache during directory switch: ${e.message}")
+                }
+                simpleCache = null
+                evictor = null
+            }
+            if (deleteOldDir && oldDir != null && !sameDir && oldDir.exists()) {
+                deleteCacheDirLocked(oldDir)
+            }
+            activeCacheDir = newDir
+            _cacheUsageBytes.value = measureDiskUsageBytesLocked()
+        }
+    }
+
+    private fun sameDirectory(a: File?, b: File?): Boolean {
+        if (a == null || b == null) return a == b
+        val aCanon = runCatching { a.canonicalFile }.getOrElse { a }
+        val bCanon = runCatching { b.canonicalFile }.getOrElse { b }
+        return aCanon == bCanon
     }
 
     private fun applyMaxBytes(newMaxBytes: Long) {
@@ -240,6 +323,7 @@ class ExoPlayerStreamCache(
     }
 
     suspend fun clearCache() = withContext(ioDispatcher) {
+        awaitInitialSettingsSuspend()
         synchronized(cacheLock) {
             val cache = simpleCache
             if (cache != null) {
@@ -254,33 +338,43 @@ class ExoPlayerStreamCache(
                 }
                 _cacheUsageBytes.value = cache.cacheSpace
             } else {
-                var tempDb: StandaloneDatabaseProvider? = null
-                try {
-                    if (cacheDir.exists()) {
-                        val db = databaseProviderOverride
-                            ?: databaseProvider
-                            ?: StandaloneDatabaseProvider(appContext).also { tempDb = it }
-                        SimpleCache.delete(cacheDir, db)
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "SimpleCache.delete failed, falling back to directory delete: ${e.message}")
-                    cacheDir.deleteRecursively()
-                } finally {
-                    try {
-                        tempDb?.close()
-                    } catch (_: Exception) {
-                    }
+                val dir = activeCacheDir
+                if (dir != null && dir.exists()) {
+                    deleteCacheDirLocked(dir)
                 }
                 _cacheUsageBytes.value = 0L
             }
         }
     }
 
+    private fun deleteCacheDirLocked(dir: File) {
+        var tempDb: StandaloneDatabaseProvider? = null
+        try {
+            val db = databaseProviderOverride
+                ?: databaseProvider
+                ?: StandaloneDatabaseProvider(appContext).also { tempDb = it }
+            SimpleCache.delete(dir, db)
+        } catch (e: Exception) {
+            Log.w(TAG, "SimpleCache.delete failed, falling back to directory delete: ${e.message}")
+            dir.deleteRecursively()
+        } finally {
+            try {
+                tempDb?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun measureDiskUsageBytes(): Long = synchronized(cacheLock) {
+        measureDiskUsageBytesLocked()
+    }
+
+    private fun measureDiskUsageBytesLocked(): Long {
         val cache = simpleCache
-        if (cache != null) return@synchronized cache.cacheSpace
-        if (!cacheDir.exists()) return@synchronized 0L
-        return@synchronized cacheDir.walkTopDown()
+        if (cache != null) return cache.cacheSpace
+        val dir = activeCacheDir ?: return 0L
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown()
             .filter { it.isFile && it.name.endsWith(".exo") }
             .sumOf { it.length() }
     }
