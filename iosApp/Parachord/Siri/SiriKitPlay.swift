@@ -55,6 +55,14 @@ final class SiriPlayHandler: NSObject, INPlayMediaIntentHandling {
                 return completion([.unsupported(forReason: .serviceUnavailable)])
             }
             guard let match = found.match, let id = found.id else {
+                if found.aiUnavailable {
+                    NSLog("SIRI ai unavailable")
+                    if let message = found.message, !message.isEmpty {
+                        AppPlayback.shared.coordinator.notice = QueuePlaybackCoordinator.Notice(
+                            message: message, showInCar: true)
+                    }
+                    return completion([.unsupported(forReason: .serviceUnavailable)])
+                }
                 NSLog("SIRI nothing found")
                 return completion([.unsupported()])
             }

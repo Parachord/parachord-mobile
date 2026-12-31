@@ -1,5 +1,6 @@
 package com.parachord.shared.car
 
+import com.parachord.shared.ai.tools.findRequestedTrack
 import com.parachord.shared.metadata.AlbumSearchResult
 import com.parachord.shared.metadata.FuzzyMatch
 import com.parachord.shared.metadata.TrackSearchResult
@@ -9,9 +10,13 @@ import com.parachord.shared.playback.CatalogQueue
 import com.parachord.shared.playback.PlaybackContext
 import com.parachord.shared.resolver.normalizeStr
 import com.parachord.shared.resolver.selectBestMatch
+import com.parachord.shared.resolver.withoutRemasterLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -653,6 +658,9 @@ sealed interface CarVoiceMatchAnswer {
 
     /** The app couldn't answer yet (offline, slow). */
     data object NotReady : CarVoiceMatchAnswer
+
+    /** Shuffleupagus couldn't answer (error, timeout, or cooling down) and normal search missed. */
+    data object AiUnavailable : CarVoiceMatchAnswer
 }
 
 /**
@@ -685,6 +693,25 @@ sealed interface CarVoiceAnswer {
 
     /** The app couldn't answer yet (starting, offline, slow): [CarMessages.VOICE_NOT_READY]. */
     data object NotReady : CarVoiceAnswer
+
+    /** Shuffleupagus couldn't answer (failed or cooling down) and normal search missed: [CarMessages.VOICE_AI_UNAVAILABLE]. */
+    data object AiUnavailable : CarVoiceAnswer
+}
+
+/** Shared car copy for a non-playing [CarVoiceAnswer], or null for [CarVoiceAnswer.Play]. */
+fun CarVoiceAnswer.failureMessage(): String? = when (this) {
+    is CarVoiceAnswer.Play -> null
+    CarVoiceAnswer.NotFound -> CarMessages.NOTHING_FOUND_FOR_VOICE
+    CarVoiceAnswer.NotReady -> CarMessages.VOICE_NOT_READY
+    CarVoiceAnswer.AiUnavailable -> CarMessages.VOICE_AI_UNAVAILABLE
+}
+
+/** Shared car copy for a non-matching [CarVoiceMatchAnswer], or null for [CarVoiceMatchAnswer.Found]. */
+fun CarVoiceMatchAnswer.failureMessage(): String? = when (this) {
+    is CarVoiceMatchAnswer.Found -> null
+    CarVoiceMatchAnswer.NotFound -> CarMessages.NOTHING_FOUND_FOR_VOICE
+    CarVoiceMatchAnswer.NotReady -> CarMessages.VOICE_NOT_READY
+    CarVoiceMatchAnswer.AiUnavailable -> CarMessages.VOICE_AI_UNAVAILABLE
 }
 
 /** What a service does with a voice request, decided before anything is handed to the media session. */
@@ -764,9 +791,22 @@ class CarVoice(
     private val albumWaitMs: Long = CAR_VOICE_ALBUM_WAIT_MS,
     private val answerWaitMs: Long = CAR_VOICE_ANSWER_WAIT_MS,
     private val searchAlbums: suspend (String, Int) -> List<AlbumSearchResult> = { _, _ -> emptyList() },
-    private val interpretIntent: (suspend (CarVoiceIntentInput) -> CarVoiceIntentResult?)? = null,
+    private val interpretIntent: (suspend (CarVoiceIntentInput) -> CarVoiceIntentOutcome)? = null,
+    private val localFiles: suspend () -> List<Track> = { songs().filter { it.resolver == "localfiles" } },
 ) {
     private class NotReadyException : Exception()
+
+    private data class AiAskOutcome(
+        val match: CarVoiceMatch? = null,
+        val unavailable: Boolean = false,
+    )
+
+    private data class FindOutcome(
+        val match: CarVoiceMatch? = null,
+        val aiUnavailable: Boolean = false,
+        val fromUpFrontAi: Boolean = false,
+        val activeRequest: CarVoiceRequest? = null,
+    )
 
     private data class DualSearchResult(
         val tracks: List<TrackSearchResult>,
@@ -830,11 +870,22 @@ class CarVoice(
         return byKey.values.toList()
     }
 
-    /** A hit, a miss, or not ready. */
+    /** A hit, a miss, not ready, or AI unavailable. */
     @Throws(Throwable::class)
     suspend fun answer(request: CarVoiceRequest, currentTrack: Track? = null): CarVoiceAnswer = try {
         withTimeoutOrNull(answerWaitMs) {
-            find(request, currentTrack)?.let { play(it) }?.let { CarVoiceAnswer.Play(it) } ?: CarVoiceAnswer.NotFound
+            val outcome = findOutcome(request, currentTrack)
+            val played = outcome.match?.let { play(it) }
+            if (played != null) return@withTimeoutOrNull CarVoiceAnswer.Play(played)
+
+            // Up-front AI returned a match whose tracks couldn't be found/played:
+            // treat it as a miss and still give deterministic search a chance.
+            if (outcome.fromUpFrontAi && outcome.activeRequest != null) {
+                val fallbackPlayed = findDeterministic(outcome.activeRequest, currentTrack)?.let { play(it) }
+                if (fallbackPlayed != null) return@withTimeoutOrNull CarVoiceAnswer.Play(fallbackPlayed)
+            }
+
+            if (outcome.aiUnavailable) CarVoiceAnswer.AiUnavailable else CarVoiceAnswer.NotFound
         } ?: CarVoiceAnswer.NotReady
     } catch (e: NotReadyException) {
         CarVoiceAnswer.NotReady
@@ -853,7 +904,12 @@ class CarVoice(
     @Throws(Throwable::class)
     suspend fun match(request: CarVoiceRequest, currentTrack: Track? = null): CarVoiceMatchAnswer = try {
         withTimeoutOrNull(answerWaitMs) {
-            find(request, currentTrack)?.let { CarVoiceMatchAnswer.Found(it) } ?: CarVoiceMatchAnswer.NotFound
+            val outcome = findOutcome(request, currentTrack)
+            when {
+                outcome.match != null -> CarVoiceMatchAnswer.Found(outcome.match)
+                outcome.aiUnavailable -> CarVoiceMatchAnswer.AiUnavailable
+                else -> CarVoiceMatchAnswer.NotFound
+            }
         } ?: CarVoiceMatchAnswer.NotReady
     } catch (e: NotReadyException) {
         CarVoiceMatchAnswer.NotReady
@@ -861,8 +917,15 @@ class CarVoice(
 
     /** What to play, or null for [CarVoiceRequest.Resume] and when nothing was found. */
     @Throws(Throwable::class)
-    suspend fun play(request: CarVoiceRequest, currentTrack: Track? = null): CarPlayRequest? =
-        find(request, currentTrack)?.let { play(it) }
+    suspend fun play(request: CarVoiceRequest, currentTrack: Track? = null): CarPlayRequest? {
+        val outcome = findOutcome(request, currentTrack)
+        val played = outcome.match?.let { play(it) }
+        if (played != null) return played
+        if (outcome.fromUpFrontAi && outcome.activeRequest != null) {
+            return findDeterministic(outcome.activeRequest, currentTrack)?.let { play(it) }
+        }
+        return null
+    }
 
     /** What a match plays, or null when it has nothing (and for the two kinds the caller plays itself). */
     @Throws(Throwable::class)
@@ -872,16 +935,77 @@ class CarVoice(
             CarVoiceKind.ALBUM -> albumQueue(match.title, match.artist.orEmpty(), preferLibrary = match.preferLibrary)
             CarVoiceKind.SONG -> CarPlayRequest(listOf(songTrack(match)), 0, null)
             CarVoiceKind.PLAYLIST -> match.playlistId?.let { id -> boundedOrNull(topSongsWaitMs) { playlistPlay(id) } }
-            CarVoiceKind.TRACKS -> match.tracks.takeIf { it.isNotEmpty() }?.let { seeds ->
-                val tracks = seeds.map { seed ->
-                    carVoiceTrack(TrackSearchResult(title = seed.title, artist = seed.artist, album = seed.album))
-                }
-                CarPlayRequest(tracks, 0, null, PlaybackContext(type = "voice", name = match.title))
-            }
+            CarVoiceKind.TRACKS -> resolveTrackSeeds(match.title, match.tracks)
             CarVoiceKind.RESUME, CarVoiceKind.COLLECTION_RADIO -> null
         }
         return own ?: match.fallback?.let { play(it) }
     }
+
+    /**
+     * Runs AI track seeds through [findRequestedTrack] (the chat's lookup), keeps the
+     * AI's order, and drops tracks that aren't found or repeat. Returns null when none
+     * are found so the caller treats it as a miss.
+     */
+    private suspend fun resolveTrackSeeds(
+        title: String,
+        seeds: List<CarVoiceTrackSeed>,
+    ): CarPlayRequest? {
+        val uniqueSeeds = mutableListOf<CarVoiceTrackSeed>()
+        val seenSeedKeys = mutableSetOf<String>()
+        for (seed in seeds) {
+            val t = seed.title.trim()
+            val a = seed.artist.trim()
+            if (t.isEmpty() || a.isEmpty()) continue
+            val key = trackDedupeKey(t, a)
+            if (seenSeedKeys.add(key)) {
+                uniqueSeeds += seed.copy(title = t, artist = a)
+            }
+        }
+        if (uniqueSeeds.isEmpty()) return null
+
+        val local = boundedOrNull(topSongsWaitMs) { localFiles() }.orEmpty()
+        val semaphore = Semaphore(TRACK_SEED_CONCURRENCY)
+        val resolved: List<TrackSearchResult?> = coroutineScope {
+            uniqueSeeds.map { seed ->
+                async {
+                    semaphore.withPermit {
+                        boundedOrNull(searchWaitMs) {
+                            findRequestedTrack(
+                                artist = seed.artist,
+                                title = seed.title,
+                                localFiles = { local },
+                                search = search,
+                            )
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val seenIds = mutableSetOf<String>()
+        val seenKeys = mutableSetOf<String>()
+        val tracks = mutableListOf<Track>()
+        for (hit in resolved) {
+            if (hit == null) continue
+            val spId = hit.spotifyId?.takeIf { it.isNotBlank() }?.let { "sp:$it" }
+            val mbId = hit.mbid?.takeIf { it.isNotBlank() }?.let { "mb:$it" }
+            val nameKey = trackDedupeKey(hit.title, hit.artist)
+            val duplicate = (spId != null && spId in seenIds) ||
+                (mbId != null && mbId in seenIds) ||
+                nameKey in seenKeys
+            if (duplicate) continue
+            spId?.let { seenIds += it }
+            mbId?.let { seenIds += it }
+            seenKeys += nameKey
+            tracks += carVoiceTrack(hit)
+        }
+        return tracks.takeIf { it.isNotEmpty() }?.let {
+            CarPlayRequest(it, 0, null, PlaybackContext(type = "voice", name = title))
+        }
+    }
+
+    private fun trackDedupeKey(title: String, artist: String): String =
+        normalizeStr(withoutRemasterLabel(title)) + "\u0000" + normalizeStr(artist)
 
     private suspend fun albumQueue(title: String, artist: String, preferLibrary: Boolean = false): CarPlayRequest? {
         if (preferLibrary) {
@@ -904,34 +1028,44 @@ class CarVoice(
         }
     }
 
-    private suspend fun find(request: CarVoiceRequest, currentTrack: Track?): CarVoiceMatch? {
-        if (request == CarVoiceRequest.Resume) return null
+    private suspend fun findOutcome(request: CarVoiceRequest, currentTrack: Track?): FindOutcome {
+        if (request == CarVoiceRequest.Resume) return FindOutcome()
         val resolved = resolveCurrentTrackReference(request, currentTrack)
         if (resolved == null && request.hintsOrNull()?.reference == VoiceReference.CURRENTLY_PLAYING) {
-            return null
+            return FindOutcome()
         }
         val activeRequest = resolved ?: request
 
         var aiTried = false
+        var aiUnavailable = false
         if (interpretIntent != null && CarVoiceAiIntent.shouldAskUpFront(activeRequest)) {
             aiTried = true
-            askAi(activeRequest, currentTrack)?.let { return it }
+            val ai = askAi(activeRequest, currentTrack)
+            if (ai.match != null) {
+                return FindOutcome(match = ai.match, fromUpFrontAi = true, activeRequest = activeRequest)
+            }
+            if (ai.unavailable) aiUnavailable = true
         }
 
         val deterministic = try {
             findDeterministic(activeRequest, currentTrack)
         } catch (e: NotReadyException) {
             if (!aiTried && interpretIntent != null) {
-                askAi(activeRequest, currentTrack)?.let { return it }
+                val ai = askAi(activeRequest, currentTrack)
+                if (ai.match != null) return FindOutcome(match = ai.match, activeRequest = activeRequest)
             }
             throw e
         }
-        if (deterministic != null) return deterministic
+        if (deterministic != null) {
+            return FindOutcome(match = deterministic, aiUnavailable = aiUnavailable, activeRequest = activeRequest)
+        }
 
         if (!aiTried && interpretIntent != null) {
-            askAi(activeRequest, currentTrack)?.let { return it }
+            val ai = askAi(activeRequest, currentTrack)
+            if (ai.match != null) return FindOutcome(match = ai.match, activeRequest = activeRequest)
+            if (ai.unavailable) aiUnavailable = true
         }
-        return null
+        return FindOutcome(match = null, aiUnavailable = aiUnavailable, activeRequest = activeRequest)
     }
 
     private fun CarVoiceRequest.hintsOrNull(): CarVoiceHints? = when (this) {
@@ -997,8 +1131,12 @@ class CarVoice(
      * name differs only by [playlistKey]'s words. A failed read counts as none.
      */
     private suspend fun findPlaylist(name: String): CarVoiceMatch? {
-        val key = normalizeStr(name).ifEmpty { return null }
         val all = boundedOrNull(topSongsWaitMs) { playlists() }.orEmpty()
+        return matchPlaylistIn(name, all)
+    }
+
+    private fun matchPlaylistIn(name: String, all: List<Playlist>): CarVoiceMatch? {
+        val key = normalizeStr(name).ifEmpty { return null }
         val loose = playlistKey(name)
         return (all.firstOrNull { normalizeStr(it.name) == key } ?: all.firstOrNull { playlistKey(it.name) == loose })
             ?.let { CarVoiceMatch(CarVoiceKind.PLAYLIST, it.name, playlistId = it.id) }
@@ -1282,12 +1420,13 @@ class CarVoice(
         }
     }
 
-    private suspend fun askAi(request: CarVoiceRequest, currentTrack: Track?): CarVoiceMatch? {
-        val interpreter = interpretIntent ?: return null
-        val utterance = requestUtterance(request) ?: return null
+    private suspend fun askAi(request: CarVoiceRequest, currentTrack: Track?): AiAskOutcome {
+        val interpreter = interpretIntent ?: return AiAskOutcome()
+        val utterance = requestUtterance(request) ?: return AiAskOutcome()
         val hints = request.hintsOrNull() ?: CarVoiceHints()
-        val playlistNames = boundedOrNull(topSongsWaitMs) { playlists() }?.map { it.name }.orEmpty()
-        val interpreted = boundedOrNull(answerWaitMs) {
+        val allPlaylists = boundedOrNull(topSongsWaitMs) { playlists() }.orEmpty()
+        val playlistNames = allPlaylists.map { it.name }
+        val outcome = boundedOrNull(answerWaitMs) {
             interpreter(
                 CarVoiceIntentInput(
                     utterance = utterance,
@@ -1298,36 +1437,58 @@ class CarVoice(
                     currentTrackAlbum = currentTrack?.album,
                 ),
             )
-        } ?: return null
+        }
+        val interpreted = when (outcome) {
+            null, CarVoiceIntentOutcome.Unavailable -> return AiAskOutcome(unavailable = true)
+            CarVoiceIntentOutcome.Skipped, CarVoiceIntentOutcome.NoMatch -> return AiAskOutcome()
+            is CarVoiceIntentOutcome.Interpreted -> outcome.result
+        }
 
-        return when (interpreted.kind) {
+        val match = when (interpreted.kind) {
             "album" -> {
-                val t = interpreted.title?.takeIf { it.isNotBlank() } ?: return null
-                findAlbum(t, interpreted.artist?.takeIf { it.isNotBlank() }, hints)
+                val t = interpreted.title?.takeIf { it.isNotBlank() }
+                if (t != null) findAlbum(t, interpreted.artist?.takeIf { it.isNotBlank() }, hints) else null
             }
             "song" -> {
-                val t = interpreted.title?.takeIf { it.isNotBlank() } ?: return null
-                findTrack(t, interpreted.artist?.takeIf { it.isNotBlank() }, query = null, explicitSong = true, albumHint = null, hints = hints)
+                val t = interpreted.title?.takeIf { it.isNotBlank() }
+                if (t != null) {
+                    findTrack(t, interpreted.artist?.takeIf { it.isNotBlank() }, query = null, explicitSong = true, albumHint = null, hints = hints)
+                } else null
             }
             "artist" -> {
-                val ar = (interpreted.artist ?: interpreted.title)?.takeIf { it.isNotBlank() } ?: return null
-                CarVoiceMatch(CarVoiceKind.ARTIST, ar, preferLibrary = hints.reference == VoiceReference.MY_LIBRARY)
+                val ar = (interpreted.artist ?: interpreted.title)?.takeIf { it.isNotBlank() }
+                ar?.let { CarVoiceMatch(CarVoiceKind.ARTIST, it, preferLibrary = hints.reference == VoiceReference.MY_LIBRARY) }
             }
             "playlist" -> {
-                val pl = (interpreted.playlist ?: interpreted.title)?.takeIf { it.isNotBlank() } ?: return null
-                findPlaylist(pl)
+                val pl = (interpreted.playlist ?: interpreted.title)?.takeIf { it.isNotBlank() }
+                if (pl != null) matchPlaylistIn(pl, allPlaylists) else null
             }
             "tracks" -> {
                 val seeds = interpreted.tracks.filter { it.title.isNotBlank() && it.artist.isNotBlank() }
                 if (seeds.isEmpty()) null
-                else CarVoiceMatch(
-                    kind = CarVoiceKind.TRACKS,
-                    title = interpreted.title?.takeIf { it.isNotBlank() } ?: utterance,
-                    tracks = seeds,
-                )
+                else {
+                    // Attach zero-network deterministic fallback so Siri's two-phase
+                    // `match` -> `play(match)` falls back the same way Android does if
+                    // every AI seed misses `findRequestedTrack`.
+                    val fallback = when {
+                        request is CarVoiceRequest.Genre -> matchPlaylistIn(request.name, allPlaylists)
+                        request is CarVoiceRequest.Words &&
+                            request.hints.reference == VoiceReference.CURRENTLY_PLAYING &&
+                            isBareCurrentTrackQuery(request.query) ->
+                            currentTrack?.artist?.takeIf { it.isNotBlank() }?.let { CarVoiceMatch(CarVoiceKind.ARTIST, it) }
+                        else -> null
+                    }
+                    CarVoiceMatch(
+                        kind = CarVoiceKind.TRACKS,
+                        title = interpreted.title?.takeIf { it.isNotBlank() } ?: utterance,
+                        tracks = seeds,
+                        fallback = fallback,
+                    )
+                }
             }
             else -> null
         }
+        return AiAskOutcome(match = match)
     }
 
     private fun requestUtterance(request: CarVoiceRequest): String? {
@@ -1351,5 +1512,6 @@ class CarVoice(
 
     private companion object {
         const val SEARCH_LIMIT = 10
+        const val TRACK_SEED_CONCURRENCY = 4
     }
 }

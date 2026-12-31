@@ -1705,6 +1705,7 @@ val androidModule = module {
                 metadataService.searchAlbumsForVoice(query, limit, com.parachord.shared.car.CAR_VOICE_SOURCE_WAIT_MS)
             },
             interpretIntent = voiceIntentInterpreter::interpret,
+            localFiles = { get<com.parachord.android.data.repository.LibraryRepository>().getLocalFiles() },
         )
     }
 

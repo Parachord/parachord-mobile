@@ -1,5 +1,6 @@
 package com.parachord.shared.ios
 
+import com.parachord.shared.car.failureMessage
 import com.parachord.shared.deeplink.startsPlayback
 import com.parachord.shared.playback.ListenAlongPollResult
 import com.parachord.shared.playback.ResolverVolume
@@ -2475,6 +2476,7 @@ class IosContainer private constructor() {
                 metadataService.searchAlbumsForVoice(query, limit, com.parachord.shared.car.SIRI_SOURCE_WAIT_MS)
             },
             interpretIntent = carVoiceIntentInterpreter::interpret,
+            localFiles = { trackDao.getLocalFiles() },
         )
     }
 
@@ -2484,6 +2486,10 @@ class IosContainer private constructor() {
         val match: com.parachord.shared.car.CarVoiceMatch?,
         /** The app couldn't answer (offline, slow), which isn't the same as a miss. */
         val notReady: Boolean,
+        /** Shuffleupagus couldn't answer (error, timeout, or cooling down) and normal search missed. */
+        val aiUnavailable: Boolean = false,
+        /** Shared [CarMessages] wording to show in the car/phone when [aiUnavailable] is true. */
+        val message: String? = null,
     )
 
     @Throws(Throwable::class)
@@ -2531,6 +2537,13 @@ class IosContainer private constructor() {
                 is com.parachord.shared.car.CarVoiceMatchAnswer.Found -> found(answer.match)
                 com.parachord.shared.car.CarVoiceMatchAnswer.NotFound -> IosSiriMatch(null, null, notReady = false)
                 com.parachord.shared.car.CarVoiceMatchAnswer.NotReady -> IosSiriMatch(null, null, notReady = true)
+                com.parachord.shared.car.CarVoiceMatchAnswer.AiUnavailable -> IosSiriMatch(
+                    id = null,
+                    match = null,
+                    notReady = false,
+                    aiUnavailable = true,
+                    message = answer.failureMessage(),
+                )
             }
         }
     }

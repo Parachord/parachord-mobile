@@ -5,10 +5,12 @@ import com.parachord.shared.plugin.PluginManager
 import com.parachord.shared.plugin.PluginUserConfig
 import com.parachord.shared.settings.SettingsStore
 
-/** A resolved AI provider paired with its effective API key and model config. */
+/** A resolved AI provider paired with its effective API key, model, and plugin config fingerprint. */
 data class ResolvedAiProvider(
     val provider: AiChatProvider,
     val config: AiProviderConfig,
+    /** Effective serialized config (including generic `.axe` plugin settings) for change detection. */
+    val configFingerprint: String = "",
 )
 
 /**
@@ -50,9 +52,17 @@ class ActiveAiProvider(
         } catch (_: Exception) {
             ""
         }
+        val configFingerprint = try {
+            pluginUserConfig.aiConfig(chosen.id, apiKey, model)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
+        }
         return ResolvedAiProvider(
             provider = provider,
             config = AiProviderConfig(apiKey = apiKey, model = model),
+            configFingerprint = configFingerprint,
         )
     }
 

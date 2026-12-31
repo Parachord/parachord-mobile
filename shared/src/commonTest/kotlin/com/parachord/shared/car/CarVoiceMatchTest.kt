@@ -260,7 +260,13 @@ class CarVoiceMatchTest {
         )
         val roundTripped = carVoiceMatchOrNull(carVoiceMatchId(match))!!
         assertEquals(match, roundTripped)
-        val play = voice(search = offline).play(roundTripped)!!
+        val catalog = listOf(
+            TrackSearchResult("Song One", "Artist One", album = "Album One"),
+            TrackSearchResult("Song Two", "Artist Two"),
+        )
+        val play = voice(search = { query, _ ->
+            catalog.filter { query.contains(it.title, ignoreCase = true) }
+        }).play(roundTripped)!!
         assertEquals(listOf("Song One", "Song Two"), play.tracks.map { it.title })
         assertEquals("voice", play.context?.type)
         assertEquals("90s jazz", play.context?.name)

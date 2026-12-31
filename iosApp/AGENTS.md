@@ -1554,7 +1554,13 @@ start-up work. `SiriKitPlay.swift` forwards `INMediaSearch`'s `mediaName`,
 `artistName`, `albumName`, `mediaType` (including `.genre`), `genreNames`,
 `moodNames`, `sortOrder`, `reference` (`.my` / `.currentlyPlaying`), and
 `releaseDate` year range (as non-boxed `Int32`, `0` = unset) to
-`IosContainer.siriMatch`, and maps `CarVoiceKind.tracks` to `.station`.
+`IosContainer.siriMatch`, and maps `CarVoiceKind.tracks` to `.station` (seeds
+are verified via `findRequestedTrack` inside `CarVoice.play(match)`). When
+Shuffleupagus couldn't answer (error, timeout, or 30-min quota/key backoff) and
+normal search also misses, `IosSiriMatch.aiUnavailable` carries
+`CarMessages.VOICE_AI_UNAVAILABLE` and `SiriKitPlay.swift` posts it to
+`coordinator.notice` (`showInCar: true`, presented as a CarPlay alert by
+`CarNowPlaying`) alongside `.unsupported(forReason: .serviceUnavailable)`.
 Settings → CarPlay (`GeneralTab.carPlaySection`) also exposes the shared
 Shuffleupagus voice-intent toggle (`car_voice_ai_intent`, default ON, copy from
 `CarSettingsCopy`). Siri doesn't run in the simulator's CarPlay window, so test it on a
