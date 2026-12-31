@@ -2,46 +2,45 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A row in the car's search sends the words to the person's AI provider and plays the 10-track mix it names.
+**Goal:** A row in the car's search sends the words to Shuffleupagus through #1054's voice request and plays its answer.
 
-**Architecture:** Shared code owns the row and where it goes, the one-off AI request, and what a tap does while the mix is built. Android's `PlaybackService` adds the row to its search results, keeps the music playing through the tap, and supplies play and message callbacks.
+**Architecture:** Shared code owns the row and where it goes, a tap entry point on `CarVoice` with longer limits, and what a tap does while Shuffleupagus answers. Android's `PlaybackService` adds the row to its search results, keeps the music playing through the tap, and supplies play and message callbacks.
 
 **Tech Stack:** Kotlin Multiplatform, coroutines, Koin, Media3.
 
-**Spec:** `docs/superpowers/specs/2026-12-19-car-ask-shuffleupagus-design.md`. Read it first.
+**Spec:** `docs/superpowers/specs/2026-12-19-car-ask-shuffleupagus-design.md` (revised 2026-12-31). Read it first.
 
 ## Global Constraints
 
-- **Worktree:** every gradle command is `cd /Users/jherskowitz/Development/parachord/parachord-android/.worktrees/car-ask && ./gradlew …`.
+- **Worktree:** every gradle command is `cd /Users/jherskowitz/Development/parachord/parachord-android/.worktrees/car-ask && ./gradlew …`, with `-Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g"`.
 - **`commonMain`:** no JVM-only APIs; no `\p{N}` in a regex (use `LETTER_OR_NUMBER_CLASS`). Rethrow `CancellationException`.
 - **Backtick test names in `commonTest`:** none of `, . ; : / < > [ ] ( ) \`.
-- **Shared changes** also run `:shared:iosSimulatorArm64Test`.
-- **Copy, exact:** row `Ask Shuffleupagus: “<query>”`; section `Shuffleupagus`; `Building your mix…`; `Couldn’t build a mix. Try again.`; `Set up an AI provider in Parachord on your phone`.
-- **Limits:** 45 s for the whole mix; 3 track lookups at a time.
-- **The AI only names tracks.** `queue_add` is the only tool offered, and its call is read, never run. Nothing is saved to the chat history.
-- **Voice (`CarVoice`, `carVoicePlan`) is unchanged.**
-- **No provider error text in the car, no credentials in logs:** log through `AiProviderErrors.redactSecrets`.
+- **Shared changes** also run `:shared:iosSimulatorArm64Test`, separately from the JVM suites.
+- **Copy, exact:** row `Ask Shuffleupagus: “<query>”`; section `Shuffleupagus`; `Asking Shuffleupagus…`; `Shuffleupagus couldn’t find that. Try again.`; `Set up an AI provider in Parachord on your phone`. The AI-unavailable message is #1054's `CarMessages.VOICE_AI_UNAVAILABLE`, not a new one.
+- **Limits:** `CAR_ASK_AI_WAIT_MS = 30_000L` for the AI's reply, `CAR_ASK_WAIT_MS = 45_000L` for the whole tap. Voice keeps `CAR_VOICE_AI_WAIT_MS` and `CAR_VOICE_ANSWER_WAIT_MS`.
+- **One request:** the tap uses the same `CarVoiceIntentInterpreter` instance as voice (so one 30-minute pause), its prompt, `ActiveAiProvider` and `resolveTrackSeeds`. No second AI request, prompt or provider choice.
+- **Voice behavior is unchanged** apart from the interpreter taking its limit per call.
+- **No provider error text in the car, no credentials in logs.**
 - **American English.** Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
 
 1. **A local file is playing when the row is tapped:** it keeps playing, with no silent gap (Task 4, `an Ask tap leaves the player alone`).
-2. **The driver taps another tile whose tracks load slowly:** the mix must not start first (Task 3, `cancel drops the mix`; Task 4 calls it on every other tap and voice request).
-3. **The driver pauses, then the mix arrives:** it's dropped, and "Building your mix…" doesn't stay on screen (Task 3, `a dropped mix clears the message`).
-4. **Listen Along moves to the friend's next track while the mix is built:** that isn't the driver's doing, so the mix still plays (Task 4, `a Listen Along play is not a driver action`).
-5. **The AI names the same track twice, or only tracks no service has:** repeats are dropped; no tracks at all is a failure with a message (Task 2).
+2. **The driver taps another tile whose tracks load slowly:** the answer must not start first (Task 3, `cancel drops the answer`; Task 4 calls it on every other tap and voice request).
+3. **The driver pauses, then the answer arrives:** it's dropped, and "Asking Shuffleupagus…" doesn't stay on screen (Task 3, `a dropped answer clears the message`).
+4. **A voice request fails with a quota error, then the driver taps the row:** the tap answers at once with the AI-unavailable message, without asking the provider again (Task 2, `a tap during the pause answers at once`).
+5. **Voice requests after the tap's longer limit exists:** voice still gives up at 8 s for the AI (Task 2, `voice keeps its own limit`).
 
 ## Files
 
 | File | Job |
 |---|---|
-| `shared/.../car/CarAsk.kt` (new) | The row, its position, `CarMixRunner` |
+| `shared/.../car/CarAsk.kt` (new) | The row, its position, `CarAskRunner` |
 | `shared/.../car/CarBrowse.kt`, `CarMessages.kt` | The id, section, icon choice, messages |
-| `shared/.../ai/AiProviderChoice.kt` (new) | Which provider answers |
-| `shared/.../ai/MixRequest.kt` (new) | Words in, tracks out |
-| `shared/.../ai/ChatContextProvider.kt` | Shared prompt lines and mix context |
+| `shared/.../car/CarVoiceAiIntent.kt` | Per-call limit and setting skip on `interpret` |
+| `shared/.../car/CarVoice.kt` | `ask`, the tap entry point |
 | `app/.../playback/PlaybackController.kt`, `ListenAlongManager.kt` | Counting the driver's actions |
-| `app/.../playback/PlaybackService.kt`, `di/AndroidModule.kt` | Search results, the tap, wiring |
+| `app/.../playback/PlaybackService.kt`, `di/AndroidModule.kt`, `shared/iosMain/.../IosContainer.kt` | Search results, the tap, wiring |
 
 ---
 
@@ -57,7 +56,7 @@
 **Interfaces — Produces:**
 - `CarIds.ask(query: String): String`, `CarIds.askQueryOrNull(id: String): String?`
 - `CarGroups.SHUFFLEUPAGUS = "Shuffleupagus"`, `CarArt.SPARKLES`
-- `CarMessages.MIX_BUILDING`, `MIX_FAILED`, `MIX_NO_PROVIDER`
+- `CarMessages.ASK_WORKING`, `ASK_NOT_FOUND`, `ASK_NO_PROVIDER`
 - `fun carAskRow(query: String, providerReady: Boolean): CarItem?`
 - `fun carAskGoesFirst(query: String, results: List<String>): Boolean` (each result is its title, artist and album joined by spaces)
 
@@ -105,94 +104,70 @@ Also add to `CarBrowseTest`: `isBrowseTreeId(CarIds.ask("jazz"))` is true.
 
 ---
 
-### Task 2: The one-off mix request
+### Task 2: A tap entry point on #1054's request
 
 **Files:**
-- Create: `shared/.../ai/AiProviderChoice.kt`, `shared/.../ai/MixRequest.kt`
-- Modify: `shared/.../ai/ChatContextProvider.kt`
-- Test: `shared/src/commonTest/.../ai/AiProviderChoiceTest.kt`, `MixRequestTest.kt`; `ChatPromptLikeXTest` must pass unchanged
+- Modify: `shared/.../car/CarVoiceAiIntent.kt`, `shared/.../car/CarVoice.kt`, `app/.../di/AndroidModule.kt` and `shared/iosMain/.../ios/IosContainer.kt` (the `interpretIntent` wiring only)
+- Test: `shared/src/commonTest/.../car/CarVoiceAskTest.kt` (new), additions to `CarVoiceAiIntentTest`; `CarVoiceTest` and `CarVoiceMatchTest` must pass unchanged apart from their fake interpreter's new parameters
 
 **Interfaces — Produces:**
 
 ```kotlin
-class ChosenAiProvider(val provider: AiChatProvider, val config: AiProviderConfig)
+const val CAR_ASK_AI_WAIT_MS = 30_000L
+const val CAR_ASK_WAIT_MS = 45_000L
 
-/** The chat's picked provider if it's set up, else the first that is, else null. */
-class AiProviderChoice(
-    private val available: suspend () -> List<AiProviderInfo>,   // AiPluginProviders.providers(...)
-    private val selectedId: suspend () -> String?,               // settingsStore.getSelectedChatProvider
-    private val providerFor: (String) -> AiChatProvider?,        // native three, else an AxeAiProvider
-    private val configFor: suspend (String) -> AiProviderConfig, // saved model, else pluginManager.modelDefault
-) { suspend fun choose(): ChosenAiProvider? }
+// CarVoiceIntentInterpreter
+suspend fun interpret(
+    input: CarVoiceIntentInput,
+    timeoutMs: Long = this.timeoutMs,     // the constructor's, for voice
+    ignoreSetting: Boolean = false,       // true only for a tap
+): CarVoiceIntentOutcome
 
-sealed interface MixResult {
-    data class Mix(val tracks: List<Track>) : MixResult   // never empty
-    data object NoProvider : MixResult
-    data object Failed : MixResult
-}
-
-const val MIX_WAIT_MS = 45_000L
-const val MIX_LOOKUPS_AT_ONCE = 3
-
-class MixRequest(
-    private val choose: suspend () -> ChosenAiProvider?,
-    private val context: suspend () -> String,            // ChatContextProvider.mixContext
-    private val findTrack: suspend (artist: String, title: String) -> TrackSearchResult?,
-    private val waitMs: Long = MIX_WAIT_MS,
-) { suspend fun build(words: String): MixResult }
+// CarVoice
+suspend fun ask(words: String, currentTrack: Track? = null): CarVoiceAnswer
 ```
 
-On `ChatContextProvider`: `suspend fun mixContext(): String` (state, blocked recommendations, and the listening history behind its existing `getSendListeningHistory` check: the same block `buildSystemPrompt` puts in its prompt), and top-level `const val HOW_MANY_TRACKS_RULE` and `MUSIC_LIKE_X_RULE`, holding the two lines word for word and used by both prompts.
+`CarVoice`'s `interpretIntent` parameter becomes `suspend (CarVoiceIntentInput, Long, Boolean) -> CarVoiceIntentOutcome`; both wirings keep passing `interpreter::interpret`.
 
-- [ ] **Step 1: Write the failing tests** with a fake `AiChatProvider` that records its calls.
+- [ ] **Step 1: Write the failing tests** with a fake interpreter lambda that records its limit and flag, under `runTest` virtual time.
 
-`AiProviderChoiceTest`:
-- `the chat's pick answers when it is set up`
-- `otherwise the first one set up answers`
-- `none set up is null`
-- `a provider that has gone falls to the next one set up` (`providerFor` answers null)
+`CarVoiceAskTest`:
+- `a tap always asks the AI`: `ask("radiohead")` calls the interpreter once, though `shouldAskUpFront` is false for those words, and no deterministic search lambda runs.
+- `a tap uses the tap limits`: the recorded limit is `CAR_ASK_AI_WAIT_MS` and the flag is true; an interpreter answering at 29 000 ms still plays.
+- `voice keeps its own limit`: `answer(...)` records `CAR_VOICE_AI_WAIT_MS` and the flag false.
+- `a tap that runs out of time is not found`: nothing answered by 45 000 ms gives `NotFound`.
+- `a tap the AI cannot answer`: `Unavailable` gives `AiUnavailable`, with no search.
+- `nothing found is not found`: `NoMatch`, and a tracks answer whose seeds `findRequestedTrack` all misses, give `NotFound`; a match's `fallback` is not played.
+- `a tap plays the AI's answer`: a tracks answer plays the found tracks in the AI's order; an album answer plays the album.
 
-`MixRequestTest` (`runTest`, virtual time):
-- `the request offers only queue_add and the two rules`: `tools.map { it.name } == listOf("queue_add")`; the system message contains both constants and the context; the user message is the words exactly; `chat` is called once.
-- `tracks play in the AI's order`: lookups finishing out of order still give A, B, C.
-- `at most three lookups run at once`
-- `missing and repeated tracks are left out`: requested A, B (not found), A again, C gives A, C.
-- `a lookup that throws loses only its track`
-- `no tool call is a failure`, `no track found is a failure`, `a provider that throws is a failure`: `MixResult.Failed`.
-- `no provider set up`: `NoProvider`, and `context` is never called.
-- `time running out keeps the tracks already found`: A found at once, B never answers; at 45 000 ms the result is `Mix([A])`.
-- `time running out with nothing found is a failure`
-- `cancellation is not a failure`: cancelling rethrows.
+`CarVoiceAiIntentTest`:
+- `ignoreSetting asks even with voice turned off`
+- `a per-call limit overrides the constructor's`
+- `a tap during the pause answers at once`: after a 429 on one call, the next call with `ignoreSetting = true` returns `Unavailable` without calling the provider.
 
-Add to `ChatPromptLikeXTest`'s file: `mixContext` has the listening history only when sharing it is on.
-
-- [ ] **Step 2:** Run `./gradlew :shared:testDebugUnitTest --tests '*MixRequestTest*' --tests '*AiProviderChoiceTest*'`. Expected: compile failure.
-- [ ] **Step 3: Implement.**
-  - System prompt: one line saying the person is driving and asked the car for music, to answer with exactly one `queue_add` call and no text; then the two rules; then the context.
-  - Read the `tracks` of every `queue_add` call in the reply, in order. Ignore other calls.
-  - One deadline covers the AI call and the lookups. Store each found track at its index as it arrives, so a timeout can keep them.
-  - Repeats: same `normalizeStr` artist and title.
-  - Turn a hit into a `Track` with the existing `carVoiceTrack`, giving it an id prefix parameter (`voice:` stays the default; the mix uses `mix:`).
-- [ ] **Step 4:** Run the tests above plus `*ChatPromptLikeXTest*`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(ai): a one-off mix request that only names tracks (#996)`
+- [ ] **Step 2:** Run `./gradlew :shared:testDebugUnitTest --tests '*CarVoiceAskTest*' --tests '*CarVoiceAiIntentTest*'`. Expected: compile failure.
+- [ ] **Step 3: Implement.** `ask` builds `CarVoiceRequest.Words(words, CarVoiceHints(rawUtterance = words))`, goes straight to `askAi` with the tap's limit and flag (pass them in rather than reading `answerWaitMs`), plays a match through the existing `play(match)` without its `fallback`, and wraps it all in `withTimeoutOrNull(CAR_ASK_WAIT_MS)`. It never calls `findDeterministic`. Handle `NotReadyException` as `answer` does.
+- [ ] **Step 4:** Run the tests above plus `*CarVoiceTest*` and `*CarVoiceMatchTest*`. Expected: PASS.
+- [ ] **Step 5:** Commit: `feat(car): a tap entry point on Shuffleupagus voice requests (#996)`
 
 ---
 
-### Task 3: What a tap does while the mix is built
+### Task 3: What a tap does while Shuffleupagus answers
 
-**Files:** Modify `shared/.../car/CarAsk.kt`. Test: `shared/src/commonTest/.../car/CarMixRunnerTest.kt`
+**Files:** Modify `shared/.../car/CarAsk.kt`. Test: `shared/src/commonTest/.../car/CarAskRunnerTest.kt`
 
-**Interfaces — Consumes:** `MixResult`, `CarMessages.MIX_*`. **Produces:**
+**Interfaces — Consumes:** `CarVoice.ask`, `CarVoiceAnswer`, `CarMessages.ASK_*`, `CarMessages.VOICE_AI_UNAVAILABLE`. **Produces:**
 
 ```kotlin
-/** One mix at a time for the car. Used from one thread (Android: main). */
-class CarMixRunner(
+/** One car ask at a time. Used from one thread (Android: main). */
+class CarAskRunner(
     private val scope: CoroutineScope,
-    private val build: suspend (String) -> MixResult,
-    /** Counts what the driver does; a change while building drops the mix. */
+    private val providerReady: suspend () -> Boolean,
+    private val ask: suspend (String) -> CarVoiceAnswer,
+    /** Counts what the driver does; a change while asking drops the answer. */
     private val userActions: () -> Int,
     private val play: suspend (CarPlayRequest) -> Unit,
-    /** A message to show; null takes "Building your mix…" down. */
+    /** A message to show; null takes "Asking Shuffleupagus…" down. */
     private val say: (String?) -> Unit,
 ) {
     fun ask(query: String)
@@ -201,18 +176,18 @@ class CarMixRunner(
 ```
 
 - [ ] **Step 1: Write the failing tests**
-- `it says building then plays the mix`: messages `[MIX_BUILDING]`; played tracks from index 0, context `PlaybackContext("shuffleupagus-mix", "Shuffleupagus")`.
-- `a failed mix says so`, `no provider says so`
-- `the same words while building are ignored`: `build` runs once. After it finishes, asking again builds again.
-- `other words replace the first mix`: only the second plays.
-- `a driver action while building drops the mix`: nothing plays, no failure message.
-- `a dropped mix clears the message`: last `say` is null, for a driver action and for `cancel()`.
-- `cancel drops the mix`
-- `a build that throws says it failed`
-- [ ] **Step 2:** Run `./gradlew :shared:testDebugUnitTest --tests '*CarMixRunnerTest*'`. Expected: compile failure.
-- [ ] **Step 3: Implement.** Read `userActions()` at `ask` and compare right before `play`. The context type is not `mix`: that is `MIX_CONTEXT`, Home's history mixes.
-- [ ] **Step 4:** Run it again, expected PASS. Then run both full shared suites: `./gradlew :shared:testDebugUnitTest :shared:iosSimulatorArm64Test`. Expected: no failures.
-- [ ] **Step 5:** Commit: `feat(car): build one mix at a time and drop a late one (#996)`
+- `it says asking then plays the answer`: messages `[ASK_WORKING]`, then `play` gets the answer's request unchanged.
+- `each failure says its message`: `NotFound` and `NotReady` say `ASK_NOT_FOUND`; `AiUnavailable` says `VOICE_AI_UNAVAILABLE`; `providerReady` false says `ASK_NO_PROVIDER` and never calls `ask`.
+- `the same words while asking are ignored`: `ask` runs once. After it finishes, asking again asks again.
+- `other words replace the first ask`: only the second plays.
+- `a driver action while asking drops the answer`: nothing plays, no failure message.
+- `a dropped answer clears the message`: last `say` is null, for a driver action and for `cancel()`.
+- `cancel drops the answer`
+- `an ask that throws says not found`
+- [ ] **Step 2:** Run `./gradlew :shared:testDebugUnitTest --tests '*CarAskRunnerTest*'`. Expected: compile failure.
+- [ ] **Step 3: Implement.** Read `userActions()` at `ask` and compare right before `play`.
+- [ ] **Step 4:** Run it again, expected PASS. Then `./gradlew :shared:testDebugUnitTest`, then `./gradlew :shared:iosSimulatorArm64Test`. Expected: no failures.
+- [ ] **Step 5:** Commit: `feat(car): one Shuffleupagus ask at a time, dropping a late one (#996)`
 
 ---
 
@@ -242,15 +217,15 @@ class CarMixRunner(
 
 - [ ] **Step 2:** Run `./gradlew :app:testDebugUnitTest --tests '*UserActionCount*' --tests '*CarAskTap*'`. Expected: compile failure.
 - [ ] **Step 3: Implement.**
-  - **Wiring:** Koin singles for `AiProviderChoice` and `MixRequest` with explicit `single { }`. `findTrack` is `findRequestedTrack` with `DjToolExecutor`'s local files and resolver search. The service makes the `CarMixRunner` with `serviceScope`.
-  - **Search:** `onSearch` works out `providerReady` (a provider is available) beside its lookups, a failure counting as not ready, and caches the row and `carAskGoesFirst` with the results. The names passed in are every row it will list. The `catch` path keeps the row, first. `count` includes it. `onGetSearchResult` pages over `withAskRow(...)`.
-  - **Tap:** in `onSetMediaItems` and `onAddMediaItems`, before the browse-tree branch, `CarIds.askQueryOrNull(firstId)`: arm the echo as a voice miss does (`mediaFollowsWithPlay` true for set, false for add), call `carMix.ask(query)`, answer `voiceUnchangedAnswer(...)` for set and an empty list for add. No `notePlayRequested()` here: the mix may fail.
+  - **Wiring:** the service makes the `CarAskRunner` with `serviceScope`, `providerReady = activeAiProvider::hasConfiguredProvider`, and `ask = { carVoice.ask(it, currentTrack) }`.
+  - **Search:** `onSearch` works out `providerReady` beside its lookups, a failure counting as not ready, and caches the row and `carAskGoesFirst` with the results. The names passed in are every row it will list. The `catch` path keeps the row, first. `count` includes it. `onGetSearchResult` pages over `withAskRow(...)`.
+  - **Tap:** in `onSetMediaItems` and `onAddMediaItems`, before the browse-tree branch, `CarIds.askQueryOrNull(firstId)`: arm the echo as a voice miss does (`mediaFollowsWithPlay` true for set, false for add), call `carAsk.ask(query)`, answer `voiceUnchangedAnswer(...)` for set and an empty list for add. No `notePlayRequested()` here: the ask may fail.
   - **Play:** `notePlayRequested()`, `awaitConnected()`, then `playCarRequest(request)`.
-  - **Message:** the browse tap's `CarTap.Say` code, pulled into one `sayInCar(text)` that both use. Null clears `playbackError` only if it's still `MIX_BUILDING`.
-  - **Dropping:** `carMix.cancel()` at the start of every other browse tap and voice request.
+  - **Message:** the browse tap's `CarTap.Say` code, pulled into one `sayInCar(text)` that both use. Null clears `playbackError` only if it's still `ASK_WORKING`.
+  - **Dropping:** `carAsk.cancel()` at the start of every other browse tap and voice request.
 - [ ] **Step 4:** Run the tests above and `*KoinModuleVerifyTest*`. Expected: PASS.
-- [ ] **Step 5: Docs.** The car guide: the row, its position, the tap, the messages, and that voice never starts a mix. The AI guide: `MixRequest`, what it sends, and that the two prompt rules are constants.
-- [ ] **Step 6:** Run `./gradlew :app:testDebugUnitTest :app:assembleDebug`, expected no failures, then the iOS simulator build (`iosApp/AGENTS.md`) for the Swift icon case.
+- [ ] **Step 5: Docs.** The car guide: the row, its position, the tap, its limits, the messages, and that it shares voice's request and pause but not voice's setting. The AI guide: the tap as a second caller of `CarVoiceIntentInterpreter`, with its per-call limit.
+- [ ] **Step 6:** Run `./gradlew :app:testDebugUnitTest :app:assembleDebug`, expected no failures, then the iOS simulator build (`iosApp/AGENTS.md`) for the Swift icon case and the `interpretIntent` wiring.
 - [ ] **Step 7:** Commit: `feat(car): ask Shuffleupagus from the car's search (#996)`
 
 ---
@@ -260,7 +235,8 @@ class CarMixRunner(
 No new files unless a check fails. Use the Android Auto and Android Automotive emulators already on this Mac. The person types any API key themselves.
 
 - [ ] **Step 1: The row.** Search "radiohead" (row last), "something mellow for a rainy drive" (row first), and with no provider set up (no row).
-- [ ] **Step 2: With music playing,** local and external. Tap the row: the music carries on, then the mix takes over. Record the seconds from tap to sound, three times.
-- [ ] **Step 3: With nothing playing,** Parachord not on screen. If "Building your mix…" looks like an error, show only the toast for it and keep the error text for failures. If playback is refused after the wait, hold the foreground from the tap through the service's existing hold, released when the mix is dropped or fails.
-- [ ] **Step 4: Dropping.** Pause while it builds, and tap another tile while it builds: no mix starts, and no message is left behind.
-- [ ] **Step 5:** Any change here gets a test where one can catch it. Rerun `:app:testDebugUnitTest`, write the measured times and the outcome of step 3 into the spec's "To check while building" section, and commit.
+- [ ] **Step 2: With music playing,** local and external. Tap the row: the music carries on, then the answer takes over. Record the seconds from tap to sound, three times.
+- [ ] **Step 3: With nothing playing,** Parachord not on screen. If "Asking Shuffleupagus…" looks like an error, show only the toast for it and keep the error text for failures. If playback is refused after the wait, hold the foreground from the tap through the service's existing hold, released when the answer is dropped or fails.
+- [ ] **Step 4: Dropping.** Pause while it asks, and tap another tile while it asks: nothing starts, and no message is left behind.
+- [ ] **Step 5: The playback context.** Check what the car and the phone show for a tapped answer's `voice` context; if it reads as voice, give the tap its own name, with a test.
+- [ ] **Step 6:** Any change here gets a test where one can catch it. Rerun `:app:testDebugUnitTest`, write the measured times and the outcomes of steps 3 and 5 into the spec's "To check while building" section, and commit.
