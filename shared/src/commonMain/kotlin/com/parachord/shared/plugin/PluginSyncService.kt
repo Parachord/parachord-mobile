@@ -157,7 +157,7 @@ class PluginSyncService constructor(
 
         if (result.hasChanges) {
             Log.d(TAG, "Sync complete: ${added.size} added, ${updated.size} updated, ${failed.size} failed, $unchanged unchanged, ${skipped.size} need a newer app")
-            pluginManager.reloadPlugins()
+            pluginManager.reloadPlugins(onlyIds = (added + updated).toSet())
         } else {
             Log.d(TAG, "Sync complete: all plugins up to date ($unchanged unchanged, ${skipped.size} need a newer app)")
         }

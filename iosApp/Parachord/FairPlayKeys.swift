@@ -25,7 +25,7 @@ final class IosFairPlayKeys: NSObject, AVContentKeySessionDelegate {
         /// The plug-in refused the licence: [kind] is the shared outcome
         /// (`IosPluginStream.REFUSED` / `NOT_SIGNED_IN`, `IosFairPlayOpen.LICENSE_DENIED`
         /// / `START_FAILED`), [message] its words.
-        case refused(kind: String, message: String?)
+        case refused(kind: String, message: String?, allowPlainStreamFallback: Bool)
         /// The key request failed on this side (no SPC: the simulator, a bad
         /// certificate; or AVFoundation rejected the CKC).
         case failed(String)
@@ -139,14 +139,18 @@ final class IosFairPlayKeys: NSObject, AVContentKeySessionDelegate {
                     self.fail(keyRequest, "the licence relay didn't answer")
                     return
                 }
-                if let ckcB64 = reply.ckcB64, let ckc = Data(base64Encoded: ckcB64) {
+                if let ckcB64 = reply.ckcB64 {
+                    guard let ckc = Data(base64Encoded: ckcB64) else {
+                        self.fail(keyRequest, "the licence wasn't base64")
+                        return
+                    }
                     keyRequest.processContentKeyResponse(AVContentKeyResponse(fairPlayStreamingKeyResponseData: ckc))
                     self.set(.licensed)
                 } else {
                     keyRequest.processContentKeyResponseError(
                         NSError(domain: "com.parachord.fairplay", code: 1,
                                 userInfo: [NSLocalizedDescriptionKey: reply.message ?? "licence refused"]))
-                    self.set(.refused(kind: reply.kind ?? IosFairPlayOpen.companion.START_FAILED, message: reply.message))
+                    self.set(.refused(kind: reply.kind ?? IosFairPlayOpen.companion.START_FAILED, message: reply.message, allowPlainStreamFallback: reply.allowPlainStreamFallback))
                 }
             }
         }

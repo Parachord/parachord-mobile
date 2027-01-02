@@ -323,6 +323,7 @@
                 denialReason: e ? str(e.denialReason) : null,
                 message: String((e && e.message) || e || '').slice(0, 300),
                 budgetExpired: !!(e && e.budgetExpired === true),
+                groupRefused: !!(e && e.groupRefused === true),
             } };
         }
         function resolver(id) {

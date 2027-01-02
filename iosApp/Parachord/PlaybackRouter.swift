@@ -393,7 +393,7 @@ struct PlaybackRouter {
                                  hasOther: hasOther)
         default:
             NSLog("FAIRPLAY '%@': %@ didn't open a stream (%@)", title, resolver, open.kind)
-            return plainNext
+            return open.allowPlainStreamFallback ? .plainStream : .next
         }
         guard let sessionId = open.sessionId, let url = open.url, let cert = open.certificateB64,
               let keys = IosFairPlayKeys(sessionId: sessionId, certificateB64: cert, resolverId: resolver) else {
@@ -413,7 +413,7 @@ struct PlaybackRouter {
                 return .superseded
             }
             switch keys.state {
-            case .refused(let kind, let message):
+            case .refused(let kind, let message, let allowPlainStreamFallback):
                 avPlayer.haltAudio()
                 Task { try? await container.closeFairPlay(sessionId: sessionId) }
                 if kind == IosPluginStream.companion.NOT_SIGNED_IN || kind == IosPluginStream.companion.REFUSED {
@@ -421,7 +421,7 @@ struct PlaybackRouter {
                                          hasOther: hasOther)
                 }
                 NSLog("FAIRPLAY '%@': the licence was refused (%@)", title, kind)
-                return plainNext
+                return allowPlainStreamFallback ? .plainStream : .next
             case .failed(let why):
                 avPlayer.haltAudio()
                 Task { try? await container.closeFairPlay(sessionId: sessionId) }
@@ -445,7 +445,7 @@ struct PlaybackRouter {
         NSLog("FAIRPLAY '%@': no licence and ready item within %.0f s", title, Self.fairPlayStartTimeoutSec)
         avPlayer.haltAudio()
         Task { try? await container.closeFairPlay(sessionId: sessionId) }
-        return plainNext
+        return .next
     }
 
     /// A plan or sign-in refusal: the sign-in prompt may stop the walk (#775), else a refused source.

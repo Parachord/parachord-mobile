@@ -90,6 +90,13 @@ class PluginStreamPlayTest {
     }
 
     @Test
+    fun `never after the budget expired`() {
+        for (o in listOf(PluginDrmOutcome.START_FAILED, PluginDrmOutcome.LICENSE_DENIED, PluginDrmOutcome.FAMILY_REFUSED)) {
+            assertFalse(drmPlainStreamFallbackAllowed(o, started = false, hasStreamUrl = true, budgetExpired = true), "$o")
+        }
+    }
+
+    @Test
     fun `the track handed to getStreamUrl carries the plugin's record and no stream URL`() {
         val source = ResolvedSource(
             url = "amazonmusic:track:B0XYZ", sourceType = "amazonmusic", resolver = "amazonmusic",

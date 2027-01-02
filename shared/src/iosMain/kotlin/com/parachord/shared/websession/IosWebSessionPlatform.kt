@@ -32,6 +32,9 @@ interface IosWebSessionView {
      */
     fun load(url: String, captureScript: String, userAgent: String?, completion: (String?, String?) -> Unit)
 
+    /** Stop any in-flight navigation, fail its pending completion, and end any background task. */
+    fun cancelLoad()
+
     /**
      * `callAsyncJavaScript([functionBody], arguments: [argumentsJson] as an
      * object, in: the page world)`; [completion] gets the function's string
@@ -89,8 +92,16 @@ class IosWebSessionPlatform(
             if (error != null) done.completeExceptionally(IllegalStateException(error))
             else done.complete(finalUrl ?: "")
         }
-        return withTimeoutOrNull(timeoutMs) { done.await() }
-            ?: throw WebSessionLoadTimeout("page did not finish loading within ${timeoutMs}ms")
+        return try {
+            withTimeoutOrNull(timeoutMs) { done.await() }
+                ?: run {
+                    view.cancelLoad()
+                    throw WebSessionLoadTimeout("page did not finish loading within ${timeoutMs}ms")
+                }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            view.cancelLoad()
+            throw e
+        }
     }
 
     override suspend fun evaluatePageFetch(

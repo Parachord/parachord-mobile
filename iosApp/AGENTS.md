@@ -1853,7 +1853,7 @@ shared; iOS supplies AVPlayer and the sheet.
 
 iOS plays a plug-in's DRM pair as FairPlay HLS (`docs/agents/plugins-axe.md` → "On iOS the same pair plays as FairPlay HLS"). Shared: the `__pcDrm` JS (asked with `hls-fairplay`), the reply parser, the outcome rules, the manifest retry, the plain-stream fallback. iOS supplies AVFoundation:
 
-- **Router:** `PlaybackRouter`'s `playsThroughFairPlay` case, ahead of the stream case. `playFairPlay` opens the session (`IosContainer.openFairPlay`), loads the HLS on `IosAVPlayer.load(fairPlayURL:cookies:keys:…)` (the playlist's cookies as `AVURLAssetHTTPCookiesKey` on its host; other headers can't be sent and are logged by name) under a tag of its own (`-1`), and waits up to 30 s (`fairPlayStartTimeoutSec`) for a licence AND the item ready. It doesn't play: the coordinator starts it during the engine handoff, so the engine before it never plays over a failing start. On success `retag` hands the item to the play. A plan or sign-in refusal is a refused source (the sign-in prompt, #775); any other failure plays the plug-in's plain stream if it has one (`playPluginStream`, the old stream case), else the next source.
+- **Router:** `PlaybackRouter`'s `playsThroughFairPlay` case, ahead of the stream case. `playFairPlay` opens the session (`IosContainer.openFairPlay`), loads the HLS on `IosAVPlayer.load(fairPlayURL:cookies:keys:…)` (the playlist's cookies as `AVURLAssetHTTPCookiesKey` on its host; other headers can't be sent and are logged by name) under a tag of its own (`-1`), and waits up to 30 s (`fairPlayStartTimeoutSec`) for a licence AND the item ready. It doesn't play: the coordinator starts it during the engine handoff, so the engine before it never plays over a failing start. On success `retag` hands the item to the play. A plan or sign-in refusal is a refused source (the sign-in prompt, #775); any other failure follows the shared `drmPlainStreamFallbackAllowed` flag (`allowPlainStreamFallback` carried from `IosContainer.openFairPlay` and `relayFairPlayLicense` through `IosFairPlayKeys.refused` and `PlaybackRouter.swift`), playing the plug-in's plain stream when allowed (`playPluginStream`) and skipping it on `budgetExpired`, plan refusal, sign-in refusal, or supersession, else moving to the next source.
 - **Keys:** `IosFairPlayKeys` (`FairPlayKeys.swift`): an `AVContentKeySession` (`.fairPlayStreaming`) that builds the SPC with the plug-in's certificate (the `skd://` id as the content identifier, protocol version 1), relays it (`IosContainer.relayFairPlayLicense`, the plug-in's `relayLicense`) and hands the CKC to AVFoundation. Its `state` (waiting, licensed, refused, failed) is what the router waits on. Never logs the SPC, the CKC, the URL or a cookie.
 - **The simulator has no FairPlay**: `AVContentKeySession(keySystem: .fairPlayStreaming)` throws an Objective-C exception there (Swift can't catch it; it crashed the app once). `AppBootstrap` sets `IosContainer.fairPlayAvailable` from `IosFairPlayKeys.isAvailable` (false in the simulator), and `iosPlaybackPaths` then leaves FairPlay out, so a plug-in's plain stream plays first, as before #794; `IosFairPlayKeys.init` also refuses there. Verify FairPlay on a device.
 - **Quality:** FairPlay HLS is AAC only (256 / 128 / 48 kbps). The plug-in's sheet says "Up to 256 kbps AAC" (`PlaybackQualityLine.IOS_FAIRPLAY_TITLE`); the tier doesn't pick a variant yet.
@@ -1880,8 +1880,15 @@ adds only the web view:
   `web-session-bridge` block of `BOOTSTRAP_JS`, byte-identical to Android's
   (`PluginHostContractTest`).
 - **The hidden page** is 1100×800 (a 0×0 app never fires its requests),
-  inserted at the back of the key window, `alpha 0.01`, not touchable. With no
-  window (a CarPlay-only launch) it runs unattached.
+  inserted at the back of the active scene's key window, `alpha 0.01`, not
+  touchable. `WebSessionWebView` calls `attachIfNeeded` in `ensureView`, `load`,
+  `callAsync`, and on `UIScene.didActivateNotification` (preferring
+  `.foregroundActive` scenes), wraps headless/background `load` calls in a
+  `UIBackgroundTaskIdentifier` (`ParachordWebSessionLoad`), and exposes
+  `cancelLoad()`, which `IosWebSessionPlatform.loadUrl` invokes on timeout or
+  cancellation so background tasks never leak. `IosResolverRuntime` uses the
+  shared `PluginManager.resolvePollAttempts` (15 s for `webSession` plugins,
+  6 s otherwise).
 - **The jar is the default `WKWebsiteDataStore`**, shared with the SoundCloud
   and Bandcamp pages: `clear()` deletes only the cookies `WebSessionCookies.under`
   picks for the declared domains. Never `removeData` on the whole store.

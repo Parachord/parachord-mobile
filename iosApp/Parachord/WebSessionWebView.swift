@@ -45,12 +45,54 @@ final class WebSessionWebView: NSObject, IosWebSessionView {
     /// the next finished main-frame navigation completes the load.
     private var pendingAcceptsAny = false
 
+    private var sceneObserver: NSObjectProtocol?
+    private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundTaskGen: Int = 0
+
+    override init() {
+        super.init()
+        sceneObserver = NotificationCenter.default.addObserver(
+            forName: UIScene.didActivateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let wv = self.webView else { return }
+                self.attachIfNeeded(wv)
+            }
+        }
+    }
+
+    deinit {
+        if let sceneObserver {
+            NotificationCenter.default.removeObserver(sceneObserver)
+        }
+    }
+
     var isAvailable: Bool { true }
 
     // MARK: The hidden page
 
+    @MainActor private func attachIfNeeded(_ wv: WKWebView) {
+        guard wv.superview == nil || wv.window == nil else { return }
+        if let window = Self.keyWindow() {
+            window.insertSubview(wv, at: 0)
+        }
+    }
+
+    @MainActor private func endBackgroundTask() {
+        backgroundTaskGen &+= 1
+        let id = backgroundTaskId
+        guard id != .invalid else { return }
+        backgroundTaskId = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
     @MainActor private func ensureView(captureScript: String, userAgent: String?) -> WKWebView {
-        if let webView { return webView }
+        if let webView {
+            attachIfNeeded(webView)
+            return webView
+        }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
@@ -71,7 +113,7 @@ final class WebSessionWebView: NSObject, IosWebSessionView {
         #if DEBUG
         if #available(iOS 16.4, *) { wv.isInspectable = true }
         #endif
-        if let window = Self.keyWindow() { window.insertSubview(wv, at: 0) }
+        attachIfNeeded(wv)
         webView = wv
         handler = proxy
         delegate = nav
@@ -84,6 +126,25 @@ final class WebSessionWebView: NSObject, IosWebSessionView {
             guard let target = URL(string: url) else { _ = completion(nil, "invalid URL"); return }
             let wv = ensureView(captureScript: captureScript, userAgent: userAgent)
             failPending("navigation replaced")
+            if wv.superview == nil || wv.window == nil || UIApplication.shared.applicationState != .active {
+                backgroundTaskGen &+= 1
+                let gen = backgroundTaskGen
+                let taskId = UIApplication.shared.beginBackgroundTask(withName: "ParachordWebSessionLoad") { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.backgroundTaskGen == gen else { return }
+                        let expiredId = self.backgroundTaskId
+                        self.backgroundTaskId = .invalid
+                        self.webView?.stopLoading()
+                        self.failPending("background time expired")
+                        if expiredId != .invalid {
+                            UIApplication.shared.endBackgroundTask(expiredId)
+                        }
+                    }
+                }
+                if taskId != .invalid {
+                    backgroundTaskId = taskId
+                }
+            }
             pendingCompletion = completion
             pendingAcceptsAny = false
             pendingNavigation = wv.load(URLRequest(url: target))
@@ -91,10 +152,19 @@ final class WebSessionWebView: NSObject, IosWebSessionView {
         }
     }
 
+    func cancelLoad() {
+        MainActor.assumeIsolated {
+            webView?.stopLoading()
+            failPending("load cancelled")
+            endBackgroundTask()
+        }
+    }
+
     func callAsync(functionBody: String, argumentsJson: String,
                    completion: @escaping (String?, String?) -> Void) {
         MainActor.assumeIsolated {
             guard let wv = webView else { _ = completion(nil, "no-view"); return }
+            attachIfNeeded(wv)
             guard let data = argumentsJson.data(using: .utf8),
                   let args = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 _ = completion(nil, "bad arguments"); return
@@ -124,6 +194,7 @@ final class WebSessionWebView: NSObject, IosWebSessionView {
     func destroy() {
         MainActor.assumeIsolated {
             failPending("the page was closed")
+            endBackgroundTask()
             guard let wv = webView else { return }
             webView = nil
             wv.stopLoading()
@@ -138,20 +209,26 @@ final class WebSessionWebView: NSObject, IosWebSessionView {
     }
 
     private func failPending(_ reason: String) {
-        guard let completion = pendingCompletion else { return }
-        pendingCompletion = nil
-        pendingNavigation = nil
-        pendingAcceptsAny = false
-        _ = completion(nil, reason)
+        MainActor.assumeIsolated {
+            endBackgroundTask()
+            guard let completion = pendingCompletion else { return }
+            pendingCompletion = nil
+            pendingNavigation = nil
+            pendingAcceptsAny = false
+            _ = completion(nil, reason)
+        }
     }
 
     fileprivate func navigationFinished(_ navigation: WKNavigation?, url: URL?) {
-        guard let completion = pendingCompletion else { return }
-        guard pendingAcceptsAny || navigation === pendingNavigation else { return }
-        pendingCompletion = nil
-        pendingNavigation = nil
-        pendingAcceptsAny = false
-        _ = completion(url?.absoluteString ?? "", nil)
+        MainActor.assumeIsolated {
+            guard let completion = pendingCompletion else { return }
+            guard pendingAcceptsAny || navigation === pendingNavigation else { return }
+            pendingCompletion = nil
+            pendingNavigation = nil
+            pendingAcceptsAny = false
+            endBackgroundTask()
+            _ = completion(url?.absoluteString ?? "", nil)
+        }
     }
 
     fileprivate func navigationFailed(_ navigation: WKNavigation?, error: Error) {
@@ -268,10 +345,16 @@ final class WebSessionWebView: NSObject, IosWebSessionView {
 
     @MainActor
     private static func keyWindow() -> UIWindow? {
-        let windows = UIApplication.shared.connectedScenes
+        let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
+        let activeWindows = scenes
+            .filter { $0.activationState == .foregroundActive }
             .flatMap { $0.windows }
-        return windows.first { $0.isKeyWindow } ?? windows.first
+        if let active = activeWindows.first(where: { $0.isKeyWindow }) ?? activeWindows.first {
+            return active
+        }
+        let allWindows = scenes.flatMap { $0.windows }
+        return allWindows.first { $0.isKeyWindow } ?? allWindows.first
     }
 
     @MainActor

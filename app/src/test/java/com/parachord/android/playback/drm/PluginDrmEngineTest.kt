@@ -244,6 +244,8 @@ class PluginDrmEngineTest {
             fail("expected a refusal")
         } catch (e: PluginDrmLicenseException) {
             assertEquals("playback-failed", e.error.reason)
+            assertTrue(e.error.budgetExpired)
+            assertTrue(s.get("drm_1_a")!!.lastLicenseError!!.budgetExpired)
         }
     }
 

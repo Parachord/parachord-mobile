@@ -405,19 +405,29 @@ data class IosFairPlayOpen(
     val cookieValues: List<String>,
     val message: String?,
     val serviceName: String,
+    val allowPlainStreamFallback: Boolean = false,
 ) {
     companion object {
         const val PLAY = "play"
         const val START_FAILED = "startFailed"
         const val LICENSE_DENIED = "licenseDenied"
         const val SUPERSEDED = "superseded"
-        fun failed(kind: String, message: String?, serviceName: String) =
-            IosFairPlayOpen(kind, null, null, null, emptyList(), emptyList(), message, serviceName)
+        fun failed(
+            kind: String,
+            message: String?,
+            serviceName: String,
+            allowPlainStreamFallback: Boolean = false,
+        ) = IosFairPlayOpen(kind, null, null, null, emptyList(), emptyList(), message, serviceName, allowPlainStreamFallback)
     }
 }
 
 /** One FairPlay licence ([IosContainer.relayFairPlayLicense]): the CKC, or a refusal's [kind] and [message]. */
-data class IosFairPlayLicense(val ckcB64: String?, val kind: String?, val message: String?)
+data class IosFairPlayLicense(
+    val ckcB64: String?,
+    val kind: String?,
+    val message: String?,
+    val allowPlainStreamFallback: Boolean = false,
+)
 
 /** One field of a plug-in's field editor ([IosContainer.pluginConfigFields]). */
 /**
@@ -4590,6 +4600,7 @@ class IosContainer private constructor() {
                 Log.w(
                     "PluginDrm",
                     "FairPlay manifest refused by $resolverId for '$title': reason=${e.reason} planKey=${e.planKey} " +
+                        "groupRefused=${e.groupRefused} budgetExpired=${e.budgetExpired} " +
                         "message=${com.parachord.shared.api.SecretRedaction.redactSecrets(e.message.orEmpty()).take(200)}",
                 )
                 fairPlayFailure(e, resolverId, plugin.name)
@@ -4617,7 +4628,13 @@ class IosContainer private constructor() {
             outcome, name,
             planMessage = if (outcome == com.parachord.shared.playback.drm.PluginDrmOutcome.PLAN_REFUSED) e.message else null,
         )
-        return IosFairPlayOpen.failed(kind, message, name)
+        val allowPlainStreamFallback = com.parachord.shared.playback.drmPlainStreamFallbackAllowed(
+            outcome = outcome,
+            started = false,
+            hasStreamUrl = hasDrmPlainStream(resolverId),
+            budgetExpired = e.budgetExpired,
+        )
+        return IosFairPlayOpen.failed(kind, message, name, allowPlainStreamFallback = allowPlainStreamFallback)
     }
 
     /**
@@ -4627,9 +4644,14 @@ class IosContainer private constructor() {
      */
     @Throws(Throwable::class)
     suspend fun relayFairPlayLicense(sessionId: String, spcB64: String, resolverId: String): IosFairPlayLicense {
-        val reply = com.parachord.shared.playback.drm.PluginDrmReplies.license(
-            pluginManager.relayDrmLicense(sessionId, spcB64, com.parachord.shared.playback.drm.PluginDrmContract.LICENSE_BUDGET_MS),
-        )
+        val raw = pluginManager.relayDrmLicense(sessionId, spcB64, com.parachord.shared.playback.drm.PluginDrmContract.LICENSE_BUDGET_MS)
+        val reply = if (raw == null) {
+            com.parachord.shared.playback.drm.PluginDrmLicenseReply.Failed(
+                com.parachord.shared.playback.drm.PluginDrmError.timedOut("relayLicense"),
+            )
+        } else {
+            com.parachord.shared.playback.drm.PluginDrmReplies.license(raw)
+        }
         return when (reply) {
             is com.parachord.shared.playback.drm.PluginDrmLicenseReply.Licensed -> {
                 Log.d("PluginDrm", "FairPlay licence for $sessionId came back")
@@ -4637,11 +4659,15 @@ class IosContainer private constructor() {
             }
             is com.parachord.shared.playback.drm.PluginDrmLicenseReply.Failed -> {
                 val e = reply.error
-                Log.w("PluginDrm", "FairPlay licence refused for $sessionId: reason=${e.reason} licenseDenied=${e.licenseDenied} denialReason=${e.denialReason}")
+                Log.w(
+                    "PluginDrm",
+                    "FairPlay licence refused for $sessionId: reason=${e.reason} licenseDenied=${e.licenseDenied} " +
+                        "denialReason=${e.denialReason} groupRefused=${e.groupRefused} budgetExpired=${e.budgetExpired}",
+                )
                 val name = pluginManager.plugins.value.firstOrNull { it.id == resolverId }?.name
                     ?: com.parachord.shared.playback.resolverDisplayName(resolverId)
                 val f = fairPlayFailure(e, resolverId, name)
-                IosFairPlayLicense(null, f.kind, f.message)
+                IosFairPlayLicense(null, f.kind, f.message, f.allowPlainStreamFallback)
             }
         }
     }
@@ -5510,6 +5536,7 @@ class IosContainer private constructor() {
             // A plugin that couldn't be asked throws, so it's retried (#873).
             requireLoaded = { pluginManager.requireLoaded(it) },
             confirmSources = { id, tracks -> pluginManager.confirmSources(id, tracks) },
+            resolvePollAttempts = { pluginManager.resolvePollAttempts(it) },
         )
     }
 
