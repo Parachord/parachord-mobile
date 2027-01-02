@@ -86,11 +86,47 @@ class PluginDrmTest {
             pluginDrmOutcome(PluginDrmError(reason = "playback-failed", denialReason = "CUSTOMER_NOT_ELIGIBLE")),
         )
         assertEquals(
+            PluginDrmOutcome.FAMILY_REFUSED,
+            pluginDrmOutcome(PluginDrmError(reason = "playback-failed", denialReason = "VMP_VALIDATION_FAILED")),
+        )
+        assertEquals(
+            PluginDrmOutcome.FAMILY_REFUSED,
+            pluginDrmOutcome(PluginDrmError(reason = "playback-failed", groupRefused = true)),
+        )
+        assertEquals(
             PluginDrmOutcome.START_FAILED,
             pluginDrmOutcome(PluginDrmError(reason = "playback-failed", denialReason = "REGION_BLOCKED")),
         )
         assertEquals(PluginDrmOutcome.START_FAILED, pluginDrmOutcome(PluginDrmError(reason = "load-failed")))
         assertEquals(PluginDrmOutcome.START_FAILED, pluginDrmOutcome(PluginDrmError.timedOut("getPlaybackManifest")))
+    }
+
+    @Test
+    fun `a family refusal takes precedence over licenseDenied`() {
+        assertEquals(
+            PluginDrmOutcome.FAMILY_REFUSED,
+            pluginDrmOutcome(PluginDrmError(reason = "playback-failed", licenseDenied = true, groupRefused = true)),
+        )
+        assertEquals(
+            PluginDrmOutcome.FAMILY_REFUSED,
+            pluginDrmOutcome(PluginDrmError(reason = "playback-failed", licenseDenied = true, denialReason = "VMP_VALIDATION_FAILED")),
+        )
+    }
+
+    @Test
+    fun `groupRefused is read as a strict boolean from the error reply`() {
+        val refused = PluginDrmReplies.error(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"reason":"playback-failed","groupRefused":true}"""),
+        )
+        assertTrue(refused.groupRefused)
+        val notRefused = PluginDrmReplies.error(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"reason":"playback-failed","groupRefused":false}"""),
+        )
+        assertFalse(notRefused.groupRefused)
+        val stringFlag = PluginDrmReplies.error(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"groupRefused":"true"}"""),
+        )
+        assertFalse(stringFlag.groupRefused)
     }
 
     @Test

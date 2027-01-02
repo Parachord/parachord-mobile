@@ -31,6 +31,9 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 private const val TAG = "PluginManager"
 private const val LOOKUP_POLL_ATTEMPTS = 60
 private const val LOOKUP_POLL_INTERVAL_MS = 100L
+/** Web-session plugins (e.g. Amazon Music) can wait on a page load/capture budget (15 s). */
+const val WEB_SESSION_RESOLVE_POLL_ATTEMPTS = 150
+private const val UNLOAD_POLL_ATTEMPTS = 50
 
 /**
  * How long a plugin's `lookupPlaylist` may take, on both apps. Desktop awaits it
@@ -146,6 +149,8 @@ class PluginManager constructor(
         val hasLovedPage: Boolean = false,
         /** The plugin implements `isSignedIn(config)`. */
         val hasIsSignedIn: Boolean = false,
+        /** `requires.hostBridges`: bridges the host must supply to load the plugin. */
+        val requiredHostBridges: List<String> = emptyList(),
         /** `requires.optionalHostBridges`: bridges the plugin uses when the host supplies them. */
         val optionalHostBridges: List<String> = emptyList(),
     )
@@ -197,6 +202,8 @@ class PluginManager constructor(
      * version comparison so it doesn't keep re-downloading filtered plugins.
      */
     val allLoadedPlugins: StateFlow<List<PluginInfo>> = _allLoadedPlugins.asStateFlow()
+    /** Successfully loaded (non-bridge-hidden) plugins, including `mobile: false`. */
+    private var loadedPluginInfos: List<PluginInfo> = emptyList()
 
     private val initMutex = Mutex()
     @Volatile
@@ -252,19 +259,81 @@ class PluginManager constructor(
     }
 
     /**
-     * Hot-reload all plugins. Called after marketplace sync downloads new versions.
-     * Unloads all plugins from resolver-loader.js and re-loads from disk.
+     * Hot-reload plugins. Called after marketplace sync downloads new versions.
+     * When [onlyIds] is null, unloads all plugins and reloads from disk. When
+     * [onlyIds] is non-null, unloads and reloads only those IDs, keeping
+     * untouched plugins loaded, initialized, and configured.
      */
-    suspend fun reloadPlugins() {
+    suspend fun reloadPlugins(onlyIds: Set<String>? = null) {
+        if (onlyIds != null && onlyIds.isEmpty()) return
+        var didReload = false
         initMutex.withLock {
             if (!initialized) return@withLock
-            // Unload all existing plugins
-            jsRuntime.evaluate("(async () => { const ids = window.__resolverLoader.getAllResolvers().map(r => r.id); for (const id of ids) await window.__resolverLoader.unloadResolver(id); })()")
-            loadPlugins()
-            configuredMutex.withLock { configuredCache.clear() }
-            Log.d(TAG, "Plugins reloaded: ${_plugins.value.size} plugins")
+            awaitUnloadResolvers(onlyIds)
+            if (onlyIds == null) {
+                configMutex.withLock { appliedConfigs.clear() }
+                expectedPluginsCache = null
+                loadPlugins(onlyIds = null)
+            } else {
+                configMutex.withLock { onlyIds.forEach { appliedConfigs.remove(it) } }
+                expectedPluginsCache = null
+                loadPlugins(onlyIds = onlyIds)
+            }
+            didReload = true
+            Log.d(TAG, "Plugins reloaded (${onlyIds ?: "all"}): ${_plugins.value.size} active plugins")
         }
+        if (!didReload) return
         applyResolverConfigs()
+        configuredMutex.withLock {
+            if (onlyIds == null) configuredCache.clear() else onlyIds.forEach { configuredCache.remove(it) }
+        }
+    }
+
+    /**
+     * Awaits `resolver-loader.js`'s async `unloadResolver(id)` so each target
+     * plugin finishes `cleanup()` and is deleted from `this.resolvers` before
+     * its replacement loads.
+     */
+    private suspend fun awaitUnloadResolvers(ids: Set<String>?) {
+        val key = "__unloadDone_${lookupCounter++}"
+        val targetExpr = if (ids == null) {
+            "window.__resolverLoader.getAllResolvers().map(function(r) { return r.id; })"
+        } else {
+            "[" + ids.sorted().joinToString(",") { "'${escapeForJs(it)}'" } + "]"
+        }
+        jsRuntime.evaluate(
+            """
+            (function() {
+                window['$key'] = 'pending';
+                (async () => {
+                    try {
+                        if (window.__resolverLoader) {
+                            var ids = $targetExpr;
+                            for (var i = 0; i < ids.length; i++) {
+                                if (window.__resolverLoader.getResolver(ids[i])) {
+                                    await window.__resolverLoader.unloadResolver(ids[i]);
+                                }
+                            }
+                        }
+                        window['$key'] = 'ok';
+                    } catch (e) {
+                        window['$key'] = 'error: ' + ((e && e.message) ? e.message : String(e));
+                    }
+                })();
+            })();
+            """.trimIndent(),
+        )
+        repeat(UNLOAD_POLL_ATTEMPTS) {
+            delay(LOOKUP_POLL_INTERVAL_MS)
+            val raw = jsRuntime.evaluate("window['$key']")?.unquote()
+            if (raw != null && raw != "pending") {
+                jsRuntime.evaluate("delete window['$key']; null")
+                if (raw != "ok") Log.w(TAG, "Resolver unload finished with: $raw")
+                return
+            }
+        }
+        jsRuntime.evaluate("delete window['$key']; null")
+        Log.w(TAG, "Timed out waiting for resolver unload (${ids ?: "all"})")
     }
 
     /**
@@ -309,10 +378,13 @@ class PluginManager constructor(
     // ── Plugin Loading ───────────────────────────────────────────────
 
     @OptIn(ExperimentalEncodingApi::class)
-    private suspend fun loadPlugins() {
-        // Freshly loaded resolvers start with an empty config.
-        configMutex.withLock { appliedConfigs.clear() }
+    private suspend fun loadPlugins(onlyIds: Set<String>? = null) {
+        if (onlyIds == null) {
+            // Freshly loaded resolvers start with an empty config.
+            configMutex.withLock { appliedConfigs.clear() }
+        }
         val all = readPluginFiles()
+        val targets = if (onlyIds == null) all else all.filterKeys { it in onlyIds }
 
         // this.host.appVersion() reads it (the plugin-host-supplier block).
         jsRuntime.evaluate("window.__parachordAppVersion = '${escapeForJs(appVersion)}';")
@@ -323,7 +395,7 @@ class PluginManager constructor(
 
         // Load into resolver-loader.js
         val pluginInfos = mutableListOf<PluginInfo>()
-        for ((id, pair) in all) {
+        for ((id, pair) in targets) {
             val (_, axeJson) = pair
             // A plugin that needs a host bridge this app lacks isn't loaded at
             // all, as on desktop: loaded, its URL patterns would claim links it
@@ -362,23 +434,34 @@ class PluginManager constructor(
             }
         }
 
+        val mergedLoaded = if (onlyIds == null) {
+            pluginInfos
+        } else {
+            loadedPluginInfos.filter { it.id !in onlyIds } + pluginInfos
+        }
+        loadedPluginInfos = mergedLoaded
+
         // Publish the full unfiltered set for version-comparison purposes.
-        _allLoadedPlugins.value = (pluginInfos + bridgeHidden).sortedBy { it.name }
+        _allLoadedPlugins.value = if (onlyIds == null) {
+            (pluginInfos + bridgeHidden).sortedBy { it.name }
+        } else {
+            (_allLoadedPlugins.value.filter { it.id !in onlyIds } + pluginInfos + bridgeHidden).sortedBy { it.name }
+        }
         // Service colours come from the manifests, as on desktop.
-        ServiceColors.update(pluginInfos.associate { it.id to it.color })
+        ServiceColors.update(mergedLoaded.associate { it.id to it.color })
         // And their names, for resolverDisplayName (a plugin the app doesn't name itself).
-        com.parachord.shared.playback.PluginDisplayNames.update(pluginInfos.associate { it.id to it.name })
+        com.parachord.shared.playback.PluginDisplayNames.update(mergedLoaded.associate { it.id to it.name })
 
         // Filter out plugins that declare mobile: false in capabilities for the
         // active runtime set that drives UI and routing.
-        val platformFiltered = pluginInfos.filter { it.capabilities["mobile"] != false }
+        val platformFiltered = mergedLoaded.filter { it.capabilities["mobile"] != false }
         _plugins.value = platformFiltered.sortedBy { it.name }
-        if (pluginInfos.size != platformFiltered.size) {
-            val hidden = pluginInfos.filter { it.capabilities["mobile"] == false }.map { it.id }
+        if (mergedLoaded.size != platformFiltered.size) {
+            val hidden = mergedLoaded.filter { it.capabilities["mobile"] == false }.map { it.id }
             Log.d(TAG, "Hidden ${hidden.size} plugins not supported on mobile: $hidden")
         }
 
-        // Invoke init() on plugins that need it. Per desktop CLAUDE.md
+        // Invoke init() on newly loaded plugins that need it. Per desktop CLAUDE.md
         // `## Achordion Pre-resolution Plugin`, plugins with the
         // `playbackTelemetry: true` capability self-register with
         // `window.scrobbleManager` inside their `init()` function — without
@@ -394,7 +477,8 @@ class PluginManager constructor(
         // (native ChatGPT/Claude/Gemini providers handle the calls).
         // PlaybackTelemetry plugins like achordion are the load-bearing
         // case: they MUST init to register their hooks.
-        for (info in platformFiltered) {
+        val newlyLoadedFiltered = pluginInfos.filter { it.capabilities["mobile"] != false }
+        for (info in newlyLoadedFiltered) {
             if (info.capabilities["playbackTelemetry"] == true) {
                 try {
                     jsRuntime.evaluate(
@@ -529,6 +613,22 @@ class PluginManager constructor(
      * isn't ready, the plugin isn't loaded: [PluginUnavailableException]): a
      * search that couldn't answer, not one with no results.
      */
+    /**
+     * Poll attempts for a plugin's `resolve` or `search` call (100 ms per attempt).
+     * Plugins requiring the `webSession` host bridge may wait on a page load/capture
+     * budget, so they get [WEB_SESSION_RESOLVE_POLL_ATTEMPTS] (15 s); others get
+     * [LOOKUP_POLL_ATTEMPTS] (6 s).
+     */
+    fun resolvePollAttempts(resolverId: String): Int {
+        val plugin = _plugins.value.firstOrNull { it.id == resolverId }
+            ?: _allLoadedPlugins.value.firstOrNull { it.id == resolverId }
+        return if (plugin != null && "webSession" in plugin.requiredHostBridges) {
+            WEB_SESSION_RESOLVE_POLL_ATTEMPTS
+        } else {
+            LOOKUP_POLL_ATTEMPTS
+        }
+    }
+
     suspend fun search(resolverId: String, query: String): String? {
         ensureInitialized()
         requireLoaded(resolverId)
@@ -542,7 +642,7 @@ class PluginManager constructor(
             "await (async () => { const r = window.__resolverLoader.getResolver('${escapeForJs(resolverId)}'); " +
                 "if (!r) throw new Error('not loaded'); if (!r.search) return null; " +
                 "return await r.search('${escapeForJs(query)}', r.config || {}); })()",
-            attempts = LOOKUP_POLL_ATTEMPTS,
+            attempts = resolvePollAttempts(resolverId),
             throwOnFailure = true,
         )
     }
@@ -584,7 +684,7 @@ class PluginManager constructor(
             "await (async () => { const r = window.__resolverLoader.getResolver('$idEsc'); " +
                 "if (!r) throw new Error('not loaded'); if (!r.resolve) return null; " +
                 "return await r.resolve('$artistEsc', '$titleEsc', $albumEsc, r.config || {}); })()",
-            attempts = LOOKUP_POLL_ATTEMPTS,
+            attempts = resolvePollAttempts(resolverId),
             throwOnFailure = true,
         )
     }
@@ -1511,6 +1611,7 @@ class PluginManager constructor(
                 hasLoveTrack = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("loveTrack") == true,
                 hasLovedPage = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("getLovedPage") == true,
                 hasIsSignedIn = (axe.implementation as? kotlinx.serialization.json.JsonObject)?.containsKey("isSignedIn") == true,
+                requiredHostBridges = PluginCompat.requiredHostBridges(axe.requires).orEmpty(),
                 optionalHostBridges = PluginCompat.optionalHostBridges(axe.requires).orEmpty(),
             )
         } catch (e: Exception) {

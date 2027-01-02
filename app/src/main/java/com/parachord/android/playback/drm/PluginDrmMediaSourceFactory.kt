@@ -42,6 +42,7 @@ class PluginDrmMediaSourceFactory(
     private val cachedFallback: MediaSource.Factory? = null,
     private val dashCacheDataSourceFactory: DataSource.Factory? = null,
     private val isCacheEnabled: () -> Boolean = { false },
+    private val drmLoadErrorPolicy: LoadErrorHandlingPolicy? = null,
 ) : MediaSource.Factory {
 
     private var loadErrorPolicy: LoadErrorHandlingPolicy? = null
@@ -100,7 +101,7 @@ class PluginDrmMediaSourceFactory(
         val drm = drmSessionManagerFor(session)
         val factory = DashMediaSource.Factory(dashDataSourceFactoryFor(session.resolverId))
             .setDrmSessionManagerProvider { drm }
-        loadErrorPolicy?.let { factory.setLoadErrorHandlingPolicy(it) }
+        (loadErrorPolicy ?: drmLoadErrorPolicy)?.let { factory.setLoadErrorHandlingPolicy(it) }
         return factory.createMediaSource(manifest, mediaItem)
     }
 
@@ -143,14 +144,15 @@ class PluginDrmMediaSourceFactory(
                 .setConnectTimeoutMs(com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_CONNECT_TIMEOUT_MS.toInt())
                 .setReadTimeoutMs(com.parachord.shared.playback.PlaybackTimeouts.PLUGIN_FETCH_FAST_READ_TIMEOUT_MS.toInt())
             val provisioning: MediaDrmCallback = HttpMediaDrmCallback(null, http)
+            val plainPolicy = FastFailPrePlayLoadErrorHandlingPolicy(isPrePlay, allowOneZeroByteRetry = false)
             val plainFallback = DefaultMediaSourceFactory(context).setDataSourceFactory(
                 DefaultDataSource.Factory(context, http),
-            )
+            ).setLoadErrorHandlingPolicy(plainPolicy)
             val cachedFallback = streamCache?.let { cache ->
                 val cachedHttp = cache.wrapStreamDataSourceFactory(http)
                 DefaultMediaSourceFactory(context).setDataSourceFactory(
                     DefaultDataSource.Factory(context, cachedHttp),
-                )
+                ).setLoadErrorHandlingPolicy(plainPolicy)
             }
             val dashCacheDataSource = streamCache?.wrapAmazonDashDataSourceFactory(http)
             return PluginDrmMediaSourceFactory(
@@ -169,9 +171,8 @@ class PluginDrmMediaSourceFactory(
                 cachedFallback = cachedFallback,
                 dashCacheDataSourceFactory = dashCacheDataSource,
                 isCacheEnabled = { streamCache?.isEnabledOrInitializing() == true },
-            ).apply {
-                setLoadErrorHandlingPolicy(FastFailPrePlayLoadErrorHandlingPolicy(isPrePlay))
-            }
+                drmLoadErrorPolicy = FastFailPrePlayLoadErrorHandlingPolicy(isPrePlay, allowOneZeroByteRetry = true),
+            )
         }
     }
 }
@@ -187,6 +188,7 @@ class PluginDrmMediaSourceFactory(
 @OptIn(UnstableApi::class)
 internal class FastFailPrePlayLoadErrorHandlingPolicy(
     private val isPrePlay: () -> Boolean = { true },
+    private val allowOneZeroByteRetry: Boolean = false,
 ) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         if (!isPrePlay()) return super.getRetryDelayMsFor(loadErrorInfo)
@@ -195,6 +197,12 @@ internal class FastFailPrePlayLoadErrorHandlingPolicy(
             return C.TIME_UNSET
         }
         if (loadErrorInfo.loadEventInfo.bytesLoaded == 0L) {
+            if (allowOneZeroByteRetry &&
+                loadErrorInfo.errorCount == 1 &&
+                super.getRetryDelayMsFor(loadErrorInfo) != C.TIME_UNSET
+            ) {
+                return 500L
+            }
             return C.TIME_UNSET
         }
         return super.getRetryDelayMsFor(loadErrorInfo)

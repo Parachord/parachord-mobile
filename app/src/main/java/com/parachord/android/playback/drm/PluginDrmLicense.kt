@@ -61,6 +61,9 @@ class PluginDrmLicenseCallback(
             withTimeoutOrNull(budgetMs + 5_000) { js.license(sessionId, challengeB64, budgetMs) }
         }
         val family = sessions.get(sessionId)?.requestedFamily
+        if (raw == null) {
+            fail(PluginDrmError.timedOut("relayLicense"), family)
+        }
         return when (val reply = PluginDrmReplies.license(raw)) {
             is PluginDrmLicenseReply.Licensed -> {
                 val bytes = try {
@@ -80,7 +83,8 @@ class PluginDrmLicenseCallback(
         Log.w(
             DRM_TAG,
             "Licence refused for $sessionId: reason=${error.reason} licenseDenied=${error.licenseDenied} " +
-                "denialReason=${error.denialReason} family=${family ?: "?"}",
+                "denialReason=${error.denialReason} groupRefused=${error.groupRefused} " +
+                "budgetExpired=${error.budgetExpired} family=${family ?: "?"}",
         )
         sessions.recordLicenseFailure(sessionId, error)
         throw PluginDrmLicenseException(error)

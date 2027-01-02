@@ -77,6 +77,11 @@ class IosResolverRuntime(
      * (`PluginManager.confirmSources`, #1007); null when it has none.
      */
     private val confirmSources: suspend (resolverId: String, tracksJson: String) -> String? = { _, _ -> null },
+    /**
+     * Poll attempts for [resolverId]'s `resolve` call (100 ms per attempt;
+     * `PluginManager.resolvePollAttempts`, so `webSession` plugins get 15 s).
+     */
+    private val resolvePollAttempts: (String) -> Int = { POLL_ATTEMPTS },
 ) : ResolverRuntime {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -227,7 +232,7 @@ class IosResolverRuntime(
             """.trimIndent(),
         )
 
-        repeat(POLL_ATTEMPTS) {
+        repeat(resolvePollAttempts(resolverId)) {
             delay(POLL_INTERVAL_MS)
             val raw = jsRuntime.evaluate("window.__resolveResults['$key']")
             if (raw != null && raw != "pending") {

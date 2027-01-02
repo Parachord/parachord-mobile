@@ -30,7 +30,7 @@ object PluginDrmContract {
      * (desktop's `HD_CONTENT_DENIAL_STATUSES`, #1262): Amazon refuses its HD
      * key group on a plan that doesn't cover it.
      */
-    val CONTENT_DENIAL_STATUSES: Set<String> = setOf("CUSTOMER_NOT_ELIGIBLE")
+    val CONTENT_DENIAL_STATUSES: Set<String> = setOf("CUSTOMER_NOT_ELIGIBLE", "VMP_VALIDATION_FAILED")
 
     const val REASON_PLAN_INELIGIBLE = "plan-ineligible"
     const val REASON_NOT_SIGNED_IN = "not-signed-in"
@@ -42,7 +42,8 @@ object PluginDrmContract {
 /**
  * The fields a plugin's DRM error carries (the contract's load-bearing
  * fields): `reason`, `planKey` (plan-ineligible), `licenseDenied` (the build
- * can't play this service at all) and `denialReason` (a per-content refusal).
+ * can't play this service at all), `denialReason` (a per-content refusal),
+ * `budgetExpired` and `groupRefused` (a key-group refusal).
  * [message] is the plugin's text, cut short; show it only where the plugin
  * writes words for people (a plan refusal).
  */
@@ -58,6 +59,8 @@ data class PluginDrmError(
      * plugin's own call keeps running in JS ([manifestRetryAllowed]).
      */
     val budgetExpired: Boolean = false,
+    /** The plugin flagged this denial as a key-group refusal (not a build-wide refusal). */
+    val groupRefused: Boolean = false,
 ) {
     companion object {
         /** A budget that ran out: the play fails as `playback-failed`, as desktop's budget does. */
@@ -107,15 +110,15 @@ enum class PluginDrmOutcome {
 
 /**
  * The engine's response to [error] (desktop's use-playback-engine widevine
- * catch): superseded first, then the plan, sign-in, a build refusal and a
- * per-content family refusal; anything else didn't start.
+ * catch): superseded first, then the plan, sign-in, a per-content family
+ * refusal and a build refusal; anything else didn't start.
  */
 fun pluginDrmOutcome(error: PluginDrmError): PluginDrmOutcome = when {
     error.reason == PluginDrmContract.REASON_SUPERSEDED -> PluginDrmOutcome.SUPERSEDED
     error.reason == PluginDrmContract.REASON_PLAN_INELIGIBLE -> PluginDrmOutcome.PLAN_REFUSED
     error.reason == PluginDrmContract.REASON_NOT_SIGNED_IN -> PluginDrmOutcome.NOT_SIGNED_IN
+    error.groupRefused || (error.denialReason != null && error.denialReason in PluginDrmContract.CONTENT_DENIAL_STATUSES) -> PluginDrmOutcome.FAMILY_REFUSED
     error.licenseDenied -> PluginDrmOutcome.LICENSE_DENIED
-    error.denialReason != null && error.denialReason in PluginDrmContract.CONTENT_DENIAL_STATUSES -> PluginDrmOutcome.FAMILY_REFUSED
     else -> PluginDrmOutcome.START_FAILED
 }
 
@@ -186,7 +189,7 @@ object PluginDrmReplies {
     private fun parse(raw: String?): JsonObject? =
         raw?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
 
-    /** The error object `{ reason, planKey, licenseDenied, denialReason, message }`. */
+    /** The error object `{ reason, planKey, licenseDenied, denialReason, message, budgetExpired, groupRefused }`. */
     fun error(obj: JsonElement?): PluginDrmError {
         val e = obj as? JsonObject ?: return PluginDrmError()
         return PluginDrmError(
@@ -196,6 +199,7 @@ object PluginDrmReplies {
             denialReason = e.str("denialReason"),
             message = e.str("message")?.take(300),
             budgetExpired = e.bool("budgetExpired"),
+            groupRefused = e.bool("groupRefused"),
         )
     }
 

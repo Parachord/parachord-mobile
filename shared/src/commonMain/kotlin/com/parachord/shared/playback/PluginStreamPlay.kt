@@ -138,14 +138,20 @@ fun noPlainStreamMessage(serviceName: String): String =
 /**
  * Whether a plugin DRM play that failed with [outcome] plays the plugin's
  * plain stream instead (desktop's `drmFallback`, parachord#1613): only when
- * the plugin implements `getStreamUrl` ([hasStreamUrl]) and the DRM stream
- * never started ([started]). A refused licence, a manifest past its budget
- * (after the one retry), a failed load and a start that timed out all fall
- * back. Never after a plan refusal (the track isn't the account's), a
- * sign-in refusal, or a newer play.
+ * the plugin implements `getStreamUrl` ([hasStreamUrl]), the DRM stream
+ * never started ([started]), and the host's budget did not expire
+ * ([budgetExpired]). A refused licence or a failed load falls back. Never
+ * after a budget/start timeout (so a hung plugin isn't queued behind itself),
+ * a plan refusal (the track isn't the account's), a sign-in refusal, or a
+ * newer play.
  */
-fun drmPlainStreamFallbackAllowed(outcome: PluginDrmOutcome, started: Boolean, hasStreamUrl: Boolean): Boolean {
-    if (!hasStreamUrl || started) return false
+fun drmPlainStreamFallbackAllowed(
+    outcome: PluginDrmOutcome,
+    started: Boolean,
+    hasStreamUrl: Boolean,
+    budgetExpired: Boolean = false,
+): Boolean {
+    if (!hasStreamUrl || started || budgetExpired) return false
     return when (outcome) {
         PluginDrmOutcome.START_FAILED, PluginDrmOutcome.LICENSE_DENIED, PluginDrmOutcome.FAMILY_REFUSED -> true
         PluginDrmOutcome.PLAN_REFUSED, PluginDrmOutcome.NOT_SIGNED_IN, PluginDrmOutcome.SUPERSEDED -> false

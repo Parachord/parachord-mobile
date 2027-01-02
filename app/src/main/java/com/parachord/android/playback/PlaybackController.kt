@@ -4636,9 +4636,11 @@ class PlaybackController constructor(
                 Log.w(TAG, "'${track.title}': the DRM stream didn't start within ${DRM_START_TIMEOUT_MS}ms")
                 ctrl.stop()
                 val resolverId = track.resolver ?: ""
+                val timeoutError = com.parachord.shared.playback.drm.PluginDrmError.timedOut("drm start")
                 if (playPlainStreamInstead(
                         track, resolverId, com.parachord.shared.playback.drm.PluginDrmOutcome.START_FAILED,
                         started = false, advancing = advancing, sessionId = sessionId, positionMs = 0L,
+                        budgetExpired = timeoutError.budgetExpired,
                     )
                 ) return
                 handleTerminalSourceFailure(
@@ -4677,7 +4679,10 @@ class PlaybackController constructor(
         // A plain stream beside the DRM pair plays when the DRM stream didn't
         // start (desktop's drmFallback, parachord#1613), past the family retry.
         suspend fun plainStreamInstead(): Boolean =
-            playPlainStreamInstead(track, resolverId, drmOutcome, started, advancing, sessionId, positionMs)
+            playPlainStreamInstead(
+                track, resolverId, drmOutcome, started, advancing, sessionId, positionMs,
+                budgetExpired = error.budgetExpired,
+            )
         when (val outcome = drmOutcome) {
             com.parachord.shared.playback.drm.PluginDrmOutcome.SUPERSEDED -> {
                 Log.d(TAG, "'${track.title}': the DRM play was superseded")
@@ -4775,9 +4780,10 @@ class PlaybackController constructor(
         advancing: Boolean,
         sessionId: String?,
         positionMs: Long,
+        budgetExpired: Boolean = false,
     ): Boolean {
         val hasStreamUrl = router.getPluginStreamHandler().hasDrmPlainStream(resolverId)
-        if (!com.parachord.shared.playback.drmPlainStreamFallbackAllowed(outcome, started, hasStreamUrl)) return false
+        if (!com.parachord.shared.playback.drmPlainStreamFallbackAllowed(outcome, started, hasStreamUrl, budgetExpired)) return false
         supersession.check(activePlayGeneration)
         if (sessionId != null) router.getPluginDrmHandler().closeSession(sessionId)
         Log.w(TAG, "'${track.title}': the DRM stream didn't start ($outcome); trying $resolverId's plain stream")
